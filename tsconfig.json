@@ -24,5 +24,8 @@
 		"forceConsistentCasingInFileNames": true,
 		"isolatedModules": true
 	},
+	"ts-node": {
+		"transpileOnly": true
+	},
 	"include": ["./src/**/*", "./node_modules/@jlceda/pro-api-types/**/*"]
 }

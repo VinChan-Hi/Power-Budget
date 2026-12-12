@@ -23,7 +23,7 @@ export function activate(status?: 'onStartupFinished', arg?: string): void {}
 
 export function about(): void {
 	eda.sys_Dialog.showInformationMessage(
-		eda.sys_I18n.text('EasyEDA extension SDK v', undefined, undefined, extensionConfig.version),
+		eda.sys_I18n.text('Power budget flowchart extension v', undefined, undefined, extensionConfig.version),
 		eda.sys_I18n.text('About'),
 	);
 }

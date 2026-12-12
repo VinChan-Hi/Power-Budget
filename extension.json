@@ -1,10 +1,10 @@
 {
-	"name": "your-extension-name",
-	"uuid": "",
-	"displayName": "填写你的扩展名称 / Your Extension Name",
-	"description": "",
+	"name": "power-budget",
+	"uuid": "3a40c3b345894009847cca15e975a2e6",
+	"displayName": "电源预算",
+	"description": "电源预算——用流程图重构原理图设计",
 	"version": "1.0.0",
-	"publisher": "",
+	"publisher": "个人开发者：黄运昶VinChan",
 	"engines": {
 		"eda": "^3.2.0"
 	},
@@ -29,11 +29,11 @@
 		"home": [
 			{
 				"id": "menuId1",
-				"title": "Ext Menu",
+				"title": "电源预算",
 				"menuItems": [
 					{
 						"id": "About",
-						"title": "About...",
+						"title": "关于电源预算",
 						"registerFn": "about"
 					}
 				]
@@ -42,11 +42,11 @@
 		"sch": [
 			{
 				"id": "menuId2",
-				"title": "Ext Menu",
+				"title": "电源预算",
 				"menuItems": [
 					{
 						"id": "About",
-						"title": "About...",
+						"title": "关于电源预算",
 						"registerFn": "about"
 					}
 				]
@@ -55,11 +55,11 @@
 		"pcb": [
 			{
 				"id": "menuId3",
-				"title": "Ext Menu",
+				"title": "电源预算",
 				"menuItems": [
 					{
 						"id": "About",
-						"title": "About...",
+						"title": "关于电源预算",
 						"registerFn": "about"
 					}
 				]

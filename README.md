@@ -1,59 +1,40 @@
-[简体中文](#) | [English](./README.en.md) | [繁體中文](./README.zh-Hant.md) | [日本語](./README.ja.md) | [Русский](./README.ru.md)
+# 电源预算
 
-# easyeda-api-sdk
+嘉立创 EDA 专业版扩展工程，目标是用可读、可控的电源流程图辅助原理图设计。
 
-嘉立创EDA & EasyEDA 专业版扩展 API 开发工具
+## 设计目标
 
-<a href="https://github.com/easyeda/easyeda-api-sdk" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/github/stars/easyeda/easyeda-api-sdk" alt="GitHub Repo Stars" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>&nbsp;<a href="https://github.com/easyeda/easyeda-api-sdk/issues" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/github/issues/easyeda/easyeda-api-sdk" alt="GitHub Issues" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>&nbsp;<a href="https://github.com/easyeda/easyeda-api-sdk" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/github/repo-size/easyeda/easyeda-api-sdk" alt="GitHub Repo Size" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>&nbsp;<a href="https://choosealicense.com/licenses/apache-2.0/" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/github/license/easyeda/easyeda-api-sdk" alt="GitHub License" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>&nbsp;<a href="https://www.npmjs.com/package/@jlceda/pro-api-types" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/npm/v/%40jlceda%2Fpro-api-types?label=pro-api-types" alt="NPM Version" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>&nbsp;<a href="https://www.npmjs.com/package/@jlceda/pro-api-types" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/npm/d18m/%40jlceda%2Fpro-api-types" alt="NPM Downloads" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>
+以电源从正极流向负极为主线，将电路拆分为可单独描述输入/输出规格的节点：
 
-> [!NOTE]
->
-> 详细开发文档请访问：[https://prodocs.lceda.cn/cn/api/guide/](https://prodocs.lceda.cn/cn/api/guide/)
+- **正极**：电源入口。
+- **变换**：电压变换节点，例如 DC-DC 或 AC-DC，用于升压或降压。
+- **处理**：信号处理节点，例如单片机、滤波电路。
+- **地网络**：作为背景网络，标识变换和处理节点使用的参考地。
+- **负极**：电源回流终点。
 
-## 进入开发
+项目希望根据各节点的输入、输出规格生成对应原理图，让设计过程更可审查，而不是黑盒式生成。
 
-本开发工具组包含了用于开发 [嘉立创EDA专业版](https://pro.lceda.cn/) 扩展包的所有环境和工具，并内置了 ESLint 的推荐规则。
+> 当前工程为扩展初始化脚手架；流程图编辑和原理图生成能力尚未实现。
 
-1. 克隆 [easyeda-api-sdk](https://github.com/easyeda/easyeda-api-sdk) 项目仓库到本地
+## 开发与打包
 
-    Gitee:
+需要 Node.js `>=20.17.0`。在项目根目录运行：
 
-    ```shell
-    git clone --depth=1 https://gitee.com/jlceda/easyeda-api-sdk.git
-    ```
+```shell
+npm install
+npm run build
+```
 
-    GitHub:
+构建成功后，扩展包位于 `build/dist/power-budget_v1.0.0.eext`。
 
-    ```shell
-    git clone --depth=1 https://github.com/easyeda/easyeda-api-sdk.git
-    ```
+## 导入嘉立创 EDA 专业版
 
-2. 初始化开发环境（安装依赖）
+在嘉立创 EDA 专业版中选择 **高级 → 扩展管理器 → 导入**，然后选择构建生成的 `.eext` 文件。
 
-    ```shell
-    npm install
-    ```
+## 扩展配置
 
-3. 进行些许变更 ...
+扩展元数据位于 [`extension.json`](./extension.json)，入口文件为 [`src/index.ts`](./src/index.ts)。首次运行 `npm run build` 时，构建脚本会生成并回填扩展 UUID。
 
-    - 修改文件夹名称为你的项目名称
-    - 参考 [开发指南](https://prodocs.lceda.cn/cn/api/guide/how-to-start.html#ii-%E6%89%A9%E5%B1%95%E9%85%8D%E7%BD%AE%E6%96%87%E4%BB%B6) 修改 `extension.json` 中的 `name`、`displayName`、`description`、`publisher` 字段
-    - 结合 [扩展 API 参考文档](https://prodocs.lceda.cn/cn/api/reference/pro-api.html) 编写你的代码
+## 许可证
 
-> [!NOTE]
->
-> 推荐使用 AI 编程工具，结合官方 SKILL 加快开发进度。详情请查阅：[easyeda-api-skill](https://github.com/easyeda/easyeda-api-skill)
-
-4. 编译扩展包
-
-    ```shell
-    npm run build
-    ```
-
-5. 在 嘉立创EDA专业版 中安装生成在 `./build/dist/` 下的扩展包
-
-## 开源许可
-
-<a href="https://choosealicense.com/licenses/apache-2.0/" style="vertical-align: inherit;" target="_blank"><img src="https://img.shields.io/github/license/easyeda/easyeda-api-sdk" alt="GitHub License" class="not-medium-zoom-image" style="display: inline; vertical-align: inherit;" /></a>
-
-本开发工具组使用 [Apache License 2.0](https://choosealicense.com/licenses/apache-2.0/) 开源许可协议，你仅可以将 **嘉立创EDA**、**EasyEDA** 商标信息用于依托于本工具组开发的扩展包的 **功能描述部分** 和 **开源发布的标题部分**。
+Apache-2.0
