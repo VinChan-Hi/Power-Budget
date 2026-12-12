@@ -27,3 +27,20 @@ export function about(): void {
 		eda.sys_I18n.text('About'),
 	);
 }
+
+export async function openFlowEditor(): Promise<void> {
+	const opened = await eda.sys_IFrame.openIFrame(
+		'/iframe/index.html',
+		1180,
+		760,
+		'power-budget-flow-editor',
+		{
+			title: '电源预算 - 流程图编辑器',
+			minimizeButton: true,
+			maximizeButton: true,
+			grayscaleMask: false,
+		},
+	);
+	if (!opened)
+		throw new Error('无法打开电源预算流程图编辑器');
+}
