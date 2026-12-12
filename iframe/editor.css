@@ -25,18 +25,18 @@ button { color: inherit; }
 .app { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 760px; min-height: 480px; background: var(--chrome); }
 .chrome { flex: 0 0 auto; background: #22262d; border-bottom: 1px solid #171a20; box-shadow: 0 2px 8px #1117; z-index: 2; }
 .tab-row { height: 49px; display: flex; align-items: stretch; gap: 7px; padding: 6px 8px 0; border-bottom: 1px solid #373c45; }
-.tabs { display: flex; flex: 0 0 auto; max-width: 31%; min-width: 190px; overflow: hidden; }
-.tab { display: flex; align-items: center; gap: 11px; height: 42px; min-width: 120px; max-width: 185px; padding: 0 11px 0 14px; background: #2a2e36; border: 1px solid #383e48; border-bottom: 0; color: #aeb6c2; cursor: pointer; white-space: nowrap; }
+.tabs { display: flex; flex: 0 1 46%; max-width: 46%; min-width: 0; overflow: hidden; }
+.tab { display: flex; align-items: center; flex: 1 1 0; gap: 4px; height: 42px; min-width: 0; max-width: none; padding: 0 6px; background: #2a2e36; border: 1px solid #383e48; border-bottom: 0; color: #aeb6c2; cursor: pointer; white-space: nowrap; }
 .tab.active { position: relative; color: #f3f6fa; background: #353b45; border-color: #454d59; }
 .tab.active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; content: ""; background: #62a8ff; }
 .tab-title { overflow: hidden; text-overflow: ellipsis; }
 .tab-close { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: auto; border: 0; border-radius: 4px; background: transparent; color: #8993a2; cursor: pointer; font-size: 17px; }
 .tab-close:hover { background: #4a515e; color: white; }
-.new-tab { flex: 0 0 34px; display: grid; place-items: center; margin: 0 5px 4px 0; border: 0; border-radius: 6px; background: transparent; color: #b7c1ce; cursor: pointer; font-size: 24px; }
+.new-tab { flex: 0 0 28px; display: grid; place-items: center; margin: 0 3px 4px 0; border: 0; border-radius: 6px; background: transparent; color: #b7c1ce; cursor: pointer; font-size: 23px; }
 .new-tab:hover, .icon-button:hover { background: #3a424e; color: white; }
 .tab-scroll { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; margin: 0 7px 4px 0; border-left: 1px solid var(--chrome-border); padding-left: 5px; }
 .icon-button { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; color: #aeb8c6; cursor: pointer; font-size: 18px; line-height: 1; }
-.node-palette { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex: 1 1 auto; min-width: 300px; padding-right: 9px; }
+.node-palette { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 auto; min-width: 0; padding-right: 4px; }
 .palette-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 1px solid #454c58; border-radius: 5px; background: #2b3038; color: #c5ccd6; cursor: pointer; white-space: nowrap; font-size: 11px; transition: background .15s, border-color .15s; }
 .palette-button:hover, .palette-button.active { border-color: #4d94df; background: #253a51; color: #f3f8ff; }
 .node-symbol { display: inline-grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 700; }
@@ -45,10 +45,6 @@ button { color: inherit; }
 .node-symbol.process { color: #83c8ad; }
 .node-symbol.negative { color: #e68d9a; }
 .node-symbol.ground { color: #b0a1ec; }
-.window-controls { display: flex; align-items: stretch; flex: 0 0 auto; margin: -6px -8px 0 0; }
-.window-button { width: 37px; border: 0; background: transparent; color: #c0c6d0; cursor: pointer; font-size: 18px; }
-.window-button:hover { background: #414854; }
-.window-button.close:hover { background: #d84c55; color: white; }
 .tool-row { height: 43px; display: flex; align-items: center; gap: 5px; padding: 0 10px; }
 .tools-group, .layer-tools { display: flex; align-items: center; gap: 3px; }
 .tool-button { display: inline-grid; place-items: center; width: 31px; height: 29px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #b0bac8; cursor: pointer; font-size: 18px; }
@@ -69,7 +65,12 @@ button { color: inherit; }
 .visibility-button { width: 27px; height: 27px; border: 0; border-radius: 5px; background: transparent; color: #96a2b3; cursor: pointer; font-size: 17px; }
 .visibility-button:hover, .visibility-button.muted { background: #444b57; color: white; }
 .utility-button { width: 34px; font-size: 17px; }
-#edit { color: #f2a0a9; }
+.tools-menu-anchor { position: relative; }
+.tools-menu { position: absolute; z-index: 15; top: 34px; right: 0; width: 190px; padding: 5px; border: 1px solid #414a57; border-radius: 7px; background: #2a3039; box-shadow: 0 8px 24px #10141bcc; }
+.tools-menu[hidden] { display: none; }
+.tools-menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 9px; border: 0; border-radius: 4px; background: transparent; color: #d0d7e1; text-align: left; cursor: pointer; font-size: 11px; }
+.tools-menu button:hover { background: #3b4654; color: #fff; }
+.tools-menu kbd { color: #8e9aac; font: inherit; }
 
 .workspace { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .canvas-wrap { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: 0 0 0 11px; background: #252a32; }
@@ -94,6 +95,7 @@ button { color: inherit; }
 .node-icon { fill: #fff6e3; stroke: #dca642; stroke-width: 1.5; }
 .icon-mark { fill: none; stroke: #c99026; stroke-width: 1.5; stroke-linecap: round; }
 .status-badge { fill: #45be8a; stroke: white; stroke-width: 2; }
+.status-badge.pending { fill: #e2ad4b; }
 .return-icon { fill: #fff0f2; stroke: #d8818d; stroke-width: 1.3; }
 .return-mark { fill: none; stroke: #cc6474; stroke-width: 1.2; }
 .ground-mark { fill: none; stroke: #8877c6; stroke-width: 1.7; stroke-linecap: round; }
@@ -185,29 +187,27 @@ button { color: inherit; }
 .secondary-button { margin-right: 8px; padding: 7px 16px; border: 1px solid #dfe5ec; border-radius: 5px; background: white; color: #647185; cursor: pointer; font-size: 11px; }
 .text-prompt-field { margin: 18px 0 0; }
 .text-prompt-field input { min-height: 36px; }
-.app.minimized .workspace { display: none; }
-.app.minimized { height: auto; min-height: 92px; }
-.app.minimized .chrome { box-shadow: none; }
-.app.fullscreen .canvas-wrap { padding-left: 14px; }
 .app.no-grid .paper-grid { display: none; }
-.app.closed .workspace { display: none; }
-.app.closed::after { display: grid; flex: 1; place-items: center; color: #aeb8c5; content: "工作区已关闭 · 使用顶部菜单重新打开"; font-size: 14px; }
+.context-menu { position: fixed; z-index: 20; width: 148px; padding: 5px; border: 1px solid #d9e0e8; border-radius: 7px; background: #fff; box-shadow: 0 8px 24px #18283a33; }
+.context-menu[hidden] { display: none; }
+.context-menu button { display: block; width: 100%; padding: 8px 9px; border: 0; border-radius: 4px; background: transparent; color: #46556a; text-align: left; cursor: pointer; font-size: 11px; }
+.context-menu button:hover { background: #f0f5fb; color: #2e6eac; }
+.context-menu .danger-action { color: #c75c68; }
+.context-divider { height: 1px; margin: 4px 2px; background: #e9edf2; }
 
 @media (max-width: 1050px) {
-	.tabs { max-width: 25%; }
-	.tab { min-width: 100px; padding-right: 7px; padding-left: 10px; }
-	.node-palette { gap: 3px; min-width: 250px; }
-	.palette-button { gap: 4px; padding: 0 6px; font-size: 10px; }
+	.tabs { flex-basis: 46%; max-width: 46%; }
+	.tab { gap: 3px; padding: 0 5px; }
+	.node-palette { gap: 3px; }
+	.palette-button { gap: 3px; padding: 0 5px; font-size: 10px; }
 	.inspector { flex-basis: 270px; }
 }
 
 @media (max-width: 850px) {
 	.app { min-width: 700px; }
-	.tabs { min-width: 145px; }
-	.tab { min-width: 95px; }
-	.node-palette { min-width: 225px; }
-	.palette-button { padding: 0 4px; }
-	.window-button { width: 30px; }
+	.tabs { flex-basis: 48%; max-width: 48%; }
+	.node-symbol { width: 13px; height: 13px; }
+	.palette-button { padding: 0 3px; font-size: 9px; }
 	.inspector { flex-basis: 255px; min-width: 245px; }
 	.canvas-hint { display: none; }
 }

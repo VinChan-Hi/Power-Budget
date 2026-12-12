@@ -1,9 +1,12 @@
 (() => {
 	const app = document.querySelector('#app');
 	const diagram = document.querySelector('#diagram');
+	const viewport = document.querySelector('#canvas-viewport');
 	const tabsElement = document.querySelector('#tabs');
 	const inspector = document.querySelector('#inspector');
 	const aiPanel = document.querySelector('#ai-panel');
+	const toolsMenu = document.querySelector('#tools-menu');
+	const nodeContextMenu = document.querySelector('#node-context-menu');
 	const toast = document.querySelector('#toast');
 	const toolStatus = document.querySelector('#tool-status');
 	const selectedTitle = document.querySelector('#selected-title');
@@ -12,15 +15,27 @@
 	const history = [];
 	const redoHistory = [];
 	const documents = [{ id: 1, title: 'AGV 小车电源树', scene: null }];
+	const defaultViewBox = { x: 0, y: 0, width: 1080, height: 700 };
+	const sampleNodes = diagram.querySelectorAll('.flow-node');
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
+	let nextFlowNodeId = 1;
 	let activeTool = 'select';
 	let placementType = null;
 	let activeLayer = 'power';
 	let mutedOtherLayer = false;
 	let connectionStart = null;
+	let contextNode = null;
+	let panOrigin = null;
+	let currentViewBox = { ...defaultViewBox };
 	let toastTimer;
 	let textPromptResolver = null;
+	sampleNodes.forEach((node) => {
+		node.dataset.nodeId = `node-${nextFlowNodeId}`;
+		nextFlowNodeId += 1;
+		node.dataset.status = node.querySelector('.status-badge') ? 'complete' : 'pending';
+	});
+	associateStaticWires();
 
 	function notify(message) {
 		toast.textContent = message;
@@ -48,6 +63,34 @@
 		textPromptResolver = null;
 		document.querySelector('#text-modal').hidden = true;
 		resolve(value);
+	}
+
+	function snap(value, step = 15) {
+		if (!document.querySelector('#snap-setting').checked)
+			return value;
+		return Math.round(value / step) * step;
+	}
+
+	function setViewBox(box) {
+		currentViewBox = box;
+		diagram.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
+	}
+
+	function fitCanvas() {
+		setViewBox({ ...defaultViewBox });
+		notify('画布已适应窗口');
+	}
+
+	async function toggleFullscreen() {
+		try {
+			if (!document.fullscreenElement)
+				await app.requestFullscreen();
+			else
+				await document.exitFullscreen();
+		}
+		catch {
+			notify('请使用窗口标题栏的最大化按钮');
+		}
 	}
 
 	function snapshot() {
@@ -109,6 +152,7 @@
 		document.querySelector('#canvas-empty').hidden = !activeDocument.empty;
 		updateSelection(null);
 		applyLayer();
+		setViewBox({ ...defaultViewBox });
 	}
 
 	function createDocument() {
@@ -123,6 +167,7 @@
 		renderTabs();
 		updateSelection(null);
 		applyLayer();
+		setViewBox({ ...defaultViewBox });
 		notify(`已新建「${title}」`);
 	}
 
@@ -142,6 +187,7 @@
 			document.querySelector('#canvas-empty').hidden = !activeDocument.empty;
 			updateSelection(null);
 			applyLayer();
+			setViewBox({ ...defaultViewBox });
 		}
 		renderTabs();
 		notify(`已关闭「${documentState.title}」`);
@@ -199,22 +245,27 @@
 
 	function createNode(type, x, y) {
 		const labels = {
-			positive: { title: '电源输入', cls: 'source-node', w: 136, h: 56, shape: `<rect class="node-shape" width="136" height="56" rx="9"/><circle class="node-icon" cx="19" cy="28" r="10"/><path class="icon-mark" d="M 19 22 V 34 M 13 28 H 25"/>` },
+			positive: { title: '电源输入', cls: 'source-node', w: 136, h: 56, shape: `<path class="node-shape" d="M 9 0 H 127 Q 136 0 136 9 V 56 H 0 V 9 Q 0 0 9 0 Z"/><circle class="node-icon" cx="19" cy="28" r="10"/><path class="icon-mark" d="M 19 22 V 34 M 13 28 H 25"/>` },
 			convert: { title: '电压变换', cls: 'convert-node', w: 150, h: 62, shape: `<path class="node-shape" d="M 12 0 H 130 L 150 31 L 130 62 H 12 L 0 31 Z"/>` },
 			process: { title: '处理节点', cls: 'process-node', w: 150, h: 68, shape: `<rect class="node-shape" width="150" height="68" rx="8"/>` },
-			negative: { title: '负极回流', cls: 'return-node', w: 132, h: 50, shape: `<rect class="node-shape" width="132" height="50" rx="7"/>` },
+			negative: { title: '负极回流', cls: 'return-node', w: 132, h: 50, shape: `<path class="node-shape" d="M 0 0 H 132 V 42 Q 132 50 124 50 H 8 Q 0 50 0 42 Z"/>` },
 			ground: { title: '地网络', cls: 'ground-node', w: 200, h: 110, shape: `<rect class="network-box" width="200" height="110" rx="15"/><text class="network-label" x="14" y="22">参考地网络</text>` },
 		};
 		const node = labels[type] || labels.process;
 		const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 		group.setAttribute('class', `flow-node ${node.cls}`);
 		group.dataset.node = type;
+		group.dataset.nodeId = `node-${nextFlowNodeId}`;
+		nextFlowNodeId += 1;
 		group.dataset.title = node.title;
-		group.setAttribute('transform', `translate(${Math.max(28, Math.min(912, x - node.w / 2))} ${Math.max(50, Math.min(590, y - node.h / 2))})`);
+		group.dataset.status = 'pending';
+		group.dataset.width = String(node.w);
+		group.dataset.height = String(node.h);
+		group.setAttribute('transform', `translate(${snap(Math.max(28, Math.min(912, x - node.w / 2)))} ${snap(Math.max(50, Math.min(590, y - node.h / 2)))})`);
 		group.setAttribute('tabindex', '0');
 		group.innerHTML = `${node.shape}<text class="node-title" x="${node.w / 2}" y="${node.h / 2 + 5}" text-anchor="middle">${node.title}</text>`;
 		snapshot();
-		const marker = diagram.querySelector('.canvas-caption');
+		const marker = type === 'ground' ? diagram.querySelector('.connections') : diagram.querySelector('.canvas-caption');
 		diagram.insertBefore(group, marker || null);
 		activeDocument.empty = false;
 		document.querySelector('#canvas-empty').hidden = true;
@@ -242,20 +293,148 @@
 	function connectNodes(start, end) {
 		if (!start || !end || start === end)
 			return;
-		const startBox = start.getBBox();
-		const endBox = end.getBBox();
-		const sx = startBox.x + startBox.width / 2;
-		const sy = startBox.y + startBox.height / 2;
-		const ex = endBox.x + endBox.width / 2;
-		const ey = endBox.y + endBox.height / 2;
+		const startBox = nodeBounds(start);
+		const endBox = nodeBounds(end);
+		const dx = endBox.cx - startBox.cx;
+		const dy = endBox.cy - startBox.cy;
+		let sx = startBox.cx;
+		let sy = startBox.cy;
+		let ex = endBox.cx;
+		let ey = endBox.cy;
+		let pathData;
+		if (Math.abs(dx) >= Math.abs(dy)) {
+			sx += Math.sign(dx) * startBox.width / 2;
+			ex -= Math.sign(dx) * endBox.width / 2;
+			sx = snap(sx, 7.5);
+			sy = snap(sy, 7.5);
+			ex = snap(ex, 7.5);
+			ey = snap(ey, 7.5);
+			const middleX = snap((sx + ex) / 2, 7.5);
+			pathData = `M ${sx} ${sy} H ${middleX} V ${ey} H ${ex}`;
+		}
+		else {
+			sy += Math.sign(dy) * startBox.height / 2;
+			ey -= Math.sign(dy) * endBox.height / 2;
+			sx = snap(sx, 7.5);
+			sy = snap(sy, 7.5);
+			ex = snap(ex, 7.5);
+			ey = snap(ey, 7.5);
+			const middleY = snap((sy + ey) / 2, 7.5);
+			pathData = `M ${sx} ${sy} V ${middleY} H ${ex} V ${ey}`;
+		}
 		const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
 		path.setAttribute('class', `wire ${activeLayer === 'signal' ? 'signal-wire' : ''}`);
-		path.setAttribute('d', `M ${sx} ${sy} L ${ex} ${ey}`);
+		path.setAttribute('d', pathData);
 		path.setAttribute('marker-end', `url(#arrow-${activeLayer})`);
+		path.dataset.from = start.dataset.nodeId;
+		path.dataset.to = end.dataset.nodeId;
 		snapshot();
 		const layer = diagram.querySelector(activeLayer === 'signal' ? '.signal-layer' : '.power-layer');
 		layer.append(path);
 		saveScene();
+	}
+
+	function nodeBounds(node) {
+		const bounds = node.getBBox();
+		const matrix = node.transform.baseVal.consolidate()?.matrix;
+		const x = bounds.x + (matrix?.e || 0);
+		const y = bounds.y + (matrix?.f || 0);
+		return {
+			x,
+			y,
+			width: bounds.width,
+			height: bounds.height,
+			cx: x + bounds.width / 2,
+			cy: y + bounds.height / 2,
+		};
+	}
+
+	function associateStaticWires() {
+		diagram.querySelectorAll('.wire').forEach((wire) => {
+			const length = wire.getTotalLength();
+			const start = wire.getPointAtLength(0);
+			const end = wire.getPointAtLength(length);
+			const nearestNodeId = (point) => {
+				let closestNode = null;
+				let closestDistance = 24;
+				sampleNodes.forEach((node) => {
+					const bounds = nodeBounds(node);
+					const dx = Math.max(bounds.x - point.x, 0, point.x - (bounds.x + bounds.width));
+					const dy = Math.max(bounds.y - point.y, 0, point.y - (bounds.y + bounds.height));
+					const distance = Math.hypot(dx, dy);
+					if (distance < closestDistance) {
+						closestNode = node;
+						closestDistance = distance;
+					}
+				});
+				return closestNode?.dataset.nodeId;
+			};
+			const from = nearestNodeId(start);
+			const to = nearestNodeId(end);
+			if (from)
+				wire.dataset.from = from;
+			if (to)
+				wire.dataset.to = to;
+		});
+	}
+
+	function hideContextMenu() {
+		nodeContextMenu.hidden = true;
+		contextNode = null;
+	}
+
+	function openNodeContextMenu(node, event) {
+		event.preventDefault();
+		updateSelection(node);
+		contextNode = node;
+		document.querySelector('#context-status').textContent = node.dataset.status === 'complete' ? '标记为待检查' : '标记为通过';
+		nodeContextMenu.hidden = false;
+		const menuBounds = nodeContextMenu.getBoundingClientRect();
+		nodeContextMenu.style.left = `${Math.min(event.clientX, window.innerWidth - menuBounds.width - 8)}px`;
+		nodeContextMenu.style.top = `${Math.min(event.clientY, window.innerHeight - menuBounds.height - 8)}px`;
+	}
+
+	async function renameNode(node) {
+		const updated = await requestText('编辑节点名称', node.dataset.title || '流程节点');
+		if (!updated)
+			return;
+		snapshot();
+		node.dataset.title = updated;
+		const label = node.querySelector('.node-title');
+		if (label)
+			label.textContent = updated;
+		selectedTitle.textContent = updated;
+		saveScene();
+	}
+
+	function toggleNodeStatus(node) {
+		snapshot();
+		node.dataset.status = node.dataset.status === 'complete' ? 'pending' : 'complete';
+		let badge = node.querySelector('.status-badge');
+		if (!badge) {
+			const bounds = node.getBBox();
+			badge = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+			badge.setAttribute('class', 'status-badge');
+			badge.setAttribute('cx', String(bounds.x + bounds.width - 12));
+			badge.setAttribute('cy', String(bounds.y + 12));
+			badge.setAttribute('r', '5');
+			node.append(badge);
+		}
+		badge.classList.toggle('complete', node.dataset.status === 'complete');
+		badge.classList.toggle('pending', node.dataset.status !== 'complete');
+		saveScene();
+	}
+
+	function deleteNode(node) {
+		const nodeId = node.dataset.nodeId;
+		snapshot();
+		diagram.querySelectorAll('.wire[data-from], .wire[data-to]').forEach((wire) => {
+			if (wire.dataset.from === nodeId || wire.dataset.to === nodeId)
+				wire.remove();
+		});
+		node.remove();
+		updateSelection(null);
+		syncDocumentState();
 	}
 
 	function applyLayer() {
@@ -331,6 +510,12 @@
 		}
 	});
 
+	diagram.addEventListener('contextmenu', (event) => {
+		const node = event.target.closest('.flow-node');
+		if (node)
+			openNodeContextMenu(node, event);
+	});
+
 	diagram.addEventListener('click', (event) => {
 		if (event.target.closest('.flow-node') || (!placementType && activeTool !== 'text'))
 			return;
@@ -345,7 +530,7 @@
 	let dragOrigin = null;
 	diagram.addEventListener('pointerdown', (event) => {
 		const node = event.target.closest('.flow-node');
-		if (!node || activeTool !== 'select' || placementType)
+		if (event.button !== 0 || !node || activeTool !== 'select' || placementType)
 			return;
 		dragTarget = node;
 		const point = toSvgPoint(event);
@@ -364,7 +549,7 @@
 			snapshot();
 		}
 		if (dragOrigin.moved)
-			dragTarget.setAttribute('transform', `translate(${dragOrigin.x + dx} ${dragOrigin.y + dy})`);
+			dragTarget.setAttribute('transform', `translate(${snap(dragOrigin.x + dx)} ${snap(dragOrigin.y + dy)})`);
 	});
 	diagram.addEventListener('pointerup', () => {
 		if (dragTarget && dragOrigin?.moved) {
@@ -374,12 +559,70 @@
 		dragOrigin = null;
 	});
 
+	viewport.addEventListener('wheel', (event) => {
+		event.preventDefault();
+		if (event.shiftKey) {
+			const scale = currentViewBox.height / viewport.clientHeight;
+			setViewBox({ ...currentViewBox, y: currentViewBox.y + event.deltaY * scale });
+			return;
+		}
+		if (event.altKey) {
+			const scale = currentViewBox.width / viewport.clientWidth;
+			setViewBox({ ...currentViewBox, x: currentViewBox.x + event.deltaY * scale });
+			return;
+		}
+		const point = toSvgPoint(event);
+		const zoomRate = event.ctrlKey ? 0.00035 : 0.0014;
+		const zoom = Math.exp(event.deltaY * zoomRate);
+		const width = Math.max(360, Math.min(3240, currentViewBox.width * zoom));
+		const height = width * defaultViewBox.height / defaultViewBox.width;
+		const x = point.x - (point.x - currentViewBox.x) * width / currentViewBox.width;
+		const y = point.y - (point.y - currentViewBox.y) * height / currentViewBox.height;
+		setViewBox({ x, y, width, height });
+	}, { passive: false });
+
+	viewport.addEventListener('pointerdown', (event) => {
+		if ((event.button !== 1 && event.button !== 2) || event.target.closest('.flow-node'))
+			return;
+		event.preventDefault();
+		panOrigin = { clientX: event.clientX, clientY: event.clientY, viewBox: { ...currentViewBox } };
+		viewport.setPointerCapture(event.pointerId);
+	});
+	viewport.addEventListener('pointermove', (event) => {
+		if (!panOrigin)
+			return;
+		const scaleX = panOrigin.viewBox.width / viewport.clientWidth;
+		const scaleY = panOrigin.viewBox.height / viewport.clientHeight;
+		const x = panOrigin.viewBox.x - (event.clientX - panOrigin.clientX) * scaleX;
+		const y = panOrigin.viewBox.y - (event.clientY - panOrigin.clientY) * scaleY;
+		setViewBox({ ...panOrigin.viewBox, x, y });
+	});
+	viewport.addEventListener('pointerup', () => {
+		panOrigin = null;
+	});
+	viewport.addEventListener('contextmenu', (event) => {
+		if (!event.target.closest('.flow-node'))
+			event.preventDefault();
+	});
+
 	document.addEventListener('keydown', (event) => {
+		if (event.target.closest('input, textarea, select') && event.key !== 'Escape')
+			return;
 		if (event.key === 'Escape') {
 			closeTextPrompt(null);
+			hideContextMenu();
+			toolsMenu.hidden = true;
 			setTool('select');
 			document.querySelector('#modal').hidden = true;
 			notify('已切换到选择工具');
+		}
+		else if (event.key === 'F11') {
+			event.preventDefault();
+			toggleFullscreen();
+		}
+		else if (event.key === 'Tab' || event.key.toLowerCase() === 'f') {
+			event.preventDefault();
+			fitCanvas();
 		}
 		else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
 			event.preventDefault();
@@ -393,6 +636,13 @@
 			event.preventDefault();
 			createDocument();
 		}
+		else if (event.key === 'Delete' || event.key === 'Backspace') {
+			const selected = diagram.querySelector('.flow-node.selected');
+			if (selected && !event.target.closest('input, textarea, select')) {
+				event.preventDefault();
+				deleteNode(selected);
+			}
+		}
 	});
 
 	document.querySelector('#undo').addEventListener('click', undo);
@@ -400,6 +650,7 @@
 	document.querySelector('#scroll-left').addEventListener('click', () => tabsElement.scrollBy({ left: -180, behavior: 'smooth' }));
 	document.querySelector('#scroll-right').addEventListener('click', () => tabsElement.scrollBy({ left: 180, behavior: 'smooth' }));
 	document.querySelector('#toggle-ai').addEventListener('click', () => {
+		hideContextMenu();
 		const opening = aiPanel.hidden;
 		aiPanel.hidden = !opening;
 		inspector.hidden = opening;
@@ -426,42 +677,55 @@
 	document.querySelector('#cancel-text').addEventListener('click', () => closeTextPrompt(null));
 	document.querySelector('#cancel-text-close').addEventListener('click', () => closeTextPrompt(null));
 	document.querySelector('#grid-setting').addEventListener('change', event => app.classList.toggle('no-grid', !event.target.checked));
-	document.querySelector('#edit').addEventListener('click', () => notify('双击节点可打开关联原理图（原理图绑定功能后续完善）'));
+	document.querySelector('#tools-menu-button').addEventListener('click', () => {
+		toolsMenu.hidden = !toolsMenu.hidden;
+	});
+	document.querySelector('#tool-fit').addEventListener('click', () => {
+		toolsMenu.hidden = true;
+		fitCanvas();
+	});
+	document.querySelector('#tool-maximize').addEventListener('click', () => {
+		toolsMenu.hidden = true;
+		toggleFullscreen();
+	});
+	document.querySelector('#tool-grid').addEventListener('click', () => {
+		const checkbox = document.querySelector('#grid-setting');
+		checkbox.checked = !checkbox.checked;
+		app.classList.toggle('no-grid', !checkbox.checked);
+		toolsMenu.hidden = true;
+	});
+	document.addEventListener('click', (event) => {
+		if (!event.target.closest('#node-context-menu'))
+			hideContextMenu();
+		if (!event.target.closest('.tools-menu-anchor'))
+			toolsMenu.hidden = true;
+	});
+	document.querySelector('#context-rename').addEventListener('click', () => {
+		const node = contextNode;
+		hideContextMenu();
+		if (node)
+			renameNode(node);
+	});
+	document.querySelector('#context-status').addEventListener('click', () => {
+		if (contextNode) {
+			toggleNodeStatus(contextNode);
+			hideContextMenu();
+		}
+	});
+	document.querySelector('#context-delete').addEventListener('click', () => {
+		if (contextNode) {
+			const node = contextNode;
+			hideContextMenu();
+			deleteNode(node);
+		}
+	});
 	document.querySelector('#open-schematic').addEventListener('click', () => notify('原理图绑定入口已预留，后续接入 EDA 原理图页面'));
-	document.querySelector('.edit-name').addEventListener('click', async () => {
-		const current = selectedTitle.textContent;
-		if (current === '未选择节点')
-			return notify('请先选择一个节点');
-		const updated = await requestText('编辑节点名称', current);
-		if (!updated)
-			return;
+	document.querySelector('.edit-name').addEventListener('click', () => {
 		const node = diagram.querySelector('.flow-node.selected');
-		if (!node)
-			return;
-		snapshot();
-		node.dataset.title = updated;
-		const label = node.querySelector('.node-title');
-		if (label)
-			label.textContent = updated;
-		selectedTitle.textContent = updated;
-		saveScene();
-	});
-	document.querySelector('#minimize').addEventListener('click', () => app.classList.toggle('minimized'));
-	document.querySelector('#maximize').addEventListener('click', async () => {
-		try {
-			if (!document.fullscreenElement)
-				await app.requestFullscreen();
-			else
-				await document.exitFullscreen();
-			app.classList.toggle('fullscreen', Boolean(document.fullscreenElement));
-		}
-		catch {
-			notify('当前环境不支持全屏显示');
-		}
-	});
-	document.querySelector('#close').addEventListener('click', () => {
-		app.classList.add('closed');
-		notify('工作区已收起，可从扩展菜单重新打开');
+		if (node)
+			renameNode(node);
+		else
+			notify('请先选择一个节点');
 	});
 
 	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {

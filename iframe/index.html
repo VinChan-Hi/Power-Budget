@@ -22,11 +22,6 @@
 						<button class="palette-button" data-place="negative"><span class="node-symbol negative">−</span>负极</button>
 						<button class="palette-button" data-place="ground"><span class="node-symbol ground">▧</span>地网络</button>
 					</div>
-					<div class="window-controls">
-						<button class="window-button minimize" id="minimize" aria-label="最小化" title="最小化">−</button>
-						<button class="window-button maximize" id="maximize" aria-label="全屏" title="全屏">□</button>
-						<button class="window-button close" id="close" aria-label="关闭" title="关闭">×</button>
-					</div>
 				</div>
 				<div class="tool-row">
 					<div class="tools-group">
@@ -49,7 +44,14 @@
 					</div>
 					<div class="toolbar-separator"></div>
 					<button class="tool-button utility-button" id="settings" title="设置" aria-label="设置">⚙</button>
-					<button class="tool-button utility-button" id="edit" title="编辑器说明" aria-label="编辑器说明">▤</button>
+					<div class="tools-menu-anchor">
+						<button class="tool-button utility-button" id="tools-menu-button" title="工具菜单" aria-label="工具菜单">☷</button>
+						<div class="tools-menu" id="tools-menu" hidden>
+							<button id="tool-fit">适应画布 <kbd>F</kbd></button>
+							<button id="tool-maximize">最大化 / 还原 <kbd>F11</kbd></button>
+							<button id="tool-grid">显示 / 隐藏网格</button>
+						</div>
+					</div>
 				</div>
 			</header>
 
@@ -58,13 +60,13 @@
 					<div class="canvas-status">
 						<span class="status-dot"></span><span id="document-name">AGV 小车电源树</span>
 						<span class="status-divider">/</span><span id="tool-status">选择工具</span>
-						<span class="canvas-hint">滚轮缩放 · Esc 返回选择</span>
+						<span class="canvas-hint">滚轮缩放 · Shift/Alt 平移 · Esc 选择</span>
 					</div>
 					<div class="canvas-viewport" id="canvas-viewport">
 						<svg class="diagram" id="diagram" viewBox="0 0 1080 700" role="img" aria-label="AGV 小车电源树示例流程图">
 							<defs>
-								<pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
-									<path d="M 18 0 L 0 0 0 18" fill="none" stroke="#e9edf2" stroke-width="1" />
+								<pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse">
+									<path d="M 15 0 L 0 0 0 15" fill="none" stroke="#e9edf2" stroke-width="1" />
 								</pattern>
 								<marker id="arrow-power" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
 									<path d="M 0 0 L 10 5 L 0 10 z" fill="#26384a" />
@@ -221,7 +223,7 @@
 				<div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
 					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET</span><h2 id="modal-title">编辑器设置</h2></div><button class="icon-button" id="close-modal" aria-label="关闭">×</button></div>
 					<label class="setting-row"><span><b>显示画布网格</b><small>在画布上显示对齐网格</small></span><input type="checkbox" checked id="grid-setting" /></label>
-					<label class="setting-row"><span><b>吸附到网格</b><small>放置节点时自动对齐</small></span><input type="checkbox" checked /></label>
+					<label class="setting-row"><span><b>吸附到网格</b><small>节点按 15 px、连线按 7.5 px 对齐</small></span><input type="checkbox" checked id="snap-setting" /></label>
 					<label class="setting-row"><span><b>画布主题</b><small>当前使用浅色画布</small></span><span class="theme-chip">浅色</span></label>
 					<div class="modal-actions"><button class="primary-button" id="done-modal">完成</button></div>
 				</div>
@@ -232,6 +234,12 @@
 					<label class="form-field text-prompt-field"><span>文字内容</span><input id="text-input" maxlength="80" autocomplete="off" /></label>
 					<div class="modal-actions"><button class="secondary-button" id="cancel-text" type="button">取消</button><button class="primary-button" type="submit">确定</button></div>
 				</form>
+			</div>
+			<div class="context-menu" id="node-context-menu" role="menu" hidden>
+				<button id="context-rename" role="menuitem">重命名</button>
+				<button id="context-status" role="menuitem">标记为通过</button>
+				<div class="context-divider"></div>
+				<button class="danger-action" id="context-delete" role="menuitem">删除节点</button>
 			</div>
 			<script src="./editor.js"></script>
 		</div>

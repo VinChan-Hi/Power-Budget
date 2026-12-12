@@ -31,8 +31,8 @@ export function about(): void {
 export async function openFlowEditor(): Promise<void> {
 	const opened = await eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
-		1180,
-		760,
+		1000,
+		600,
 		'power-budget-flow-editor',
 		{
 			title: '电源预算 - 流程图编辑器',
