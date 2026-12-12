@@ -81,14 +81,6 @@
 		notify('画布已适应窗口');
 	}
 
-	function toggleTransparency() {
-		const enabled = document.body.classList.toggle('transparency-mode');
-		const button = document.querySelector('#toggle-transparency');
-		button.classList.toggle('active', enabled);
-		button.setAttribute('aria-pressed', String(enabled));
-		button.title = enabled ? '恢复编辑区不透明显示' : '透明化 (4)：将下方编辑区设为 15% 透明';
-	}
-
 	async function toggleFullscreen() {
 		try {
 			if (!document.fullscreenElement)
@@ -748,7 +740,7 @@
 			document.querySelector('#modal').hidden = true;
 			notify('已切换到选择工具');
 		}
-		else if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && '1234qwert'.includes(event.key.toLowerCase())) {
+		else if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && '123qwert'.includes(event.key.toLowerCase())) {
 			event.preventDefault();
 			switch (event.key.toLowerCase()) {
 				case '1':
@@ -759,9 +751,6 @@
 					break;
 				case '3':
 					setTool('text');
-					break;
-				case '4':
-					toggleTransparency();
 					break;
 				case 'q':
 					setTool('place', 'positive');
@@ -811,8 +800,8 @@
 
 	document.querySelector('#undo').addEventListener('click', undo);
 	document.querySelector('#redo').addEventListener('click', redo);
-	document.querySelector('#scroll-left').addEventListener('click', () => tabsElement.scrollBy({ left: -(tabsElement.querySelector('.tab')?.offsetWidth || 179), behavior: 'smooth' }));
-	document.querySelector('#scroll-right').addEventListener('click', () => tabsElement.scrollBy({ left: tabsElement.querySelector('.tab')?.offsetWidth || 179, behavior: 'smooth' }));
+	document.querySelector('#scroll-left').addEventListener('click', () => tabsElement.scrollBy({ left: -(tabsElement.querySelector('.tab')?.offsetWidth || 134), behavior: 'smooth' }));
+	document.querySelector('#scroll-right').addEventListener('click', () => tabsElement.scrollBy({ left: tabsElement.querySelector('.tab')?.offsetWidth || 134, behavior: 'smooth' }));
 	document.querySelector('#toggle-ai').addEventListener('click', () => {
 		hideContextMenu();
 		const opening = aiPanel.hidden;
@@ -820,7 +809,6 @@
 		inspector.hidden = opening;
 		document.querySelector('#toggle-ai').classList.toggle('active', opening);
 	});
-	document.querySelector('#toggle-transparency').addEventListener('click', toggleTransparency);
 	document.querySelector('#close-ai').addEventListener('click', () => {
 		aiPanel.hidden = true;
 		inspector.hidden = false;
