@@ -33,7 +33,7 @@ npm run build
 
 ## 扩展配置
 
-扩展元数据位于 [`extension.json`](./extension.json)，入口文件为 [`src/index.ts`](./src/index.ts)。首次运行 `npm run build` 时，构建脚本会生成并回填扩展 UUID。
+扩展元数据位于 [`extension.json`](./extension.json)，入口文件为 [`src/index.ts`](./src/index.ts)。首次运行 `npm run build` 时，构建脚本会生成并回填扩展 UUID。打包时会将流程图编辑器的 CSS 和 JavaScript 内嵌到 iframe HTML，兼容桌面版与网页版宿主的资源加载差异。
 
 ## 许可证
 
