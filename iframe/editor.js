@@ -81,6 +81,14 @@
 		notify('画布已适应窗口');
 	}
 
+	function toggleTransparency() {
+		const enabled = document.body.classList.toggle('transparency-mode');
+		const button = document.querySelector('#toggle-transparency');
+		button.classList.toggle('active', enabled);
+		button.setAttribute('aria-pressed', String(enabled));
+		button.title = enabled ? '恢复编辑区不透明显示' : '透明化 (4)：将下方编辑区设为 15% 透明';
+	}
+
 	async function toggleFullscreen() {
 		try {
 			if (!document.fullscreenElement)
@@ -569,12 +577,6 @@
 		}
 	});
 
-	diagram.addEventListener('contextmenu', (event) => {
-		const node = event.target.closest('.flow-node');
-		if (node)
-			openNodeContextMenu(node, event);
-	});
-
 	diagram.addEventListener('click', (event) => {
 		if ((event.target.closest('.flow-node') && !placementType) || (!placementType && activeTool !== 'text'))
 			return;
@@ -683,27 +685,56 @@
 	}, { passive: false });
 
 	viewport.addEventListener('pointerdown', (event) => {
-		if ((event.button !== 1 && event.button !== 2) || event.target.closest('.flow-node'))
+		if ((event.button !== 1 && event.button !== 2) || (event.button === 1 && event.target.closest('.flow-node')))
 			return;
 		event.preventDefault();
-		panOrigin = { clientX: event.clientX, clientY: event.clientY, viewBox: { ...currentViewBox } };
+		hideContextMenu();
+		toolsMenu.hidden = true;
+		panOrigin = {
+			clientX: event.clientX,
+			clientY: event.clientY,
+			viewBox: { ...currentViewBox },
+			button: event.button,
+			node: event.button === 2 ? event.target.closest('.flow-node') : null,
+			moved: false,
+		};
+		viewport.classList.add('is-panning');
 		viewport.setPointerCapture(event.pointerId);
 	});
 	viewport.addEventListener('pointermove', (event) => {
 		if (!panOrigin)
 			return;
+		const dx = event.clientX - panOrigin.clientX;
+		const dy = event.clientY - panOrigin.clientY;
+		if (!panOrigin.moved && Math.abs(dx) + Math.abs(dy) <= 3)
+			return;
+		panOrigin.moved = true;
 		const scaleX = panOrigin.viewBox.width / viewport.clientWidth;
 		const scaleY = panOrigin.viewBox.height / viewport.clientHeight;
-		const x = panOrigin.viewBox.x - (event.clientX - panOrigin.clientX) * scaleX;
-		const y = panOrigin.viewBox.y - (event.clientY - panOrigin.clientY) * scaleY;
+		const x = panOrigin.viewBox.x - dx * scaleX;
+		const y = panOrigin.viewBox.y - dy * scaleY;
 		setViewBox({ ...panOrigin.viewBox, x, y });
 	});
-	viewport.addEventListener('pointerup', () => {
+	viewport.addEventListener('pointerup', (event) => {
+		if (!panOrigin)
+			return;
+		const completedPan = panOrigin;
 		panOrigin = null;
+		viewport.classList.remove('is-panning');
+		if (completedPan.button === 2 && !completedPan.moved && completedPan.node) {
+			openNodeContextMenu(completedPan.node, {
+				preventDefault() {},
+				clientX: event.clientX,
+				clientY: event.clientY,
+			});
+		}
+	});
+	viewport.addEventListener('pointercancel', () => {
+		panOrigin = null;
+		viewport.classList.remove('is-panning');
 	});
 	viewport.addEventListener('contextmenu', (event) => {
-		if (!event.target.closest('.flow-node'))
-			event.preventDefault();
+		event.preventDefault();
 	});
 
 	document.addEventListener('keydown', (event) => {
@@ -716,6 +747,38 @@
 			setTool('select');
 			document.querySelector('#modal').hidden = true;
 			notify('已切换到选择工具');
+		}
+		else if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && '1234qwert'.includes(event.key.toLowerCase())) {
+			event.preventDefault();
+			switch (event.key.toLowerCase()) {
+				case '1':
+					setTool('select');
+					break;
+				case '2':
+					setTool('connect');
+					break;
+				case '3':
+					setTool('text');
+					break;
+				case '4':
+					toggleTransparency();
+					break;
+				case 'q':
+					setTool('place', 'positive');
+					break;
+				case 'w':
+					setTool('place', 'convert');
+					break;
+				case 'e':
+					setTool('place', 'process');
+					break;
+				case 'r':
+					setTool('place', 'negative');
+					break;
+				case 't':
+					setTool('place', 'ground');
+					break;
+			}
 		}
 		else if (event.key === 'F11') {
 			event.preventDefault();
@@ -757,12 +820,7 @@
 		inspector.hidden = opening;
 		document.querySelector('#toggle-ai').classList.toggle('active', opening);
 	});
-	document.querySelector('#toggle-transparency').addEventListener('click', (event) => {
-		const enabled = document.body.classList.toggle('transparency-mode');
-		event.currentTarget.classList.toggle('active', enabled);
-		event.currentTarget.setAttribute('aria-pressed', String(enabled));
-		event.currentTarget.title = enabled ? '恢复编辑区不透明显示' : '将下方编辑区设为 15% 透明';
-	});
+	document.querySelector('#toggle-transparency').addEventListener('click', toggleTransparency);
 	document.querySelector('#close-ai').addEventListener('click', () => {
 		aiPanel.hidden = true;
 		inspector.hidden = false;
