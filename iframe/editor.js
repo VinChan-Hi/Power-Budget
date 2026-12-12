@@ -34,6 +34,12 @@
 		node.dataset.nodeId = `node-${nextFlowNodeId}`;
 		nextFlowNodeId += 1;
 		node.dataset.status = node.querySelector('.status-badge') ? 'complete' : 'pending';
+		if (node.dataset.node === 'ground') {
+			const networkBox = node.querySelector('.network-box');
+			node.dataset.width = networkBox.getAttribute('width');
+			node.dataset.height = networkBox.getAttribute('height');
+			createGroundResizeHandle(node);
+		}
 	});
 	associateStaticWires();
 
@@ -415,6 +421,8 @@
 				let closestNode = null;
 				let closestDistance = 24;
 				sampleNodes.forEach((node) => {
+					if (node.dataset.node === 'ground')
+						return;
 					const bounds = nodeBounds(node);
 					const dx = Math.max(bounds.x - point.x, 0, point.x - (bounds.x + bounds.width));
 					const dy = Math.max(bounds.y - point.y, 0, point.y - (bounds.y + bounds.height));
@@ -457,7 +465,7 @@
 			return;
 		snapshot();
 		node.dataset.title = updated;
-		const label = node.querySelector('.node-title');
+		const label = node.querySelector('.node-title, .network-label');
 		if (label)
 			label.textContent = updated;
 		selectedTitle.textContent = updated;

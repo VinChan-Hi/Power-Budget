@@ -80,82 +80,82 @@
 							</defs>
 							<rect class="paper" x="16" y="12" width="1048" height="676" rx="4" />
 							<rect class="paper-grid" x="16" y="12" width="1048" height="676" rx="4" fill="url(#grid)" />
-							<g class="ground-network" data-node="ground" data-title="单点接地" transform="translate(88 198)">
-								<rect class="network-box" width="230" height="340" rx="16" />
-								<text class="network-label" x="18" y="26">DGND · 单点接地</text>
+							<g class="flow-node ground-node" data-node="ground" data-title="DGND" transform="translate(165 255)">
+								<rect class="network-box" width="165" height="180" rx="10" />
+								<text class="network-label" x="15" y="23">DGND · 5 V 参考地</text>
 							</g>
-							<g class="ground-network" data-node="ground" data-title="PGND" transform="translate(410 414)">
-								<rect class="network-box" width="210" height="176" rx="16" />
-								<text class="network-label" x="18" y="26">PGND</text>
+							<g class="flow-node ground-node" data-node="ground" data-title="PGND" transform="translate(405 405)">
+								<rect class="network-box" width="165" height="105" rx="10" />
+								<text class="network-label" x="15" y="23">PGND · 24 V 回路</text>
 							</g>
-							<g class="ground-network" data-node="ground" data-title="GND" transform="translate(652 382)">
-								<rect class="network-box" width="204" height="198" rx="16" />
-								<text class="network-label" x="18" y="26">GND</text>
+							<g class="flow-node ground-node" data-node="ground" data-title="GND" transform="translate(660 255)">
+								<rect class="network-box" width="165" height="180" rx="10" />
+								<text class="network-label" x="15" y="23">GND · 3.3 V 参考地</text>
+							</g>
+							<g class="flow-node ground-node" data-node="ground" data-title="CHASSIS" transform="translate(870 315)">
+								<rect class="network-box" width="165" height="105" rx="10" />
+								<text class="network-label" x="15" y="23">CHASSIS · 机壳地</text>
 							</g>
 							<g class="connections power-layer">
-								<path class="wire" d="M 814 109 V 150" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 746 181 H 612" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 468 181 H 324" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 250 215 V 267" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 540 215 V 300 H 430 V 442" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 570 215 V 332 H 746 V 413" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 250 343 V 568" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 430 518 V 568 H 914" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 746 483 V 568 H 914" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 814 215 V 499" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 802.5 90 V 105" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 735 127.5 H 645 V 135 H 615" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 547.5 165 V 210 H 247.5 V 270" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 547.5 165 V 210 H 487.5 V 420" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 547.5 165 V 210 H 952.5 V 330" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 315 292.5 H 675" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 247.5 315 V 330" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 742.5 315 V 330" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 247.5 390 V 525 H 900 V 570" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 487.5 480 V 540 H 920 V 570" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 742.5 390 V 550 H 955 V 570" marker-end="url(#arrow-power)" />
+								<path class="wire" d="M 952.5 390 V 555 H 975 V 570" marker-end="url(#arrow-power)" />
 							</g>
 							<g class="connections signal-layer">
-								<path class="wire signal-wire" d="M 323 300 H 418 V 490 H 652" marker-end="url(#arrow-signal)" />
-								<path class="wire signal-wire" d="M 323 316 H 390 V 370 H 814 V 413" marker-end="url(#arrow-signal)" />
-								<path class="wire signal-wire" d="M 540 215 V 360 H 746 V 413" marker-end="url(#arrow-signal)" />
+								<path class="wire signal-wire" d="M 315 360 H 375 V 495 H 742.5 V 390" marker-end="url(#arrow-signal)" />
+								<path class="wire signal-wire" d="M 675 360 H 615 V 450 H 555" marker-end="url(#arrow-signal)" />
 							</g>
-							<g class="flow-node source-node" data-node="positive" data-title="动力电池" transform="translate(746 54)" tabindex="0">
-								<rect class="node-shape" width="136" height="56" rx="9" />
-								<circle class="node-icon" cx="19" cy="28" r="10" /><path class="icon-mark" d="M 19 22 V 34 M 13 28 H 25" />
-								<text class="node-title" x="38" y="25">动力电池</text><text class="node-meta" x="38" y="42">24 V · 40 Ah</text>
+							<g class="flow-node source-node" data-node="positive" data-title="动力电池" transform="translate(750 60)" tabindex="0">
+								<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z" />
+								<circle class="node-icon" cx="14" cy="15" r="6.5" /><path class="icon-mark" d="M 14 11 V 19 M 10 15 H 18" />
+								<text class="node-title" x="64" y="20" text-anchor="middle">动力电池</text>
 							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="防反接电路" transform="translate(746 150)" tabindex="0">
-								<path class="node-shape" d="M 12 0 H 124 L 144 31 L 124 62 H 12 L 0 31 Z" />
-								<text class="node-title" x="72" y="27" text-anchor="middle">防反接电路</text><text class="node-meta" x="72" y="44" text-anchor="middle">理想二极管 · 24 V</text>
+							<g class="flow-node convert-node" data-node="convert" data-title="防反接保护" transform="translate(735 105)" tabindex="0">
+								<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z" />
+								<text class="node-title" x="67.5" y="19" text-anchor="middle">防反接保护</text><text class="node-meta" x="67.5" y="36" text-anchor="middle">理想二极管 · 24 V</text>
 							</g>
-							<g class="flow-node process-node" data-node="process" data-title="滤波电路" transform="translate(468 148)" tabindex="0">
-								<rect class="node-shape" width="144" height="68" rx="8" />
-								<text class="node-title" x="72" y="30" text-anchor="middle">输入滤波</text><text class="node-meta" x="72" y="48" text-anchor="middle">共模电感 · TVS</text>
+							<g class="flow-node process-node" data-node="process" data-title="输入滤波" transform="translate(480 105)" tabindex="0">
+								<rect class="node-shape" width="135" height="60" />
+								<text class="node-title" x="67.5" y="25" text-anchor="middle">输入滤波</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">共模电感 · TVS</text>
 							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="降压 5V 电路" transform="translate(178 267)" tabindex="0">
-								<path class="node-shape" d="M 12 0 H 128 L 148 34 L 128 68 H 12 L 0 34 Z" />
-								<text class="node-title" x="74" y="31" text-anchor="middle">降压 5V 电路</text><text class="node-meta" x="74" y="49" text-anchor="middle">24 V → 5 V · 3 A</text>
+							<g class="flow-node convert-node" data-node="convert" data-title="降压至 5 V" transform="translate(180 270)" tabindex="0">
+								<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z" />
+								<text class="node-title" x="67.5" y="19" text-anchor="middle">降压至 5 V</text><text class="node-meta" x="67.5" y="36" text-anchor="middle">24 V → 5 V · 3 A</text>
 							</g>
-							<g class="flow-node process-node" data-node="process" data-title="上位机" transform="translate(180 343)" tabindex="0">
-								<rect class="node-shape" width="144" height="72" rx="8" />
-								<text class="node-title" x="72" y="31" text-anchor="middle">上位机</text><text class="node-meta" x="72" y="50" text-anchor="middle">工控机 · 5 V / 1.5 A</text>
+							<g class="flow-node process-node" data-node="process" data-title="上位机" transform="translate(180 330)" tabindex="0">
+								<rect class="node-shape" width="135" height="60" />
+								<text class="node-title" x="67.5" y="25" text-anchor="middle">上位机</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">工控机 · 5 V / 1.5 A</text>
 							</g>
-							<g class="flow-node process-node" data-node="process" data-title="电机驱动电路" transform="translate(430 442)" tabindex="0">
-								<rect class="node-shape" width="156" height="76" rx="8" />
-								<text class="node-title" x="78" y="32" text-anchor="middle">电机驱动电路</text><text class="node-meta" x="78" y="52" text-anchor="middle">双路 H 桥 · 24 V</text>
-								<circle class="status-badge" cx="137" cy="15" r="5" />
+							<g class="flow-node process-node" data-node="process" data-title="电机驱动" transform="translate(420 420)" tabindex="0">
+								<rect class="node-shape" width="135" height="60" />
+								<text class="node-title" x="67.5" y="25" text-anchor="middle">电机驱动</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">双路 H 桥 · 24 V</text>
+								<circle class="status-badge" cx="120" cy="12" r="5" />
 							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="降压 3.3V 电路" transform="translate(674 344)" tabindex="0">
-								<path class="node-shape" d="M 12 0 H 132 L 154 34 L 132 68 H 12 L 0 34 Z" />
-								<text class="node-title" x="77" y="30" text-anchor="middle">降压 3.3V 电路</text><text class="node-meta" x="77" y="49" text-anchor="middle">5 V → 3.3 V · 2 A</text>
+							<g class="flow-node convert-node" data-node="convert" data-title="降压至 3.3 V" transform="translate(675 270)" tabindex="0">
+								<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z" />
+								<text class="node-title" x="67.5" y="19" text-anchor="middle">降压至 3.3 V</text><text class="node-meta" x="67.5" y="36" text-anchor="middle">5 V → 3.3 V · 2 A</text>
 							</g>
-							<g class="flow-node process-node selected" data-node="process" data-title="主控单片机" transform="translate(674 413)" tabindex="0">
-								<rect class="node-shape" width="144" height="70" rx="8" />
-								<text class="node-title" x="72" y="29" text-anchor="middle">主控单片机</text><text class="node-meta" x="72" y="49" text-anchor="middle">STM32 · 3.3 V</text>
+							<g class="flow-node process-node selected" data-node="process" data-title="主控单片机" transform="translate(675 330)" tabindex="0">
+								<rect class="node-shape" width="135" height="60" />
+								<text class="node-title" x="67.5" y="25" text-anchor="middle">主控单片机</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">STM32 · 3.3 V</text>
 							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="防护与 TVS" transform="translate(746 499)" tabindex="0">
-								<path class="node-shape" d="M 10 0 H 126 L 138 28 L 126 56 H 10 L 0 28 Z" />
-								<text class="node-title" x="69" y="25" text-anchor="middle">防护与 TVS</text><text class="node-meta" x="69" y="42" text-anchor="middle">浪涌钳位</text>
+							<g class="flow-node process-node" data-node="process" data-title="浪涌保护" transform="translate(885 330)" tabindex="0">
+								<rect class="node-shape" width="135" height="60" />
+								<text class="node-title" x="67.5" y="25" text-anchor="middle">浪涌保护</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">TVS 钳位 · 24 V</text>
 							</g>
-							<g class="flow-node return-node" data-node="negative" data-title="负极回流" transform="translate(868 542)" tabindex="0">
-								<rect class="node-shape" width="112" height="48" rx="7" />
-								<circle class="return-icon" cx="20" cy="24" r="9" /><path class="return-mark" d="M 16 24 H 24 M 18 21 L 22 27 M 22 21 L 18 27" />
-								<text class="node-title" x="38" y="28">负极回流</text>
-							</g>
-							<g class="flow-node ground-node" data-node="ground" data-title="单点接地" transform="translate(176 548)" tabindex="0">
-								<rect class="node-shape" width="148" height="44" rx="7" />
-								<path class="ground-mark" d="M 20 12 V 22 M 11 22 H 29 M 14 27 H 26 M 17 32 H 23" />
-								<text class="node-title" x="41" y="27">单点接地</text>
+							<g class="flow-node return-node" data-node="negative" data-title="负极回流" transform="translate(885 570)" tabindex="0">
+								<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z" />
+								<circle class="return-icon" cx="14" cy="15" r="6.5" /><path class="return-mark" d="M 10 15 H 18 M 12 12 L 16 18 M 16 12 L 12 18" />
+								<text class="node-title" x="64" y="20" text-anchor="middle">负极回流</text>
 							</g>
 							<text class="canvas-caption" x="42" y="663">AGV · POWER TREE</text>
 							<text class="canvas-caption right-caption" x="1037" y="663" text-anchor="end">1 / 1</text>
@@ -212,7 +212,7 @@
 						<div><span class="eyebrow">POWER BUDGET AI</span><h2>电源设计助手</h2></div>
 						<button class="icon-button" id="close-ai" aria-label="关闭 AI 面板">×</button>
 					</div>
-					<div class="ai-context"><span class="context-spark">✦</span><div><strong>当前上下文</strong><span>AGV 小车电源树 · 12 个节点</span></div><button class="icon-button">⌄</button></div>
+					<div class="ai-context"><span class="context-spark">✦</span><div><strong>当前上下文</strong><span>AGV 小车电源树 · 14 个节点</span></div><button class="icon-button">⌄</button></div>
 					<div class="chat-messages" id="chat-messages">
 						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>电源设计助手</b><p>你好！我可以根据流程图中的节点与电源规格，帮你检查电源预算、分析连接关系，或整理原理图设计建议。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
 					</div>

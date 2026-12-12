@@ -31,7 +31,7 @@ npm install
 npm run build
 ```
 
-构建成功后，扩展包位于 `build/dist/power-budget_v1.5.0.eext`。
+扩展版本按 `0.2.x` 命名，日常修订递增最后一位。构建成功后，扩展包位于 `build/dist/power-budget_v0.2.1.eext`。
 
 ## 导入嘉立创 EDA 专业版
 
