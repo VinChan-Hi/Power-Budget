@@ -124,6 +124,7 @@
 			const title = document.createElement('span');
 			title.className = 'tab-title';
 			title.textContent = documentState.title;
+			title.title = documentState.title;
 			const close = document.createElement('button');
 			close.className = 'tab-close';
 			close.type = 'button';
@@ -137,6 +138,12 @@
 			tab.append(title, close);
 			tab.addEventListener('click', () => activateDocument(documentState));
 			tabsElement.append(tab);
+		}
+		const activeTab = tabsElement.querySelector('.tab.active');
+		if (activeTab) {
+			const index = Array.from(tabsElement.querySelectorAll('.tab')).indexOf(activeTab);
+			const targetScroll = index * activeTab.offsetWidth;
+			tabsElement.scrollLeft = Math.min(targetScroll, tabsElement.scrollWidth - tabsElement.clientWidth);
 		}
 		document.querySelector('#document-name').textContent = activeDocument.title;
 	}
@@ -199,7 +206,8 @@
 			<rect class="paper" x="16" y="12" width="1048" height="676" rx="4" />
 			<rect class="paper-grid" x="16" y="12" width="1048" height="676" rx="4" fill="url(#grid)" />
 			<g class="connections power-layer"></g><g class="connections signal-layer"></g>
-			<text class="canvas-caption" x="42" y="663">POWER BUDGET · FLOWCHART</text>`;
+			<text class="canvas-caption" x="42" y="663">POWER BUDGET · FLOWCHART</text>
+			<g class="resize-handles"></g>`;
 	}
 
 	function resetHistory() {
@@ -245,11 +253,11 @@
 
 	function createNode(type, x, y) {
 		const labels = {
-			positive: { title: '电源输入', cls: 'source-node', w: 136, h: 56, shape: `<path class="node-shape" d="M 9 0 H 127 Q 136 0 136 9 V 56 H 0 V 9 Q 0 0 9 0 Z"/><circle class="node-icon" cx="19" cy="28" r="10"/><path class="icon-mark" d="M 19 22 V 34 M 13 28 H 25"/>` },
-			convert: { title: '电压变换', cls: 'convert-node', w: 150, h: 62, shape: `<path class="node-shape" d="M 12 0 H 130 L 150 31 L 130 62 H 12 L 0 31 Z"/>` },
-			process: { title: '处理节点', cls: 'process-node', w: 150, h: 68, shape: `<rect class="node-shape" width="150" height="68" rx="8"/>` },
-			negative: { title: '负极回流', cls: 'return-node', w: 132, h: 50, shape: `<path class="node-shape" d="M 0 0 H 132 V 42 Q 132 50 124 50 H 8 Q 0 50 0 42 Z"/>` },
-			ground: { title: '地网络', cls: 'ground-node', w: 200, h: 110, shape: `<rect class="network-box" width="200" height="110" rx="15"/><text class="network-label" x="14" y="22">参考地网络</text>` },
+			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/><circle class="node-icon" cx="14" cy="15" r="6.5"/><path class="icon-mark" d="M 14 11 V 19 M 10 15 H 18"/>` },
+			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 67.5, titleY: 27, shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
+			process: { title: '处理环节', cls: 'process-node', w: 135, h: 60, titleX: 67.5, titleY: 35, shape: `<rect class="node-shape" width="135" height="60"/>` },
+			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/><circle class="return-icon" cx="14" cy="15" r="6.5"/><path class="return-mark" d="M 10 15 H 18 M 12 12 L 16 18 M 16 12 L 12 18"/>` },
+			ground: { title: '地网络', cls: 'ground-node', w: 165, h: 90, titleX: 15, titleY: 22, shape: `<rect class="network-box" width="165" height="90" rx="10"/><text class="network-label" x="15" y="22">地网络</text>` },
 		};
 		const node = labels[type] || labels.process;
 		const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -263,10 +271,14 @@
 		group.dataset.height = String(node.h);
 		group.setAttribute('transform', `translate(${snap(Math.max(28, Math.min(912, x - node.w / 2)))} ${snap(Math.max(50, Math.min(590, y - node.h / 2)))})`);
 		group.setAttribute('tabindex', '0');
-		group.innerHTML = `${node.shape}<text class="node-title" x="${node.w / 2}" y="${node.h / 2 + 5}" text-anchor="middle">${node.title}</text>`;
+		group.innerHTML = type === 'ground'
+			? node.shape
+			: `${node.shape}<text class="node-title" x="${node.titleX}" y="${node.titleY}" text-anchor="middle">${node.title}</text>`;
 		snapshot();
 		const marker = type === 'ground' ? diagram.querySelector('.connections') : diagram.querySelector('.canvas-caption');
 		diagram.insertBefore(group, marker || null);
+		if (type === 'ground')
+			createGroundResizeHandle(group);
 		activeDocument.empty = false;
 		document.querySelector('#canvas-empty').hidden = true;
 		updateSelection(group);
@@ -291,8 +303,15 @@
 	}
 
 	function connectNodes(start, end) {
-		if (!start || !end || start === end)
-			return;
+		if (!start || !end || start === end) {
+			notify('请选择两个不同节点进行连线');
+			return false;
+		}
+		if ((start.dataset.node === 'ground' && end.dataset.node !== 'negative')
+			|| (end.dataset.node === 'ground' && start.dataset.node !== 'negative')) {
+			notify('地网络只能与负极节点连线');
+			return false;
+		}
 		const startBox = nodeBounds(start);
 		const endBox = nodeBounds(end);
 		const dx = endBox.cx - startBox.cx;
@@ -332,6 +351,7 @@
 		const layer = diagram.querySelector(activeLayer === 'signal' ? '.signal-layer' : '.power-layer');
 		layer.append(path);
 		saveScene();
+		return true;
 	}
 
 	function nodeBounds(node) {
@@ -347,6 +367,43 @@
 			cx: x + bounds.width / 2,
 			cy: y + bounds.height / 2,
 		};
+	}
+
+	function resizeGroundNode(node, width, height) {
+		const box = node.querySelector('.network-box');
+		box.setAttribute('width', String(width));
+		box.setAttribute('height', String(height));
+		node.dataset.width = String(width);
+		node.dataset.height = String(height);
+		syncGroundResizeHandle(node);
+	}
+
+	function createGroundResizeHandle(node) {
+		const control = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+		control.setAttribute('class', 'network-resize-control');
+		control.dataset.resizeId = node.dataset.nodeId;
+		const handle = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+		handle.setAttribute('class', 'network-resize-handle');
+		handle.setAttribute('width', '12');
+		handle.setAttribute('height', '12');
+		handle.setAttribute('rx', '2');
+		handle.setAttribute('title', '拖动调整地网络大小');
+		control.append(handle);
+		diagram.querySelector('.resize-handles').append(control);
+		syncGroundResizeHandle(node);
+	}
+
+	function syncGroundResizeHandle(node) {
+		const control = diagram.querySelector(`.network-resize-control[data-resize-id="${node.dataset.nodeId}"]`);
+		if (!control)
+			return;
+		const matrix = node.transform.baseVal.consolidate()?.matrix;
+		const width = Number(node.dataset.width);
+		const height = Number(node.dataset.height);
+		control.setAttribute('transform', `translate(${matrix?.e || 0} ${matrix?.f || 0})`);
+		const handle = control.querySelector('.network-resize-handle');
+		handle.setAttribute('x', String(width - 12));
+		handle.setAttribute('y', String(height - 12));
 	}
 
 	function associateStaticWires() {
@@ -428,6 +485,7 @@
 	function deleteNode(node) {
 		const nodeId = node.dataset.nodeId;
 		snapshot();
+		diagram.querySelector(`.network-resize-control[data-resize-id="${nodeId}"]`)?.remove();
 		diagram.querySelectorAll('.wire[data-from], .wire[data-to]').forEach((wire) => {
 			if (wire.dataset.from === nodeId || wire.dataset.to === nodeId)
 				wire.remove();
@@ -491,7 +549,7 @@
 
 	diagram.addEventListener('click', (event) => {
 		const node = event.target.closest('.flow-node');
-		if (!node)
+		if (!node || placementType)
 			return;
 		if (activeTool === 'connect') {
 			if (!connectionStart) {
@@ -499,9 +557,10 @@
 				notify('已选择起点，请再选择一个节点');
 			}
 			else {
-				connectNodes(connectionStart, node);
+				const connected = connectNodes(connectionStart, node);
 				connectionStart = null;
-				notify('已创建流程图连线');
+				if (connected)
+					notify('已创建流程图连线');
 			}
 		}
 		else if (activeTool === 'select') {
@@ -517,7 +576,7 @@
 	});
 
 	diagram.addEventListener('click', (event) => {
-		if (event.target.closest('.flow-node') || (!placementType && activeTool !== 'text'))
+		if ((event.target.closest('.flow-node') && !placementType) || (!placementType && activeTool !== 'text'))
 			return;
 		const point = toSvgPoint(event);
 		if (placementType)
@@ -528,9 +587,31 @@
 
 	let dragTarget = null;
 	let dragOrigin = null;
+	let resizeTarget = null;
+	let resizeOrigin = null;
 	diagram.addEventListener('pointerdown', (event) => {
+		if (event.button !== 0 || activeTool !== 'select' || placementType)
+			return;
+		const resizeHandle = event.target.closest('.network-resize-handle');
+		if (resizeHandle) {
+			const control = resizeHandle.closest('.network-resize-control');
+			resizeTarget = diagram.querySelector(`.flow-node[data-node-id="${control.dataset.resizeId}"]`);
+			if (!resizeTarget)
+				return;
+			const point = toSvgPoint(event);
+			resizeOrigin = {
+				pointerX: point.x,
+				pointerY: point.y,
+				width: Number(resizeTarget.dataset.width),
+				height: Number(resizeTarget.dataset.height),
+				moved: false,
+			};
+			event.preventDefault();
+			resizeHandle.setPointerCapture?.(event.pointerId);
+			return;
+		}
 		const node = event.target.closest('.flow-node');
-		if (event.button !== 0 || !node || activeTool !== 'select' || placementType)
+		if (!node)
 			return;
 		dragTarget = node;
 		const point = toSvgPoint(event);
@@ -539,6 +620,19 @@
 		node.setPointerCapture?.(event.pointerId);
 	});
 	diagram.addEventListener('pointermove', (event) => {
+		if (resizeTarget && resizeOrigin) {
+			const point = toSvgPoint(event);
+			const width = Math.max(165, snap(resizeOrigin.width + point.x - resizeOrigin.pointerX));
+			const height = Math.max(90, snap(resizeOrigin.height + point.y - resizeOrigin.pointerY));
+			if (width !== resizeOrigin.width || height !== resizeOrigin.height) {
+				if (!resizeOrigin.moved) {
+					snapshot();
+					resizeOrigin.moved = true;
+				}
+				resizeGroundNode(resizeTarget, width, height);
+			}
+			return;
+		}
 		if (!dragTarget || !dragOrigin)
 			return;
 		const point = toSvgPoint(event);
@@ -548,10 +642,17 @@
 			dragOrigin.moved = true;
 			snapshot();
 		}
-		if (dragOrigin.moved)
+		if (dragOrigin.moved) {
 			dragTarget.setAttribute('transform', `translate(${snap(dragOrigin.x + dx)} ${snap(dragOrigin.y + dy)})`);
+			if (dragTarget.dataset.node === 'ground')
+				syncGroundResizeHandle(dragTarget);
+		}
 	});
 	diagram.addEventListener('pointerup', () => {
+		if (resizeTarget && resizeOrigin?.moved)
+			saveScene();
+		resizeTarget = null;
+		resizeOrigin = null;
 		if (dragTarget && dragOrigin?.moved) {
 			saveScene();
 		}
@@ -647,14 +748,20 @@
 
 	document.querySelector('#undo').addEventListener('click', undo);
 	document.querySelector('#redo').addEventListener('click', redo);
-	document.querySelector('#scroll-left').addEventListener('click', () => tabsElement.scrollBy({ left: -180, behavior: 'smooth' }));
-	document.querySelector('#scroll-right').addEventListener('click', () => tabsElement.scrollBy({ left: 180, behavior: 'smooth' }));
+	document.querySelector('#scroll-left').addEventListener('click', () => tabsElement.scrollBy({ left: -(tabsElement.querySelector('.tab')?.offsetWidth || 179), behavior: 'smooth' }));
+	document.querySelector('#scroll-right').addEventListener('click', () => tabsElement.scrollBy({ left: tabsElement.querySelector('.tab')?.offsetWidth || 179, behavior: 'smooth' }));
 	document.querySelector('#toggle-ai').addEventListener('click', () => {
 		hideContextMenu();
 		const opening = aiPanel.hidden;
 		aiPanel.hidden = !opening;
 		inspector.hidden = opening;
 		document.querySelector('#toggle-ai').classList.toggle('active', opening);
+	});
+	document.querySelector('#toggle-transparency').addEventListener('click', (event) => {
+		const enabled = document.body.classList.toggle('transparency-mode');
+		event.currentTarget.classList.toggle('active', enabled);
+		event.currentTarget.setAttribute('aria-pressed', String(enabled));
+		event.currentTarget.title = enabled ? '恢复编辑区不透明显示' : '将下方编辑区设为 15% 透明';
 	});
 	document.querySelector('#close-ai').addEventListener('click', () => {
 		aiPanel.hidden = true;
