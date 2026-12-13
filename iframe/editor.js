@@ -6,6 +6,10 @@
 	const visibilityButton = document.querySelector('#toggle-muted');
 	const visibilityIcon = visibilityButton.innerHTML;
 	const inspector = document.querySelector('#inspector');
+	const connectionProperties = document.querySelector('#connection-properties');
+	const connectionTitle = document.querySelector('#connection-title');
+	const connectionLayerField = document.querySelector('#connection-layer');
+	const connectionDirectionField = document.querySelector('#connection-direction');
 	const aiPanel = document.querySelector('#ai-panel');
 	const toolsMenu = document.querySelector('#tools-menu');
 	const nodeContextMenu = document.querySelector('#node-context-menu');
@@ -13,6 +17,9 @@
 	const toolStatus = document.querySelector('#tool-status');
 	const selectedTitle = document.querySelector('#selected-title');
 	const nodeType = document.querySelector('#node-type');
+	const inspectorTitle = document.querySelector('#inspector-title');
+	const inspectorProperties = document.querySelector('#inspector-properties');
+	const treeItems = document.querySelector('#tree-items');
 	const definitions = diagram.querySelector('defs').outerHTML;
 	const history = [];
 	const redoHistory = [];
@@ -22,6 +29,7 @@
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
 	let nextFlowNodeId = 1;
+	let nextConnectionId = 1;
 	let activeTool = 'select';
 	let placementType = null;
 	let placementPreview = null;
@@ -30,6 +38,9 @@
 	let connectionDirection = 'one-way';
 	let connectionDraft = null;
 	let contextNode = null;
+	let selectedNodeId = null;
+	let selectedConnectionId = null;
+	let inspectorMode = 'tree';
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
 	let toastTimer;
@@ -42,6 +53,7 @@
 			const networkBox = node.querySelector('.network-box');
 			node.dataset.width = networkBox.getAttribute('width');
 			node.dataset.height = networkBox.getAttribute('height');
+			node.querySelector('.network-label').setAttribute('y', String(Number(node.dataset.height) - 8));
 			createGroundResizeHandle(node);
 		}
 	});
@@ -52,6 +64,18 @@
 		toast.classList.add('visible');
 		window.clearTimeout(toastTimer);
 		toastTimer = window.setTimeout(() => toast.classList.remove('visible'), 2100);
+	}
+
+	function showConnectionAnchor(point) {
+		const anchor = diagram.querySelector('#connection-anchor-preview');
+		if (!anchor)
+			return;
+		anchor.setAttribute('transform', `translate(${point.x} ${point.y})`);
+		anchor.setAttribute('visibility', 'visible');
+	}
+
+	function hideConnectionAnchor() {
+		diagram.querySelector('#connection-anchor-preview')?.setAttribute('visibility', 'hidden');
 	}
 
 	function requestText(title, initialValue) {
@@ -106,11 +130,17 @@
 
 	function serializedScene() {
 		const previewIsAttached = placementPreview?.parentNode === diagram;
+		const anchorPreview = diagram.querySelector('#connection-anchor-preview');
+		const anchorWasVisible = anchorPreview?.getAttribute('visibility') === 'visible';
 		if (previewIsAttached)
 			placementPreview.remove();
+		if (anchorWasVisible)
+			anchorPreview.setAttribute('visibility', 'hidden');
 		const scene = diagram.innerHTML;
 		if (previewIsAttached)
 			diagram.append(placementPreview);
+		if (anchorWasVisible)
+			anchorPreview.setAttribute('visibility', 'visible');
 		return scene;
 	}
 
@@ -163,8 +193,7 @@
 	}
 
 	function setEmptyCanvas(empty) {
-		diagram.classList.toggle('empty-scene', empty);
-		document.querySelector('#canvas-empty').hidden = !empty;
+		diagram.setAttribute('aria-label', empty ? '空白流程图画布' : '流程图画布');
 	}
 
 	function activateDocument(documentState) {
@@ -226,7 +255,8 @@
 			<rect class="paper-grid" x="16" y="12" width="1048" height="676" rx="4" fill="url(#grid)" />
 			<g class="connections power-layer"></g><g class="connections signal-layer"></g>
 			<text class="canvas-caption" x="42" y="663">POWER BUDGET · FLOWCHART</text>
-			<g class="resize-handles"></g>`;
+			<g class="resize-handles"></g>
+			<g class="connection-anchor-preview" id="connection-anchor-preview" visibility="hidden" pointer-events="none"><circle r="4.5" /></g>`;
 	}
 
 	function resetHistory() {
@@ -235,23 +265,110 @@
 		cancelConnection(false);
 	}
 
-	function updateSelection(node) {
+	function updateSelection(node, openProperties = true) {
 		diagram.querySelectorAll('.flow-node.selected').forEach(item => item.classList.remove('selected'));
-		if (!node) {
-			selectedTitle.textContent = '未选择节点';
-			return;
+		diagram.querySelectorAll('.wire.selected').forEach(item => item.classList.remove('selected'));
+		selectedNodeId = node?.dataset.nodeId || null;
+		selectedConnectionId = null;
+		if (node)
+			node.classList.add('selected');
+		inspectorMode = node && openProperties ? 'properties' : 'tree';
+		renderInspector();
+	}
+
+	function updateConnectionSelection(wire) {
+		diagram.querySelectorAll('.flow-node.selected, .wire.selected').forEach(item => item.classList.remove('selected'));
+		selectedNodeId = null;
+		selectedConnectionId = wire?.dataset.connectionId || null;
+		if (wire)
+			wire.classList.add('selected');
+		inspectorMode = wire ? 'connection' : 'tree';
+		renderInspector();
+	}
+
+	function renderInspector() {
+		const nodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)');
+		const groups = [
+			{ type: 'positive', title: '正极节点' },
+			{ type: 'convert', title: '变换节点' },
+			{ type: 'process', title: '处理节点' },
+			{ type: 'ground', title: '地网络' },
+			{ type: 'negative', title: '负极节点' },
+		];
+		const selectedNode = selectedNodeId
+			? diagram.querySelector(`.flow-node[data-node-id="${selectedNodeId}"]`)
+			: null;
+		const selectedConnection = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!selectedNode && !selectedConnection && inspectorMode !== 'tree')
+			inspectorMode = 'tree';
+		const showProperties = Boolean(selectedNode && inspectorMode === 'properties');
+		const showConnection = Boolean(selectedConnection && inspectorMode === 'connection');
+		inspectorTitle.textContent = showProperties ? '参数' : '节点';
+		if (showConnection)
+			inspectorTitle.textContent = '连线';
+		inspectorProperties.hidden = !showProperties;
+		connectionProperties.hidden = !showConnection;
+		document.querySelector('#node-tree').hidden = showProperties || showConnection;
+		if (selectedNode) {
+			selectedTitle.textContent = selectedNode.dataset.title || '流程节点';
+			const labels = { positive: '正极节点', convert: '变换节点', process: '处理节点', negative: '负极节点', ground: '地网络' };
+			nodeType.value = labels[selectedNode.dataset.node] || '处理节点';
 		}
-		node.classList.add('selected');
-		const title = node.dataset.title || '流程节点';
-		selectedTitle.textContent = title;
-		const kind = node.dataset.node;
-		const labels = { positive: '正极节点', convert: '变换节点', process: '处理节点', negative: '负极节点', ground: '地网络' };
-		nodeType.value = labels[kind] || '处理节点';
+		if (selectedConnection) {
+			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.from}"]`);
+			const toNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.to}"]`);
+			connectionTitle.textContent = `${fromNode?.dataset.title || '起点'} → ${toNode?.dataset.title || '终点'}`;
+			connectionLayerField.value = selectedConnection.dataset.layer || (selectedConnection.closest('.signal-layer') ? 'signal' : 'power');
+			connectionDirectionField.value = selectedConnection.dataset.direction || (selectedConnection.hasAttribute('marker-start') ? 'two-way' : 'one-way');
+		}
+
+		treeItems.replaceChildren();
+		for (const [index, group] of groups.entries()) {
+			const groupNodes = Array.from(nodes).filter(node => node.dataset.node === group.type);
+			const section = document.createElement('section');
+			section.className = `tree-group${index % 2 ? ' tree-group-alt' : ''}`;
+			const heading = document.createElement('div');
+			heading.className = 'tree-group-heading';
+			const groupTitle = document.createElement('span');
+			groupTitle.textContent = group.title;
+			const groupCount = document.createElement('span');
+			groupCount.textContent = String(groupNodes.length);
+			heading.append(groupTitle, groupCount);
+			const items = document.createElement('div');
+			items.className = 'tree-group-items';
+			items.setAttribute('role', 'group');
+			for (const node of groupNodes) {
+				const item = document.createElement('button');
+				item.className = 'tree-item';
+				item.type = 'button';
+				item.setAttribute('role', 'treeitem');
+				item.setAttribute('aria-pressed', String(node.dataset.nodeId === selectedNodeId));
+				item.dataset.nodeId = node.dataset.nodeId;
+				const chevron = document.createElement('span');
+				chevron.className = 'tree-chevron';
+				chevron.setAttribute('aria-hidden', 'true');
+				chevron.textContent = '›';
+				const title = document.createElement('span');
+				title.textContent = node.dataset.title || '流程节点';
+				item.append(chevron, title);
+				item.addEventListener('click', () => updateSelection(node, false));
+				item.addEventListener('dblclick', () => updateSelection(node, true));
+				items.append(item);
+			}
+			section.append(heading, items);
+			treeItems.append(section);
+		}
+		document.querySelector('#tree-count').textContent = String(nodes.length);
+		document.querySelector('#tree-empty').hidden = nodes.length > 0;
 	}
 
 	function setTool(tool, placement) {
 		if (connectionDraft && tool !== 'connect')
 			cancelConnection(true);
+		if (tool !== 'connect')
+			hideConnectionAnchor();
 		if (placementPreview && (!placement || placementPreview.dataset.node !== placement)) {
 			placementPreview.remove();
 			placementPreview = null;
@@ -279,6 +396,7 @@
 			return;
 		connectionDraft.preview.remove();
 		connectionDraft = null;
+		hideConnectionAnchor();
 		if (showPrompt)
 			notify('请连接到下一节点');
 	}
@@ -309,7 +427,7 @@
 			preview,
 		};
 		diagram.querySelector(layer === 'signal' ? '.signal-layer' : '.power-layer').append(preview);
-		updateConnectionPreview(startPoint);
+		updateConnectionPreview({ x: startPoint.x, y: startPoint.y });
 		notify('点击画布添加折点，点击目标节点完成连线');
 	}
 
@@ -319,6 +437,11 @@
 		const draft = connectionDraft;
 		const path = draft.preview;
 		path.setAttribute('class', `wire connection-preview${draft.layer === 'signal' ? ' signal-wire' : ''}`);
+		const atStart = !draft.waypoints.length
+			&& endPoint.x === draft.startPoint.x
+			&& endPoint.y === draft.startPoint.y
+			&& !endPoint.edgeAxis;
+		path.setAttribute('visibility', atStart ? 'hidden' : 'visible');
 		path.setAttribute('d', connectionPathData(draft.startPoint, draft.waypoints, endPoint));
 		path.setAttribute('marker-end', `url(#arrow-${draft.layer})`);
 		if (draft.direction === 'two-way')
@@ -328,27 +451,50 @@
 	}
 
 	function connectionPathData(startPoint, waypoints, endPoint) {
-		const points = [startPoint, ...waypoints, endPoint];
+		const startLead = nodeEdgeLead(startPoint);
+		const endLead = nodeEdgeLead(endPoint);
+		const points = [
+			startPoint,
+			...(startLead ? [startLead] : []),
+			...waypoints,
+			...(endLead ? [endLead] : []),
+			endPoint,
+		];
 		const commands = [`M ${startPoint.x} ${startPoint.y}`];
 		for (let index = 1; index < points.length; index++) {
 			const previous = points[index - 1];
 			const point = points[index];
 			const dx = point.x - previous.x;
 			const dy = point.y - previous.y;
-			if (Math.abs(dx) < 0.001) {
+			if (startLead && index === 1) {
+				commands.push(startPoint.edgeAxis === 'vertical' ? `V ${point.y}` : `H ${point.x}`);
+			}
+			else if (endLead && index === points.length - 1) {
+				commands.push(endPoint.edgeAxis === 'vertical' ? `V ${point.y}` : `H ${point.x}`);
+			}
+			else if (Math.abs(dx) < 0.001) {
 				commands.push(`V ${point.y}`);
 			}
 			else if (Math.abs(dy) < 0.001) {
 				commands.push(`H ${point.x}`);
 			}
 			else if (Math.abs(dx) >= Math.abs(dy)) {
-				commands.push(`H ${point.x}`, `V ${point.y}`);
+				commands.push(`V ${point.y}`, `H ${point.x}`);
 			}
 			else {
-				commands.push(`V ${point.y}`, `H ${point.x}`);
+				commands.push(`H ${point.x}`, `V ${point.y}`);
 			}
 		}
 		return commands.join(' ');
+	}
+
+	function nodeEdgeLead(point) {
+		if (!point.edgeAxis || !point.outward)
+			return null;
+		const distance = 15;
+		return point.edgeAxis === 'vertical'
+			? { x: point.x, y: point.y + point.outward * distance }
+			: { x: point.x + point.outward * distance, y: point.y };
 	}
 
 	function updatePlacementPreview(point) {
@@ -368,35 +514,66 @@
 		const toWorld = localPoint => ({
 			x: localPoint.x * (matrix?.a || 1) + localPoint.y * (matrix?.c || 0) + (matrix?.e || 0),
 			y: localPoint.x * (matrix?.b || 0) + localPoint.y * (matrix?.d || 1) + (matrix?.f || 0),
+			localX: localPoint.x,
+			localY: localPoint.y,
 		});
 		const bounds = shape.getBBox();
 		let nearest = null;
+		let nearestAxis = null;
+		let nearestOutward = 0;
 		let closestDistance = Infinity;
-		const consider = (localPoint) => {
+		const consider = (localPoint, localNormal) => {
 			const candidate = toWorld(localPoint);
 			const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
 			if (distance < closestDistance) {
 				nearest = candidate;
 				closestDistance = distance;
+				if (localNormal) {
+					const normalX = localNormal.x * (matrix?.a || 1) + localNormal.y * (matrix?.c || 0);
+					const normalY = localNormal.x * (matrix?.b || 0) + localNormal.y * (matrix?.d || 1);
+					nearestAxis = Math.abs(normalX) > Math.abs(normalY) ? 'horizontal' : 'vertical';
+					nearestOutward = Math.sign(nearestAxis === 'horizontal' ? normalX : normalY);
+				}
 			}
 		};
 		if (typeof shape.getTotalLength === 'function') {
 			const length = shape.getTotalLength();
-			for (let index = 0; index <= 128; index++)
-				consider(shape.getPointAtLength(length * index / 128));
+			for (let at = 0; at < length; at += 7.5) {
+				const localPoint = shape.getPointAtLength(at);
+				const before = shape.getPointAtLength(Math.max(0, at - 0.5));
+				const after = shape.getPointAtLength(Math.min(length, at + 0.5));
+				const tangentX = after.x - before.x;
+				const tangentY = after.y - before.y;
+				let normal = { x: -tangentY, y: tangentX };
+				const centerX = bounds.x + bounds.width / 2;
+				const centerY = bounds.y + bounds.height / 2;
+				if (normal.x * (localPoint.x - centerX) + normal.y * (localPoint.y - centerY) < 0)
+					normal = { x: -normal.x, y: -normal.y };
+				consider(localPoint, normal);
+			}
+			const localPoint = shape.getPointAtLength(length);
+			const before = shape.getPointAtLength(Math.max(0, length - 0.5));
+			let normal = { x: -(localPoint.y - before.y), y: localPoint.x - before.x };
+			const centerX = bounds.x + bounds.width / 2;
+			const centerY = bounds.y + bounds.height / 2;
+			if (normal.x * (localPoint.x - centerX) + normal.y * (localPoint.y - centerY) < 0)
+				normal = { x: -normal.x, y: -normal.y };
+			consider(localPoint, normal);
 		}
 		else {
-			const localX = point.x - (matrix?.e || 0);
-			const localY = point.y - (matrix?.f || 0);
-			const x = Math.max(bounds.x, Math.min(bounds.x + bounds.width, localX));
-			const y = Math.max(bounds.y, Math.min(bounds.y + bounds.height, localY));
-			[
-				{ x, y: bounds.y },
-				{ x: bounds.x + bounds.width, y },
-				{ x, y: bounds.y + bounds.height },
-				{ x: bounds.x, y },
-			].forEach(consider);
+			for (let offset = 0; offset <= bounds.width; offset += 7.5) {
+				const x = Math.min(bounds.x + offset, bounds.x + bounds.width);
+				consider({ x, y: bounds.y }, { x: 0, y: -1 });
+				consider({ x, y: bounds.y + bounds.height }, { x: 0, y: 1 });
+			}
+			for (let offset = 0; offset <= bounds.height; offset += 7.5) {
+				const y = Math.min(bounds.y + offset, bounds.y + bounds.height);
+				consider({ x: bounds.x, y }, { x: -1, y: 0 });
+				consider({ x: bounds.x + bounds.width, y }, { x: 1, y: 0 });
+			}
 		}
+		nearest.edgeAxis = nearestAxis;
+		nearest.outward = nearestOutward;
 		return nearest;
 	}
 
@@ -422,15 +599,53 @@
 		snapshot();
 		const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
 		path.setAttribute('class', `wire${draft.layer === 'signal' ? ' signal-wire' : ''}`);
-		path.setAttribute('d', connectionPathData(draft.startPoint, draft.waypoints, pointOnNodeEdge(endNode, endPoint)));
-		path.setAttribute('marker-end', `url(#arrow-${draft.layer})`);
-		if (draft.direction === 'two-way')
-			path.setAttribute('marker-start', `url(#arrow-${draft.layer})`);
-		path.dataset.from = draft.startNode.dataset.nodeId;
-		path.dataset.to = endNode.dataset.nodeId;
+		const targetPoint = pointOnNodeEdge(endNode, endPoint);
+		path.setAttribute('d', connectionPathData(draft.startPoint, draft.waypoints, targetPoint));
+		initializeConnectionWire(path, draft.startNode, draft.startPoint, endNode, targetPoint, draft.waypoints, draft.layer, draft.direction);
+		setConnectionMarkers(path);
 		diagram.querySelector(draft.layer === 'signal' ? '.signal-layer' : '.power-layer').append(path);
 		saveScene();
 		notify('已创建流程图连线');
+	}
+
+	function setConnectionMarkers(wire) {
+		const layer = wire.dataset.layer || (wire.closest('.signal-layer') ? 'signal' : 'power');
+		wire.setAttribute('marker-end', `url(#arrow-${layer})`);
+		if (wire.dataset.direction === 'two-way')
+			wire.setAttribute('marker-start', `url(#arrow-${layer})`);
+		else
+			wire.removeAttribute('marker-start');
+	}
+
+	function updateConnectionProperty(property, value) {
+		const wire = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!wire)
+			return;
+		snapshot();
+		if (property === 'layer') {
+			const targetLayer = diagram.querySelector(value === 'signal' ? '.signal-layer' : '.power-layer');
+			targetLayer.append(wire);
+			wire.classList.toggle('signal-wire', value === 'signal');
+			wire.dataset.layer = value;
+		}
+		else {
+			wire.dataset.direction = value;
+		}
+		setConnectionMarkers(wire);
+		renderInspector();
+		saveScene();
+	}
+
+	function deleteConnection(wire) {
+		if (!wire)
+			return;
+		snapshot();
+		wire.remove();
+		updateConnectionSelection(null);
+		saveScene();
+		notify('已删除连线');
 	}
 
 	function nodeTypeLabel(type) {
@@ -472,6 +687,8 @@
 		group.innerHTML = type === 'ground'
 			? node.shape
 			: `${node.shape}<text class="node-title" x="${node.titleX}" y="${node.titleY}" text-anchor="middle">${node.title}</text>`;
+		if (type === 'ground')
+			group.querySelector('.network-label').setAttribute('y', String(node.h - 8));
 		return group;
 	}
 
@@ -541,6 +758,7 @@
 		box.setAttribute('height', String(height));
 		node.dataset.width = String(width);
 		node.dataset.height = String(height);
+		node.querySelector('.network-label').setAttribute('y', String(height - 8));
 		syncGroundResizeHandle(node);
 	}
 
@@ -600,6 +818,109 @@
 				wire.dataset.from = from;
 			if (to)
 				wire.dataset.to = to;
+			wire.dataset.connectionId = `connection-${nextConnectionId}`;
+			nextConnectionId += 1;
+			wire.dataset.layer = wire.closest('.signal-layer') ? 'signal' : 'power';
+			wire.dataset.direction = wire.hasAttribute('marker-start') ? 'two-way' : 'one-way';
+			wire.dataset.waypoints = JSON.stringify(parseWireVertices(wire).slice(1, -1));
+			if (from) {
+				const fromNode = diagram.querySelector(`.flow-node[data-node-id="${from}"]`);
+				storeWireEndpoint(wire, 'from', fromNode, start);
+			}
+			if (to) {
+				const toNode = diagram.querySelector(`.flow-node[data-node-id="${to}"]`);
+				storeWireEndpoint(wire, 'to', toNode, end);
+			}
+		});
+	}
+
+	function parseWireVertices(wire) {
+		const commands = wire.getAttribute('d').match(/[a-z][^a-z]*/gi) || [];
+		const points = [];
+		let current = { x: 0, y: 0 };
+		for (const segment of commands) {
+			const command = segment[0].toUpperCase();
+			const values = segment.slice(1).trim().split(/[\s,]+/).filter(Boolean).map(Number);
+			if (command === 'M' || command === 'L') {
+				current = { x: values[0], y: values[1] };
+			}
+			else if (command === 'H') {
+				current = { ...current, x: values[0] };
+			}
+			else if (command === 'V') {
+				current = { ...current, y: values[0] };
+			}
+			else {
+				continue;
+			}
+			const previous = points[points.length - 1];
+			if (!previous || previous.x !== current.x || previous.y !== current.y)
+				points.push(current);
+		}
+		return points;
+	}
+
+	function storeWireEndpoint(wire, endpoint, node, point) {
+		if (!node)
+			return;
+		const matrix = node.transform.baseVal.consolidate()?.matrix;
+		const edge = point.edgeAxis ? point : pointOnNodeEdge(node, point);
+		wire.dataset[`${endpoint}X`] = String(point.localX ?? point.x - (matrix?.e || 0));
+		wire.dataset[`${endpoint}Y`] = String(point.localY ?? point.y - (matrix?.f || 0));
+		wire.dataset[`${endpoint}Axis`] = edge.edgeAxis || '';
+		wire.dataset[`${endpoint}Outward`] = String(edge.outward || 0);
+	}
+
+	function initializeConnectionWire(wire, startNode, startPoint, endNode, endPoint, waypoints, layer, direction) {
+		wire.dataset.connectionId = `connection-${nextConnectionId}`;
+		nextConnectionId += 1;
+		wire.dataset.from = startNode.dataset.nodeId;
+		wire.dataset.to = endNode.dataset.nodeId;
+		wire.dataset.layer = layer;
+		wire.dataset.direction = direction;
+		wire.dataset.waypoints = JSON.stringify(waypoints);
+		storeWireEndpoint(wire, 'from', startNode, startPoint);
+		storeWireEndpoint(wire, 'to', endNode, endPoint);
+	}
+
+	function storedWireEndpoint(wire, endpoint, node) {
+		const matrix = node.transform.baseVal.consolidate()?.matrix;
+		const axis = wire.dataset[`${endpoint}Axis`];
+		const outward = Number(wire.dataset[`${endpoint}Outward`]);
+		let localX = Number(wire.dataset[`${endpoint}X`]);
+		let localY = Number(wire.dataset[`${endpoint}Y`]);
+		if (node.dataset.node === 'ground') {
+			const bounds = node.querySelector('.network-box').getBBox();
+			if (axis === 'vertical')
+				localY = outward < 0 ? bounds.y : bounds.y + bounds.height;
+			else if (axis === 'horizontal')
+				localX = outward < 0 ? bounds.x : bounds.x + bounds.width;
+			wire.dataset[`${endpoint}X`] = String(localX);
+			wire.dataset[`${endpoint}Y`] = String(localY);
+		}
+		return {
+			x: localX * (matrix?.a || 1) + localY * (matrix?.c || 0) + (matrix?.e || 0),
+			y: localX * (matrix?.b || 0) + localY * (matrix?.d || 1) + (matrix?.f || 0),
+			localX,
+			localY,
+			edgeAxis: axis,
+			outward,
+		};
+	}
+
+	function updateConnectedWires(node) {
+		const nodeId = node.dataset.nodeId;
+		diagram.querySelectorAll('.wire[data-connection-id]').forEach((wire) => {
+			if (wire.dataset.from !== nodeId && wire.dataset.to !== nodeId)
+				return;
+			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.from}"]`);
+			const toNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.to}"]`);
+			if (!fromNode || !toNode)
+				return;
+			const start = storedWireEndpoint(wire, 'from', fromNode);
+			const end = storedWireEndpoint(wire, 'to', toNode);
+			const waypoints = JSON.parse(wire.dataset.waypoints || '[]');
+			wire.setAttribute('d', connectionPathData(start, waypoints, end));
 		});
 	}
 
@@ -628,7 +949,7 @@
 		const label = node.querySelector('.node-title, .network-label');
 		if (label)
 			label.textContent = updated;
-		selectedTitle.textContent = updated;
+		renderInspector();
 		saveScene();
 	}
 
@@ -682,6 +1003,7 @@
 	function syncDocumentState() {
 		activeDocument.empty = diagram.querySelectorAll('.flow-node:not(.placement-preview), .canvas-user-text').length === 0;
 		setEmptyCanvas(activeDocument.empty);
+		updateSelection(null);
 		saveScene();
 		applyLayer();
 	}
@@ -727,9 +1049,20 @@
 
 	diagram.addEventListener('click', (event) => {
 		const node = event.target.closest('.flow-node');
-		if (!node || placementType) {
+		const wire = event.target.closest('.wire:not(.connection-preview)');
+		if (placementType)
+			return;
+		if (activeTool === 'select' && !node) {
+			if (wire) {
+				updateConnectionSelection(wire);
+				notify('已选中连线，可在右侧调整属性');
+				return;
+			}
+			updateSelection(null);
 			return;
 		}
+		if (!node)
+			return;
 		if (activeTool === 'connect') {
 			const point = toSvgPoint(event);
 			if (!connectionDraft) {
@@ -806,7 +1139,18 @@
 			const endpoint = targetNode
 				? pointOnNodeEdge(targetNode, point)
 				: { x: snap(point.x, 7.5), y: snap(point.y, 7.5) };
+			if (targetNode)
+				showConnectionAnchor(endpoint);
+			else
+				hideConnectionAnchor();
 			updateConnectionPreview(endpoint);
+		}
+		else if (activeTool === 'connect') {
+			const targetNode = event.target.closest('.flow-node');
+			if (targetNode)
+				showConnectionAnchor(pointOnNodeEdge(targetNode, point));
+			else
+				hideConnectionAnchor();
 		}
 		if (resizeTarget && resizeOrigin) {
 			const matrix = resizeTarget.transform.baseVal.consolidate()?.matrix;
@@ -820,6 +1164,7 @@
 					resizeOrigin.moved = true;
 				}
 				resizeGroundNode(resizeTarget, width, height);
+				updateConnectedWires(resizeTarget);
 			}
 			return;
 		}
@@ -836,9 +1181,11 @@
 			dragTarget.setAttribute('transform', `translate(${position.x} ${position.y})`);
 			if (dragTarget.dataset.node === 'ground')
 				syncGroundResizeHandle(dragTarget);
+			updateConnectedWires(dragTarget);
 		}
 	});
 	diagram.addEventListener('pointerleave', () => {
+		hideConnectionAnchor();
 		if (placementPreview)
 			placementPreview.style.visibility = 'hidden';
 	});
@@ -996,8 +1343,15 @@
 			createDocument();
 		}
 		else if (event.key === 'Delete' || event.key === 'Backspace') {
+			const selectedConnection = selectedConnectionId
+				? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+				: null;
 			const selected = diagram.querySelector('.flow-node.selected');
-			if (selected && !event.target.closest('input, textarea, select')) {
+			if (selectedConnection && !event.target.closest('input, textarea, select')) {
+				event.preventDefault();
+				deleteConnection(selectedConnection);
+			}
+			else if (selected && !event.target.closest('input, textarea, select')) {
 				event.preventDefault();
 				deleteNode(selected);
 			}
@@ -1075,12 +1429,27 @@
 		}
 	});
 	document.querySelector('#open-schematic').addEventListener('click', () => notify('原理图绑定入口已预留，后续接入 EDA 原理图页面'));
+	document.querySelector('#inspector-back').addEventListener('click', () => {
+		const selected = selectedNodeId
+			? diagram.querySelector(`.flow-node[data-node-id="${selectedNodeId}"]`)
+			: null;
+		updateSelection(selected, false);
+	});
 	document.querySelector('.edit-name').addEventListener('click', () => {
 		const node = diagram.querySelector('.flow-node.selected');
 		if (node)
 			renameNode(node);
 		else
 			notify('请先选择一个节点');
+	});
+	document.querySelector('#connection-back').addEventListener('click', () => updateConnectionSelection(null));
+	connectionLayerField.addEventListener('change', () => updateConnectionProperty('layer', connectionLayerField.value));
+	connectionDirectionField.addEventListener('change', () => updateConnectionProperty('direction', connectionDirectionField.value));
+	document.querySelector('#delete-connection').addEventListener('click', () => {
+		const selected = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		deleteConnection(selected);
 	});
 
 	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {
@@ -1112,5 +1481,6 @@
 	});
 
 	renderTabs();
+	updateSelection(null);
 	applyLayer();
 })();
