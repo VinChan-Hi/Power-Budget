@@ -38,8 +38,16 @@
 					<button class="ai-button" id="toggle-ai"><span class="ai-spark">✦</span> AI 对话</button>
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
+						<button class="connection-mode-button active" id="connect-one-way" aria-label="单向连线" aria-pressed="true" title="单向连线">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h16M15 7l5 5-5 5" /></svg>
+						</button>
+						<button class="connection-mode-button" id="connect-two-way" aria-label="双向连线" aria-pressed="false" title="双向连线">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 3 5 7l4 4M19 17H5m10-4 4 4-4 4" /></svg>
+						</button>
+						<button class="visibility-button active" id="toggle-muted" aria-label="隐藏非选中图层" aria-pressed="true" title="隐藏非选中图层">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.3-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.3 6.5-9.5 6.5S2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.8" /></svg>
+						</button>
 						<button class="layer-button active" data-layer="power"><span class="layer-dot power-dot"></span>电源</button>
-						<button class="visibility-button" id="toggle-muted" aria-label="隐藏非选中图层" title="隐藏非选中图层">◉</button>
 						<button class="layer-button" data-layer="signal"><span class="layer-dot signal-dot"></span>信号</button>
 					</div>
 					<div class="toolbar-separator"></div>
@@ -48,7 +56,6 @@
 						<button class="tool-button utility-button" id="tools-menu-button" title="工具菜单" aria-label="工具菜单">☷</button>
 						<div class="tools-menu" id="tools-menu" hidden>
 							<button id="tool-fit">适应画布 <kbd>F</kbd></button>
-							<button id="tool-maximize">最大化 / 还原 <kbd>F11</kbd></button>
 							<button id="tool-grid">显示 / 隐藏网格</button>
 						</div>
 					</div>
@@ -71,8 +78,8 @@
 								<marker id="arrow-power" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
 									<path d="M 0 0 L 10 5 L 0 10 z" fill="#26384a" />
 								</marker>
-								<marker id="arrow-signal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-									<path d="M 0 0 L 10 5 L 0 10 z" fill="#6d8fe8" />
+								<marker id="arrow-signal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+									<path d="M 0 0 L 10 5 L 0 10 z" fill="#26384a" />
 								</marker>
 								<filter id="node-shadow" x="-20%" y="-20%" width="140%" height="150%">
 									<feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#233246" flood-opacity=".12" />
@@ -162,7 +169,6 @@
 							<g class="resize-handles"></g>
 						</svg>
 						<div class="canvas-empty" id="canvas-empty" hidden>
-							<div class="empty-icon">⌘</div>
 							<strong>开始绘制你的电源流程图</strong>
 							<span>从顶部选择节点，或点击「+」创建一张新流程图</span>
 						</div>

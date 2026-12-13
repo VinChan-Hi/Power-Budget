@@ -37,7 +37,8 @@ export async function openFlowEditor(): Promise<void> {
 		{
 			title: '电源预算 - 流程图编辑器',
 			minimizeButton: true,
-			maximizeButton: true,
+			minimizeStyle: 'constricted',
+			maximizeButton: false,
 			grayscaleMask: false,
 		},
 	);
