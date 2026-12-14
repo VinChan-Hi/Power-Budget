@@ -16,6 +16,7 @@ import vm from 'node:vm';
 const root = path.resolve(import.meta.dirname, '..');
 const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
 const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8');
+const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8');
 const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
 if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
@@ -263,6 +264,10 @@ if (!iframeHtml.includes('id="pb-bind-toggle"'))
 	failures.push('缺少绑定 / 解绑切换按钮');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
+if (!iframeEditor.includes('tab-dirty'))
+	failures.push('缺少未保存修改星标');
+if (!iframeEditor.includes('event.code !== \'KeyS\''))
+	failures.push('缺少 Ctrl+S 保存监听');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

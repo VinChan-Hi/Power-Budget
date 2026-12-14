@@ -30,6 +30,7 @@ button { color: inherit; }
 .tab.active { position: relative; color: #f0f0f0; background: #2d2d30; border-color: #454545; }
 .tab.active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; content: ""; background: var(--accent); }
 .tab-title { overflow: hidden; text-overflow: ellipsis; }
+.tab-dirty { flex: 0 0 auto; color: #e9b957; font-weight: 700; line-height: 1; }
 .tab-close { position: relative; isolation: isolate; top: -2px; display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: auto; border: 0; border-radius: 4px; background: transparent; color: #999; cursor: pointer; font-size: 17px; }
 .tab-close:hover { background: transparent; color: #d4d4d4; }
 .tab-close:hover::before, .tab-close:hover::after { position: absolute; inset: 4px -4px -4px 4px; border-radius: 4px; content: ""; pointer-events: none; }

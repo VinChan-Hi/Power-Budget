@@ -22,7 +22,7 @@
 	const definitions = diagram.querySelector('defs').outerHTML;
 	const history = [];
 	const redoHistory = [];
-	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null }];
+	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false }];
 	const defaultViewBox = { x: 0, y: 0, width: 1080, height: 700 };
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
@@ -119,6 +119,7 @@
 			history.shift();
 		redoHistory.length = 0;
 		activeDocument.scene = scene;
+		pbMarkDirty();
 	}
 
 	function saveScene() {
@@ -177,7 +178,15 @@
 				event.stopPropagation();
 				closeDocument(documentState);
 			});
-			tab.append(title, close);
+			tab.append(title);
+			if (documentState.dirty) {
+				const star = document.createElement('span');
+				star.className = 'tab-dirty';
+				star.textContent = '*';
+				star.title = '有未保存的修改';
+				tab.append(star);
+			}
+			tab.append(close);
 			tab.addEventListener('click', () => activateDocument(documentState));
 			tab.addEventListener('contextmenu', event => openTabContextMenu(documentState, event));
 			tabsElement.append(tab);
@@ -188,7 +197,60 @@
 			const targetScroll = index * activeTab.offsetWidth;
 			tabsElement.scrollLeft = Math.min(targetScroll, tabsElement.scrollWidth - tabsElement.clientWidth);
 		}
-		document.querySelector('#document-name').textContent = activeDocument.title;
+		document.querySelector('#document-name').textContent = pbDocumentLabel(activeDocument);
+	}
+
+	function pbDocumentLabel(documentState) {
+		return `${documentState?.title || '流程图'}${documentState?.dirty ? '*' : ''}`;
+	}
+
+	function pbRefreshDocumentLabels() {
+		const tabElements = tabsElement.querySelectorAll('.tab');
+		tabElements.forEach((tab, index) => {
+			const documentState = documents[index];
+			if (!documentState)
+				return;
+			const title = tab.querySelector('.tab-title');
+			if (title) {
+				title.textContent = documentState.title;
+				title.title = documentState.title;
+			}
+			let star = tab.querySelector('.tab-dirty');
+			if (documentState.dirty && !star) {
+				star = document.createElement('span');
+				star.className = 'tab-dirty';
+				star.textContent = '*';
+				star.title = '有未保存的修改';
+				const close = tab.querySelector('.tab-close');
+				tab.insertBefore(star, close || null);
+			}
+			else if (!documentState.dirty && star) {
+				star.remove();
+			}
+			tab.title = pbDocumentLabel(documentState);
+		});
+		const documentName = document.querySelector('#document-name');
+		if (documentName)
+			documentName.textContent = pbDocumentLabel(activeDocument);
+		if (document.body.classList.contains('pb-collapsed')) {
+			const collapsedTitle = document.querySelector('.pb-collapsed-title');
+			if (collapsedTitle)
+				collapsedTitle.textContent = pbCollapsedText();
+		}
+	}
+
+	function pbMarkDirty(documentState = activeDocument) {
+		if (!documentState || documentState.dirty)
+			return;
+		documentState.dirty = true;
+		pbRefreshDocumentLabels();
+	}
+
+	function pbClearDirty(documentState = activeDocument) {
+		if (!documentState || !documentState.dirty)
+			return;
+		documentState.dirty = false;
+		pbRefreshDocumentLabels();
 	}
 
 	function setEmptyCanvas(empty) {
@@ -212,7 +274,7 @@
 	function createDocument() {
 		saveScene();
 		const title = `流程图${nextDocumentId - 1}`;
-		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null };
+		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: false };
 		documents.push(documentState);
 		activeDocument = documentState;
 		replaceScene(documentState.scene);
@@ -988,6 +1050,7 @@
 		redoHistory.push(diagram.innerHTML);
 		replaceScene(history.pop());
 		syncDocumentState();
+		pbMarkDirty();
 		notify('已撤销');
 	}
 
@@ -1001,6 +1064,7 @@
 		history.push(diagram.innerHTML);
 		replaceScene(redoHistory.pop());
 		syncDocumentState();
+		pbMarkDirty();
 		notify('已重做');
 	}
 
@@ -1574,6 +1638,7 @@
 			return;
 		node.dataset.binding = JSON.stringify(binding || {});
 		saveScene();
+		pbMarkDirty();
 	}
 
 	function pbNodeSvg(node) {
@@ -2031,7 +2096,7 @@
 	let pbCollapsedNodeTitle = null;
 
 	function pbCollapsedText() {
-		const doc = activeDocument?.title || '流程图';
+		const doc = activeDocument ? pbDocumentLabel(activeDocument) : '流程图';
 		return pbCollapsedNodeTitle ? `${doc}：${pbCollapsedNodeTitle}` : doc;
 	}
 
@@ -2484,7 +2549,7 @@
 			setEmptyCanvas(true);
 		}
 		else {
-			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null };
+			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false };
 			documents.push(doc);
 			activateDocument(doc);
 		}
@@ -2492,6 +2557,7 @@
 		pbApplyGraph(graph, info);
 		doc.empty = graph.nodes.length === 0;
 		doc.filePath = path || null;
+		doc.dirty = false;
 		setEmptyCanvas(doc.empty);
 		saveScene();
 		renderTabs();
@@ -2596,6 +2662,7 @@
 			return false;
 		}
 		doc.filePath = result.path;
+		pbClearDirty(doc);
 		if (pbAutoBind) {
 			try {
 				const addResult = await pbRequest('startupAdd', { flowchart: { path: result.path, title: doc.title } });
@@ -2739,8 +2806,7 @@
 		if (!title)
 			return;
 		documentState.title = title;
-		if (documentState.id === activeDocument.id)
-			document.querySelector('#document-name').textContent = title;
+		pbMarkDirty(documentState);
 		renderTabs();
 		if (pbAutoBind && documentState.filePath) {
 			try {
@@ -2938,6 +3004,15 @@
 		if (event.key === 'Escape')
 			hideTabContextMenu();
 	});
+	document.addEventListener('keydown', (event) => {
+		if (event.repeat || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
+			return;
+		if (event.key.toLowerCase() !== 's' && event.code !== 'KeyS')
+			return;
+		event.preventDefault();
+		event.stopPropagation();
+		pbSaveDocument(activeDocument, false);
+	}, true);
 	document.querySelector('#pb-collapse')?.addEventListener('click', async () => {
 		try {
 			pbPrepareCollapsed(null);
