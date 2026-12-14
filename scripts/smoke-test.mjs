@@ -255,6 +255,12 @@ if (!focused)
 	failures.push('电路定位失败');
 if (iframeHtml.indexOf('id="pb-collapsed-bar"') > iframeHtml.indexOf('<script src="./editor.js"></script>'))
 	failures.push('紧凑栏位于脚本之后，展开按钮会失去监听');
+if (iframeHtml.includes('AGV 小车电源树'))
+	failures.push('默认 AGV 样例仍留在页面中');
+if (!iframeHtml.includes('id="tab-context-menu"'))
+	failures.push('缺少 Tab 右键菜单');
+if (!iframeHtml.includes('id="file-bind"') || !iframeHtml.includes('id="file-unbind"'))
+	failures.push('缺少工程绑定 / 解绑菜单');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

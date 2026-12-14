@@ -41,6 +41,12 @@
 					<div class="tools-menu-anchor">
 						<button class="ai-button" id="file-menu-button" aria-haspopup="true" aria-expanded="false">文件</button>
 						<div class="tools-menu" id="file-menu" hidden>
+							<button id="file-open-local" type="button">打开本地流程图…</button>
+							<button id="file-open-folder" type="button">从文件夹打开…</button>
+							<button id="file-save" type="button">保存当前流程图</button>
+							<button id="file-save-as" type="button">另存为本地文件…</button>
+							<button id="file-bind" type="button">绑定当前工程</button>
+							<button id="file-unbind" type="button">解绑当前工程</button>
 							<button id="file-export" type="button">导出流程图工程</button>
 							<button id="file-import" type="button">导入流程图工程</button>
 							<button id="file-roundtrip" type="button">导出 → 导入自检</button>
@@ -76,12 +82,12 @@
 			<main class="workspace">
 				<section class="canvas-wrap" aria-label="流程图画布">
 					<div class="canvas-status">
-						<span class="status-dot"></span><span id="document-name">AGV 小车电源树</span>
+						<span class="status-dot"></span><span id="document-name">流程图1</span>
 						<span class="status-divider">/</span><span id="tool-status">选择工具</span>
 						<span class="canvas-hint">右键拖动画布 · 1-3 工具 · Q-T 节点</span>
 					</div>
 					<div class="canvas-viewport" id="canvas-viewport">
-						<svg class="diagram" id="diagram" viewBox="0 0 1080 700" role="img" aria-label="AGV 小车电源树示例流程图">
+						<svg class="diagram" id="diagram" viewBox="0 0 1080 700" role="img" aria-label="流程图画布">
 							<defs>
 								<pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse">
 									<path d="M 15 0 L 0 0 0 15" fill="none" stroke="#e9edf2" stroke-width="1" />
@@ -98,85 +104,9 @@
 							</defs>
 							<rect class="paper" x="16" y="12" width="1048" height="676" rx="4" />
 							<rect class="paper-grid" x="16" y="12" width="1048" height="676" rx="4" fill="url(#grid)" />
-							<g class="flow-node ground-node" data-node="ground" data-title="DGND" transform="translate(165 255)">
-								<rect class="network-box" width="165" height="180" rx="10" />
-								<text class="network-label" x="15" y="172">DGND · 5 V 参考地</text>
-							</g>
-							<g class="flow-node ground-node" data-node="ground" data-title="PGND" transform="translate(405 405)">
-								<rect class="network-box" width="165" height="105" rx="10" />
-								<text class="network-label" x="15" y="97">PGND · 24 V 回路</text>
-							</g>
-							<g class="flow-node ground-node" data-node="ground" data-title="GND" transform="translate(660 255)">
-								<rect class="network-box" width="165" height="180" rx="10" />
-								<text class="network-label" x="15" y="172">GND · 3.3 V 参考地</text>
-							</g>
-							<g class="flow-node ground-node" data-node="ground" data-title="CHASSIS" transform="translate(870 315)">
-								<rect class="network-box" width="165" height="105" rx="10" />
-								<text class="network-label" x="15" y="97">CHASSIS · 机壳地</text>
-							</g>
-							<g class="connections power-layer">
-								<path class="wire" d="M 802.5 90 V 105" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 735 127.5 H 645 V 135 H 615" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 547.5 165 V 210 H 247.5 V 270" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 547.5 165 V 210 H 487.5 V 420" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 547.5 165 V 210 H 952.5 V 330" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 315 292.5 H 675" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 247.5 315 V 330" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 742.5 315 V 330" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 247.5 390 V 525 H 900 V 570" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 487.5 480 V 540 H 920 V 570" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 742.5 390 V 550 H 955 V 570" marker-end="url(#arrow-power)" />
-								<path class="wire" d="M 952.5 390 V 555 H 975 V 570" marker-end="url(#arrow-power)" />
-							</g>
-							<g class="connections signal-layer">
-								<path class="wire signal-wire" d="M 315 360 H 375 V 495 H 742.5 V 390" marker-end="url(#arrow-signal)" />
-								<path class="wire signal-wire" d="M 675 360 H 615 V 450 H 555" marker-end="url(#arrow-signal)" />
-							</g>
-							<g class="flow-node source-node" data-node="positive" data-title="动力电池" transform="translate(750 60)" tabindex="0">
-								<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z" />
-								<circle class="node-icon" cx="14" cy="15" r="6.5" /><path class="icon-mark" d="M 14 11 V 19 M 10 15 H 18" />
-								<text class="node-title" x="64" y="20" text-anchor="middle">动力电池</text>
-							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="防反接保护" transform="translate(735 105)" tabindex="0">
-								<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z" />
-								<text class="node-title" x="67.5" y="19" text-anchor="middle">防反接保护</text><text class="node-meta" x="67.5" y="36" text-anchor="middle">理想二极管 · 24 V</text>
-							</g>
-							<g class="flow-node process-node" data-node="process" data-title="输入滤波" transform="translate(480 105)" tabindex="0">
-								<rect class="node-shape" width="135" height="60" />
-								<text class="node-title" x="67.5" y="25" text-anchor="middle">输入滤波</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">共模电感 · TVS</text>
-							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="降压至 5 V" transform="translate(180 270)" tabindex="0">
-								<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z" />
-								<text class="node-title" x="67.5" y="19" text-anchor="middle">降压至 5 V</text><text class="node-meta" x="67.5" y="36" text-anchor="middle">24 V → 5 V · 3 A</text>
-							</g>
-							<g class="flow-node process-node" data-node="process" data-title="上位机" transform="translate(180 330)" tabindex="0">
-								<rect class="node-shape" width="135" height="60" />
-								<text class="node-title" x="67.5" y="25" text-anchor="middle">上位机</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">工控机 · 5 V / 1.5 A</text>
-							</g>
-							<g class="flow-node process-node" data-node="process" data-title="电机驱动" transform="translate(420 420)" tabindex="0">
-								<rect class="node-shape" width="135" height="60" />
-								<text class="node-title" x="67.5" y="25" text-anchor="middle">电机驱动</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">双路 H 桥 · 24 V</text>
-								<circle class="status-badge" cx="120" cy="12" r="5" />
-							</g>
-							<g class="flow-node convert-node" data-node="convert" data-title="降压至 3.3 V" transform="translate(675 270)" tabindex="0">
-								<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z" />
-								<text class="node-title" x="67.5" y="19" text-anchor="middle">降压至 3.3 V</text><text class="node-meta" x="67.5" y="36" text-anchor="middle">5 V → 3.3 V · 2 A</text>
-							</g>
-							<g class="flow-node process-node selected" data-node="process" data-title="主控单片机" transform="translate(675 330)" tabindex="0">
-								<rect class="node-shape" width="135" height="60" />
-								<text class="node-title" x="67.5" y="25" text-anchor="middle">主控单片机</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">STM32 · 3.3 V</text>
-							</g>
-							<g class="flow-node process-node" data-node="process" data-title="浪涌保护" transform="translate(885 330)" tabindex="0">
-								<rect class="node-shape" width="135" height="60" />
-								<text class="node-title" x="67.5" y="25" text-anchor="middle">浪涌保护</text><text class="node-meta" x="67.5" y="44" text-anchor="middle">TVS 钳位 · 24 V</text>
-							</g>
-							<g class="flow-node return-node" data-node="negative" data-title="负极回流" transform="translate(885 570)" tabindex="0">
-								<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z" />
-								<circle class="return-icon" cx="14" cy="15" r="6.5" /><path class="return-mark" d="M 10 15 H 18 M 12 12 L 16 18 M 16 12 L 12 18" />
-								<text class="node-title" x="64" y="20" text-anchor="middle">负极回流</text>
-							</g>
-							<text class="canvas-caption" x="42" y="663">AGV · POWER TREE</text>
-							<text class="canvas-caption right-caption" x="1037" y="663" text-anchor="end">1 / 1</text>
+							<g class="connections power-layer"></g>
+							<g class="connections signal-layer"></g>
+							<text class="canvas-caption" x="42" y="663">POWER BUDGET · FLOWCHART</text>
 							<g class="resize-handles"></g>
 							<g class="connection-anchor-preview" id="connection-anchor-preview" visibility="hidden" pointer-events="none">
 								<circle r="4.5" />
@@ -259,7 +189,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.15</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.16</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -267,7 +197,7 @@
 						<div><span class="eyebrow">POWER BUDGET AI</span><h2>电源设计助手</h2></div>
 						<button class="icon-button" id="close-ai" aria-label="关闭 AI 面板">×</button>
 					</div>
-					<div class="ai-context"><span class="context-spark">✦</span><div><strong>当前上下文</strong><span>AGV 小车电源树 · 14 个节点</span></div><button class="icon-button">⌄</button></div>
+					<div class="ai-context"><span class="context-spark">✦</span><div><strong>当前上下文</strong><span>当前流程图</span></div><button class="icon-button">⌄</button></div>
 					<div class="chat-messages" id="chat-messages">
 						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>电源设计助手</b><p>你好！我可以根据流程图中的节点与电源规格，帮你检查电源预算、分析连接关系，或整理原理图设计建议。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
 					</div>
@@ -296,6 +226,10 @@
 				<button id="context-status" role="menuitem">标记为通过</button>
 				<div class="context-divider"></div>
 				<button class="danger-action" id="context-delete" role="menuitem">删除节点</button>
+			</div>
+			<div class="context-menu" id="tab-context-menu" role="menu" hidden>
+				<button id="tab-context-rename" role="menuitem">重命名流程图</button>
+				<button id="tab-context-close" role="menuitem">关闭流程图</button>
 			</div>
 		</div>
 		<div class="pb-collapsed-bar" id="pb-collapsed-bar">

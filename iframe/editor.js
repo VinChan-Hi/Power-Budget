@@ -22,9 +22,8 @@
 	const definitions = diagram.querySelector('defs').outerHTML;
 	const history = [];
 	const redoHistory = [];
-	const documents = [{ id: 1, title: 'AGV 小车电源树', scene: null }];
+	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null }];
 	const defaultViewBox = { x: 0, y: 0, width: 1080, height: 700 };
-	const sampleNodes = diagram.querySelectorAll('.flow-node');
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
 	let nextFlowNodeId = 1;
@@ -44,19 +43,6 @@
 	let currentViewBox = { ...defaultViewBox };
 	let toastTimer;
 	let textPromptResolver = null;
-	sampleNodes.forEach((node) => {
-		node.dataset.nodeId = `node-${nextFlowNodeId}`;
-		nextFlowNodeId += 1;
-		node.dataset.status = node.querySelector('.status-badge') ? 'complete' : 'pending';
-		if (node.dataset.node === 'ground') {
-			const networkBox = node.querySelector('.network-box');
-			node.dataset.width = networkBox.getAttribute('width');
-			node.dataset.height = networkBox.getAttribute('height');
-			node.querySelector('.network-label').setAttribute('y', String(Number(node.dataset.height) - 8));
-			createGroundResizeHandle(node);
-		}
-	});
-	associateStaticWires();
 	raiseConnectionLayers();
 
 	function notify(message) {
@@ -193,6 +179,7 @@
 			});
 			tab.append(title, close);
 			tab.addEventListener('click', () => activateDocument(documentState));
+			tab.addEventListener('contextmenu', event => openTabContextMenu(documentState, event));
 			tabsElement.append(tab);
 		}
 		const activeTab = tabsElement.querySelector('.tab.active');
@@ -225,7 +212,7 @@
 	function createDocument() {
 		saveScene();
 		const title = `流程图${nextDocumentId - 1}`;
-		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true };
+		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null };
 		documents.push(documentState);
 		activeDocument = documentState;
 		replaceScene(documentState.scene);
@@ -814,50 +801,6 @@
 		const handle = control.querySelector('.network-resize-handle');
 		handle.setAttribute('x', String(width - 12));
 		handle.setAttribute('y', String(height - 12));
-	}
-
-	function associateStaticWires() {
-		diagram.querySelectorAll('.wire').forEach((wire) => {
-			const length = wire.getTotalLength();
-			const start = wire.getPointAtLength(0);
-			const end = wire.getPointAtLength(length);
-			const nearestNodeId = (point) => {
-				let closestNode = null;
-				let closestDistance = 24;
-				sampleNodes.forEach((node) => {
-					if (node.dataset.node === 'ground')
-						return;
-					const bounds = nodeBounds(node);
-					const dx = Math.max(bounds.x - point.x, 0, point.x - (bounds.x + bounds.width));
-					const dy = Math.max(bounds.y - point.y, 0, point.y - (bounds.y + bounds.height));
-					const distance = Math.hypot(dx, dy);
-					if (distance < closestDistance) {
-						closestNode = node;
-						closestDistance = distance;
-					}
-				});
-				return closestNode?.dataset.nodeId;
-			};
-			const from = nearestNodeId(start);
-			const to = nearestNodeId(end);
-			if (from)
-				wire.dataset.from = from;
-			if (to)
-				wire.dataset.to = to;
-			wire.dataset.connectionId = `connection-${nextConnectionId}`;
-			nextConnectionId += 1;
-			wire.dataset.layer = wire.closest('.signal-layer') ? 'signal' : 'power';
-			wire.dataset.direction = wire.hasAttribute('marker-start') ? 'two-way' : 'one-way';
-			wire.dataset.waypoints = JSON.stringify(parseWireVertices(wire).slice(1, -1));
-			if (from) {
-				const fromNode = diagram.querySelector(`.flow-node[data-node-id="${from}"]`);
-				storeWireEndpoint(wire, 'from', fromNode, start);
-			}
-			if (to) {
-				const toNode = diagram.querySelector(`.flow-node[data-node-id="${to}"]`);
-				storeWireEndpoint(wire, 'to', toNode, end);
-			}
-		});
 	}
 
 	function parseWireVertices(wire) {
@@ -1530,6 +1473,9 @@
 	let pbPendingGraph = null;
 	let pbEdaView = 'log';
 	let pbLastReportedRect = '';
+	let pbProjectBound = false;
+	let pbStartupLoaded = false;
+	let contextTabDocument = null;
 
 	function pbHostApi() {
 		try {
@@ -2441,9 +2387,9 @@
 
 	/* ---------- 文件：导入 / 导出 ---------- */
 
-	function pbExportFlow() {
+	function pbBuildFlowPayload() {
 		const graph = pbGraph();
-		const payload = {
+		return {
 			format: 'power-budget-flow',
 			version: 2,
 			exportedAt: new Date().toISOString(),
@@ -2459,6 +2405,10 @@
 			},
 			graph,
 		};
+	}
+
+	function pbExportFlow() {
+		const payload = pbBuildFlowPayload();
 		const name = `${(activeDocument.title || 'power-budget').replace(/[\\/:*?"<>|\s]+/g, '-')}.powerbudget.json`;
 		try {
 			const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -2505,6 +2455,277 @@
 			}
 		};
 		reader.readAsText(file, 'utf-8');
+	}
+
+	/* ---------- 本地文件与工程绑定 ---------- */
+
+	function pbFlowTitleFromPath(path) {
+		const name = String(path || '').split(/[\\/]/).pop() || '';
+		return name.replace(/\.powerbudget\.json$/i, '').replace(/\.json$/i, '') || '流程图';
+	}
+
+	function pbOpenFlowPayload(payload, path, fallbackTitle) {
+		const graph = payload?.graph ?? payload;
+		if (!graph || !Array.isArray(graph.nodes))
+			throw new Error('不是有效的流程图工程文件');
+		const title = payload?.document?.title || fallbackTitle || pbFlowTitleFromPath(path);
+		let doc = null;
+		const first = documents[0];
+		const canReuse = documents.length === 1 && first.empty && !first.filePath;
+		if (canReuse) {
+			doc = first;
+			activeDocument = doc;
+			doc.title = title;
+			doc.filePath = path || null;
+			doc.scene = emptyScene();
+			replaceScene(doc.scene);
+			resetHistory();
+			setEmptyCanvas(true);
+		}
+		else {
+			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null };
+			documents.push(doc);
+			activateDocument(doc);
+		}
+		const info = { ...(payload?.document || {}), title };
+		pbApplyGraph(graph, info);
+		doc.empty = graph.nodes.length === 0;
+		doc.filePath = path || null;
+		setEmptyCanvas(doc.empty);
+		saveScene();
+		renderTabs();
+		return doc;
+	}
+
+	function pbOpenFlowRecord(record) {
+		if (!record || record.error)
+			throw new Error(record?.error || '读取失败');
+		const payload = JSON.parse(record.content || '{}');
+		if (!payload || typeof payload !== 'object')
+			throw new Error('不是有效的流程图工程文件');
+		if (record.title) {
+			payload.document = payload.document || {};
+			payload.document.title = record.title;
+		}
+		return pbOpenFlowPayload(payload, record.path, record.title);
+	}
+
+	async function pbOpenLocalFlows(kind) {
+		try {
+			const response = await pbRequest(kind === 'folder' ? 'openFlowFolder' : 'openLocalFlow');
+			const files = Array.isArray(response) ? response : (response?.files || []);
+			if (!files.length)
+				return;
+			let opened = 0;
+			for (const file of files) {
+				try {
+					if (!file || file.error)
+						throw new Error(file?.error || '读取失败');
+					const payload = JSON.parse(file.content || '{}');
+					const graph = payload.graph ?? payload;
+					if (!graph || !Array.isArray(graph.nodes))
+						throw new Error('不是有效的流程图工程文件');
+					const existing = documents.find(doc => doc.filePath && doc.filePath === file.path);
+					if (existing) {
+						activateDocument(existing);
+					}
+					else {
+						pbOpenFlowPayload(payload, file.path, file.title);
+					}
+					opened++;
+					if (pbProjectBound) {
+						const title = existing ? existing.title : activeDocument.title;
+						try {
+							await pbRequest('startupAdd', { flowchart: { path: file.path, title } });
+						}
+						catch {
+							// 绑定更新失败不阻断打开
+						}
+					}
+				}
+				catch (error) {
+					pbLog(`打开失败：${file?.path || ''} ${error.message}`);
+				}
+			}
+			if (opened) {
+				notify(`已打开 ${opened} 张本地流程图`);
+				pbLog(`已打开 ${opened} 张本地流程图`);
+			}
+		}
+		catch (error) {
+			notify(`打开失败：${error.message}`);
+			pbLog(`打开本地流程图失败：${error.message}`);
+		}
+	}
+
+	async function pbSaveDocument(doc = activeDocument, saveAs = false) {
+		if (!doc)
+			return false;
+		const previous = activeDocument;
+		if (doc !== activeDocument)
+			activateDocument(doc);
+		else
+			saveScene();
+		const payload = pbBuildFlowPayload();
+		let result;
+		try {
+			result = await pbRequest('saveFlowFile', {
+				path: saveAs ? undefined : (doc.filePath || undefined),
+				title: doc.title,
+				content: JSON.stringify(payload, null, 2),
+			});
+		}
+		catch (error) {
+			pbLog(`保存失败：${error.message}`);
+			if (doc !== activeDocument && documents.includes(previous))
+				activateDocument(previous);
+			return false;
+		}
+		if (!result?.ok) {
+			if (!result?.cancelled) {
+				notify(`保存失败：${result?.error || '未知错误'}`);
+				pbLog(`保存失败：${result?.error || '未知错误'}`);
+			}
+			if (doc !== activeDocument && documents.includes(previous))
+				activateDocument(previous);
+			return false;
+		}
+		doc.filePath = result.path;
+		if (pbProjectBound) {
+			try {
+				await pbRequest('startupAdd', { flowchart: { path: result.path, title: doc.title } });
+			}
+			catch {
+				// 绑定更新失败不阻断保存
+			}
+		}
+		if (doc !== activeDocument && documents.includes(previous))
+			activateDocument(previous);
+		notify(`已保存：${result.path}`);
+		pbLog(`已保存流程图：${result.path}`);
+		return true;
+	}
+
+	async function pbBindProject() {
+		const original = activeDocument;
+		const list = [];
+		for (const doc of [...documents]) {
+			if (!doc.filePath) {
+				const saved = await pbSaveDocument(doc, false);
+				if (!saved)
+					continue;
+			}
+			list.push({ path: doc.filePath, title: doc.title });
+		}
+		if (documents.includes(original) && activeDocument !== original)
+			activateDocument(original);
+		if (!list.length) {
+			notify('没有可绑定的流程图');
+			return;
+		}
+		try {
+			const result = await pbRequest('startupBind', { flowcharts: list });
+			if (result?.ok) {
+				pbProjectBound = true;
+				notify(`已绑定 ${list.length} 张流程图到当前工程`);
+				pbLog(`已绑定 ${list.length} 张流程图到当前工程`);
+			}
+		}
+		catch (error) {
+			notify(`绑定失败：${error.message}`);
+			pbLog(`绑定失败：${error.message}`);
+		}
+	}
+
+	async function pbUnbindProject() {
+		try {
+			const result = await pbRequest('startupUnbind');
+			if (result?.ok) {
+				pbProjectBound = false;
+				notify('已解绑当前工程');
+				pbLog('已解绑当前工程');
+			}
+		}
+		catch (error) {
+			notify(`解绑失败：${error.message}`);
+			pbLog(`解绑失败：${error.message}`);
+		}
+	}
+
+	async function pbStartupLoad() {
+		if (pbStartupLoaded)
+			return;
+		pbStartupLoaded = true;
+		try {
+			const result = await pbRequest('startupLoad');
+			pbProjectBound = !result?.error && result?.autoBind !== false;
+			const files = result?.flowcharts || [];
+			if (!files.length) {
+				if (result?.bound)
+					pbLog('当前工程已绑定，但没有可打开的流程图');
+				return;
+			}
+			let opened = 0;
+			for (const file of files) {
+				try {
+					pbOpenFlowRecord(file);
+					opened++;
+				}
+				catch (error) {
+					pbLog(`自动打开失败：${file?.path || ''} ${error.message}`);
+				}
+			}
+			if (opened) {
+				notify(`已自动打开 ${opened} 张流程图`);
+				pbLog(`已自动打开 ${opened} 张绑定流程图`);
+			}
+		}
+		catch (error) {
+			pbLog(`读取工程绑定失败：${error.message}`);
+		}
+	}
+
+	/* ---------- Tab 右键菜单 ---------- */
+
+	function hideTabContextMenu() {
+		const menu = document.querySelector('#tab-context-menu');
+		if (menu)
+			menu.hidden = true;
+	}
+
+	function openTabContextMenu(documentState, event) {
+		event.preventDefault();
+		event.stopPropagation();
+		contextTabDocument = documentState;
+		const menu = document.querySelector('#tab-context-menu');
+		if (!menu)
+			return;
+		menu.hidden = false;
+		const bounds = menu.getBoundingClientRect();
+		menu.style.left = `${Math.min(event.clientX, window.innerWidth - bounds.width - 8)}px`;
+		menu.style.top = `${Math.min(event.clientY, window.innerHeight - bounds.height - 8)}px`;
+	}
+
+	async function renameDocument(documentState) {
+		if (!documentState)
+			return;
+		const updated = await requestText('重命名流程图', documentState.title);
+		const title = (updated || '').trim();
+		if (!title)
+			return;
+		documentState.title = title;
+		if (documentState.id === activeDocument.id)
+			document.querySelector('#document-name').textContent = title;
+		renderTabs();
+		if (pbProjectBound && documentState.filePath) {
+			try {
+				await pbRequest('startupAdd', { flowchart: { path: documentState.filePath, title } });
+			}
+			catch {
+				// 绑定标题更新失败不影响重命名
+			}
+		}
+		notify(`已重命名为「${title}」`);
 	}
 
 	/* ---------- 导出 → 导入自检 ---------- */
@@ -2651,6 +2872,53 @@
 		document.querySelector('#file-import-input')?.click();
 	});
 	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
+	document.querySelector('#file-open-local')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbOpenLocalFlows('file');
+	});
+	document.querySelector('#file-open-folder')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbOpenLocalFlows('folder');
+	});
+	document.querySelector('#file-save')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbSaveDocument(activeDocument, false);
+	});
+	document.querySelector('#file-save-as')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbSaveDocument(activeDocument, true);
+	});
+	document.querySelector('#file-bind')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbBindProject();
+	});
+	document.querySelector('#file-unbind')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbUnbindProject();
+	});
+	document.querySelector('#tab-context-rename')?.addEventListener('click', () => {
+		const doc = contextTabDocument;
+		hideTabContextMenu();
+		renameDocument(doc);
+	});
+	document.querySelector('#tab-context-close')?.addEventListener('click', () => {
+		const doc = contextTabDocument;
+		hideTabContextMenu();
+		if (doc)
+			closeDocument(doc);
+	});
+	document.addEventListener('click', (event) => {
+		if (!event.target.closest('#tab-context-menu'))
+			hideTabContextMenu();
+	});
+	document.addEventListener('contextmenu', (event) => {
+		if (!event.target.closest('.tab'))
+			hideTabContextMenu();
+	});
+	document.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape')
+			hideTabContextMenu();
+	});
 	document.querySelector('#pb-collapse')?.addEventListener('click', async () => {
 		try {
 			pbPrepareCollapsed(null);
@@ -2746,9 +3014,11 @@
 	});
 	pbRenderBindingFields();
 	pbRequest('setWindowTitle', { title: '电源树驱动的硬件开发' }).catch(() => {});
-	pbRefreshContext().then((connected) => {
-		if (connected)
-			pbCheckUpdates(true);
+	pbRefreshContext().then(async (connected) => {
+		if (!connected)
+			return;
+		await pbStartupLoad();
+		pbCheckUpdates(true);
 	});
 
 	window.powerBudgetDebug = {

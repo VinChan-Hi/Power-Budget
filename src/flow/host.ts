@@ -21,6 +21,15 @@ import {
 	status,
 	takePendingCircuitBinding,
 } from './engine';
+import {
+	openFlowchartFolder,
+	openLocalFlowchart,
+	saveFlowchartFile,
+	startupAdd,
+	startupBind,
+	startupLoad,
+	startupUnbind,
+} from './startup';
 
 /** 流程图浮窗 ID */
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
@@ -288,6 +297,27 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'expandWindow':
 			return expandFlowWindow();
+
+		case 'openLocalFlow':
+			return openLocalFlowchart();
+
+		case 'openFlowFolder':
+			return openFlowchartFolder();
+
+		case 'saveFlowFile':
+			return saveFlowchartFile(params as { path?: string; title?: string; content: string });
+
+		case 'startupLoad':
+			return startupLoad();
+
+		case 'startupBind':
+			return startupBind(params?.flowcharts);
+
+		case 'startupUnbind':
+			return startupUnbind();
+
+		case 'startupAdd':
+			return startupAdd(params?.flowchart ?? params);
 
 		case 'openSchematic': {
 			const context = await getContext();

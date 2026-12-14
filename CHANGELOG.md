@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.3.16
+
+- 删除默认的 AGV 小车示例画布，首次打开为空白的「流程图1」。
+- Tab 支持右键菜单：重命名流程图（标题写入绑定）与关闭。
+- 新增本地流程图文件管理：打开本地文件、从文件夹批量打开、保存当前流程图、另存为本地文件（通过 SYS_FileSystem 读写并记录绝对路径）。
+- 新增工程绑定：文件 → 绑定当前工程 / 解绑当前工程；绑定信息与各流程图的绝对路径写入扩展用户配置 `powerBudget.startup`，按工程 UUID 关联。
+- 扩展打开时自动读取并打开当前工程绑定的流程图；解绑后不再自动打开。
+- 新增宿主模块 `src/flow/startup.ts` 与桥接方法 `startupLoad` / `startupBind` / `startupUnbind` / `startupAdd` / `openLocalFlow` / `openFlowFolder` / `saveFlowFile`。
+
 ## 0.3.15
 
 - 修复反复展开/收起窗口逐渐向下漂移：布局不再用 iframe 内容区坐标做绝对换算，改为只按拖动/缩放的相对增量更新。
