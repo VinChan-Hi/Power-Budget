@@ -25,7 +25,7 @@ import {
 	setPendingCircuitBinding,
 	status,
 } from './flow/engine';
-import { ensureBridge, expandFlowWindow } from './flow/host';
+import { ensureBridge, expandFlowWindow, isFlowWindowCollapsed } from './flow/host';
 
 /** 扩展激活时注册主线程桥，供 IFrame 与外部 Agent 使用 */
 export function activate(): void {
@@ -47,7 +47,7 @@ export async function openFlowEditor(): Promise<void> {
 		720,
 		'power-budget-flow-editor',
 		{
-			title: '电源预算 - 电源树驱动的硬件开发',
+			title: '电源树驱动的硬件开发',
 			minimizeButton: false,
 			minimizeStyle: 'constricted',
 			maximizeButton: false,
@@ -96,6 +96,11 @@ export async function generateSchematicMenu(): Promise<void> {
 /** 菜单：把原理图当前选区绑定到流程图节点 */
 export async function bindCircuitToFlowMenu(): Promise<void> {
 	ensureBridge();
+	// 收起状态下先展开，再读选区，避免窗口恢复被选区读取拖慢
+	const wasCollapsed = isFlowWindowCollapsed();
+	if (wasCollapsed)
+		await expandFlowWindow();
+
 	const selection = await captureSelection();
 	if (!selection.count) {
 		eda.sys_Dialog.showInformationMessage(
@@ -105,13 +110,13 @@ export async function bindCircuitToFlowMenu(): Promise<void> {
 		return;
 	}
 	setPendingCircuitBinding(selection);
-	await eda.sys_IFrame.openIFrame(
+	const opened = await eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
 		1180,
 		720,
 		'power-budget-flow-editor',
 		{
-			title: '电源预算 - 电源树与原理图联动',
+			title: '电源树驱动的硬件开发',
 			minimizeButton: false,
 			minimizeStyle: 'constricted',
 			maximizeButton: false,
@@ -119,7 +124,8 @@ export async function bindCircuitToFlowMenu(): Promise<void> {
 		},
 	);
 	// 窗口已存在时 openIFrame 可能返回 true，不能依赖返回值判断是否需要展开
-	await expandFlowWindow();
+	if (!opened)
+		await expandFlowWindow();
 }
 
 /* ------------------------------------------------------------------ */

@@ -2080,8 +2080,23 @@
 		pbLog('已解除节点与电路的关联');
 	}
 
-	async function pbJumpToCircuit(circuit) {
+	let pbCollapsedNodeTitle = null;
+
+	function pbCollapsedText() {
+		const doc = activeDocument?.title || '流程图';
+		return pbCollapsedNodeTitle ? `${doc}：${pbCollapsedNodeTitle}` : doc;
+	}
+
+	function pbPrepareCollapsed(nodeTitle) {
+		pbCollapsedNodeTitle = nodeTitle || null;
+		const title = document.querySelector('.pb-collapsed-title');
+		if (title)
+			title.textContent = pbCollapsedText();
+	}
+
+	async function pbJumpToCircuit(circuit, nodeTitle = null) {
 		try {
+			pbPrepareCollapsed(nodeTitle);
 			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight });
 			await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
@@ -2602,6 +2617,7 @@
 	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
 	document.querySelector('#pb-collapse')?.addEventListener('click', async () => {
 		try {
+			pbPrepareCollapsed(null);
 			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight });
 			window.setTimeout(pbSyncCollapsedState, 150);
 		}
@@ -2649,15 +2665,21 @@
 			return;
 		event.preventDefault();
 		event.stopPropagation();
-		pbJumpToCircuit(circuit);
+		const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
+		pbJumpToCircuit(circuit, nodeTitle);
 	});
 
-	window.setInterval(() => pbPollPendingBind(), 1200);
+	window.setInterval(() => pbPollPendingBind(), 400);
 	window.setInterval(() => pbCheckUpdates(false), 5000);
 
 	function pbSyncCollapsedState() {
 		const collapsed = window.innerHeight < 320;
 		document.body.classList.toggle('pb-collapsed', collapsed);
+		if (collapsed) {
+			const title = document.querySelector('.pb-collapsed-title');
+			if (title)
+				title.textContent = pbCollapsedText();
+		}
 	}
 	window.addEventListener('resize', pbSyncCollapsedState);
 	pbSyncCollapsedState();
@@ -2673,14 +2695,19 @@
 			const restored = await pbRequest('restoreWindow');
 			window.setTimeout(pbSyncCollapsedState, 150);
 			window.setTimeout(pbSyncCollapsedState, 500);
-			if (restored === false)
+			if (restored === false) {
 				pbSetCollapsedMessage('展开失败：窗口未响应，请从菜单重开');
+			}
+			else {
+				pbCollapsedNodeTitle = null;
+			}
 		}
 		catch (error) {
 			pbSetCollapsedMessage(`展开失败：${error.message}`);
 		}
 	});
 	pbRenderBindingFields();
+	pbRequest('setWindowTitle', { title: '电源树驱动的硬件开发' }).catch(() => {});
 	pbRefreshContext().then((connected) => {
 		if (connected)
 			pbCheckUpdates(true);

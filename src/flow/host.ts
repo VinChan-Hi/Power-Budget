@@ -25,6 +25,13 @@ import {
 /** 流程图浮窗 ID 与收起前尺寸（收起/恢复共用） */
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
 let lastWindowSize: { width: number; height: number } | null = null;
+/** 收起状态变量：收起后置 true，展开后置 false，供绑定菜单优先判断 */
+let flowWindowCollapsed = false;
+
+/** 当前是否处于收起（紧凑栏）状态 */
+export function isFlowWindowCollapsed(): boolean {
+	return flowWindowCollapsed;
+}
 
 /** 把流程图窗口从隐藏/收起状态恢复为原尺寸 */
 export async function expandFlowWindow(): Promise<boolean> {
@@ -45,12 +52,16 @@ export async function expandFlowWindow(): Promise<boolean> {
 			try {
 				await (eda as any).sys_IFrame.hideIFrame(FLOW_WINDOW_ID);
 				await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
-				return Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+				const retried = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+				if (retried)
+					flowWindowCollapsed = false;
+				return retried;
 			}
 			catch {
 				return false;
 			}
 		}
+		flowWindowCollapsed = false;
 		return true;
 	}
 	catch {
@@ -130,13 +141,22 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			const height = Number(params?.height) || 0;
 			if (width > 200 && height > 120)
 				lastWindowSize = { width, height };
-			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: 380, height: 44 });
+			const collapsed = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: 380, height: 44 }));
+			if (collapsed)
+				flowWindowCollapsed = true;
+			return collapsed;
 		}
 
 		case 'restoreWindow': {
 			const size = lastWindowSize ?? { width: 1180, height: 720 };
-			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height });
+			const restored = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+			if (restored)
+				flowWindowCollapsed = false;
+			return restored;
 		}
+
+		case 'setWindowTitle':
+			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { title: String(params?.title || '电源树驱动的硬件开发') });
 
 		case 'expandWindow':
 			return expandFlowWindow();
