@@ -2105,6 +2105,14 @@
 			if (!pending?.count)
 				return;
 			pbPickCircuit = pending;
+			if (document.body.classList.contains('pb-collapsed')) {
+				try {
+					await pbRequest('restoreWindow');
+				}
+				catch {
+					// 展开失败时仍保留待绑定状态，用户可手动点「展开」
+				}
+			}
 			document.body.classList.add('pb-picking');
 			notify('已捕获电路：点击一个节点完成绑定');
 			pbLog(`待绑定电路：${pbCircuitSummary(pending)}；点击节点完成绑定`);

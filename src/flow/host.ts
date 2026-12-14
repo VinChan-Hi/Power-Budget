@@ -29,6 +29,9 @@ let lastWindowSize: { width: number; height: number } | null = null;
 /** 把流程图窗口从隐藏/收起状态恢复为原尺寸 */
 export async function expandFlowWindow(): Promise<boolean> {
 	try {
+		const exists = await (eda as any).sys_IFrame.isIFrameAlreadyExist(FLOW_WINDOW_ID);
+		if (!exists)
+			return false;
 		const size = lastWindowSize ?? { width: 1180, height: 720 };
 		try {
 			await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
@@ -36,7 +39,19 @@ export async function expandFlowWindow(): Promise<boolean> {
 		catch {
 			// 窗口未隐藏时忽略
 		}
-		return Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+		const resized = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+		if (!resized) {
+			// 某些宿主在最小化状态下不接受 resize，先隐藏再显示以恢复普通窗口状态
+			try {
+				await (eda as any).sys_IFrame.hideIFrame(FLOW_WINDOW_ID);
+				await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
+				return Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+			}
+			catch {
+				return false;
+			}
+		}
+		return true;
 	}
 	catch {
 		return false;

@@ -105,7 +105,7 @@ export async function bindCircuitToFlowMenu(): Promise<void> {
 		return;
 	}
 	setPendingCircuitBinding(selection);
-	const opened = await eda.sys_IFrame.openIFrame(
+	await eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
 		1180,
 		720,
@@ -118,8 +118,8 @@ export async function bindCircuitToFlowMenu(): Promise<void> {
 			grayscaleMask: false,
 		},
 	);
-	if (!opened)
-		await expandFlowWindow();
+	// 窗口已存在时 openIFrame 可能返回 true，不能依赖返回值判断是否需要展开
+	await expandFlowWindow();
 }
 
 /* ------------------------------------------------------------------ */

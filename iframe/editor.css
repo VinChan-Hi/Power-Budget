@@ -304,7 +304,6 @@ button { color: inherit; }
 .eda-actions .eda-primary:hover { background: #a1731f; color: #fff; }
 
 .eda-actions-secondary { padding-top: 8px; }
-
 .eda-actions-secondary button {
 	flex: 1 1 0;
 	border-style: dashed;
@@ -549,6 +548,10 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 }
 
 .pb-collapsed-bar button:hover { background: #4a3d2a; color: #ffe0a3; }
+
+/* 收起按钮位于节点面板右侧，与流程图节点用分隔线隔开 */
+.tab-separator { align-self: center; height: 22px; margin: 0 8px; }
+.tab-row > #pb-collapse { align-self: center; flex: 0 0 auto; }
 
 .circuit-actions { display: flex; gap: 6px; }
 
