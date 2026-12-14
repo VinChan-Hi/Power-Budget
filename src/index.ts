@@ -25,7 +25,7 @@ import {
 	setPendingCircuitBinding,
 	status,
 } from './flow/engine';
-import { ensureBridge, expandFlowWindow, getFlowLayout, isFlowWindowCollapsed, noteWindowPosition } from './flow/host';
+import { ensureBridge, expandFlowWindow, isFlowWindowCollapsed, prepareFlowWindowLayout } from './flow/host';
 
 /** 扩展激活时注册主线程桥，供 IFrame 与外部 Agent 使用 */
 export function activate(): void {
@@ -41,21 +41,18 @@ export function about(): void {
 
 /** 依据持久化的展开位置构造打开参数 */
 function flowWindowOpenArgs(title: string): { width: number; height: number; options: any } {
-	const expanded = getFlowLayout().expanded;
-	const width = expanded?.width && expanded.width > 200 ? expanded.width : 1180;
-	const height = expanded?.height && expanded.height > 120 ? expanded.height : 720;
+	const expanded = prepareFlowWindowLayout();
+	const width = expanded.width && expanded.width > 200 ? expanded.width : 1180;
+	const height = expanded.height && expanded.height > 120 ? expanded.height : 720;
 	const options: any = {
 		title,
 		minimizeButton: false,
 		minimizeStyle: 'constricted',
 		maximizeButton: false,
 		grayscaleMask: false,
+		x: expanded.x,
+		y: expanded.y,
 	};
-	if (expanded && Number.isFinite(expanded.x) && Number.isFinite(expanded.y)) {
-		options.x = expanded.x;
-		options.y = expanded.y;
-		noteWindowPosition(expanded.x, expanded.y);
-	}
 	return { width, height, options };
 }
 

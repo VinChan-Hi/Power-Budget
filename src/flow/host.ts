@@ -22,9 +22,8 @@ import {
 	takePendingCircuitBinding,
 } from './engine';
 
-/** 流程图浮窗 ID 与收起前尺寸（收起/恢复共用） */
+/** 流程图浮窗 ID */
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
-let lastWindowSize: { width: number; height: number } | null = null;
 /** 收起状态变量：收起后置 true，展开后置 false，供绑定菜单优先判断 */
 let flowWindowCollapsed = false;
 
@@ -44,13 +43,14 @@ export interface FlowWindowRect {
 export interface FlowWindowLayout {
 	expanded?: FlowWindowRect;
 	collapsed?: { x: number; y: number };
-	/** iframe 内容区坐标与宿主窗口坐标的偏移（标题栏高度等） */
-	offset?: { x: number; y: number };
 }
 
 const LAYOUT_KEY = 'powerBudget.windowLayout';
+const DEFAULT_FLOW_RECT: FlowWindowRect = { x: 80, y: 60, width: 1180, height: 720 };
 let layoutCache: FlowWindowLayout | null = null;
-let lastAppliedPosition: { x: number; y: number; at: number } | null = null;
+let lastReportedRect: { x: number; y: number; width: number; height: number } | null = null;
+let currentWindowState: 'expanded' | 'collapsed' = 'expanded';
+let suppressWindowReportsUntil = 0;
 
 function loadFlowLayout(): FlowWindowLayout {
 	if (layoutCache)
@@ -74,50 +74,69 @@ function persistFlowLayout(): void {
 	}
 }
 
-/** 读取持久化的窗口布局（打开窗口时用于定位） */
-export function getFlowLayout(): FlowWindowLayout {
-	return loadFlowLayout();
+/** 保证有展开布局（首次打开使用默认位置），返回展开布局 */
+export function prepareFlowWindowLayout(): FlowWindowRect {
+	const layout = loadFlowLayout();
+	if (!layout.expanded)
+		layout.expanded = { ...DEFAULT_FLOW_RECT };
+	layout.expanded.width = layout.expanded.width && layout.expanded.width > 200 ? layout.expanded.width : DEFAULT_FLOW_RECT.width;
+	layout.expanded.height = layout.expanded.height && layout.expanded.height > 120 ? layout.expanded.height : DEFAULT_FLOW_RECT.height;
+	persistFlowLayout();
+	return layout.expanded;
 }
 
-/** 记录宿主刚设置过的位置，用于校准 iframe 坐标偏移 */
-export function noteWindowPosition(x?: number, y?: number): void {
-	if (Number.isFinite(x) && Number.isFinite(y))
-		lastAppliedPosition = { x: Number(x), y: Number(y), at: Date.now() };
-}
-
-/** iframe 上报内容区坐标后换算、保存 */
-function recordWindowRect(raw: any, collapsed: boolean, allowCalibration = true): void {
+/**
+ * iframe 位置上报：只按拖动/缩放的相对增量更新布局。
+ * 不再用内容区坐标做绝对换算，避免标题栏偏移在反复展开/收起时累积。
+ */
+function handleWindowRect(raw: any, collapsed: boolean): void {
 	if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number')
 		return;
+	const rect = { x: raw.x, y: raw.y, width: Number(raw.width) || 0, height: Number(raw.height) || 0 };
+	const state = collapsed ? 'collapsed' : 'expanded';
 	const layout = loadFlowLayout();
-	if (allowCalibration && lastAppliedPosition && !layout.offset && Date.now() - lastAppliedPosition.at < 2500) {
-		const dx = raw.x - lastAppliedPosition.x;
-		const dy = raw.y - lastAppliedPosition.y;
-		if (Math.abs(dx) <= 120 && Math.abs(dy) <= 120) {
-			layout.offset = { x: dx, y: dy };
-			if (layout.expanded) {
-				layout.expanded.x -= dx;
-				layout.expanded.y -= dy;
-			}
-			if (layout.collapsed) {
-				layout.collapsed.x -= dx;
-				layout.collapsed.y -= dy;
-			}
+
+	if (!lastReportedRect || state !== currentWindowState) {
+		currentWindowState = state;
+		lastReportedRect = rect;
+		return;
+	}
+	if (Date.now() < suppressWindowReportsUntil) {
+		lastReportedRect = rect;
+		return;
+	}
+
+	const previous = lastReportedRect;
+	lastReportedRect = rect;
+	const dx = rect.x - previous.x;
+	const dy = rect.y - previous.y;
+	const sizeChanged = Math.abs(rect.width - previous.width) >= 1 || Math.abs(rect.height - previous.height) >= 1;
+	if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && !sizeChanged)
+		return;
+
+	if (state === 'collapsed') {
+		if (layout.collapsed) {
+			layout.collapsed.x += Math.round(dx);
+			layout.collapsed.y += Math.round(dy);
+			persistFlowLayout();
 		}
+		return;
 	}
-	const offset = layout.offset ?? { x: 0, y: 0 };
-	const x = Math.round(raw.x - offset.x);
-	const y = Math.round(raw.y - offset.y);
-	if (collapsed) {
-		layout.collapsed = { x, y };
-	}
-	else if (Number(raw.width) > 200 && Number(raw.height) > 120) {
-		layout.expanded = { x, y, width: Math.round(Number(raw.width)), height: Math.round(Number(raw.height)) };
+
+	const expanded = layout.expanded;
+	if (!expanded)
+		return;
+	expanded.x += Math.round(dx);
+	expanded.y += Math.round(dy);
+	if (rect.width > 200 && rect.height > 120 && sizeChanged) {
+		expanded.width = Math.round(rect.width);
+		expanded.height = Math.round(rect.height);
 	}
 	persistFlowLayout();
 }
 
-function applyWindowRect(target: FlowWindowRect): Promise<boolean> {
+/** 应用窗口位置/尺寸；应用后短暂忽略上报，等 iframe 稳定后再继续按增量跟踪 */
+async function applyWindowRect(target: FlowWindowRect, state: 'expanded' | 'collapsed'): Promise<boolean> {
 	const params: Record<string, number> = {};
 	if (Number.isFinite(target.width))
 		params.width = Number(target.width);
@@ -126,9 +145,14 @@ function applyWindowRect(target: FlowWindowRect): Promise<boolean> {
 	if (Number.isFinite(target.x) && Number.isFinite(target.y)) {
 		params.x = Number(target.x);
 		params.y = Number(target.y);
-		lastAppliedPosition = { x: params.x, y: params.y, at: Date.now() };
 	}
-	return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, params);
+	currentWindowState = state;
+	lastReportedRect = null;
+	suppressWindowReportsUntil = Date.now() + 600;
+	const applied = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, params));
+	if (applied)
+		flowWindowCollapsed = state === 'collapsed';
+	return applied;
 }
 
 /** 把流程图窗口从隐藏/收起状态恢复为原尺寸（有保存的展开位置时回到该位置） */
@@ -143,32 +167,25 @@ export async function expandFlowWindow(): Promise<boolean> {
 		catch {
 			// 窗口未隐藏时忽略
 		}
-		const layout = loadFlowLayout();
-		const fallback = lastWindowSize ?? { width: 1180, height: 720 };
-		const target: FlowWindowRect = layout.expanded
-			? {
-					x: layout.expanded.x,
-					y: layout.expanded.y,
-					width: layout.expanded.width ?? fallback.width,
-					height: layout.expanded.height ?? fallback.height,
-				}
-			: { x: Number.NaN, y: Number.NaN, ...fallback };
-		const resized = await applyWindowRect(target);
+		const expanded = prepareFlowWindowLayout();
+		const target: FlowWindowRect = {
+			x: expanded.x,
+			y: expanded.y,
+			width: expanded.width ?? DEFAULT_FLOW_RECT.width,
+			height: expanded.height ?? DEFAULT_FLOW_RECT.height,
+		};
+		const resized = await applyWindowRect(target, 'expanded');
 		if (!resized) {
 			// 某些宿主在最小化状态下不接受 resize，先隐藏再显示以恢复普通窗口状态
 			try {
 				await (eda as any).sys_IFrame.hideIFrame(FLOW_WINDOW_ID);
 				await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
-				const retried = await applyWindowRect(target);
-				if (retried)
-					flowWindowCollapsed = false;
-				return retried;
+				return await applyWindowRect(target, 'expanded');
 			}
 			catch {
 				return false;
 			}
 		}
-		flowWindowCollapsed = false;
 		return true;
 	}
 	catch {
@@ -244,46 +261,26 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return takePendingCircuitBinding();
 
 		case 'collapseWindow': {
-			const width = Number(params?.width) || 0;
-			const height = Number(params?.height) || 0;
-			if (width > 200 && height > 120) {
-				lastWindowSize = { width, height };
-				// 收起前的位置作为展开状态的位置保存（不参与偏移校准）
-				recordWindowRect(params?.rect, false, false);
-			}
+			const expanded = prepareFlowWindowLayout();
 			const layout = loadFlowLayout();
-			const target: FlowWindowRect = { x: Number.NaN, y: Number.NaN, width: 380, height: 44 };
-			if (layout.collapsed) {
-				target.x = layout.collapsed.x;
-				target.y = layout.collapsed.y;
-			}
-			const collapsed = await applyWindowRect(target);
-			if (collapsed)
-				flowWindowCollapsed = true;
-			return collapsed;
+			if (!layout.collapsed)
+				layout.collapsed = { x: expanded.x, y: expanded.y };
+			persistFlowLayout();
+			return applyWindowRect({ x: layout.collapsed.x, y: layout.collapsed.y, width: 380, height: 44 }, 'collapsed');
 		}
 
 		case 'restoreWindow': {
-			// 展开前的位置作为收起状态的位置保存（不参与偏移校准）
-			recordWindowRect(params?.rect, true, false);
-			const layout = loadFlowLayout();
-			const fallback = lastWindowSize ?? { width: 1180, height: 720 };
-			const target: FlowWindowRect = layout.expanded
-				? {
-						x: layout.expanded.x,
-						y: layout.expanded.y,
-						width: layout.expanded.width ?? fallback.width,
-						height: layout.expanded.height ?? fallback.height,
-					}
-				: { x: Number.NaN, y: Number.NaN, width: fallback.width, height: fallback.height };
-			const restored = await applyWindowRect(target);
-			if (restored)
-				flowWindowCollapsed = false;
-			return restored;
+			const expanded = prepareFlowWindowLayout();
+			return applyWindowRect({
+				x: expanded.x,
+				y: expanded.y,
+				width: expanded.width ?? DEFAULT_FLOW_RECT.width,
+				height: expanded.height ?? DEFAULT_FLOW_RECT.height,
+			}, 'expanded');
 		}
 
 		case 'saveWindowRect':
-			recordWindowRect(params?.rect, Boolean(params?.collapsed));
+			handleWindowRect(params?.rect, Boolean(params?.collapsed));
 			return true;
 
 		case 'setWindowTitle':
