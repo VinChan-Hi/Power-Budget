@@ -183,10 +183,6 @@
 				</section>
 
 				<aside class="inspector" id="inspector">
-					<div class="panel-heading">
-						<div><span class="eyebrow">INSPECTOR</span><h2 id="inspector-title">节点</h2></div>
-						<button class="icon-button panel-more" title="更多">···</button>
-					</div>
 					<div class="inspector-content">
 						<div class="node-tree" id="node-tree" aria-label="流程图节点列表">
 							<div class="tree-summary"><span>流程图节点</span><span class="tree-summary-side"><span id="tree-count">0</span><button class="tree-collapse" id="tree-collapse" type="button">收起</button></span></div>
@@ -202,7 +198,7 @@
 							</section>
 						</div>
 						<div id="inspector-properties" hidden>
-						<button class="tree-back" id="inspector-back" type="button">‹ 所有节点</button>
+						<button class="inspector-back" id="inspector-back" type="button"><span class="back-arrow" aria-hidden="true">←</span> 返回</button>
 						<div class="selection-card">
 							<span class="selection-icon" id="selection-icon">□</span>
 							<div><span class="field-caption">当前选中</span><strong id="selected-title">主控单片机</strong></div>
@@ -242,11 +238,11 @@
 						<button class="schematic-button" id="open-schematic"><span>▧</span>打开关联原理图 <span class="button-arrow">↗</span></button>
 						</div>
 						<div id="eda-view" hidden>
-							<button class="tree-back" id="eda-back" type="button">‹ 所有节点</button>
+							<button class="inspector-back" id="eda-back" type="button"><span class="back-arrow" aria-hidden="true">←</span> 返回</button>
 							<div id="eda-view-body"></div>
 						</div>
 						<div id="connection-properties" hidden>
-							<button class="tree-back" id="connection-back" type="button">‹ 所有节点</button>
+							<button class="inspector-back" id="connection-back" type="button"><span class="back-arrow" aria-hidden="true">←</span> 返回</button>
 							<div class="selection-card">
 								<span class="selection-icon">↔</span>
 								<div><span class="field-caption">当前选中连线</span><strong id="connection-title">节点 A → 节点 B</strong></div>
@@ -259,7 +255,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.2</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.3</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

@@ -17,7 +17,6 @@
 	const toolStatus = document.querySelector('#tool-status');
 	const selectedTitle = document.querySelector('#selected-title');
 	const nodeType = document.querySelector('#node-type');
-	const inspectorTitle = document.querySelector('#inspector-title');
 	const inspectorProperties = document.querySelector('#inspector-properties');
 	const treeItems = document.querySelector('#tree-items');
 	const definitions = diagram.querySelector('defs').outerHTML;
@@ -307,9 +306,6 @@
 		const showEda = inspectorMode === 'eda';
 		const showProperties = Boolean(selectedNode && inspectorMode === 'properties');
 		const showConnection = Boolean(selectedConnection && inspectorMode === 'connection');
-		inspectorTitle.textContent = showEda ? 'EDA 编辑器' : (showProperties ? '参数' : '节点');
-		if (showConnection)
-			inspectorTitle.textContent = '连线';
 		inspectorProperties.hidden = !showProperties;
 		connectionProperties.hidden = !showConnection;
 		document.querySelector('#node-tree').hidden = showProperties || showConnection || showEda;
