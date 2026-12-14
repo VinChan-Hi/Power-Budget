@@ -2404,12 +2404,23 @@
 	}
 	window.addEventListener('resize', pbSyncCollapsedState);
 	pbSyncCollapsedState();
+
+	function pbSetCollapsedMessage(message) {
+		const title = document.querySelector('.pb-collapsed-title');
+		if (title)
+			title.textContent = message;
+	}
+
 	document.querySelector('#pb-expand')?.addEventListener('click', async () => {
 		try {
-			await pbRequest('restoreWindow');
+			const restored = await pbRequest('restoreWindow');
+			window.setTimeout(pbSyncCollapsedState, 150);
+			window.setTimeout(pbSyncCollapsedState, 500);
+			if (restored === false)
+				pbSetCollapsedMessage('展开失败：窗口未响应，请从菜单重开');
 		}
 		catch (error) {
-			pbLog(`展开失败：${error.message}`);
+			pbSetCollapsedMessage(`展开失败：${error.message}`);
 		}
 	});
 	pbRenderBindingFields();

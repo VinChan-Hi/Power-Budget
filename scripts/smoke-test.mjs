@@ -15,6 +15,7 @@ import vm from 'node:vm';
 
 const root = path.resolve(import.meta.dirname, '..');
 const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
+const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8');
 const calls = [];
 const storage = new Map();
 
@@ -214,6 +215,8 @@ if (selection.frames?.length !== 1 || selection.bbox?.minX !== 100)
 	failures.push('矩形框/包围盒捕获异常');
 if (!focused)
 	failures.push('电路定位失败');
+if (iframeHtml.indexOf('id="pb-collapsed-bar"') > iframeHtml.indexOf('<script src="./editor.js"></script>'))
+	failures.push('紧凑栏位于脚本之后，展开按钮会失去监听');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {
