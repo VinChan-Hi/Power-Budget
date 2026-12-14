@@ -33,26 +33,133 @@ export function isFlowWindowCollapsed(): boolean {
 	return flowWindowCollapsed;
 }
 
-/** 把流程图窗口从隐藏/收起状态恢复为原尺寸 */
+/** 流程图窗口布局（持久化到扩展用户配置） */
+export interface FlowWindowRect {
+	x: number;
+	y: number;
+	width?: number;
+	height?: number;
+}
+
+export interface FlowWindowLayout {
+	expanded?: FlowWindowRect;
+	collapsed?: { x: number; y: number };
+	/** iframe 内容区坐标与宿主窗口坐标的偏移（标题栏高度等） */
+	offset?: { x: number; y: number };
+}
+
+const LAYOUT_KEY = 'powerBudget.windowLayout';
+let layoutCache: FlowWindowLayout | null = null;
+let lastAppliedPosition: { x: number; y: number; at: number } | null = null;
+
+function loadFlowLayout(): FlowWindowLayout {
+	if (layoutCache)
+		return layoutCache;
+	try {
+		const raw = (eda as any).sys_Storage.getExtensionUserConfig(LAYOUT_KEY);
+		layoutCache = raw && typeof raw === 'object' ? raw as FlowWindowLayout : {};
+	}
+	catch {
+		layoutCache = {};
+	}
+	return layoutCache;
+}
+
+function persistFlowLayout(): void {
+	try {
+		void (eda as any).sys_Storage.setExtensionUserConfig(LAYOUT_KEY, loadFlowLayout());
+	}
+	catch {
+		// 存储不可用时仅当前会话有效
+	}
+}
+
+/** 读取持久化的窗口布局（打开窗口时用于定位） */
+export function getFlowLayout(): FlowWindowLayout {
+	return loadFlowLayout();
+}
+
+/** 记录宿主刚设置过的位置，用于校准 iframe 坐标偏移 */
+export function noteWindowPosition(x?: number, y?: number): void {
+	if (Number.isFinite(x) && Number.isFinite(y))
+		lastAppliedPosition = { x: Number(x), y: Number(y), at: Date.now() };
+}
+
+/** iframe 上报内容区坐标后换算、保存 */
+function recordWindowRect(raw: any, collapsed: boolean, allowCalibration = true): void {
+	if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number')
+		return;
+	const layout = loadFlowLayout();
+	if (allowCalibration && lastAppliedPosition && !layout.offset && Date.now() - lastAppliedPosition.at < 2500) {
+		const dx = raw.x - lastAppliedPosition.x;
+		const dy = raw.y - lastAppliedPosition.y;
+		if (Math.abs(dx) <= 120 && Math.abs(dy) <= 120) {
+			layout.offset = { x: dx, y: dy };
+			if (layout.expanded) {
+				layout.expanded.x -= dx;
+				layout.expanded.y -= dy;
+			}
+			if (layout.collapsed) {
+				layout.collapsed.x -= dx;
+				layout.collapsed.y -= dy;
+			}
+		}
+	}
+	const offset = layout.offset ?? { x: 0, y: 0 };
+	const x = Math.round(raw.x - offset.x);
+	const y = Math.round(raw.y - offset.y);
+	if (collapsed) {
+		layout.collapsed = { x, y };
+	}
+	else if (Number(raw.width) > 200 && Number(raw.height) > 120) {
+		layout.expanded = { x, y, width: Math.round(Number(raw.width)), height: Math.round(Number(raw.height)) };
+	}
+	persistFlowLayout();
+}
+
+function applyWindowRect(target: FlowWindowRect): Promise<boolean> {
+	const params: Record<string, number> = {};
+	if (Number.isFinite(target.width))
+		params.width = Number(target.width);
+	if (Number.isFinite(target.height))
+		params.height = Number(target.height);
+	if (Number.isFinite(target.x) && Number.isFinite(target.y)) {
+		params.x = Number(target.x);
+		params.y = Number(target.y);
+		lastAppliedPosition = { x: params.x, y: params.y, at: Date.now() };
+	}
+	return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, params);
+}
+
+/** 把流程图窗口从隐藏/收起状态恢复为原尺寸（有保存的展开位置时回到该位置） */
 export async function expandFlowWindow(): Promise<boolean> {
 	try {
 		const exists = await (eda as any).sys_IFrame.isIFrameAlreadyExist(FLOW_WINDOW_ID);
 		if (!exists)
 			return false;
-		const size = lastWindowSize ?? { width: 1180, height: 720 };
 		try {
 			await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
 		}
 		catch {
 			// 窗口未隐藏时忽略
 		}
-		const resized = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+		const layout = loadFlowLayout();
+		const fallback = lastWindowSize ?? { width: 1180, height: 720 };
+		const target: FlowWindowRect = layout.expanded
+			? {
+					x: layout.expanded.x,
+					y: layout.expanded.y,
+					width: layout.expanded.width ?? fallback.width,
+					height: layout.expanded.height ?? fallback.height,
+				}
+			: { x: Number.NaN, y: Number.NaN, ...fallback };
+		const resized = await applyWindowRect(target);
 		if (!resized) {
 			// 某些宿主在最小化状态下不接受 resize，先隐藏再显示以恢复普通窗口状态
 			try {
 				await (eda as any).sys_IFrame.hideIFrame(FLOW_WINDOW_ID);
 				await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
-				const retried = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+				const retried = await applyWindowRect(target);
 				if (retried)
 					flowWindowCollapsed = false;
 				return retried;
@@ -139,21 +246,45 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		case 'collapseWindow': {
 			const width = Number(params?.width) || 0;
 			const height = Number(params?.height) || 0;
-			if (width > 200 && height > 120)
+			if (width > 200 && height > 120) {
 				lastWindowSize = { width, height };
-			const collapsed = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: 380, height: 44 }));
+				// 收起前的位置作为展开状态的位置保存（不参与偏移校准）
+				recordWindowRect(params?.rect, false, false);
+			}
+			const layout = loadFlowLayout();
+			const target: FlowWindowRect = { x: Number.NaN, y: Number.NaN, width: 380, height: 44 };
+			if (layout.collapsed) {
+				target.x = layout.collapsed.x;
+				target.y = layout.collapsed.y;
+			}
+			const collapsed = await applyWindowRect(target);
 			if (collapsed)
 				flowWindowCollapsed = true;
 			return collapsed;
 		}
 
 		case 'restoreWindow': {
-			const size = lastWindowSize ?? { width: 1180, height: 720 };
-			const restored = Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+			// 展开前的位置作为收起状态的位置保存（不参与偏移校准）
+			recordWindowRect(params?.rect, true, false);
+			const layout = loadFlowLayout();
+			const fallback = lastWindowSize ?? { width: 1180, height: 720 };
+			const target: FlowWindowRect = layout.expanded
+				? {
+						x: layout.expanded.x,
+						y: layout.expanded.y,
+						width: layout.expanded.width ?? fallback.width,
+						height: layout.expanded.height ?? fallback.height,
+					}
+				: { x: Number.NaN, y: Number.NaN, width: fallback.width, height: fallback.height };
+			const restored = await applyWindowRect(target);
 			if (restored)
 				flowWindowCollapsed = false;
 			return restored;
 		}
+
+		case 'saveWindowRect':
+			recordWindowRect(params?.rect, Boolean(params?.collapsed));
+			return true;
 
 		case 'setWindowTitle':
 			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { title: String(params?.title || '电源树驱动的硬件开发') });

@@ -1529,6 +1529,7 @@
 	let pbRevision = 0;
 	let pbPendingGraph = null;
 	let pbEdaView = 'log';
+	let pbLastReportedRect = '';
 
 	function pbHostApi() {
 		try {
@@ -2094,10 +2095,45 @@
 			title.textContent = pbCollapsedText();
 	}
 
+	function pbCurrentRect() {
+		try {
+			const frame = window.frameElement;
+			if (!frame)
+				return null;
+			const rect = frame.getBoundingClientRect();
+			return {
+				x: Math.round(rect.left),
+				y: Math.round(rect.top),
+				width: Math.round(rect.width),
+				height: Math.round(rect.height),
+			};
+		}
+		catch {
+			return null;
+		}
+	}
+
+	async function pbReportWindowRect() {
+		const rect = pbCurrentRect();
+		if (!rect)
+			return;
+		const collapsed = window.innerHeight < 320;
+		const key = `${rect.x}|${rect.y}|${rect.width}|${rect.height}|${collapsed ? 1 : 0}`;
+		if (key === pbLastReportedRect)
+			return;
+		pbLastReportedRect = key;
+		try {
+			await pbRequest('saveWindowRect', { rect, collapsed });
+		}
+		catch {
+			// 忽略上报失败
+		}
+	}
+
 	async function pbJumpToCircuit(circuit, nodeTitle = null) {
 		try {
 			pbPrepareCollapsed(nodeTitle);
-			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight });
+			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight, rect: pbCurrentRect() });
 			await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
 				bbox: circuit.bbox,
@@ -2122,7 +2158,7 @@
 			pbPickCircuit = pending;
 			if (document.body.classList.contains('pb-collapsed')) {
 				try {
-					await pbRequest('restoreWindow');
+					await pbRequest('restoreWindow', { rect: pbCurrentRect() });
 				}
 				catch {
 					// 展开失败时仍保留待绑定状态，用户可手动点「展开」
@@ -2618,7 +2654,7 @@
 	document.querySelector('#pb-collapse')?.addEventListener('click', async () => {
 		try {
 			pbPrepareCollapsed(null);
-			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight });
+			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight, rect: pbCurrentRect() });
 			window.setTimeout(pbSyncCollapsedState, 150);
 		}
 		catch (error) {
@@ -2670,6 +2706,8 @@
 	});
 
 	window.setInterval(() => pbPollPendingBind(), 400);
+	window.setInterval(() => pbReportWindowRect(), 500);
+	window.addEventListener('resize', () => window.setTimeout(pbReportWindowRect, 60));
 	window.setInterval(() => pbCheckUpdates(false), 5000);
 
 	function pbSyncCollapsedState() {
@@ -2692,7 +2730,7 @@
 
 	document.querySelector('#pb-expand')?.addEventListener('click', async () => {
 		try {
-			const restored = await pbRequest('restoreWindow');
+			const restored = await pbRequest('restoreWindow', { rect: pbCurrentRect() });
 			window.setTimeout(pbSyncCollapsedState, 150);
 			window.setTimeout(pbSyncCollapsedState, 500);
 			if (restored === false) {
