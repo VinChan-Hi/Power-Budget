@@ -79,6 +79,12 @@ const eda = {
 	},
 	sch_PrimitiveComponent: { getAll: async () => [] },
 	sch_Netlist: { getNetlist: async () => JSON.stringify({ components: {} }) },
+	sch_SelectControl: {
+		getAllSelectedPrimitives_PrimitiveId: async () => ['prim-1', 'prim-2'],
+		getAllSelectedPrimitives: async () => [{ getState_Designator: () => 'U1' }],
+		clearSelected: async () => true,
+		doSelectPrimitives: async () => true,
+	},
 	sys_Storage: {
 		setExtensionUserConfig: async (key, value) => {
 			storage.set(key, value);
@@ -115,6 +121,8 @@ const required = [
 	'powerBudgetSearchDevices',
 	'powerBudgetApplyFlow',
 	'powerBudgetGetFlow',
+	'powerBudgetCaptureSelection',
+	'powerBudgetFocusCircuit',
 ];
 const missing = required.filter(name => !names.includes(name));
 
@@ -146,6 +154,8 @@ const merged = await exported.powerBudgetApplyFlow({
 	edges: [{ from: 'node-1', to: 'node-2' }],
 }, { mode: 'merge' });
 const storedFlow = await exported.powerBudgetGetFlow();
+const selection = await exported.powerBudgetCaptureSelection();
+const focused = await exported.powerBudgetFocusCircuit(selection.primitiveIds);
 let invalidRejected = false;
 try {
 	await exported.powerBudgetApplyFlow({ nodes: [{ id: 'bad', role: 'bogus', x: 0, y: 0 }] });
@@ -187,6 +197,10 @@ if (storedFlow.revision !== merged.revision)
 	failures.push('powerBudgetGetFlow 修订号与写入不一致');
 if (!invalidRejected)
 	failures.push('非法 role 没有被拒绝');
+if (selection.count !== 2 || selection.designators[0] !== 'U1')
+	failures.push('选区捕获结果异常');
+if (!focused)
+	failures.push('电路定位失败');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

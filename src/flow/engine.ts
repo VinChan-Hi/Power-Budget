@@ -530,6 +530,53 @@ export async function getStoredFlow(): Promise<{ graph?: FlowGraph; revision: nu
 	};
 }
 
+/** 原理图选区快照，用于把流程图节点绑定到一段电路 */
+export interface CircuitSelection {
+	primitiveIds: string[];
+	designators: string[];
+	count: number;
+	schematicName: string;
+	pageName: string;
+	capturedAt: string;
+}
+
+/** 读取原理图当前选区 */
+export async function captureSelection(): Promise<CircuitSelection> {
+	const context = await getContext();
+	await ensurePageOpen(context);
+	const ids: string[] = await E().sch_SelectControl.getAllSelectedPrimitives_PrimitiveId() ?? [];
+	const primitives: any[] = await E().sch_SelectControl.getAllSelectedPrimitives() ?? [];
+	const designators: string[] = [];
+	for (const primitive of primitives) {
+		try {
+			const designator = typeof primitive?.getState_Designator === 'function' ? primitive.getState_Designator() : '';
+			if (designator)
+				designators.push(designator);
+		}
+		catch {
+			// 非器件图元没有位号，忽略
+		}
+	}
+	return {
+		primitiveIds: [...ids],
+		designators,
+		count: ids.length,
+		schematicName: context.schematicName,
+		pageName: context.pageName,
+		capturedAt: new Date().toISOString(),
+	};
+}
+
+/** 在原理图中选中已绑定的电路 */
+export async function focusCircuit(primitiveIds: string[]): Promise<boolean> {
+	if (!Array.isArray(primitiveIds) || !primitiveIds.length)
+		throw new Error('没有可定位的电路图元');
+	const context = await getContext();
+	await ensurePageOpen(context);
+	await E().sch_SelectControl.clearSelected();
+	return Boolean(await E().sch_SelectControl.doSelectPrimitives(primitiveIds));
+}
+
 /**
  * 流程图 → 原理图
  *

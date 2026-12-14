@@ -13,6 +13,8 @@ import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from 
 import extensionConfig from '../extension.json' with { type: 'json' };
 import {
 	applyFlowGraph,
+	captureSelection,
+	focusCircuit,
 	generateFromFlow,
 	getContext,
 	getStoredFlow,
@@ -125,6 +127,18 @@ export async function powerBudgetApplyFlow(
 export async function powerBudgetGetFlow(): Promise<{ graph?: FlowGraph; revision: number }> {
 	ensureBridge();
 	return getStoredFlow();
+}
+
+/** 读取原理图当前选区（图元 ID 与位号），用于把节点绑定到一段电路 */
+export async function powerBudgetCaptureSelection() {
+	ensureBridge();
+	return captureSelection();
+}
+
+/** 在原理图中选中节点绑定的电路 */
+export async function powerBudgetFocusCircuit(primitiveIds: string[]): Promise<boolean> {
+	ensureBridge();
+	return focusCircuit(primitiveIds);
 }
 
 /** 按流程图生成原理图（流程图 → 原理图）；不传参数时使用上次保存的流程图 */

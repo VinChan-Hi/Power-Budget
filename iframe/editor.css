@@ -127,7 +127,8 @@ button { color: inherit; }
 .inspector-content { flex: 1 1 auto; overflow: auto; padding: 14px 16px 18px; }
 .node-tree { min-height: 100%; color: #48566a; }
 .tree-summary { display: flex; align-items: center; justify-content: space-between; padding: 2px 3px 10px; color: #7d8999; font-size: 10px; font-weight: 700; }
-.tree-summary > span:last-child { min-width: 20px; padding: 2px 6px; border-radius: 9px; background: #edf1f6; color: #8793a2; text-align: center; font-size: 9px; }
+.tree-summary > span:last-child { padding: 0; background: transparent; }
+#tree-count { min-width: 20px; padding: 2px 6px; border-radius: 9px; background: #edf1f6; color: #8793a2; text-align: center; font-size: 9px; }
 .tree-items { display: flex; flex-direction: column; gap: 6px; }
 .tree-group { padding: 3px 4px 5px; border-radius: 6px; background: #e6e8eb; }
 .tree-group-alt { background: #f2f3f5; }
@@ -444,3 +445,73 @@ button { color: inherit; }
 }
 
 .eda-log-line { color: #6d7a8c; white-space: pre-wrap; word-break: break-word; }
+
+/* ================= 检查器内的 EDA 编辑器 ================= */
+
+.tree-summary-side { display: inline-flex; align-items: center; gap: 8px; }
+
+.tree-collapse {
+	padding: 2px 7px;
+	border: 1px solid #e0e6ed;
+	border-radius: 4px;
+	background: #fff;
+	color: #7b8798;
+	cursor: pointer;
+	font-size: 9px;
+	line-height: 1.4;
+}
+
+.tree-collapse:hover { border-color: #c9b17d; color: #856019; }
+
+.node-tree.collapsed .tree-items .tree-group-items { display: none; }
+
+.tree-group-eda { margin-top: 10px; border-top: 1px dashed #e3e9f0; padding-top: 4px; }
+.tree-group-eda .tree-group-heading span:first-child { color: #5b6b80; }
+
+#eda-view { padding-top: 2px; }
+#eda-view[hidden] { display: none; }
+
+.eda-view-title { margin: 4px 0 10px; color: #334155; font-size: 13px; font-weight: 600; }
+
+.eda-view-hint { margin: 0 0 10px; color: #8a97a8; font-size: 10px; line-height: 1.6; }
+.eda-view-hint code { padding: 1px 3px; border-radius: 3px; background: #f1f5f9; color: #5b6b80; font-size: 9px; }
+
+.eda-view-meta { margin-top: 10px; color: #6d7a8c; font-size: 10px; line-height: 1.7; }
+
+.eda-check { display: flex; align-items: center; gap: 7px; margin: 6px 0 10px; color: #46556a; font-size: 11px; }
+.eda-check input { width: 14px; height: 14px; }
+
+.eda-info-list { display: grid; grid-template-columns: 60px 1fr; gap: 6px 8px; margin: 8px 0 12px; font-size: 11px; color: #46556a; }
+.eda-info-list dt { color: #8a97a8; }
+.eda-info-list dd { margin: 0; word-break: break-all; }
+
+.circuit-info {
+	padding: 8px;
+	margin-bottom: 8px;
+	border: 1px dashed #e0e6ed;
+	border-radius: 6px;
+	background: #f8fafc;
+	color: #6d7a8c;
+	font-size: 10px;
+	line-height: 1.6;
+}
+
+.circuit-actions { display: flex; gap: 6px; }
+
+.circuit-actions button {
+	flex: 1 1 0;
+	height: 26px;
+	border: 1px solid #e0e6ed;
+	border-radius: 5px;
+	background: #fff;
+	color: #6d7a8c;
+	cursor: pointer;
+	font-size: 10px;
+}
+
+.circuit-actions button:hover { border-color: #c9b17d; color: #856019; }
+
+#eda-view .eda-log { max-height: 340px; min-height: 180px; }
+#eda-view .eda-log-line span { color: #a0abbb; margin-right: 6px; }
+#eda-view .eda-binding-actions { margin-top: 10px; }
+#eda-view .form-field { margin-bottom: 8px; }

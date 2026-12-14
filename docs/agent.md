@@ -33,7 +33,15 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
         "gndNet": "GND",              // 参考地网络
         "pinIn": "VIN",               // 可选，覆盖自动引脚匹配
         "pinOut": "VOUT",
-        "pinGnd": "GND"
+        "pinGnd": "GND",
+        "circuit": {                          // 可选：绑定的原理图电路
+          "primitiveIds": ["<id>"],           // 图元 ID，用于定位
+          "designators": ["C1", "C2"],        // 位号，便于阅读
+          "count": 2,
+          "schematicName": "Schematic1_1",
+          "pageName": "P1",
+          "capturedAt": "2026-12-14T03:00:00.000Z"
+        }
       }
     }
   ],
@@ -104,7 +112,26 @@ lceda-pro invoke ... --fn powerBudgetApplyFlow \
 { "revision": 12, "nodes": 8, "edges": 7, "added": ["buck5"], "updated": ["bat"], "removed": [] }
 ```
 
-`revision` 每次写入递增。编辑器打开时每 5 秒检查一次，发现新修订会把 **载入 Agent 流程图** 按钮标成「有更新」；空白画布会自动载入。
+`revision` 每次写入递增。编辑器打开时每 5 秒检查一次；空白画布会自动载入（可在「EDA 编辑器 → Agent 生成流程图」关闭），非空画布只提示，需手动载入。
+
+## 绑定一段原理图电路
+
+节点可以关联原理图里的一段电路（图元 ID + 位号），用于“这个电源节点对应哪块电路”的追溯：
+
+```bash
+# 1. 在原理图里框选一段电路，然后读取当前选区
+lceda-pro invoke ... --fn powerBudgetCaptureSelection
+# 返回 { primitiveIds, designators, count, schematicName, pageName, capturedAt }
+
+# 2. 把选区写进节点的 binding.circuit（通过 powerBudgetApplyFlow merge）
+lceda-pro invoke ... --fn powerBudgetApplyFlow \
+  --args '{"graph":{"nodes":[{"id":"buck5","role":"convert","title":"降压至 5V","x":300,"y":90,"binding":{"circuit":{"primitiveIds":["..."],"designators":["C1"],"count":1}}}],"edges":[]},"mode":"merge"}'
+
+# 3. 后续定位：在原理图中选中这些图元
+lceda-pro invoke ... --fn powerBudgetFocusCircuit --args '{"primitiveIds":["..."]}'
+```
+
+编辑器里对应操作：选中节点 → 参数面板「关联电路」→ **读取 EDA 当前选区** / **定位** / **解除**。选区会随导出的流程图工程一起保存。
 
 ## 生成原理图
 
@@ -125,6 +152,23 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - `powerBudgetSync`：从原理图回读，重建流程图（器件、网络、拓扑）。
 - `powerBudgetGetFlow`：读取已保存的流程图与修订号，适合 Agent 在用户剪枝后继续加工。
 - `powerBudgetStatus`：返回工程/原理图上下文、节点数、已绑定数、修订号。
+- `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取 / 还原原理图选区。
+
+## 流程图工程文件
+
+**文件 → 导出流程图工程** 生成 `.powerbudget.json`：
+
+```json
+{
+  "format": "power-budget-flow",
+  "version": 1,
+  "exportedAt": "2026-12-14T03:00:00.000Z",
+  "project": { "projectId": "...", "schematicName": "Schematic1_1", "pageName": "P1" },
+  "graph": { "nodes": [], "edges": [] }
+}
+```
+
+**文件 → 导入流程图工程** 会按 `replace` 写入并刷新画布；导入的内容同样进入扩展存储，修订号递增。
 
 ## 推荐协作流程
 

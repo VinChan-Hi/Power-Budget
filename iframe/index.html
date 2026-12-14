@@ -35,8 +35,15 @@
 						<button class="tool-button" id="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做">›</button>
 					</div>
 					<div class="toolbar-separator"></div>
-					<button class="ai-button" id="toggle-ai"><span class="ai-spark">✦</span> AI 对话</button>
-					<button class="ai-button" id="toggle-eda" title="电源树与原理图双向联动"><span class="ai-spark">⚡</span> EDA 联动</button>
+					<button class="ai-button" id="toggle-ai">AI</button>
+					<div class="tools-menu-anchor">
+						<button class="ai-button" id="file-menu-button" aria-haspopup="true" aria-expanded="false">文件</button>
+						<div class="tools-menu" id="file-menu" hidden>
+							<button id="file-export" type="button">导出流程图工程</button>
+							<button id="file-import" type="button">导入流程图工程</button>
+						</div>
+					</div>
+					<input type="file" id="file-import-input" accept=".json,application/json" hidden />
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
 						<button class="connection-mode-button active" id="connect-one-way" aria-label="单向连线" aria-pressed="true" title="单向连线（` 切换方向）">
@@ -182,9 +189,17 @@
 					</div>
 					<div class="inspector-content">
 						<div class="node-tree" id="node-tree" aria-label="流程图节点列表">
-							<div class="tree-summary"><span>流程图节点</span><span id="tree-count">0</span></div>
+							<div class="tree-summary"><span>流程图节点</span><span class="tree-summary-side"><span id="tree-count">0</span><button class="tree-collapse" id="tree-collapse" type="button">收起</button></span></div>
 							<div class="tree-items" id="tree-items" role="tree"></div>
 							<div class="tree-empty" id="tree-empty" hidden>画布中还没有节点</div>
+							<section class="tree-group tree-group-eda" id="eda-tree">
+								<div class="tree-group-heading"><span>EDA 编辑器</span><span>3</span></div>
+								<div class="tree-group-items">
+									<button class="tree-item" type="button" data-eda-view="log">系统日志</button>
+									<button class="tree-item" type="button" data-eda-view="agent">Agent 生成流程图</button>
+									<button class="tree-item" type="button" data-eda-view="schematic">当前原理图</button>
+								</div>
+							</section>
 						</div>
 						<div id="inspector-properties" hidden>
 						<button class="tree-back" id="inspector-back" type="button">‹ 所有节点</button>
@@ -195,27 +210,40 @@
 						</div>
 						<div class="property-section">
 							<div class="section-title">节点属性 <span class="section-rule"></span></div>
-							<label class="form-field"><span>节点类型</span><select id="node-type"><option>处理节点</option><option>正极节点</option><option>变换节点</option><option>负极节点</option><option>地网络</option></select></label>
-							<label class="form-field"><span>设计标识</span><input id="designator" value="U1" /></label>
-							<label class="form-field"><span>器件 / 方案</span><input value="STM32F407VET6" /></label>
-							<label class="form-field"><span>备注</span><textarea rows="2">AGV 主控制器，负责运动控制与传感器数据处理。</textarea></label>
+							<label class="form-field"><span>节点类型</span><input id="node-type" readonly /></label>
+							<label class="form-field"><span>位号</span><input id="pb-designator" placeholder="留空自动分配" autocomplete="off" /></label>
+							<label class="form-field"><span>器件</span><input id="pb-device" placeholder="在下方检索后选择" readonly /></label>
 						</div>
 						<div class="property-section">
-							<div class="section-title">电源规格 <span class="section-rule"></span></div>
+							<div class="section-title">网络绑定 <span class="section-rule"></span></div>
 							<div class="spec-grid">
-								<label class="form-field"><span>输入电压</span><div class="input-unit"><input value="3.3" /><em>V</em></div></label>
-								<label class="form-field"><span>工作电流</span><div class="input-unit"><input value="420" /><em>mA</em></div></label>
-								<label class="form-field"><span>功耗</span><div class="input-unit"><input value="1.39" /><em>W</em></div></label>
-								<label class="form-field"><span>效率</span><div class="input-unit"><input value="—" disabled /><em>%</em></div></label>
+								<label class="form-field"><span>输入网络</span><input id="pb-vin" placeholder="如 VBUS_24V" autocomplete="off" /></label>
+								<label class="form-field"><span>输出网络</span><input id="pb-vout" placeholder="如 VOUT_5V" autocomplete="off" /></label>
 							</div>
-							<div class="connection-summary"><span class="connection-line"></span><span>来自 <b>降压 3.3V 电路</b></span><span class="connection-tag">POWER</span></div>
+							<label class="form-field"><span>参考地</span><input id="pb-gnd" placeholder="如 GND" autocomplete="off" /></label>
 						</div>
-						<div class="property-section output-section">
-							<div class="section-title">输出连接 <span class="count-pill">2</span><span class="section-rule"></span></div>
-							<div class="output-item"><span class="output-dot signal"></span><span>编码器接口</span><span class="output-voltage">3.3 V</span></div>
-							<div class="output-item"><span class="output-dot power"></span><span>传感器模块</span><span class="output-voltage">3.3 V</span></div>
+						<div class="property-section">
+							<div class="section-title">关联电路 <span class="section-rule"></span></div>
+							<div class="circuit-info" id="pb-circuit-info">未关联</div>
+							<div class="circuit-actions">
+								<button type="button" id="pb-capture-circuit">读取 EDA 当前选区</button>
+								<button type="button" id="pb-focus-circuit">定位</button>
+								<button type="button" id="pb-clear-circuit">解除</button>
+							</div>
+						</div>
+						<div class="property-section">
+							<div class="section-title">元件库检索 <span class="section-rule"></span></div>
+							<div class="eda-search">
+								<input id="eda-search-input" placeholder="如 AMS1117-3.3 / C2891839" autocomplete="off" />
+								<button type="button" id="eda-search-button">搜索</button>
+							</div>
+							<div class="eda-results" id="eda-results"></div>
 						</div>
 						<button class="schematic-button" id="open-schematic"><span>▧</span>打开关联原理图 <span class="button-arrow">↗</span></button>
+						</div>
+						<div id="eda-view" hidden>
+							<button class="tree-back" id="eda-back" type="button">‹ 所有节点</button>
+							<div id="eda-view-body"></div>
 						</div>
 						<div id="connection-properties" hidden>
 							<button class="tree-back" id="connection-back" type="button">‹ 所有节点</button>
@@ -244,37 +272,6 @@
 						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>电源设计助手</b><p>你好！我可以根据流程图中的节点与电源规格，帮你检查电源预算、分析连接关系，或整理原理图设计建议。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
 					</div>
 					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="询问电源设计相关问题…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送">↑</button></div></form>
-				</aside>
-
-				<aside class="eda-panel" id="eda-panel" hidden>
-					<div class="panel-heading">
-						<div><span class="eyebrow">EDA LINK</span><h2>电源树 ↔ 原理图</h2></div>
-						<button class="icon-button" id="eda-close" aria-label="关闭 EDA 面板">×</button>
-					</div>
-					<div class="eda-meta" id="eda-meta" data-state="idle">正在连接…</div>
-					<div class="eda-actions">
-						<button type="button" id="eda-sync">从原理图同步</button>
-						<button type="button" class="eda-primary" id="eda-generate">生成到原理图</button>
-					</div>
-					<div class="eda-actions eda-actions-secondary">
-						<button type="button" id="eda-load">载入 Agent 流程图</button>
-					</div>
-					<div class="eda-section">
-						<div class="eda-section-title">节点绑定</div>
-						<div id="eda-binding"></div>
-					</div>
-					<div class="eda-section">
-						<div class="eda-section-title">元件库检索</div>
-						<div class="eda-search">
-							<input id="eda-search-input" placeholder="如 AMS1117-3.3 / C2891839" autocomplete="off" />
-							<button type="button" id="eda-search-button">搜索</button>
-						</div>
-						<div class="eda-results" id="eda-results"></div>
-					</div>
-					<div class="eda-section eda-section-log">
-						<div class="eda-section-title">运行日志</div>
-						<div class="eda-log" id="eda-log"></div>
-					</div>
 				</aside>
 			</main>
 			<div class="toast" id="toast" role="status" aria-live="polite"></div>

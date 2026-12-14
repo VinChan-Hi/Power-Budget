@@ -9,6 +9,8 @@
 import type { FlowGraph } from './types';
 import {
 	applyFlowGraph,
+	captureSelection,
+	focusCircuit,
 	generateFromFlow,
 	getContext,
 	getStoredFlow,
@@ -62,6 +64,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				mode: params?.mode,
 				removeNodes: Array.isArray(params?.removeNodes) ? params.removeNodes : undefined,
 			});
+
+		case 'captureSelection':
+			return captureSelection();
+
+		case 'focusCircuit':
+			return focusCircuit(Array.isArray(params?.primitiveIds) ? params.primitiveIds : []);
 
 		case 'openSchematic': {
 			const context = await getContext();

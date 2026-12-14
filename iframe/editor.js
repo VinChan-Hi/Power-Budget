@@ -302,16 +302,20 @@
 		const selectedConnection = selectedConnectionId
 			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
 			: null;
-		if (!selectedNode && !selectedConnection && inspectorMode !== 'tree')
+		if (!selectedNode && !selectedConnection && inspectorMode !== 'tree' && inspectorMode !== 'eda')
 			inspectorMode = 'tree';
+		const showEda = inspectorMode === 'eda';
 		const showProperties = Boolean(selectedNode && inspectorMode === 'properties');
 		const showConnection = Boolean(selectedConnection && inspectorMode === 'connection');
-		inspectorTitle.textContent = showProperties ? '参数' : '节点';
+		inspectorTitle.textContent = showEda ? 'EDA 编辑器' : (showProperties ? '参数' : '节点');
 		if (showConnection)
 			inspectorTitle.textContent = '连线';
 		inspectorProperties.hidden = !showProperties;
 		connectionProperties.hidden = !showConnection;
-		document.querySelector('#node-tree').hidden = showProperties || showConnection;
+		document.querySelector('#node-tree').hidden = showProperties || showConnection || showEda;
+		const edaView = document.querySelector('#eda-view');
+		if (edaView)
+			edaView.hidden = !showEda;
 		if (selectedNode) {
 			selectedTitle.textContent = selectedNode.dataset.title || '流程节点';
 			const labels = { positive: '正极节点', convert: '变换节点', process: '处理节点', negative: '负极节点', ground: '地网络' };
@@ -1445,7 +1449,6 @@
 			deleteNode(node);
 		}
 	});
-	document.querySelector('#open-schematic').addEventListener('click', () => notify('原理图绑定入口已预留，后续接入 EDA 原理图页面'));
 	document.querySelector('#inspector-back').addEventListener('click', () => {
 		const selected = selectedNodeId
 			? diagram.querySelector(`.flow-node[data-node-id="${selectedNodeId}"]`)
@@ -1503,29 +1506,19 @@
 
 	/* ================= EDA 联动：电源树 ↔ 原理图 ================= */
 
-	const pbPanel = document.querySelector('#eda-panel');
-	const pbMeta = document.querySelector('#eda-meta');
-	const pbLogBox = document.querySelector('#eda-log');
-	const pbResults = document.querySelector('#eda-results');
-	const pbBindingBox = document.querySelector('#eda-binding');
+	const PB_SETTINGS_KEY = 'powerBudget.editorSettings';
 	const pbSearchInput = document.querySelector('#eda-search-input');
+	const pbResults = document.querySelector('#eda-results');
+	const pbEdaBody = document.querySelector('#eda-view-body');
 	const pbPending = new Map();
+	const pbLogs = [];
 	let pbSeq = 0;
 	let pbSelectedId = null;
 	let pbContext = null;
 	let pbBusy = false;
 	let pbRevision = 0;
 	let pbPendingGraph = null;
-
-	function pbLog(message) {
-		if (!pbLogBox)
-			return;
-		const line = document.createElement('div');
-		line.className = 'eda-log-line';
-		line.textContent = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })}  ${message}`;
-		pbLogBox.append(line);
-		pbLogBox.scrollTop = pbLogBox.scrollHeight;
-	}
+	let pbEdaView = 'log';
 
 	function pbHostApi() {
 		try {
@@ -1565,6 +1558,42 @@
 		else
 			pending.reject(new Error(data.error || 'EDA 调用失败'));
 	});
+
+	function pbLog(message) {
+		pbLogs.push({ time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), message });
+		if (pbLogs.length > 300)
+			pbLogs.shift();
+		if (inspectorMode === 'eda' && pbEdaView === 'log')
+			pbRenderEdaView();
+	}
+
+	function pbEscape(value) {
+		return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+	}
+
+	function pbSettings() {
+		const defaults = { autoLoad: true, defaultGnd: 'GND' };
+		try {
+			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
+			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
+		}
+		catch {
+			return defaults;
+		}
+	}
+
+	function pbSaveSettings(patch) {
+		const next = { ...pbSettings(), ...patch };
+		try {
+			window.localStorage.setItem(PB_SETTINGS_KEY, JSON.stringify(next));
+		}
+		catch {
+			// 本地存储不可用时仅当前会话生效
+		}
+		return next;
+	}
+
+	/* ---------- 场景读写 ---------- */
 
 	function pbNode(id) {
 		return id ? diagram.querySelector(`.flow-node[data-node-id="${id}"]`) : null;
@@ -1721,53 +1750,50 @@
 		applyLayer();
 	}
 
-	function pbRenderBinding() {
-		const node = pbNode(pbSelectedId);
-		if (!node) {
-			pbBindingBox.innerHTML = '<span class="eda-hint">未选择节点：在画布上点选一个节点即可绑定器件</span>';
-			return;
-		}
-		const binding = pbBindingOf(node);
-		const role = node.dataset.node;
-		const roleText = nodeTypeLabel(role);
-		pbBindingBox.innerHTML = `
-			<div class="eda-binding-title">${roleText} · ${(node.querySelector('.node-title, .network-label')?.textContent || '').trim()}</div>
-			<label class="eda-field"><span>器件</span><input id="pb-device" value="${(binding.name || '').replace(/"/g, '&quot;')}" placeholder="从下方检索结果选择" readonly /></label>
-			<label class="eda-field"><span>位号</span><input id="pb-designator" value="${(binding.designator || '').replace(/"/g, '&quot;')}" placeholder="留空自动分配" /></label>
-			<div class="eda-field-row">
-				<label class="eda-field"><span>输入网络</span><input id="pb-vin" value="${(binding.vin || '').replace(/"/g, '&quot;')}" placeholder="如 VBUS_24V" /></label>
-				<label class="eda-field"><span>输出网络</span><input id="pb-vout" value="${(binding.vout || '').replace(/"/g, '&quot;')}" placeholder="如 VOUT_5V" /></label>
-			</div>
-			<label class="eda-field"><span>参考地</span><input id="pb-gnd" value="${(binding.gndNet || '').replace(/"/g, '&quot;')}" placeholder="如 GND" /></label>
-			<div class="eda-binding-actions">
-				<button type="button" id="pb-open-sch">定位原理图</button>
-				<button type="button" id="pb-clear-binding">清除绑定</button>
-			</div>`;
+	/* ---------- 节点属性面板 ---------- */
 
-		const update = (patch) => {
-			pbSetBinding(node, { ...pbBindingOf(node), ...patch });
-		};
-		pbBindingBox.querySelector('#pb-designator').addEventListener('change', event => update({ designator: event.target.value.trim() }));
-		pbBindingBox.querySelector('#pb-vin').addEventListener('change', event => update({ vin: event.target.value.trim() }));
-		pbBindingBox.querySelector('#pb-vout').addEventListener('change', event => update({ vout: event.target.value.trim() }));
-		pbBindingBox.querySelector('#pb-gnd').addEventListener('change', event => update({ gndNet: event.target.value.trim() }));
-		pbBindingBox.querySelector('#pb-clear-binding').addEventListener('click', () => {
-			pbSetBinding(node, {});
-			pbRenderBinding();
-			pbLog('已清除节点绑定');
-		});
-		pbBindingBox.querySelector('#pb-open-sch').addEventListener('click', async () => {
-			try {
-				await pbRequest('openSchematic');
-				pbLog('已定位到原理图图页');
-			}
-			catch (error) {
-				pbLog(`定位失败：${error.message}`);
-			}
+	function pbRenderBindingFields() {
+		const node = pbNode(pbSelectedId);
+		const binding = pbBindingOf(node);
+		const designator = document.querySelector('#pb-designator');
+		const device = document.querySelector('#pb-device');
+		const vin = document.querySelector('#pb-vin');
+		const vout = document.querySelector('#pb-vout');
+		const gnd = document.querySelector('#pb-gnd');
+		if (!designator)
+			return;
+		designator.value = binding.designator || '';
+		device.value = binding.name || '';
+		vin.value = binding.vin || '';
+		vout.value = binding.vout || '';
+		gnd.value = binding.gndNet || '';
+		const info = document.querySelector('#pb-circuit-info');
+		if (!info)
+			return;
+		const circuit = binding.circuit;
+		if (circuit && circuit.count) {
+			const names = (circuit.designators || []).join('、') || `${circuit.count} 个图元`;
+			info.textContent = `已关联：${names} · ${circuit.schematicName || ''}/${circuit.pageName || ''}`;
+		}
+		else {
+			info.textContent = '未关联：在原理图里选中一段电路后点「读取 EDA 当前选区」';
+		}
+	}
+
+	function pbUpdateBindingField(key, input) {
+		input?.addEventListener('change', () => {
+			const node = pbNode(pbSelectedId);
+			if (!node)
+				return;
+			pbSetBinding(node, { ...pbBindingOf(node), [key]: input.value.trim() });
 		});
 	}
 
+	/* ---------- 元件库检索 ---------- */
+
 	function pbRenderResults(items) {
+		if (!pbResults)
+			return;
 		pbResults.replaceChildren();
 		if (!items || !items.length) {
 			pbResults.innerHTML = '<span class="eda-hint">没有匹配的器件</span>';
@@ -1785,7 +1811,7 @@
 			button.addEventListener('click', () => {
 				const node = pbNode(pbSelectedId);
 				if (!node) {
-					pbLog('先在画布上选择一个节点');
+					notify('先在画布上选择一个节点');
 					return;
 				}
 				const binding = pbBindingOf(node);
@@ -1797,8 +1823,8 @@
 					symbolLibraryUuid: item.symbolLibraryUuid,
 					designator: binding.designator || 'U?',
 				});
-				pbRenderBinding();
-				pbLog(`已绑定 ${item.name}`);
+				pbRenderBindingFields();
+				pbLog(`节点已绑定器件：${item.name}`);
 			});
 			pbResults.append(button);
 		}
@@ -1808,28 +1834,268 @@
 		const keyword = (pbSearchInput?.value || '').trim();
 		if (!keyword)
 			return;
-		pbResults.innerHTML = '<span class="eda-hint">检索中…</span>';
+		if (pbResults)
+			pbResults.innerHTML = '<span class="eda-hint">检索中…</span>';
 		try {
 			const items = await pbRequest('search', { keyword, limit: 20 });
 			pbRenderResults(items);
 		}
 		catch (error) {
-			pbResults.innerHTML = `<span class="eda-hint">检索失败：${error.message}</span>`;
+			if (pbResults)
+				pbResults.innerHTML = `<span class="eda-hint">检索失败：${pbEscape(error.message)}</span>`;
 		}
 	}
+
+	/* ---------- 关联电路 ---------- */
+
+	async function pbCaptureCircuit() {
+		const node = pbNode(pbSelectedId);
+		if (!node) {
+			notify('先在画布上选择一个节点');
+			return;
+		}
+		try {
+			const selection = await pbRequest('captureSelection');
+			if (!selection || !selection.count) {
+				notify('请先在原理图里选中一段电路');
+				pbLog('读取选区为空：先在原理图框选，再回来绑定');
+				return;
+			}
+			pbSetBinding(node, { ...pbBindingOf(node), circuit: selection });
+			pbRenderBindingFields();
+			pbLog(`已关联电路：${(selection.designators || []).join('、') || `${selection.count} 个图元`}`);
+		}
+		catch (error) {
+			pbLog(`读取选区失败：${error.message}`);
+		}
+	}
+
+	async function pbFocusCircuit() {
+		const node = pbNode(pbSelectedId);
+		const circuit = node && pbBindingOf(node).circuit;
+		if (!circuit?.primitiveIds?.length) {
+			notify('该节点还没有关联电路');
+			return;
+		}
+		try {
+			await pbRequest('focusCircuit', { primitiveIds: circuit.primitiveIds });
+			pbLog(`已定位到关联电路：${(circuit.designators || []).join('、') || `${circuit.count} 个图元`}`);
+		}
+		catch (error) {
+			pbLog(`定位失败：${error.message}`);
+		}
+	}
+
+	function pbClearCircuit() {
+		const node = pbNode(pbSelectedId);
+		if (!node)
+			return;
+		const binding = { ...pbBindingOf(node) };
+		delete binding.circuit;
+		pbSetBinding(node, binding);
+		pbRenderBindingFields();
+		pbLog('已解除节点与电路的关联');
+	}
+
+	/* ---------- EDA 编辑器视图 ---------- */
+
+	function pbOpenEdaView(view) {
+		pbEdaView = view;
+		inspectorMode = 'eda';
+		renderInspector();
+		pbRenderEdaView();
+	}
+
+	function pbCloseEdaView() {
+		inspectorMode = 'tree';
+		renderInspector();
+	}
+
+	function pbRenderEdaView() {
+		if (!pbEdaBody)
+			return;
+		if (pbEdaView === 'log')
+			pbRenderLogView();
+		else if (pbEdaView === 'agent')
+			pbRenderAgentView();
+		else
+			pbRenderSchematicView();
+	}
+
+	function pbRenderLogView() {
+		const lines = pbLogs.map(item => `<div class="eda-log-line"><span>${pbEscape(item.time)}</span> ${pbEscape(item.message)}</div>`).join('');
+		pbEdaBody.innerHTML = `
+			<div class="eda-view-title">系统日志</div>
+			<div class="eda-log" id="eda-log-view">${lines || '<span class="eda-hint">暂无日志</span>'}</div>
+			<div class="eda-binding-actions">
+				<button type="button" id="eda-log-clear">清空日志</button>
+				<button type="button" id="eda-log-refresh">刷新</button>
+			</div>`;
+		const box = pbEdaBody.querySelector('#eda-log-view');
+		if (box)
+			box.scrollTop = box.scrollHeight;
+		pbEdaBody.querySelector('#eda-log-clear')?.addEventListener('click', () => {
+			pbLogs.length = 0;
+			pbRenderLogView();
+		});
+		pbEdaBody.querySelector('#eda-log-refresh')?.addEventListener('click', pbRenderLogView);
+	}
+
+	function pbRenderAgentView() {
+		const settings = pbSettings();
+		pbEdaBody.innerHTML = `
+			<div class="eda-view-title">Agent 生成流程图</div>
+			<p class="eda-view-hint">Agent 通过 <code>powerBudgetApplyFlow</code> 写入流程图。编辑器每 5 秒检查修订号，空白画布会自动载入。</p>
+			<label class="eda-check"><input type="checkbox" id="pb-auto-load" ${settings.autoLoad ? 'checked' : ''} /> 空白画布自动载入</label>
+			<label class="form-field"><span>默认参考地</span><input id="pb-default-gnd" value="${pbEscape(settings.defaultGnd)}" /></label>
+			<div class="eda-binding-actions">
+				<button type="button" id="pb-load-flow">载入 Agent 流程图</button>
+				<button type="button" id="pb-refresh-rev">刷新状态</button>
+			</div>
+			<div class="eda-view-meta" id="pb-agent-meta">当前修订：${pbRevision || 0}${pbPendingGraph ? ' · 有未载入的更新' : ''}</div>`;
+		pbEdaBody.querySelector('#pb-auto-load')?.addEventListener('change', (event) => {
+			pbSaveSettings({ autoLoad: event.target.checked });
+			pbLog(`空白画布自动载入：${event.target.checked ? '开' : '关'}`);
+		});
+		pbEdaBody.querySelector('#pb-default-gnd')?.addEventListener('change', (event) => {
+			pbSaveSettings({ defaultGnd: event.target.value.trim() || 'GND' });
+			pbLog(`默认参考地：${event.target.value.trim() || 'GND'}`);
+		});
+		pbEdaBody.querySelector('#pb-load-flow')?.addEventListener('click', pbLoadAgentFlow);
+		pbEdaBody.querySelector('#pb-refresh-rev')?.addEventListener('click', async () => {
+			await pbRefreshContext();
+			pbRenderEdaView();
+		});
+	}
+
+	async function pbRenderSchematicView() {
+		pbEdaBody.innerHTML = '<div class="eda-view-title">当前原理图</div><div class="eda-view-meta">读取中…</div>';
+		try {
+			const info = await pbRequest('status');
+			pbContext = info.context;
+			pbRevision = Number(info.revision) || 0;
+			pbEdaBody.innerHTML = `
+				<div class="eda-view-title">当前原理图</div>
+				<dl class="eda-info-list">
+					<dt>工程</dt><dd>${pbEscape(pbContext.projectName)}</dd>
+					<dt>原理图</dt><dd>${pbEscape(pbContext.schematicName)}</dd>
+					<dt>图页</dt><dd>${pbEscape(pbContext.pageName)}</dd>
+					<dt>修订</dt><dd>${pbRevision}</dd>
+				</dl>
+				<div class="eda-binding-actions">
+					<button type="button" id="pb-open-sch">打开原理图</button>
+					<button type="button" id="pb-sync">从原理图同步</button>
+					<button type="button" id="pb-generate">生成到原理图</button>
+					<button type="button" id="pb-capture-here">读取当前选区</button>
+				</div>
+				<div class="eda-view-meta" id="pb-schematic-meta">在原理图选中一段电路后，可到节点属性里绑定。</div>`;
+			pbEdaBody.querySelector('#pb-open-sch')?.addEventListener('click', async () => {
+				try {
+					await pbRequest('openSchematic');
+					pbLog('已定位到原理图图页');
+				}
+				catch (error) {
+					pbLog(`打开原理图失败：${error.message}`);
+				}
+			});
+			pbEdaBody.querySelector('#pb-sync')?.addEventListener('click', pbSync);
+			pbEdaBody.querySelector('#pb-generate')?.addEventListener('click', pbGenerate);
+			pbEdaBody.querySelector('#pb-capture-here')?.addEventListener('click', async () => {
+				try {
+					const selection = await pbRequest('captureSelection');
+					const meta = pbEdaBody.querySelector('#pb-schematic-meta');
+					if (meta) {
+						meta.textContent = selection?.count
+							? `当前选区 ${selection.count} 个图元：${(selection.designators || []).join('、') || '无位号'}`
+							: '当前没有选中任何图元';
+					}
+				}
+				catch (error) {
+					pbLog(`读取选区失败：${error.message}`);
+				}
+			});
+		}
+		catch (error) {
+			pbEdaBody.innerHTML = `<div class="eda-view-title">当前原理图</div><div class="eda-view-meta">读取失败：${pbEscape(error.message)}</div>`;
+		}
+	}
+
+	/* ---------- 连接与同步 ---------- */
 
 	async function pbRefreshContext() {
 		try {
 			const info = await pbRequest('status');
 			pbContext = info.context;
-			pbMeta.textContent = `${info.context.projectName} · ${info.context.schematicName} / ${info.context.pageName}`;
-			pbMeta.dataset.state = 'ready';
-			pbLog(`已连接：${info.context.projectName}`);
+			pbRevision = Number(info.revision) || 0;
+			pbLog(`已连接：${info.context.projectName} · ${info.context.schematicName}/${info.context.pageName}`);
+			return true;
 		}
 		catch (error) {
-			pbMeta.textContent = '未连接 EDA（请从嘉立创 EDA 菜单打开）';
-			pbMeta.dataset.state = 'error';
 			pbLog(`连接失败：${error.message}`);
+			return false;
+		}
+	}
+
+	async function pbRefreshRevision() {
+		try {
+			const payload = await pbRequest('load');
+			pbRevision = Number(payload?.revision) || 0;
+		}
+		catch {
+			// 读取失败时保持当前修订号
+		}
+	}
+
+	async function pbLoadAgentFlow() {
+		try {
+			const payload = await pbRequest('load');
+			if (!payload?.graph?.nodes?.length) {
+				pbLog('没有可载入的流程图：让 Agent 先用 powerBudgetApplyFlow 写入');
+				return;
+			}
+			pbApplyGraph(payload.graph);
+			pbRevision = Number(payload.revision) || 0;
+			pbPendingGraph = null;
+			pbLog(`已载入 Agent 流程图（修订 ${pbRevision}）：${payload.graph.nodes.length} 个节点、${payload.graph.edges?.length || 0} 条连线`);
+			if (inspectorMode === 'eda')
+				pbRenderEdaView();
+		}
+		catch (error) {
+			pbLog(`载入失败：${error.message}`);
+		}
+	}
+
+	async function pbCheckUpdates(initial = false) {
+		try {
+			const payload = await pbRequest('load');
+			const revision = Number(payload?.revision) || 0;
+			const hasGraph = Boolean(payload?.graph?.nodes?.length);
+			if (initial) {
+				pbRevision = revision;
+				const empty = !diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
+				if (hasGraph && empty && pbSettings().autoLoad) {
+					pbApplyGraph(payload.graph);
+					pbLog(`已自动载入 Agent 流程图（修订 ${revision}）`);
+				}
+				return;
+			}
+			if (!hasGraph || revision === pbRevision)
+				return;
+			pbRevision = revision;
+			const empty = !diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
+			if (empty && pbSettings().autoLoad) {
+				pbApplyGraph(payload.graph);
+				pbLog(`已自动载入 Agent 流程图（修订 ${revision}）`);
+			}
+			else {
+				pbPendingGraph = payload.graph;
+				pbLog(`检测到 Agent 流程图更新（修订 ${revision}），到「EDA 编辑器 → Agent 生成流程图」载入`);
+			}
+			if (inspectorMode === 'eda')
+				pbRenderEdaView();
+		}
+		catch {
+			// 轮询失败静默处理
 		}
 	}
 
@@ -1856,10 +2122,16 @@
 		if (pbBusy)
 			return;
 		const graph = pbGraph();
+		const settings = pbSettings();
 		const bindable = graph.nodes.filter(node => node.binding?.name);
 		if (!bindable.length) {
-			pbLog('没有已绑定器件的节点，先在下方检索并绑定');
+			pbLog('没有已绑定器件的节点：先在节点属性里检索并绑定器件');
+			notify('请先为节点绑定器件');
 			return;
+		}
+		for (const node of bindable) {
+			if (!node.binding.gndNet)
+				node.binding.gndNet = settings.defaultGnd || 'GND';
 		}
 		pbBusy = true;
 		pbLog(`正在生成 ${bindable.length} 个器件…`);
@@ -1871,7 +2143,7 @@
 					pbSetBinding(node, { ...pbBindingOf(node), designator: created.designator, primitiveId: created.primitiveId });
 			}
 			saveScene();
-			pbRenderBinding();
+			pbRenderBindingFields();
 			pbLog(`生成完成：新建 ${result.created.length} 个器件，跳过 ${result.skipped.length} 个节点`);
 			for (const warning of result.warnings || [])
 				pbLog(`提示：${warning}`);
@@ -1887,88 +2159,77 @@
 		}
 	}
 
-	async function pbRefreshRevision() {
-		try {
-			const payload = await pbRequest('load');
-			pbRevision = Number(payload?.revision) || 0;
-		}
-		catch {
-			// 读取失败时保持当前修订号
-		}
-	}
+	/* ---------- 文件：导入 / 导出 ---------- */
 
-	async function pbLoadAgentFlow() {
+	function pbExportFlow() {
+		const graph = pbGraph();
+		const payload = {
+			format: 'power-budget-flow',
+			version: 1,
+			exportedAt: new Date().toISOString(),
+			project: pbContext
+				? { projectId: pbContext.projectId, schematicName: pbContext.schematicName, pageName: pbContext.pageName }
+				: undefined,
+			graph,
+		};
+		const name = `${(activeDocument.title || 'power-budget').replace(/[\\/:*?"<>|\s]+/g, '-')}.powerbudget.json`;
 		try {
-			const payload = await pbRequest('load');
-			if (!payload?.graph?.nodes?.length) {
-				pbLog('没有可载入的流程图：让 Agent 先用 powerBudgetApplyFlow 写入');
-				return;
-			}
-			pbApplyGraph(payload.graph);
-			pbRevision = Number(payload.revision) || 0;
-			pbPendingGraph = null;
-			const button = document.querySelector('#eda-load');
-			if (button) {
-				button.classList.remove('has-update');
-				button.textContent = '载入 Agent 流程图';
-			}
-			pbLog(`已载入 Agent 流程图（修订 ${pbRevision}）：${payload.graph.nodes.length} 个节点、${payload.graph.edges?.length || 0} 条连线`);
+			const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement('a');
+			link.href = url;
+			link.download = name;
+			document.body.append(link);
+			link.click();
+			link.remove();
+			window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+			pbLog(`已导出流程图工程：${name}`);
+			notify('已导出流程图工程');
 		}
 		catch (error) {
-			pbLog(`载入失败：${error.message}`);
+			pbLog(`导出失败：${error.message}`);
 		}
 	}
 
-	async function pbCheckUpdates(initial = false) {
-		if (!pbPanel || pbPanel.hidden)
+	function pbImportFlow(file) {
+		if (!file)
 			return;
-		try {
-			const payload = await pbRequest('load');
-			const revision = Number(payload?.revision) || 0;
-			const hasGraph = Boolean(payload?.graph?.nodes?.length);
-			if (initial) {
-				pbRevision = revision;
-				const empty = !diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
-				if (hasGraph && empty) {
-					pbApplyGraph(payload.graph);
-					pbLog(`已自动载入 Agent 流程图（修订 ${revision}）`);
-				}
-				return;
+		const reader = new FileReader();
+		reader.onload = async () => {
+			try {
+				const payload = JSON.parse(String(reader.result || '{}'));
+				const graph = payload.graph ?? payload;
+				if (!graph || !Array.isArray(graph.nodes))
+					throw new Error('不是有效的流程图工程文件');
+				const result = await pbRequest('applyFlow', { graph, mode: 'replace' });
+				pbApplyGraph(graph);
+				pbRevision = Number(result.revision) || 0;
+				pbLog(`已导入流程图工程：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线`);
+				notify('流程图工程已导入');
 			}
-			if (hasGraph && revision !== pbRevision) {
-				pbPendingGraph = payload.graph;
-				const button = document.querySelector('#eda-load');
-				if (button) {
-					button.classList.add('has-update');
-					button.textContent = '载入 Agent 流程图（有更新）';
-				}
-				pbLog(`检测到 Agent 流程图更新（修订 ${revision}）`);
+			catch (error) {
+				pbLog(`导入失败：${error.message}`);
+				notify('导入失败，详见 EDA 编辑器日志');
 			}
-		}
-		catch {
-			// 轮询失败静默处理
-		}
+			finally {
+				const input = document.querySelector('#file-import-input');
+				if (input)
+					input.value = '';
+			}
+		};
+		reader.readAsText(file, 'utf-8');
 	}
 
-	function pbTogglePanel(show) {
-		if (!pbPanel)
-			return;
-		const opening = typeof show === 'boolean' ? show : pbPanel.hidden;
-		pbPanel.hidden = !opening;
-		document.querySelector('#toggle-eda')?.classList.toggle('active', opening);
-		if (opening) {
-			pbRenderBinding();
-			pbRefreshContext();
-			pbCheckUpdates(true);
-		}
-	}
+	/* ---------- 事件绑定 ---------- */
 
-	document.querySelector('#toggle-eda')?.addEventListener('click', () => pbTogglePanel());
-	document.querySelector('#eda-close')?.addEventListener('click', () => pbTogglePanel(false));
-	document.querySelector('#eda-sync')?.addEventListener('click', pbSync);
-	document.querySelector('#eda-generate')?.addEventListener('click', pbGenerate);
-	document.querySelector('#eda-load')?.addEventListener('click', pbLoadAgentFlow);
-	window.setInterval(() => pbCheckUpdates(false), 5000);
+	pbUpdateBindingField('designator', document.querySelector('#pb-designator'));
+	pbUpdateBindingField('vin', document.querySelector('#pb-vin'));
+	pbUpdateBindingField('vout', document.querySelector('#pb-vout'));
+	pbUpdateBindingField('gndNet', document.querySelector('#pb-gnd'));
+
+	document.querySelector('#pb-capture-circuit')?.addEventListener('click', pbCaptureCircuit);
+	document.querySelector('#pb-focus-circuit')?.addEventListener('click', pbFocusCircuit);
+	document.querySelector('#pb-clear-circuit')?.addEventListener('click', pbClearCircuit);
 	document.querySelector('#eda-search-button')?.addEventListener('click', pbSearch);
 	pbSearchInput?.addEventListener('keydown', (event) => {
 		if (event.key === 'Enter') {
@@ -1976,6 +2237,43 @@
 			pbSearch();
 		}
 	});
+	document.querySelector('#eda-back')?.addEventListener('click', pbCloseEdaView);
+	document.querySelector('#eda-tree')?.addEventListener('click', (event) => {
+		const button = event.target.closest('[data-eda-view]');
+		if (button)
+			pbOpenEdaView(button.dataset.edaView);
+	});
+
+	const treeCollapseButton = document.querySelector('#tree-collapse');
+	treeCollapseButton?.addEventListener('click', () => {
+		const tree = document.querySelector('#node-tree');
+		const collapsed = !tree.classList.contains('collapsed');
+		tree.classList.toggle('collapsed', collapsed);
+		treeCollapseButton.textContent = collapsed ? '展开' : '收起';
+	});
+
+	const fileMenu = document.querySelector('#file-menu');
+	const fileMenuButton = document.querySelector('#file-menu-button');
+	fileMenuButton?.addEventListener('click', (event) => {
+		event.stopPropagation();
+		fileMenu.hidden = !fileMenu.hidden;
+		fileMenuButton.setAttribute('aria-expanded', String(!fileMenu.hidden));
+	});
+	document.addEventListener('click', (event) => {
+		if (fileMenu && !event.target.closest('#file-menu-button')) {
+			fileMenu.hidden = true;
+			fileMenuButton?.setAttribute('aria-expanded', 'false');
+		}
+	});
+	document.querySelector('#file-export')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbExportFlow();
+	});
+	document.querySelector('#file-import')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		document.querySelector('#file-import-input')?.click();
+	});
+	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
 	document.querySelector('#open-schematic')?.addEventListener('click', async () => {
 		try {
 			await pbRequest('openSchematic');
@@ -1985,8 +2283,16 @@
 			notify(`定位失败：${error.message}`);
 		}
 	});
+
 	window.addEventListener('pb:selection', (event) => {
 		pbSelectedId = event.detail;
-		pbRenderBinding();
+		pbRenderBindingFields();
+	});
+
+	window.setInterval(() => pbCheckUpdates(false), 5000);
+	pbRenderBindingFields();
+	pbRefreshContext().then((connected) => {
+		if (connected)
+			pbCheckUpdates(true);
 	});
 })();
