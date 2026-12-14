@@ -1943,12 +1943,12 @@
 
 	async function pbJumpToCircuit(circuit) {
 		try {
+			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight });
 			await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
 				bbox: circuit.bbox,
 				schematicName: circuit.schematicName,
 				pageName: circuit.pageName,
-				hideWindow: true,
 			});
 		}
 		catch (error) {
@@ -2397,6 +2397,21 @@
 
 	window.setInterval(() => pbPollPendingBind(), 1200);
 	window.setInterval(() => pbCheckUpdates(false), 5000);
+
+	function pbSyncCollapsedState() {
+		const collapsed = window.innerHeight < 320;
+		document.body.classList.toggle('pb-collapsed', collapsed);
+	}
+	window.addEventListener('resize', pbSyncCollapsedState);
+	pbSyncCollapsedState();
+	document.querySelector('#pb-expand')?.addEventListener('click', async () => {
+		try {
+			await pbRequest('restoreWindow');
+		}
+		catch (error) {
+			pbLog(`展开失败：${error.message}`);
+		}
+	});
 	pbRenderBindingFields();
 	pbRefreshContext().then((connected) => {
 		if (connected)

@@ -515,6 +515,41 @@ button { color: inherit; }
 	cursor: pointer;
 }
 
+/* 双击节点跳转后，窗口收缩成一条紧凑栏 */
+.pb-collapsed-bar {
+	position: fixed;
+	inset: 0;
+	z-index: 100;
+	display: none;
+	align-items: center;
+	gap: 8px;
+	padding: 0 12px;
+	background: #1e1e1e;
+	border-top: 1px solid #3c3c3c;
+	color: #d4d4d4;
+	font-size: 11px;
+}
+
+body.pb-collapsed .app { display: none; }
+body.pb-collapsed .pb-collapsed-bar { display: flex; }
+
+.pb-collapsed-dot { width: 7px; height: 7px; border-radius: 50%; background: #19aebb; }
+.pb-collapsed-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pb-collapsed-bar button {
+	margin-left: auto;
+	height: 24px;
+	padding: 0 10px;
+	border: 1px solid #8e6e34;
+	border-radius: 5px;
+	background: #3a3225;
+	color: #f0c674;
+	cursor: pointer;
+	font-size: 10px;
+}
+
+.pb-collapsed-bar button:hover { background: #4a3d2a; color: #ffe0a3; }
+
 .circuit-actions { display: flex; gap: 6px; }
 
 .circuit-actions button {

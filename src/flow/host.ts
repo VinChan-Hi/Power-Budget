@@ -89,6 +89,19 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		case 'takePendingBind':
 			return takePendingCircuitBinding();
 
+		case 'collapseWindow': {
+			const width = Number(params?.width) || 0;
+			const height = Number(params?.height) || 0;
+			if (width > 200 && height > 120)
+				lastWindowSize = { width, height };
+			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: 380, height: 44 });
+		}
+
+		case 'restoreWindow': {
+			const size = lastWindowSize ?? { width: 1180, height: 720 };
+			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height });
+		}
+
 		case 'openSchematic': {
 			const context = await getContext();
 			const tabId = await (eda as any).dmt_EditorControl.openDocument(context.pageUuid);
@@ -104,6 +117,8 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 }
 
 let bridgeReady = false;
+const FLOW_WINDOW_ID = 'power-budget-flow-editor';
+let lastWindowSize: { width: number; height: number } | null = null;
 
 /** 注册桥接通道（幂等） */
 export function ensureBridge(): void {
