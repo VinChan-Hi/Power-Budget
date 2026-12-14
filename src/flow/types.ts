@@ -36,6 +36,26 @@ export interface FlowBinding {
 	pinGnd?: string;
 }
 
+/** 连线几何：用于导出/导入精确还原布线与折点 */
+export interface FlowEdgeGeometry {
+	/** 完整 path d，回放时优先使用 */
+	d?: string;
+	/** 起点/终点绝对坐标 */
+	from?: { x: number; y: number };
+	to?: { x: number; y: number };
+	/** 端点相对所属节点的局部坐标 */
+	fromLocal?: { x: number; y: number };
+	toLocal?: { x: number; y: number };
+	/** 端点贴合节点轮廓的方向（horizontal / vertical） */
+	fromAxis?: string;
+	toAxis?: string;
+	/** 端点朝外方向（-1 / 1） */
+	fromOutward?: number;
+	toOutward?: number;
+	/** 拐弯折点 */
+	waypoints?: Array<{ x: number; y: number }>;
+}
+
 /** 流程节点 */
 export interface FlowNode {
 	id: string;
@@ -49,6 +69,8 @@ export interface FlowNode {
 	binding?: FlowBinding;
 	/** 生成结果：器件图元 ID */
 	primitiveId?: string;
+	/** 节点内部 SVG（形状、标题、meta 文本、状态标记），导入时原样还原 */
+	svg?: string;
 }
 
 /** 流程连线 */
@@ -58,6 +80,8 @@ export interface FlowEdge {
 	to: string;
 	layer?: 'power' | 'signal';
 	direction?: 'one-way' | 'two-way';
+	/** 精确布线几何 */
+	geometry?: FlowEdgeGeometry;
 }
 
 /** 完整流程图 */

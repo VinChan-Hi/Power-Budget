@@ -176,6 +176,35 @@ catch {
 	invalidRejected = true;
 }
 
+const richGraph = {
+	nodes: [
+		{ id: 'rich-1', role: 'positive', title: 'A', x: 10, y: 10, svg: '<path class="node-shape" d="M 0 0 H 105 V 30 H 0 Z"/><text class="node-title">A</text>' },
+		{ id: 'rich-2', role: 'negative', title: 'B', x: 200, y: 10, svg: '<rect class="node-shape" width="105" height="30"/>' },
+	],
+	edges: [{
+		id: 'c-rich',
+		from: 'rich-1',
+		to: 'rich-2',
+		direction: 'two-way',
+		geometry: {
+			d: 'M 100 20 H 150 V 20 H 200',
+			from: { x: 100, y: 20 },
+			to: { x: 200, y: 20 },
+			fromLocal: { x: 10, y: 5 },
+			toLocal: { x: 0, y: 5 },
+			fromAxis: 'horizontal',
+			toAxis: 'horizontal',
+			fromOutward: 1,
+			toOutward: -1,
+			waypoints: [{ x: 150, y: 20 }],
+		},
+	}],
+};
+await exported.powerBudgetApplyFlow(richGraph, { mode: 'replace' });
+const richStored = await exported.powerBudgetGetFlow();
+const richNode = richStored.graph?.nodes.find(node => node.id === 'rich-1');
+const richEdge = richStored.graph?.edges.find(edge => edge.id === 'c-rich');
+
 const wires = calls.filter(call => call.type === 'wire.add');
 const flags = calls.filter(call => call.type === 'netFlag.add');
 const component = calls.find(call => call.type === 'component.add');
@@ -209,6 +238,12 @@ if (storedFlow.revision !== merged.revision)
 	failures.push('powerBudgetGetFlow 修订号与写入不一致');
 if (!invalidRejected)
 	failures.push('非法 role 没有被拒绝');
+if (!richNode?.svg?.includes('node-title'))
+	failures.push('节点 SVG 外观没有被保留');
+if (richEdge?.geometry?.d !== 'M 100 20 H 150 V 20 H 200')
+	failures.push('连线路径 d 没有被保留');
+if (richEdge?.direction !== 'two-way' || richEdge?.geometry?.waypoints?.length !== 1)
+	failures.push('连线方向/折点没有被保留');
 if (selection.count !== 2 || selection.designators[0] !== 'U1')
 	failures.push('选区捕获结果异常');
 if (selection.frames?.length !== 1 || selection.bbox?.minX !== 100)

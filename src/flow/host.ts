@@ -22,6 +22,10 @@ import {
 	takePendingCircuitBinding,
 } from './engine';
 
+/** 流程图浮窗 ID 与收起前尺寸（收起/恢复共用） */
+const FLOW_WINDOW_ID = 'power-budget-flow-editor';
+let lastWindowSize: { width: number; height: number } | null = null;
+
 /** 统一方法分发 */
 export async function invoke(method: string, params?: Record<string, any>): Promise<any> {
 	switch (method) {
@@ -109,7 +113,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		}
 
 		case 'ping':
-			return { ok: true, version: '0.3.0' };
+			return { ok: true, version: '0.3.7' };
 
 		default:
 			throw new Error(`未知的桥接方法：${method}`);
@@ -117,8 +121,6 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 }
 
 let bridgeReady = false;
-const FLOW_WINDOW_ID = 'power-budget-flow-editor';
-let lastWindowSize: { width: number; height: number } | null = null;
 
 /** 注册桥接通道（幂等） */
 export function ensureBridge(): void {

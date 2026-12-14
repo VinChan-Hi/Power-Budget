@@ -1614,6 +1614,73 @@
 		saveScene();
 	}
 
+	function pbNodeSvg(node) {
+		const clone = node.cloneNode(true);
+		clone.querySelectorAll('.network-resize-control, .network-resize-handle').forEach(element => element.remove());
+		return clone.innerHTML;
+	}
+
+	function pbSanitizeNodeSvg(svg) {
+		const holder = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+		holder.innerHTML = String(svg || '');
+		holder.querySelectorAll('script, foreignObject').forEach(element => element.remove());
+		holder.querySelectorAll('*').forEach((element) => {
+			for (const attribute of [...element.attributes]) {
+				if (/^on/i.test(attribute.name))
+					element.removeAttribute(attribute.name);
+				else if (/(^|:)href$/i.test(attribute.name) && /^\s*javascript:/i.test(attribute.value))
+					element.removeAttribute(attribute.name);
+			}
+		});
+		return holder.innerHTML;
+	}
+
+	function pbWireGeometry(wire) {
+		const number = value => (Number.isFinite(Number(value)) ? Number(value) : undefined);
+		let waypoints = [];
+		try {
+			waypoints = JSON.parse(wire.dataset.waypoints || '[]');
+		}
+		catch {
+			waypoints = [];
+		}
+		const fromNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.from}"]`);
+		const toNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.to}"]`);
+		const fromMatrix = fromNode?.transform.baseVal.consolidate()?.matrix;
+		const toMatrix = toNode?.transform.baseVal.consolidate()?.matrix;
+		const fromLocal = { x: number(wire.dataset.fromX), y: number(wire.dataset.fromY) };
+		const toLocal = { x: number(wire.dataset.toX), y: number(wire.dataset.toY) };
+		const hasLocal = value => Number.isFinite(value.x) && Number.isFinite(value.y);
+		return {
+			d: wire.getAttribute('d') || undefined,
+			from: hasLocal(fromLocal) ? { x: fromLocal.x + (fromMatrix?.e || 0), y: fromLocal.y + (fromMatrix?.f || 0) } : undefined,
+			to: hasLocal(toLocal) ? { x: toLocal.x + (toMatrix?.e || 0), y: toLocal.y + (toMatrix?.f || 0) } : undefined,
+			fromLocal: hasLocal(fromLocal) ? fromLocal : undefined,
+			toLocal: hasLocal(toLocal) ? toLocal : undefined,
+			fromAxis: wire.dataset.fromAxis || undefined,
+			toAxis: wire.dataset.toAxis || undefined,
+			fromOutward: number(wire.dataset.fromOutward),
+			toOutward: number(wire.dataset.toOutward),
+			waypoints: Array.isArray(waypoints) ? waypoints : [],
+		};
+	}
+
+	function pbPathFromPoints(points) {
+		const [start, ...rest] = points;
+		let d = `M ${start.x} ${start.y}`;
+		let current = start;
+		for (const point of rest) {
+			if (Math.abs(point.x - current.x) < 0.01)
+				d += ` V ${point.y}`;
+			else if (Math.abs(point.y - current.y) < 0.01)
+				d += ` H ${point.x}`;
+			else
+				d += ` H ${point.x} V ${point.y}`;
+			current = point;
+		}
+		return d;
+	}
+
 	function pbGraph() {
 		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')].map((node) => {
 			const matrix = node.transform.baseVal.consolidate()?.matrix;
@@ -1627,6 +1694,7 @@
 				height: Number(node.dataset.height) || undefined,
 				status: node.dataset.status || 'pending',
 				binding: pbBindingOf(node),
+				svg: pbNodeSvg(node),
 			};
 		});
 		const edges = [...diagram.querySelectorAll('.wire[data-connection-id]')].map(wire => ({
@@ -1635,8 +1703,18 @@
 			to: wire.dataset.to,
 			layer: wire.dataset.layer === 'signal' ? 'signal' : 'power',
 			direction: wire.dataset.direction || 'one-way',
+			geometry: pbWireGeometry(wire),
 		})).filter(edge => edge.from && edge.to);
-		return { nodes, edges, meta: { documentTitle: activeDocument.title, projectId: pbContext?.projectId } };
+		return {
+			nodes,
+			edges,
+			meta: {
+				documentTitle: activeDocument.title,
+				projectId: pbContext?.projectId,
+				schematicName: pbContext?.schematicName,
+				pageName: pbContext?.pageName,
+			},
+		};
 	}
 
 	function pbWirePath(fromNode, toNode) {
@@ -1648,7 +1726,7 @@
 		return { start, end, d: `M ${start.x} ${start.y} H ${midX} V ${end.y} H ${end.x}` };
 	}
 
-	function pbApplyGraph(graph) {
+	function pbApplyGraph(graph, documentInfo) {
 		if (!graph || !Array.isArray(graph.nodes))
 			return;
 		snapshot();
@@ -1671,7 +1749,9 @@
 			group.dataset.binding = JSON.stringify(node.binding || {});
 			group.setAttribute('tabindex', '0');
 			group.setAttribute('transform', `translate(${node.x} ${node.y})`);
-			group.innerHTML = definition.shape;
+
+			const restoredSvg = node.svg ? pbSanitizeNodeSvg(node.svg) : '';
+			group.innerHTML = restoredSvg || definition.shape;
 
 			if (node.role === 'ground') {
 				const box = group.querySelector('.network-box');
@@ -1683,16 +1763,18 @@
 				createGroundResizeHandle(group);
 			}
 			else {
-				const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-				title.setAttribute('class', 'node-title');
-				title.setAttribute('x', String(definition.titleX));
-				title.setAttribute('y', String(definition.titleY));
-				title.setAttribute('text-anchor', 'middle');
-				title.textContent = node.title || definition.title;
-				group.append(title);
+				if (!group.querySelector('.node-title')) {
+					const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+					title.setAttribute('class', 'node-title');
+					title.setAttribute('x', String(definition.titleX));
+					title.setAttribute('y', String(definition.titleY));
+					title.setAttribute('text-anchor', 'middle');
+					title.textContent = node.title || definition.title;
+					group.append(title);
+				}
 
 				const bindingText = [node.binding?.designator, node.binding?.name].filter(Boolean).join(' · ');
-				if (bindingText) {
+				if (bindingText && !group.querySelector('.node-meta')) {
 					const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
 					meta.setAttribute('class', 'node-meta');
 					meta.setAttribute('x', String(definition.titleX));
@@ -1727,15 +1809,57 @@
 			if (!fromNode || !toNode)
 				continue;
 			const layer = edge.layer === 'signal' ? 'signal' : 'power';
+			const geometry = edge.geometry || {};
+			const route = pbWirePath(fromNode, toNode);
+			const fromMatrix = fromNode.transform.baseVal.consolidate()?.matrix;
+			const toMatrix = toNode.transform.baseVal.consolidate()?.matrix;
+			const start = geometry.from
+				|| (geometry.fromLocal ? { x: geometry.fromLocal.x + (fromMatrix?.e || 0), y: geometry.fromLocal.y + (fromMatrix?.f || 0) } : route.start);
+			const end = geometry.to
+				|| (geometry.toLocal ? { x: geometry.toLocal.x + (toMatrix?.e || 0), y: geometry.toLocal.y + (toMatrix?.f || 0) } : route.end);
+			const waypoints = Array.isArray(geometry.waypoints) ? geometry.waypoints : [];
 			const wire = document.createElementNS('http://www.w3.org/2000/svg', 'path');
 			wire.setAttribute('class', `wire${layer === 'signal' ? ' signal-wire' : ''}`);
-			wire.setAttribute('marker-end', `url(#arrow-${layer})`);
-			const route = pbWirePath(fromNode, toNode);
-			wire.setAttribute('d', route.d);
-			initializeConnectionWire(wire, fromNode, route.start, toNode, route.end, [], layer, edge.direction || 'one-way');
+			wire.setAttribute('d', geometry.d || pbPathFromPoints([start, ...waypoints, end]));
+			initializeConnectionWire(wire, fromNode, start, toNode, end, waypoints, layer, edge.direction || 'one-way');
+			if (geometry.fromLocal) {
+				wire.dataset.fromX = String(geometry.fromLocal.x);
+				wire.dataset.fromY = String(geometry.fromLocal.y);
+				wire.dataset.fromAxis = geometry.fromAxis || wire.dataset.fromAxis || '';
+				if (geometry.fromOutward !== undefined)
+					wire.dataset.fromOutward = String(geometry.fromOutward);
+			}
+			if (geometry.toLocal) {
+				wire.dataset.toX = String(geometry.toLocal.x);
+				wire.dataset.toY = String(geometry.toLocal.y);
+				wire.dataset.toAxis = geometry.toAxis || wire.dataset.toAxis || '';
+				if (geometry.toOutward !== undefined)
+					wire.dataset.toOutward = String(geometry.toOutward);
+			}
 			if (edge.id)
 				wire.dataset.connectionId = edge.id;
+			setConnectionMarkers(wire);
 			(layer === 'signal' ? signalLayer : powerLayer).append(wire);
+		}
+
+		if (documentInfo) {
+			const viewBox = documentInfo.viewBox;
+			if (viewBox && [viewBox.x, viewBox.y, viewBox.width, viewBox.height].every(value => Number.isFinite(Number(value))))
+				setViewBox({ x: Number(viewBox.x), y: Number(viewBox.y), width: Number(viewBox.width), height: Number(viewBox.height) });
+			const gridSetting = document.querySelector('#grid-setting');
+			if (gridSetting && typeof documentInfo.grid === 'boolean') {
+				gridSetting.checked = documentInfo.grid;
+				app.classList.toggle('no-grid', !gridSetting.checked);
+			}
+			const snapSetting = document.querySelector('#snap-setting');
+			if (snapSetting && typeof documentInfo.snap === 'boolean')
+				snapSetting.checked = documentInfo.snap;
+			if (documentInfo.activeLayer === 'power' || documentInfo.activeLayer === 'signal')
+				activeLayer = documentInfo.activeLayer;
+			if (documentInfo.title) {
+				activeDocument.title = documentInfo.title;
+				renderTabs();
+			}
 		}
 
 		activeDocument.empty = graph.nodes.length === 0;
@@ -2247,11 +2371,18 @@
 		const graph = pbGraph();
 		const payload = {
 			format: 'power-budget-flow',
-			version: 1,
+			version: 2,
 			exportedAt: new Date().toISOString(),
 			project: pbContext
 				? { projectId: pbContext.projectId, schematicName: pbContext.schematicName, pageName: pbContext.pageName }
 				: undefined,
+			document: {
+				title: activeDocument.title,
+				viewBox: { ...currentViewBox },
+				activeLayer,
+				grid: document.querySelector('#grid-setting')?.checked ?? true,
+				snap: document.querySelector('#snap-setting')?.checked ?? true,
+			},
 			graph,
 		};
 		const name = `${(activeDocument.title || 'power-budget').replace(/[\\/:*?"<>|\s]+/g, '-')}.powerbudget.json`;
@@ -2284,9 +2415,9 @@
 				if (!graph || !Array.isArray(graph.nodes))
 					throw new Error('不是有效的流程图工程文件');
 				const result = await pbRequest('applyFlow', { graph, mode: 'replace' });
-				pbApplyGraph(graph);
+				pbApplyGraph(graph, payload.document);
 				pbRevision = Number(result.revision) || 0;
-				pbLog(`已导入流程图工程：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线`);
+				pbLog(`已导入流程图工程：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线（含 ${(graph.edges || []).filter(edge => edge.geometry?.d).length} 条还原布线）`);
 				notify('流程图工程已导入');
 			}
 			catch (error) {
@@ -2300,6 +2431,87 @@
 			}
 		};
 		reader.readAsText(file, 'utf-8');
+	}
+
+	/* ---------- 导出 → 导入自检 ---------- */
+
+	function pbRoundTripCheck() {
+		const before = pbGraph();
+		const beforeDoc = {
+			title: activeDocument.title,
+			viewBox: { ...currentViewBox },
+			activeLayer,
+			grid: document.querySelector('#grid-setting')?.checked ?? true,
+			snap: document.querySelector('#snap-setting')?.checked ?? true,
+		};
+		const sceneBackup = serializedScene();
+		const diffs = [];
+		try {
+			pbApplyGraph(JSON.parse(JSON.stringify(before)), beforeDoc);
+			const after = pbGraph();
+			if (before.nodes.length !== after.nodes.length)
+				diffs.push(`节点数量 ${before.nodes.length} → ${after.nodes.length}`);
+			for (const node of before.nodes) {
+				const match = after.nodes.find(item => item.id === node.id);
+				if (!match) {
+					diffs.push(`缺少节点 ${node.id}`);
+					continue;
+				}
+				if (match.x !== node.x || match.y !== node.y)
+					diffs.push(`节点「${node.title}」位置 ${node.x},${node.y} → ${match.x},${match.y}`);
+				if ((match.svg || '') !== (node.svg || ''))
+					diffs.push(`节点「${node.title}」外观变化`);
+				if (JSON.stringify(match.binding || {}) !== JSON.stringify(node.binding || {}))
+					diffs.push(`节点「${node.title}」绑定信息变化`);
+			}
+			if (before.edges.length !== after.edges.length)
+				diffs.push(`连线数量 ${before.edges.length} → ${after.edges.length}`);
+			for (const edge of before.edges) {
+				const match = after.edges.find(item => item.id === edge.id);
+				if (!match) {
+					diffs.push(`缺少连线 ${edge.id}`);
+					continue;
+				}
+				if ((match.geometry?.d || '') !== (edge.geometry?.d || ''))
+					diffs.push(`连线 ${edge.id} 路径变化`);
+				if (match.direction !== edge.direction)
+					diffs.push(`连线 ${edge.id} 方向变化`);
+			}
+		}
+		catch (error) {
+			diffs.push(`导入异常：${error.message}`);
+		}
+		finally {
+			replaceScene(sceneBackup);
+			activeDocument.title = beforeDoc.title;
+			setViewBox(beforeDoc.viewBox);
+			activeLayer = beforeDoc.activeLayer;
+			const gridSetting = document.querySelector('#grid-setting');
+			if (gridSetting) {
+				gridSetting.checked = beforeDoc.grid;
+				app.classList.toggle('no-grid', !gridSetting.checked);
+			}
+			const snapSetting = document.querySelector('#snap-setting');
+			if (snapSetting)
+				snapSetting.checked = beforeDoc.snap;
+			renderTabs();
+			resetHistory();
+			updateSelection(null);
+			applyLayer();
+			saveScene();
+		}
+		if (diffs.length) {
+			for (const diff of diffs.slice(0, 10))
+				pbLog(`自检差异：${diff}`);
+			pbLog(`导出 → 导入自检完成：${diffs.length} 处差异`);
+			notify(`自检发现 ${diffs.length} 处差异`);
+		}
+		else {
+			pbLog('导出 → 导入自检通过：节点、外观、绑定、连线与折点完全一致');
+			notify('自检通过：导出/导入一致');
+		}
+		document.querySelector('#file-menu').hidden = true;
+		return diffs;
 	}
 
 	/* ---------- 事件绑定 ---------- */
@@ -2356,6 +2568,10 @@
 		document.querySelector('#file-import-input')?.click();
 	});
 	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
+	document.querySelector('#file-roundtrip')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		pbRoundTripCheck();
+	});
 	document.querySelector('#open-schematic')?.addEventListener('click', async () => {
 		try {
 			await pbRequest('openSchematic');
@@ -2428,4 +2644,31 @@
 		if (connected)
 			pbCheckUpdates(true);
 	});
+
+	window.powerBudgetDebug = {
+		graph: pbGraph,
+		apply: pbApplyGraph,
+		roundTrip: pbRoundTripCheck,
+	};
+
+	// 无头自检：file://.../iframe/index.html?selftest=1 会跑一次导出→导入并把结果写进 DOM
+	if (new URLSearchParams(window.location.search).has('selftest')) {
+		window.setTimeout(() => {
+			try {
+				const diffs = pbRoundTripCheck();
+				const report = document.createElement('pre');
+				report.id = 'pb-selftest-report';
+				report.textContent = JSON.stringify({ ok: diffs.length === 0, diffs }, null, 2);
+				document.body.append(report);
+				document.title = diffs.length ? `SELFTEST_FAIL_${diffs.length}` : 'SELFTEST_OK';
+			}
+			catch (error) {
+				document.title = 'SELFTEST_ERROR';
+				const report = document.createElement('pre');
+				report.id = 'pb-selftest-report';
+				report.textContent = String(error && error.stack ? error.stack : error);
+				document.body.append(report);
+			}
+		}, 300);
+	}
 })();

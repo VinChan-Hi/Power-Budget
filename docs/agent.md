@@ -60,6 +60,24 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
 - 坐标超出范围会被夹到 0-1040 / 0-680；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。
 
+### 精确外观与布线（可选）
+
+编辑器导出时会额外带上两个字段，用于像素级还原；Agent 手写流程图时**不需要**填，缺省会按角色画默认形状与正交路由：
+
+- `node.svg`：节点内部 SVG（形状、标题、`meta` 文本、状态标记），导入时原样回填。
+- `edge.geometry`：`{ d, from, to, fromLocal, toLocal, fromAxis, toAxis, fromOutward, toOutward, waypoints }`，其中 `d` 是完整路径，`waypoints` 是拐弯折点，`fromLocal` / `toLocal` 是相对节点的锚点。
+
+```json
+{
+  "nodes": [{ "id": "u1", "role": "convert", "title": "降压 5V", "x": 300, "y": 80,
+    "svg": "<path class=\"node-shape\" d=\"...\"/><text class=\"node-title\">降压 5V</text>",
+    "binding": { "name": "AMS1117-5.0", "libraryUuid": "<lib>", "vin": "VBUS_24V", "vout": "VOUT_5V", "gndNet": "GND" } }],
+  "edges": [{ "id": "c1", "from": "bat", "to": "u1", "direction": "two-way",
+    "geometry": { "d": "M 165 105 H 300", "fromLocal": { "x": 0, "y": 15 }, "toLocal": { "x": -60, "y": 0 },
+      "fromAxis": "horizontal", "toAxis": "horizontal", "waypoints": [] } }]
+}
+```
+
 ## 完整示例：24V → 5V → 3.3V
 
 ```json

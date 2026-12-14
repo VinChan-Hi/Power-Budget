@@ -15,6 +15,7 @@ import type {
 	DeviceSummary,
 	FlowBinding,
 	FlowEdge,
+	FlowEdgeGeometry,
 	FlowGraph,
 	FlowNode,
 	FlowRole,
@@ -382,6 +383,38 @@ function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
 
+function normalizePoint(value: any): { x: number; y: number } | undefined {
+	if (!value || typeof value !== 'object')
+		return undefined;
+	const x = Number(value.x);
+	const y = Number(value.y);
+	return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : undefined;
+}
+
+/** 保留连线几何，保证导入后布线与折点精确还原 */
+function normalizeEdgeGeometry(raw: any): FlowEdgeGeometry | undefined {
+	if (!raw || typeof raw !== 'object')
+		return undefined;
+	const waypoints = Array.isArray(raw.waypoints)
+		? raw.waypoints
+				.map((item: any) => normalizePoint(item))
+				.filter((item: { x: number; y: number } | undefined): item is { x: number; y: number } => Boolean(item))
+		: undefined;
+	const geometry: FlowEdgeGeometry = {
+		d: typeof raw.d === 'string' ? raw.d.slice(0, 20000) : undefined,
+		from: normalizePoint(raw.from),
+		to: normalizePoint(raw.to),
+		fromLocal: normalizePoint(raw.fromLocal),
+		toLocal: normalizePoint(raw.toLocal),
+		fromAxis: typeof raw.fromAxis === 'string' ? raw.fromAxis : undefined,
+		toAxis: typeof raw.toAxis === 'string' ? raw.toAxis : undefined,
+		fromOutward: Number.isFinite(Number(raw.fromOutward)) ? Number(raw.fromOutward) : undefined,
+		toOutward: Number.isFinite(Number(raw.toOutward)) ? Number(raw.toOutward) : undefined,
+		waypoints,
+	};
+	return Object.values(geometry).some(value => value !== undefined) ? geometry : undefined;
+}
+
 /**
  * 校验并规范化 Agent 传入的流程图。
  * 报错信息直接指出第几个节点、哪个字段不合法，便于 Agent 自愈重试。
@@ -418,6 +451,7 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			height: Number.isFinite(Number(nodeRaw?.height)) ? Number(nodeRaw.height) : undefined,
 			status: nodeRaw?.status ? String(nodeRaw.status) : 'pending',
 			binding,
+			svg: typeof nodeRaw?.svg === 'string' && nodeRaw.svg.trim() ? nodeRaw.svg.slice(0, 20000) : undefined,
 		};
 	});
 
@@ -432,10 +466,12 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 		if ((!ids.has(from) && !knownIds?.has(from)) || (!ids.has(to) && !knownIds?.has(to)))
 			throw new Error(`第 ${index + 1} 条连线 ${from || '(空)'} -> ${to || '(空)'} 引用了不存在的节点`);
 		return {
+			id: edgeRaw?.id ? String(edgeRaw.id) : undefined,
 			from,
 			to,
 			layer: edgeRaw?.layer === 'signal' ? 'signal' : 'power',
 			direction: edgeRaw?.direction === 'two-way' ? 'two-way' : 'one-way',
+			geometry: normalizeEdgeGeometry(edgeRaw?.geometry),
 		};
 	});
 
