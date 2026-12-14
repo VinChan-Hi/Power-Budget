@@ -22,6 +22,7 @@ import {
 	readStoredGraph,
 	saveGraph,
 	searchDevices,
+	setPendingCircuitBinding,
 	status,
 } from './flow/engine';
 import { ensureBridge } from './flow/host';
@@ -92,6 +93,35 @@ export async function generateSchematicMenu(): Promise<void> {
 	);
 }
 
+/** 菜单：把原理图当前选区绑定到流程图节点 */
+export async function bindCircuitToFlowMenu(): Promise<void> {
+	ensureBridge();
+	const selection = await captureSelection();
+	if (!selection.count) {
+		eda.sys_Dialog.showInformationMessage(
+			'请先在原理图中选中一段电路（可框选器件，或选中一个矩形框）再执行。',
+			'电源预算 · 绑定选中电路',
+		);
+		return;
+	}
+	setPendingCircuitBinding(selection);
+	const opened = await eda.sys_IFrame.openIFrame(
+		'/iframe/index.html',
+		1180,
+		720,
+		'power-budget-flow-editor',
+		{
+			title: '电源预算 - 电源树与原理图联动',
+			minimizeButton: true,
+			minimizeStyle: 'constricted',
+			maximizeButton: false,
+			grayscaleMask: false,
+		},
+	);
+	if (!opened)
+		await eda.sys_IFrame.showIFrame('power-budget-flow-editor');
+}
+
 /* ------------------------------------------------------------------ */
 /* Agent / CLI 接口                                                   */
 /* ------------------------------------------------------------------ */
@@ -135,10 +165,13 @@ export async function powerBudgetCaptureSelection() {
 	return captureSelection();
 }
 
-/** 在原理图中选中节点绑定的电路 */
-export async function powerBudgetFocusCircuit(primitiveIds: string[]): Promise<boolean> {
+/** 在原理图中选中节点绑定的电路；传 bbox 时按区域适应缩放 */
+export async function powerBudgetFocusCircuit(
+	primitiveIds: string[],
+	options?: { bbox?: { minX: number; minY: number; maxX: number; maxY: number }; hideWindow?: boolean; schematicName?: string; pageName?: string },
+): Promise<boolean> {
 	ensureBridge();
-	return focusCircuit(primitiveIds);
+	return focusCircuit(primitiveIds, options);
 }
 
 /** 按流程图生成原理图（流程图 → 原理图）；不传参数时使用上次保存的流程图 */

@@ -37,6 +37,8 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
         "circuit": {                          // 可选：绑定的原理图电路
           "primitiveIds": ["<id>"],           // 图元 ID，用于定位
           "designators": ["C1", "C2"],        // 位号，便于阅读
+          "frames": [{ "primitiveId": "<id>", "x": 100, "y": 200, "width": 400, "height": 300 }],
+          "bbox": { "minX": 100, "minY": 200, "maxX": 500, "maxY": 500 },
           "count": 2,
           "schematicName": "Schematic1_1",
           "pageName": "P1",
@@ -116,22 +118,30 @@ lceda-pro invoke ... --fn powerBudgetApplyFlow \
 
 ## 绑定一段原理图电路
 
-节点可以关联原理图里的一段电路（图元 ID + 位号），用于“这个电源节点对应哪块电路”的追溯：
+节点可以关联原理图里的一段电路：在原理图用矩形工具画框（可同时选中框和器件），选区会记录**图元 ID、位号、矩形框 ID 与包围盒**：
 
 ```bash
-# 1. 在原理图里框选一段电路，然后读取当前选区
+# 1. 在原理图里画框并选中，然后读取当前选区
 lceda-pro invoke ... --fn powerBudgetCaptureSelection
-# 返回 { primitiveIds, designators, count, schematicName, pageName, capturedAt }
+# 返回 { primitiveIds, designators, frames:[{primitiveId,x,y,width,height}], bbox:{minX,minY,maxX,maxY}, count, schematicName, pageName, capturedAt }
 
 # 2. 把选区写进节点的 binding.circuit（通过 powerBudgetApplyFlow merge）
 lceda-pro invoke ... --fn powerBudgetApplyFlow \
-  --args '{"graph":{"nodes":[{"id":"buck5","role":"convert","title":"降压至 5V","x":300,"y":90,"binding":{"circuit":{"primitiveIds":["..."],"designators":["C1"],"count":1}}}],"edges":[]},"mode":"merge"}'
+  --args '{"graph":{"nodes":[{"id":"buck5","role":"convert","title":"降压至 5V","x":300,"y":90,"binding":{"circuit":{"primitiveIds":["..."],"designators":["C1"],"frames":[{"primitiveId":"...","x":100,"y":200,"width":400,"height":300}],"bbox":{"minX":100,"minY":200,"maxX":500,"maxY":500},"count":1}}}],"edges":[]},"mode":"merge"}'
 
-# 3. 后续定位：在原理图中选中这些图元
-lceda-pro invoke ... --fn powerBudgetFocusCircuit --args '{"primitiveIds":["..."]}'
+# 3. 定位：打开图页、选中图元，并按矩形框包围盒适应缩放
+lceda-pro invoke ... --fn powerBudgetFocusCircuit \
+  --args '{"primitiveIds":["..."],"bbox":{"minX":100,"minY":200,"maxX":500,"maxY":500}}'
 ```
 
-编辑器里对应操作：选中节点 → 参数面板「关联电路」→ **读取 EDA 当前选区** / **定位** / **解除**。选区会随导出的流程图工程一起保存。
+编辑器里对应操作：
+
+- 选中节点 → 参数面板「关联电路」→ **读取 EDA 当前选区** / **定位** / **解除**；
+- 面板会用 `renderRegion` 显示矩形区域的只读预览；
+- **双击节点**会收起浮窗并跳转到电路（`hideWindow: true`）；
+- 原理图菜单 **高级 → 电源预算 → 绑定选中电路到流程图** 可把选区带入流程图，进入“点节点完成绑定”模式（替代当前客户端不支持的原理图右键菜单）。
+
+选区（含矩形框与包围盒）随导出的流程图工程一起保存。
 
 ## 生成原理图
 

@@ -15,9 +15,11 @@ import {
 	getContext,
 	getStoredFlow,
 	readFlowFromSchematic,
+	renderCircuitPreview,
 	saveGraph,
 	searchDevices,
 	status,
+	takePendingCircuitBinding,
 } from './engine';
 
 /** 统一方法分发 */
@@ -69,7 +71,23 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return captureSelection();
 
 		case 'focusCircuit':
-			return focusCircuit(Array.isArray(params?.primitiveIds) ? params.primitiveIds : []);
+			return focusCircuit(Array.isArray(params?.primitiveIds) ? params.primitiveIds : [], {
+				bbox: params?.bbox,
+				hideWindow: Boolean(params?.hideWindow),
+				schematicName: params?.schematicName,
+				pageName: params?.pageName,
+			});
+
+		case 'renderCircuitPreview':
+			if (!params?.bbox)
+				throw new Error('缺少预览区域');
+			return renderCircuitPreview(params.bbox, {
+				schematicName: params?.schematicName,
+				pageName: params?.pageName,
+			});
+
+		case 'takePendingBind':
+			return takePendingCircuitBinding();
 
 		case 'openSchematic': {
 			const context = await getContext();

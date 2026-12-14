@@ -1768,11 +1768,54 @@
 			return;
 		const circuit = binding.circuit;
 		if (circuit && circuit.count) {
-			const names = (circuit.designators || []).join('、') || `${circuit.count} 个图元`;
-			info.textContent = `已关联：${names} · ${circuit.schematicName || ''}/${circuit.pageName || ''}`;
+			info.textContent = `已关联：${pbCircuitSummary(circuit)} · ${circuit.schematicName || ''}/${circuit.pageName || ''}`;
 		}
 		else {
-			info.textContent = '未关联：在原理图里选中一段电路后点「读取 EDA 当前选区」';
+			info.textContent = '未关联：在原理图里选中一段电路或矩形框后点「读取 EDA 当前选区」';
+		}
+		pbRenderCircuitPreview(circuit);
+	}
+
+	function pbCircuitSummary(circuit) {
+		if (!circuit)
+			return '';
+		const parts = [];
+		if (circuit.frames?.length)
+			parts.push(`矩形框 ${circuit.frames.length} 个`);
+		if (circuit.designators?.length)
+			parts.push(circuit.designators.join('、'));
+		return parts.join(' · ') || `${circuit.count || 0} 个图元`;
+	}
+
+	let pbPreviewKey = '';
+
+	async function pbRenderCircuitPreview(circuit) {
+		const image = document.querySelector('#pb-circuit-preview');
+		if (!image)
+			return;
+		if (!circuit?.bbox) {
+			image.hidden = true;
+			image.removeAttribute('src');
+			pbPreviewKey = '';
+			return;
+		}
+		const key = `${circuit.schematicName || ''}|${circuit.pageName || ''}|${JSON.stringify(circuit.bbox)}`;
+		if (key === pbPreviewKey && image.getAttribute('src'))
+			return;
+		pbPreviewKey = key;
+		try {
+			const dataUrl = await pbRequest('renderCircuitPreview', {
+				bbox: circuit.bbox,
+				schematicName: circuit.schematicName,
+				pageName: circuit.pageName,
+			});
+			if (dataUrl && pbPreviewKey === key) {
+				image.src = dataUrl;
+				image.hidden = false;
+			}
+		}
+		catch {
+			image.hidden = true;
 		}
 	}
 
@@ -1859,7 +1902,7 @@
 			}
 			pbSetBinding(node, { ...pbBindingOf(node), circuit: selection });
 			pbRenderBindingFields();
-			pbLog(`已关联电路：${(selection.designators || []).join('、') || `${selection.count} 个图元`}`);
+			pbLog(`已关联电路：${pbCircuitSummary(selection)}`);
 		}
 		catch (error) {
 			pbLog(`读取选区失败：${error.message}`);
@@ -1874,8 +1917,13 @@
 			return;
 		}
 		try {
-			await pbRequest('focusCircuit', { primitiveIds: circuit.primitiveIds });
-			pbLog(`已定位到关联电路：${(circuit.designators || []).join('、') || `${circuit.count} 个图元`}`);
+			await pbRequest('focusCircuit', {
+				primitiveIds: circuit.primitiveIds,
+				bbox: circuit.bbox,
+				schematicName: circuit.schematicName,
+				pageName: circuit.pageName,
+			});
+			pbLog(`已定位到关联电路：${pbCircuitSummary(circuit)}`);
 		}
 		catch (error) {
 			pbLog(`定位失败：${error.message}`);
@@ -1891,6 +1939,44 @@
 		pbSetBinding(node, binding);
 		pbRenderBindingFields();
 		pbLog('已解除节点与电路的关联');
+	}
+
+	async function pbJumpToCircuit(circuit) {
+		try {
+			await pbRequest('focusCircuit', {
+				primitiveIds: circuit.primitiveIds,
+				bbox: circuit.bbox,
+				schematicName: circuit.schematicName,
+				pageName: circuit.pageName,
+				hideWindow: true,
+			});
+		}
+		catch (error) {
+			notify(`跳转失败：${error.message}`);
+		}
+	}
+
+	let pbPickCircuit = null;
+
+	async function pbPollPendingBind() {
+		if (pbPickCircuit)
+			return;
+		try {
+			const pending = await pbRequest('takePendingBind');
+			if (!pending?.count)
+				return;
+			pbPickCircuit = pending;
+			document.body.classList.add('pb-picking');
+			notify('已捕获电路：点击一个节点完成绑定');
+			pbLog(`待绑定电路：${pbCircuitSummary(pending)}；点击节点完成绑定`);
+			if (inspectorMode !== 'tree') {
+				inspectorMode = 'tree';
+				renderInspector();
+			}
+		}
+		catch {
+			// 轮询失败静默处理
+		}
 	}
 
 	/* ---------- EDA 编辑器视图 ---------- */
@@ -2283,8 +2369,33 @@
 	window.addEventListener('pb:selection', (event) => {
 		pbSelectedId = event.detail;
 		pbRenderBindingFields();
+		if (pbPickCircuit && pbSelectedId) {
+			const node = pbNode(pbSelectedId);
+			if (node) {
+				pbSetBinding(node, { ...pbBindingOf(node), circuit: pbPickCircuit });
+				const summary = pbCircuitSummary(pbPickCircuit);
+				pbPickCircuit = null;
+				document.body.classList.remove('pb-picking');
+				pbRenderBindingFields();
+				notify('电路已绑定到节点');
+				pbLog(`已绑定电路到节点：${summary}`);
+			}
+		}
 	});
 
+	diagram.addEventListener('dblclick', (event) => {
+		const node = event.target.closest?.('.flow-node:not(.placement-preview)');
+		if (!node)
+			return;
+		const circuit = pbBindingOf(node).circuit;
+		if (!circuit?.primitiveIds?.length)
+			return;
+		event.preventDefault();
+		event.stopPropagation();
+		pbJumpToCircuit(circuit);
+	});
+
+	window.setInterval(() => pbPollPendingBind(), 1200);
 	window.setInterval(() => pbCheckUpdates(false), 5000);
 	pbRenderBindingFields();
 	pbRefreshContext().then((connected) => {

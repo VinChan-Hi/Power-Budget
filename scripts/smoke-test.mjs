@@ -32,6 +32,8 @@ const eda = {
 	dmt_EditorControl: {
 		openDocument: async () => 'tab-1',
 		waitForDocumentReady: async () => true,
+		zoomToRegion: async () => true,
+		zoomToSelectedPrimitives: async () => ({}),
 	},
 	lib_Device: {
 		search: async () => [{
@@ -85,6 +87,15 @@ const eda = {
 		clearSelected: async () => true,
 		doSelectPrimitives: async () => true,
 	},
+	sch_PrimitiveRectangle: {
+		getAll: async () => [{
+			getState_PrimitiveId: () => 'prim-2',
+			getState_TopLeftX: () => 100,
+			getState_TopLeftY: () => 200,
+			getState_Width: () => 400,
+			getState_Height: () => 300,
+		}],
+	},
 	sys_Storage: {
 		setExtensionUserConfig: async (key, value) => {
 			storage.set(key, value);
@@ -92,7 +103,7 @@ const eda = {
 		},
 		getExtensionUserConfig: key => storage.get(key),
 	},
-	sys_IFrame: { openIFrame: async () => true },
+	sys_IFrame: { openIFrame: async () => true, hideIFrame: async () => true },
 	sys_Dialog: { showInformationMessage: () => undefined },
 	sys_I18n: { text: () => '电源预算' },
 };
@@ -199,6 +210,8 @@ if (!invalidRejected)
 	failures.push('非法 role 没有被拒绝');
 if (selection.count !== 2 || selection.designators[0] !== 'U1')
 	failures.push('选区捕获结果异常');
+if (selection.frames?.length !== 1 || selection.bbox?.minX !== 100)
+	failures.push('矩形框/包围盒捕获异常');
 if (!focused)
 	failures.push('电路定位失败');
 

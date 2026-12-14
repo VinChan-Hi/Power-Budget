@@ -530,17 +530,37 @@ export async function getStoredFlow(): Promise<{ graph?: FlowGraph; revision: nu
 	};
 }
 
+/** 原理图里被选中的矩形框 */
+export interface CircuitFrame {
+	primitiveId: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+/** 轴对齐包围盒，原理图坐标为 10 mil */
+export interface CircuitBBox {
+	minX: number;
+	minY: number;
+	maxX: number;
+	maxY: number;
+}
+
 /** 原理图选区快照，用于把流程图节点绑定到一段电路 */
 export interface CircuitSelection {
 	primitiveIds: string[];
 	designators: string[];
+	/** 选区里包含的矩形框，用于定位与区域截图 */
+	frames: CircuitFrame[];
+	bbox?: CircuitBBox;
 	count: number;
 	schematicName: string;
 	pageName: string;
 	capturedAt: string;
 }
 
-/** 读取原理图当前选区 */
+/** 读取原理图当前选区（器件位号 + 矩形框 + 包围盒） */
 export async function captureSelection(): Promise<CircuitSelection> {
 	const context = await getContext();
 	await ensurePageOpen(context);
@@ -557,9 +577,37 @@ export async function captureSelection(): Promise<CircuitSelection> {
 			// 非器件图元没有位号，忽略
 		}
 	}
+
+	const idSet = new Set<string>(ids);
+	const rectangles: any[] = await E().sch_PrimitiveRectangle.getAll() ?? [];
+	const frames: CircuitFrame[] = [];
+	for (const rectangle of rectangles) {
+		const primitiveId = rectangle?.getState_PrimitiveId?.();
+		if (!primitiveId || !idSet.has(primitiveId))
+			continue;
+		frames.push({
+			primitiveId,
+			x: Number(rectangle.getState_TopLeftX?.() ?? 0),
+			y: Number(rectangle.getState_TopLeftY?.() ?? 0),
+			width: Number(rectangle.getState_Width?.() ?? 0),
+			height: Number(rectangle.getState_Height?.() ?? 0),
+		});
+	}
+
+	const bbox = frames.length
+		? {
+				minX: Math.min(...frames.map(frame => frame.x)),
+				minY: Math.min(...frames.map(frame => frame.y)),
+				maxX: Math.max(...frames.map(frame => frame.x + frame.width)),
+				maxY: Math.max(...frames.map(frame => frame.y + frame.height)),
+			}
+		: undefined;
+
 	return {
 		primitiveIds: [...ids],
 		designators,
+		frames,
+		bbox,
 		count: ids.length,
 		schematicName: context.schematicName,
 		pageName: context.pageName,
@@ -567,14 +615,118 @@ export async function captureSelection(): Promise<CircuitSelection> {
 	};
 }
 
-/** 在原理图中选中已绑定的电路 */
-export async function focusCircuit(primitiveIds: string[]): Promise<boolean> {
+/** 在工程里按名称找到图页 UUID */
+async function resolvePageUuid(schematicName?: string, pageName?: string): Promise<string | undefined> {
+	if (!schematicName || !pageName)
+		return undefined;
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	const items: any[] = Array.isArray(info?.data) ? info.data : [];
+	const schematics: any[] = [];
+	for (const item of items) {
+		if (item?.schematic)
+			schematics.push(item.schematic);
+		if (item?.itemType === 'Schematic')
+			schematics.push(item);
+	}
+	const schematic = schematics.find(item => item.name === schematicName);
+	return schematic?.page?.find((page: any) => page.name === pageName)?.uuid;
+}
+
+/**
+ * 在原理图中选中并缩放到已绑定的电路。
+ * 有矩形框时按框的包围盒 zoomToRegion，否则适应选中图元。
+ */
+export async function focusCircuit(
+	primitiveIds: string[],
+	options: {
+		bbox?: CircuitBBox;
+		hideWindow?: boolean;
+		schematicName?: string;
+		pageName?: string;
+	} = {},
+): Promise<boolean> {
 	if (!Array.isArray(primitiveIds) || !primitiveIds.length)
 		throw new Error('没有可定位的电路图元');
 	const context = await getContext();
-	await ensurePageOpen(context);
+	const pageUuid = await resolvePageUuid(options.schematicName, options.pageName) ?? context.pageUuid;
+	const tabId = await E().dmt_EditorControl.openDocument(pageUuid);
+	if (tabId)
+		await E().dmt_EditorControl.waitForDocumentReady(tabId);
 	await E().sch_SelectControl.clearSelected();
-	return Boolean(await E().sch_SelectControl.doSelectPrimitives(primitiveIds));
+	const selected = Boolean(await E().sch_SelectControl.doSelectPrimitives(primitiveIds));
+
+	try {
+		if (options.bbox)
+			await E().dmt_EditorControl.zoomToRegion(options.bbox.minX, options.bbox.maxX, options.bbox.minY, options.bbox.maxY, tabId);
+		else if (selected)
+			await E().dmt_EditorControl.zoomToSelectedPrimitives(tabId);
+	}
+	catch {
+		// 缩放是增强行为，失败不影响选中结果
+	}
+
+	if (options.hideWindow) {
+		try {
+			await E().sys_IFrame.hideIFrame('power-budget-flow-editor');
+		}
+		catch {
+			// 窗口不存在时忽略
+		}
+	}
+	return selected;
+}
+
+/** 对绑定的矩形区域做只读截图，供流程图面板预览 */
+export async function renderCircuitPreview(
+	bbox: CircuitBBox,
+	page: { schematicName?: string; pageName?: string } = {},
+): Promise<string | undefined> {
+	const context = await getContext();
+	const result = await E().sch_Document.renderRegion({
+		projectId: context.projectId,
+		schematicName: page.schematicName || context.schematicName,
+		pageName: page.pageName || context.pageName,
+		region: { minX: bbox.minX, minY: bbox.minY, maxX: bbox.maxX, maxY: bbox.maxY },
+		width: 520,
+		format: 'png',
+	});
+	const file = unwrap<any>(result);
+	if (!file || typeof file.arrayBuffer !== 'function')
+		return undefined;
+	const buffer = await file.arrayBuffer();
+	return `data:image/png;base64,${bytesToBase64(new Uint8Array(buffer))}`;
+}
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** 纯 JS base64，避免依赖宿主 btoa/Buffer */
+function bytesToBase64(bytes: Uint8Array): string {
+	let output = '';
+	for (let index = 0; index < bytes.length; index += 3) {
+		const first = bytes[index];
+		const second = bytes[index + 1];
+		const third = bytes[index + 2];
+		const triple = (first << 16) | ((second ?? 0) << 8) | (third ?? 0);
+		output += BASE64_CHARS[(triple >> 18) & 63];
+		output += BASE64_CHARS[(triple >> 12) & 63];
+		output += second === undefined ? '=' : BASE64_CHARS[(triple >> 6) & 63];
+		output += third === undefined ? '=' : BASE64_CHARS[triple & 63];
+	}
+	return output;
+}
+
+let pendingCircuitBinding: CircuitSelection | null = null;
+
+/** 菜单“绑定选中电路到流程图”捕获的选区，等待编辑器取走 */
+export function setPendingCircuitBinding(selection: CircuitSelection): void {
+	pendingCircuitBinding = selection;
+}
+
+/** 编辑器取走待绑定选区（取走后清空） */
+export function takePendingCircuitBinding(): CircuitSelection | null {
+	const current = pendingCircuitBinding;
+	pendingCircuitBinding = null;
+	return current;
 }
 
 /**

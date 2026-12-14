@@ -498,6 +498,23 @@ button { color: inherit; }
 	line-height: 1.6;
 }
 
+.circuit-preview {
+	display: block;
+	width: 100%;
+	margin: 0 0 8px;
+	border: 1px solid #e0e6ed;
+	border-radius: 6px;
+	background: #fff;
+}
+
+.circuit-preview[hidden] { display: none; }
+
+.pb-picking .flow-node:not(.placement-preview) {
+	outline: 2px dashed #d6a64f;
+	outline-offset: 2px;
+	cursor: pointer;
+}
+
 .circuit-actions { display: flex; gap: 6px; }
 
 .circuit-actions button {
