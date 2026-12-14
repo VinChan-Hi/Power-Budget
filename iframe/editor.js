@@ -107,7 +107,12 @@
 
 	function raiseConnectionLayers() {
 		const caption = diagram.querySelector('.canvas-caption');
-		for (const layer of diagram.querySelectorAll('.connections'))
+		const layers = [...diagram.querySelectorAll('.connections')];
+		const ordered = [
+			...layers.filter(layer => !layer.classList.contains(`${activeLayer}-layer`)),
+			...layers.filter(layer => layer.classList.contains(`${activeLayer}-layer`)),
+		];
+		for (const layer of ordered)
 			diagram.insertBefore(layer, caption || null);
 	}
 
@@ -1019,6 +1024,7 @@
 		visibilityButton.setAttribute('aria-label', visibilityLabel);
 		visibilityButton.setAttribute('aria-pressed', String(!mutedOtherLayer));
 		visibilityButton.title = visibilityLabel;
+		raiseConnectionLayers();
 	}
 
 	function syncDocumentState() {
@@ -2491,6 +2497,10 @@
 			const firstLayerIndex = Math.min(...children.map((element, index) => (element.matches('.connections') ? index : Number.POSITIVE_INFINITY)));
 			if (!(firstLayerIndex > lastNodeIndex))
 				diffs.push('连线图层没有位于所有节点之上');
+			const layerElements = [...diagram.querySelectorAll('.connections')];
+			const activeLayerElement = layerElements.find(element => element.classList.contains(`${activeLayer}-layer`));
+			if (layerElements.length && layerElements[layerElements.length - 1] !== activeLayerElement)
+				diffs.push('当前图层没有位于连线层最上方');
 		}
 		catch (error) {
 			diffs.push(`导入异常：${error.message}`);
@@ -2669,10 +2679,18 @@
 	if (new URLSearchParams(window.location.search).has('selftest')) {
 		window.setTimeout(() => {
 			try {
-				const diffs = pbRoundTripCheck();
+				const results = {};
+				for (const layer of ['power', 'signal']) {
+					activeLayer = layer;
+					applyLayer();
+					results[layer] = pbRoundTripCheck();
+				}
+				activeLayer = 'power';
+				applyLayer();
+				const diffs = [...(results.power || []), ...(results.signal || [])];
 				const report = document.createElement('pre');
 				report.id = 'pb-selftest-report';
-				report.textContent = JSON.stringify({ ok: diffs.length === 0, diffs }, null, 2);
+				report.textContent = JSON.stringify({ ok: diffs.length === 0, results }, null, 2);
 				document.body.append(report);
 				document.title = diffs.length ? `SELFTEST_FAIL_${diffs.length}` : 'SELFTEST_OK';
 			}
