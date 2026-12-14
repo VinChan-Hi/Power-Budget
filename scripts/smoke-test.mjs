@@ -259,8 +259,10 @@ if (iframeHtml.includes('AGV 小车电源树'))
 	failures.push('默认 AGV 样例仍留在页面中');
 if (!iframeHtml.includes('id="tab-context-menu"'))
 	failures.push('缺少 Tab 右键菜单');
-if (!iframeHtml.includes('id="file-bind"') || !iframeHtml.includes('id="file-unbind"'))
-	failures.push('缺少工程绑定 / 解绑菜单');
+if (!iframeHtml.includes('id="pb-bind-toggle"'))
+	failures.push('缺少绑定 / 解绑切换按钮');
+if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
+	failures.push('文件菜单仍包含应移除的项');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

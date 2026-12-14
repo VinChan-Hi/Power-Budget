@@ -41,17 +41,13 @@
 					<div class="tools-menu-anchor">
 						<button class="ai-button" id="file-menu-button" aria-haspopup="true" aria-expanded="false">文件</button>
 						<div class="tools-menu" id="file-menu" hidden>
-							<button id="file-open-local" type="button">打开本地流程图…</button>
-							<button id="file-open-folder" type="button">从文件夹打开…</button>
 							<button id="file-save" type="button">保存当前流程图</button>
 							<button id="file-save-as" type="button">另存为本地文件…</button>
-							<button id="file-bind" type="button">绑定当前工程</button>
-							<button id="file-unbind" type="button">解绑当前工程</button>
 							<button id="file-export" type="button">导出流程图工程</button>
 							<button id="file-import" type="button">导入流程图工程</button>
-							<button id="file-roundtrip" type="button">导出 → 导入自检</button>
 						</div>
 					</div>
+					<button class="ai-button" id="pb-bind-toggle" type="button" title="绑定当前工程">绑定</button>
 					<input type="file" id="file-import-input" accept=".json,application/json" hidden />
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
@@ -189,7 +185,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.16</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.17</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

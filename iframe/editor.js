@@ -1474,6 +1474,7 @@
 	let pbEdaView = 'log';
 	let pbLastReportedRect = '';
 	let pbProjectBound = false;
+	let pbAutoBind = false;
 	let pbStartupLoaded = false;
 	let contextTabDocument = null;
 
@@ -2533,10 +2534,14 @@
 						pbOpenFlowPayload(payload, file.path, file.title);
 					}
 					opened++;
-					if (pbProjectBound) {
+					if (pbAutoBind) {
 						const title = existing ? existing.title : activeDocument.title;
 						try {
-							await pbRequest('startupAdd', { flowchart: { path: file.path, title } });
+							const addResult = await pbRequest('startupAdd', { flowchart: { path: file.path, title } });
+							if (addResult?.bound) {
+								pbProjectBound = true;
+								pbUpdateBindButton();
+							}
 						}
 						catch {
 							// 绑定更新失败不阻断打开
@@ -2591,9 +2596,13 @@
 			return false;
 		}
 		doc.filePath = result.path;
-		if (pbProjectBound) {
+		if (pbAutoBind) {
 			try {
-				await pbRequest('startupAdd', { flowchart: { path: result.path, title: doc.title } });
+				const addResult = await pbRequest('startupAdd', { flowchart: { path: result.path, title: doc.title } });
+				if (addResult?.bound) {
+					pbProjectBound = true;
+					pbUpdateBindButton();
+				}
 			}
 			catch {
 				// 绑定更新失败不阻断保存
@@ -2604,6 +2613,16 @@
 		notify(`已保存：${result.path}`);
 		pbLog(`已保存流程图：${result.path}`);
 		return true;
+	}
+
+	function pbUpdateBindButton() {
+		const button = document.querySelector('#pb-bind-toggle');
+		if (!button)
+			return;
+		button.textContent = pbProjectBound ? '解绑' : '绑定';
+		button.classList.toggle('active', pbProjectBound);
+		button.title = pbProjectBound ? '当前工程已绑定，点击解绑' : '将当前打开的流程图绑定到当前工程';
+		button.setAttribute('aria-pressed', String(pbProjectBound));
 	}
 
 	async function pbBindProject() {
@@ -2627,6 +2646,8 @@
 			const result = await pbRequest('startupBind', { flowcharts: list });
 			if (result?.ok) {
 				pbProjectBound = true;
+				pbAutoBind = true;
+				pbUpdateBindButton();
 				notify(`已绑定 ${list.length} 张流程图到当前工程`);
 				pbLog(`已绑定 ${list.length} 张流程图到当前工程`);
 			}
@@ -2642,6 +2663,8 @@
 			const result = await pbRequest('startupUnbind');
 			if (result?.ok) {
 				pbProjectBound = false;
+				pbAutoBind = false;
+				pbUpdateBindButton();
 				notify('已解绑当前工程');
 				pbLog('已解绑当前工程');
 			}
@@ -2658,7 +2681,9 @@
 		pbStartupLoaded = true;
 		try {
 			const result = await pbRequest('startupLoad');
-			pbProjectBound = !result?.error && result?.autoBind !== false;
+			pbProjectBound = !result?.error && Boolean(result?.bound);
+			pbAutoBind = !result?.error && result?.autoBind !== false;
+			pbUpdateBindButton();
 			const files = result?.flowcharts || [];
 			if (!files.length) {
 				if (result?.bound)
@@ -2717,9 +2742,13 @@
 		if (documentState.id === activeDocument.id)
 			document.querySelector('#document-name').textContent = title;
 		renderTabs();
-		if (pbProjectBound && documentState.filePath) {
+		if (pbAutoBind && documentState.filePath) {
 			try {
-				await pbRequest('startupAdd', { flowchart: { path: documentState.filePath, title } });
+				const addResult = await pbRequest('startupAdd', { flowchart: { path: documentState.filePath, title } });
+				if (addResult?.bound) {
+					pbProjectBound = true;
+					pbUpdateBindButton();
+				}
 			}
 			catch {
 				// 绑定标题更新失败不影响重命名
@@ -2872,14 +2901,6 @@
 		document.querySelector('#file-import-input')?.click();
 	});
 	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
-	document.querySelector('#file-open-local')?.addEventListener('click', () => {
-		fileMenu.hidden = true;
-		pbOpenLocalFlows('file');
-	});
-	document.querySelector('#file-open-folder')?.addEventListener('click', () => {
-		fileMenu.hidden = true;
-		pbOpenLocalFlows('folder');
-	});
 	document.querySelector('#file-save')?.addEventListener('click', () => {
 		fileMenu.hidden = true;
 		pbSaveDocument(activeDocument, false);
@@ -2888,13 +2909,11 @@
 		fileMenu.hidden = true;
 		pbSaveDocument(activeDocument, true);
 	});
-	document.querySelector('#file-bind')?.addEventListener('click', () => {
-		fileMenu.hidden = true;
-		pbBindProject();
-	});
-	document.querySelector('#file-unbind')?.addEventListener('click', () => {
-		fileMenu.hidden = true;
-		pbUnbindProject();
+	document.querySelector('#pb-bind-toggle')?.addEventListener('click', () => {
+		if (pbProjectBound)
+			pbUnbindProject();
+		else
+			pbBindProject();
 	});
 	document.querySelector('#tab-context-rename')?.addEventListener('click', () => {
 		const doc = contextTabDocument;
@@ -2928,10 +2947,6 @@
 		catch (error) {
 			notify(`收起失败：${error.message}`);
 		}
-	});
-	document.querySelector('#file-roundtrip')?.addEventListener('click', () => {
-		fileMenu.hidden = true;
-		pbRoundTripCheck();
 	});
 	document.querySelector('#open-schematic')?.addEventListener('click', async () => {
 		try {
@@ -3013,6 +3028,7 @@
 		}
 	});
 	pbRenderBindingFields();
+	pbUpdateBindButton();
 	pbRequest('setWindowTitle', { title: '电源树驱动的硬件开发' }).catch(() => {});
 	pbRefreshContext().then(async (connected) => {
 		if (!connected)
