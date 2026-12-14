@@ -12,8 +12,10 @@
 import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from './flow/types';
 import extensionConfig from '../extension.json' with { type: 'json' };
 import {
+	applyFlowGraph,
 	generateFromFlow,
 	getContext,
+	getStoredFlow,
 	readFlowFromSchematic,
 	readStoredGraph,
 	saveGraph,
@@ -42,7 +44,7 @@ export async function openFlowEditor(): Promise<void> {
 		720,
 		'power-budget-flow-editor',
 		{
-			title: '电源预算 - 电源树与原理图联动',
+			title: '电源预算 - 电源树驱动的硬件开发',
 			minimizeButton: true,
 			minimizeStyle: 'constricted',
 			maximizeButton: false,
@@ -105,6 +107,24 @@ export async function powerBudgetStatus(): Promise<{
 export async function powerBudgetSync(): Promise<FlowGraph> {
 	ensureBridge();
 	return readFlowFromSchematic();
+}
+
+/**
+ * Agent 写入流程图（只写扩展存储，不改原理图）。
+ * mode=merge 时按节点 id 合并，removeNodes 可剪枝。
+ */
+export async function powerBudgetApplyFlow(
+	graph: FlowGraph,
+	options?: { mode?: 'replace' | 'merge'; removeNodes?: string[] },
+): Promise<{ revision: number; nodes: number; edges: number; added: string[]; updated: string[]; removed: string[] }> {
+	ensureBridge();
+	return applyFlowGraph(graph, options);
+}
+
+/** 读取已保存的流程图与修订号，供 Agent 在已有树上继续剪枝/加叶 */
+export async function powerBudgetGetFlow(): Promise<{ graph?: FlowGraph; revision: number }> {
+	ensureBridge();
+	return getStoredFlow();
 }
 
 /** 按流程图生成原理图（流程图 → 原理图）；不传参数时使用上次保存的流程图 */

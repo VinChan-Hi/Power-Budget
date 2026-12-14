@@ -410,9 +410,21 @@
 		document.querySelector('#connect-one-way').setAttribute('aria-pressed', String(direction === 'one-way'));
 		document.querySelector('#connect-two-way').classList.toggle('active', direction === 'two-way');
 		document.querySelector('#connect-two-way').setAttribute('aria-pressed', String(direction === 'two-way'));
-		document.querySelector('#connect-one-way').title = direction === 'one-way' ? '单向连线（已选）' : '单向连线';
-		document.querySelector('#connect-two-way').title = direction === 'two-way' ? '双向连线（已选）' : '双向连线';
+		document.querySelector('#connect-one-way').title = direction === 'one-way' ? '单向连线（已选 · ` 切换）' : '单向连线（` 切换）';
+		document.querySelector('#connect-two-way').title = direction === 'two-way' ? '双向连线（已选 · ` 切换）' : '双向连线（` 切换）';
 		setTool('connect');
+	}
+
+	function toggleConnectionDirection() {
+		const next = connectionDirection === 'one-way' ? 'two-way' : 'one-way';
+		if (connectionDraft)
+			cancelConnection(true);
+		connectionDirection = next;
+		document.querySelector('#connect-one-way').classList.toggle('active', next === 'one-way');
+		document.querySelector('#connect-one-way').setAttribute('aria-pressed', String(next === 'one-way'));
+		document.querySelector('#connect-two-way').classList.toggle('active', next === 'two-way');
+		document.querySelector('#connect-two-way').setAttribute('aria-pressed', String(next === 'two-way'));
+		notify(next === 'one-way' ? '连线方向：单向' : '连线方向：双向');
 	}
 
 	function startConnection(node, point) {
@@ -1290,6 +1302,10 @@
 			if (!wasDrawingConnection)
 				notify('已切换到选择工具');
 		}
+		else if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '`' || event.code === 'Backquote')) {
+			event.preventDefault();
+			toggleConnectionDirection();
+		}
 		else if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && '123qwertsd'.includes(event.key.toLowerCase())) {
 			event.preventDefault();
 			switch (event.key.toLowerCase()) {
@@ -1498,6 +1514,8 @@
 	let pbSelectedId = null;
 	let pbContext = null;
 	let pbBusy = false;
+	let pbRevision = 0;
+	let pbPendingGraph = null;
 
 	function pbLog(message) {
 		if (!pbLogBox)
@@ -1824,6 +1842,7 @@
 			const graph = await pbRequest('sync');
 			pbApplyGraph(graph);
 			pbLog(`同步完成：${graph.nodes.length} 个节点、${graph.edges.length} 条连线`);
+			await pbRefreshRevision();
 		}
 		catch (error) {
 			pbLog(`同步失败：${error.message}`);
@@ -1858,12 +1877,76 @@
 				pbLog(`提示：${warning}`);
 			for (const skipped of result.skipped || [])
 				pbLog(`跳过 ${skipped.nodeId}：${skipped.reason}`);
+			await pbRefreshRevision();
 		}
 		catch (error) {
 			pbLog(`生成失败：${error.message}`);
 		}
 		finally {
 			pbBusy = false;
+		}
+	}
+
+	async function pbRefreshRevision() {
+		try {
+			const payload = await pbRequest('load');
+			pbRevision = Number(payload?.revision) || 0;
+		}
+		catch {
+			// 读取失败时保持当前修订号
+		}
+	}
+
+	async function pbLoadAgentFlow() {
+		try {
+			const payload = await pbRequest('load');
+			if (!payload?.graph?.nodes?.length) {
+				pbLog('没有可载入的流程图：让 Agent 先用 powerBudgetApplyFlow 写入');
+				return;
+			}
+			pbApplyGraph(payload.graph);
+			pbRevision = Number(payload.revision) || 0;
+			pbPendingGraph = null;
+			const button = document.querySelector('#eda-load');
+			if (button) {
+				button.classList.remove('has-update');
+				button.textContent = '载入 Agent 流程图';
+			}
+			pbLog(`已载入 Agent 流程图（修订 ${pbRevision}）：${payload.graph.nodes.length} 个节点、${payload.graph.edges?.length || 0} 条连线`);
+		}
+		catch (error) {
+			pbLog(`载入失败：${error.message}`);
+		}
+	}
+
+	async function pbCheckUpdates(initial = false) {
+		if (!pbPanel || pbPanel.hidden)
+			return;
+		try {
+			const payload = await pbRequest('load');
+			const revision = Number(payload?.revision) || 0;
+			const hasGraph = Boolean(payload?.graph?.nodes?.length);
+			if (initial) {
+				pbRevision = revision;
+				const empty = !diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
+				if (hasGraph && empty) {
+					pbApplyGraph(payload.graph);
+					pbLog(`已自动载入 Agent 流程图（修订 ${revision}）`);
+				}
+				return;
+			}
+			if (hasGraph && revision !== pbRevision) {
+				pbPendingGraph = payload.graph;
+				const button = document.querySelector('#eda-load');
+				if (button) {
+					button.classList.add('has-update');
+					button.textContent = '载入 Agent 流程图（有更新）';
+				}
+				pbLog(`检测到 Agent 流程图更新（修订 ${revision}）`);
+			}
+		}
+		catch {
+			// 轮询失败静默处理
 		}
 	}
 
@@ -1876,6 +1959,7 @@
 		if (opening) {
 			pbRenderBinding();
 			pbRefreshContext();
+			pbCheckUpdates(true);
 		}
 	}
 
@@ -1883,6 +1967,8 @@
 	document.querySelector('#eda-close')?.addEventListener('click', () => pbTogglePanel(false));
 	document.querySelector('#eda-sync')?.addEventListener('click', pbSync);
 	document.querySelector('#eda-generate')?.addEventListener('click', pbGenerate);
+	document.querySelector('#eda-load')?.addEventListener('click', pbLoadAgentFlow);
+	window.setInterval(() => pbCheckUpdates(false), 5000);
 	document.querySelector('#eda-search-button')?.addEventListener('click', pbSearch);
 	pbSearchInput?.addEventListener('keydown', (event) => {
 		if (event.key === 'Enter') {

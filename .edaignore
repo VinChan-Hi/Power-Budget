@@ -8,6 +8,7 @@
 /node_modules/
 /src/
 /scripts/
+/references/
 /.editorconfig
 /.gitattributes
 /.gitignore

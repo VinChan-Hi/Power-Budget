@@ -300,6 +300,22 @@ button { color: inherit; }
 .eda-actions .eda-primary { border-color: transparent; background: #b58124; color: #fff; }
 .eda-actions .eda-primary:hover { background: #a1731f; color: #fff; }
 
+.eda-actions-secondary { padding-top: 8px; }
+
+.eda-actions-secondary button {
+	flex: 1 1 0;
+	border-style: dashed;
+	color: #6d7a8c;
+}
+
+.eda-actions-secondary button.has-update {
+	border-style: solid;
+	border-color: #b58124;
+	background: #fff4dc;
+	color: #856019;
+	font-weight: 600;
+}
+
 .eda-section {
 	padding: 10px 16px 0;
 }

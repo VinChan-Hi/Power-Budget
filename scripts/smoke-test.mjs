@@ -16,6 +16,7 @@ import vm from 'node:vm';
 const root = path.resolve(import.meta.dirname, '..');
 const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
 const calls = [];
+const storage = new Map();
 
 const eda = {
 	dmt_Project: {
@@ -79,8 +80,11 @@ const eda = {
 	sch_PrimitiveComponent: { getAll: async () => [] },
 	sch_Netlist: { getNetlist: async () => JSON.stringify({ components: {} }) },
 	sys_Storage: {
-		setExtensionUserConfig: async () => true,
-		getExtensionUserConfig: () => undefined,
+		setExtensionUserConfig: async (key, value) => {
+			storage.set(key, value);
+			return true;
+		},
+		getExtensionUserConfig: key => storage.get(key),
 	},
 	sys_IFrame: { openIFrame: async () => true },
 	sys_Dialog: { showInformationMessage: () => undefined },
@@ -109,6 +113,8 @@ const required = [
 	'powerBudgetSync',
 	'powerBudgetGenerate',
 	'powerBudgetSearchDevices',
+	'powerBudgetApplyFlow',
+	'powerBudgetGetFlow',
 ];
 const missing = required.filter(name => !names.includes(name));
 
@@ -134,6 +140,19 @@ const graph = {
 	edges: [],
 };
 const generated = await exported.powerBudgetGenerate(graph);
+const applied = await exported.powerBudgetApplyFlow(graph, { mode: 'replace' });
+const merged = await exported.powerBudgetApplyFlow({
+	nodes: [{ id: 'node-2', role: 'process', title: '主控', x: 400, y: 200, binding: { vin: 'VOUT_3V3', gndNet: 'GND' } }],
+	edges: [{ from: 'node-1', to: 'node-2' }],
+}, { mode: 'merge' });
+const storedFlow = await exported.powerBudgetGetFlow();
+let invalidRejected = false;
+try {
+	await exported.powerBudgetApplyFlow({ nodes: [{ id: 'bad', role: 'bogus', x: 0, y: 0 }] });
+}
+catch {
+	invalidRejected = true;
+}
 
 const wires = calls.filter(call => call.type === 'wire.add');
 const flags = calls.filter(call => call.type === 'netFlag.add');
@@ -160,6 +179,14 @@ if (!flagTypes.includes('Ground'))
 	failures.push('地网络没有使用 Ground 符号');
 if (generated.created.length !== 1 || generated.created[0].designator !== 'U1')
 	failures.push('生成结果未回填位号');
+if (applied.revision <= 0 || applied.nodes !== 1)
+	failures.push('powerBudgetApplyFlow(replace) 结果异常');
+if (merged.nodes !== 2 || merged.edges !== 1)
+	failures.push('powerBudgetApplyFlow(merge) 未按 id 合并');
+if (storedFlow.revision !== merged.revision)
+	failures.push('powerBudgetGetFlow 修订号与写入不一致');
+if (!invalidRejected)
+	failures.push('非法 role 没有被拒绝');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

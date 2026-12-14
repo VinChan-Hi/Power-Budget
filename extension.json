@@ -2,8 +2,8 @@
 	"name": "power-budget",
 	"uuid": "3a40c3b345894009847cca15e975a2e6",
 	"displayName": "电源预算",
-	"description": "电源预算——用流程图重构原理图设计：正极→变换→处理→负极，含地网络分组，支持电源树与原理图双向绑定、元件库检索与 Agent 调用",
-	"version": "0.3.0",
+	"description": "电源预算——电源树驱动的硬件设计：正极→变换→处理→负极，含地网络分组，支持电源树与原理图双向绑定、元件库检索与 Agent 调用",
+	"version": "0.3.1",
 	"publisher": "个人开发者：黄运昶VinChan",
 	"engines": {
 		"eda": "^3.2.0"
@@ -37,16 +37,6 @@
 						"registerFn": "openFlowEditor"
 					},
 					{
-						"id": "SyncFromSchematic",
-						"title": "从原理图同步",
-						"registerFn": "syncFromSchematicMenu"
-					},
-					{
-						"id": "GenerateSchematic",
-						"title": "生成到原理图",
-						"registerFn": "generateSchematicMenu"
-					},
-					{
 						"id": "About",
 						"title": "关于电源预算",
 						"registerFn": "about"
@@ -63,16 +53,6 @@
 						"id": "FlowEditor",
 						"title": "流程图编辑器",
 						"registerFn": "openFlowEditor"
-					},
-					{
-						"id": "SyncFromSchematic",
-						"title": "从原理图同步",
-						"registerFn": "syncFromSchematicMenu"
-					},
-					{
-						"id": "GenerateSchematic",
-						"title": "生成到原理图",
-						"registerFn": "generateSchematicMenu"
 					},
 					{
 						"id": "About",

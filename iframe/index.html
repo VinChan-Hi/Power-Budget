@@ -39,10 +39,10 @@
 					<button class="ai-button" id="toggle-eda" title="电源树与原理图双向联动"><span class="ai-spark">⚡</span> EDA 联动</button>
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
-						<button class="connection-mode-button active" id="connect-one-way" aria-label="单向连线" aria-pressed="true" title="单向连线">
+						<button class="connection-mode-button active" id="connect-one-way" aria-label="单向连线" aria-pressed="true" title="单向连线（` 切换方向）">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h16M15 7l5 5-5 5" /></svg>
 						</button>
-						<button class="connection-mode-button" id="connect-two-way" aria-label="双向连线" aria-pressed="false" title="双向连线">
+						<button class="connection-mode-button" id="connect-two-way" aria-label="双向连线" aria-pressed="false" title="双向连线（` 切换方向）">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 3 5 7l4 4M19 17H5m10-4 4 4-4 4" /></svg>
 						</button>
 						<button class="visibility-button active" id="toggle-muted" aria-label="隐藏非选中图层" aria-pressed="true" title="隐藏非选中图层">
@@ -255,6 +255,9 @@
 					<div class="eda-actions">
 						<button type="button" id="eda-sync">从原理图同步</button>
 						<button type="button" class="eda-primary" id="eda-generate">生成到原理图</button>
+					</div>
+					<div class="eda-actions eda-actions-secondary">
+						<button type="button" id="eda-load">载入 Agent 流程图</button>
 					</div>
 					<div class="eda-section">
 						<div class="eda-section-title">节点绑定</div>

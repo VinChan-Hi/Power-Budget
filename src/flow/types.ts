@@ -70,6 +70,8 @@ export interface FlowGraph {
 		schematicName?: string;
 		pageName?: string;
 		updatedAt?: string;
+		/** 流程图修订号，Agent 写入后递增，编辑器据此提示载入 */
+		revision?: number;
 	};
 }
 

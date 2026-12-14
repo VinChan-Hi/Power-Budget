@@ -1,12 +1,21 @@
 # 更新日志
 
+## 0.3.1
+
+- 新增 `` ` ``（反引号）快捷键：一键切换连线方向（单向 ↔ 双向），并同步工具栏按钮状态。
+- 「从原理图同步」「生成到原理图」从菜单移到流程图编辑器的 EDA 联动面板，菜单只保留编辑器入口。
+- 新增 Agent 绘图接口：`powerBudgetApplyFlow`（replace/merge/removeNodes）、`powerBudgetGetFlow`，流程图保存带修订号。
+- 编辑器每 5 秒检查 Agent 写入更新，面板「载入 Agent 流程图」会提示并支持载入；空白画布自动载入。
+- 新增 `docs/agent.md`（流程图 JSON 协议与协作流程），README 补回界面与快捷键说明。
+- 拉取官方参考仓库到 `references/`（不参与打包）。
+
 ## 0.3.0
 
 - 新增电源树与原理图双向绑定：流程图节点生成真实器件、导线与网络符号，原理图回读重建流程图。
 - 新增元件库检索与节点器件绑定面板。
 - 新增 Agent / CLI 调用接口：`powerBudgetStatus`、`powerBudgetSync`、`powerBudgetGenerate`、`powerBudgetSearchDevices`。
 - 新增 `scripts/api-probe.js` 实测脚本与 `scripts/smoke-test.mjs` 冒烟测试。
-- 更新扩展描述与菜单：原理图下增加「从原理图同步」「生成到原理图」。
+- 更新扩展描述与菜单。
 
 ## 0.2.X
 

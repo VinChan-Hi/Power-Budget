@@ -39,6 +39,21 @@ function storageKey(projectId: string): string {
 	return `powerBudget.graph.${projectId}`;
 }
 
+function revisionKey(projectId: string): string {
+	return `powerBudget.revision.${projectId}`;
+}
+
+/** 读取流程图修订号 */
+export async function getRevision(projectId: string): Promise<number> {
+	try {
+		const value = E().sys_Storage.getExtensionUserConfig(revisionKey(projectId));
+		return Number(value) || 0;
+	}
+	catch {
+		return 0;
+	}
+}
+
 /** 取当前工程与原理图上下文 */
 export async function getContext(): Promise<SchematicContext> {
 	const info = await E().dmt_Project.getCurrentProjectInfo();
@@ -332,13 +347,21 @@ function dedupeEdges(edges: FlowEdge[]): FlowEdge[] {
 	});
 }
 
-/** 保存流程图快照（布局与无器件节点） */
-export async function saveGraph(projectId: string, graph: FlowGraph): Promise<void> {
+/** 保存流程图快照并递增修订号 */
+export async function saveGraph(projectId: string, graph: FlowGraph): Promise<number> {
 	try {
-		await E().sys_Storage.setExtensionUserConfig(storageKey(projectId), graph);
+		const revision = (await getRevision(projectId)) + 1;
+		const stamped: FlowGraph = {
+			...graph,
+			meta: { ...graph.meta, projectId, updatedAt: new Date().toISOString(), revision },
+		};
+		await E().sys_Storage.setExtensionUserConfig(storageKey(projectId), stamped);
+		await E().sys_Storage.setExtensionUserConfig(revisionKey(projectId), revision);
+		return revision;
 	}
 	catch {
 		// 存储失败不影响原理图生成
+		return 0;
 	}
 }
 
@@ -351,6 +374,160 @@ export async function readStoredGraph(projectId: string): Promise<FlowGraph | un
 	catch {
 		return undefined;
 	}
+}
+
+const VALID_ROLES: FlowRole[] = ['positive', 'convert', 'process', 'ground', 'negative'];
+
+function clamp(value: number, min: number, max: number): number {
+	return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * 校验并规范化 Agent 传入的流程图。
+ * 报错信息直接指出第几个节点、哪个字段不合法，便于 Agent 自愈重试。
+ */
+export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph {
+	if (!raw || typeof raw !== 'object')
+		throw new Error('流程图数据必须是对象');
+	const input = raw as Partial<FlowGraph>;
+	if (!Array.isArray(input.nodes))
+		throw new Error('流程图缺少 nodes 数组');
+
+	const nodes: FlowNode[] = input.nodes.map((nodeRaw: any, index) => {
+		const role = String(nodeRaw?.role ?? '');
+		if (!VALID_ROLES.includes(role as FlowRole))
+			throw new Error(`第 ${index + 1} 个节点 role 非法：${role || '(空)'}，可选 positive/convert/process/ground/negative`);
+		const id = String(nodeRaw?.id ?? '').trim() || `flow-${index + 1}`;
+		const x = Number(nodeRaw?.x);
+		const y = Number(nodeRaw?.y);
+		if (!Number.isFinite(x) || !Number.isFinite(y))
+			throw new Error(`节点 ${id} 缺少有效坐标 x/y`);
+		const binding: FlowBinding | undefined = nodeRaw?.binding && typeof nodeRaw.binding === 'object'
+			? { ...nodeRaw.binding }
+			: undefined;
+		if (binding?.name && !binding.libraryUuid)
+			throw new Error(`节点 ${id} 绑定了器件但缺少 libraryUuid，请先用 powerBudgetSearchDevices 检索`);
+
+		return {
+			id,
+			role: role as FlowRole,
+			title: String(nodeRaw?.title ?? ROLE_LABEL[role as FlowRole] ?? '节点'),
+			x: Math.round(clamp(x, 0, 1040)),
+			y: Math.round(clamp(y, 0, 680)),
+			width: Number.isFinite(Number(nodeRaw?.width)) ? Number(nodeRaw.width) : undefined,
+			height: Number.isFinite(Number(nodeRaw?.height)) ? Number(nodeRaw.height) : undefined,
+			status: nodeRaw?.status ? String(nodeRaw.status) : 'pending',
+			binding,
+		};
+	});
+
+	const ids = new Set(nodes.map(node => node.id));
+	if (ids.size !== nodes.length)
+		throw new Error('节点 id 重复');
+
+	const rawEdges: any[] = Array.isArray(input.edges) ? input.edges : [];
+	const edges: FlowEdge[] = rawEdges.map((edgeRaw: any, index) => {
+		const from = String(edgeRaw?.from ?? '');
+		const to = String(edgeRaw?.to ?? '');
+		if ((!ids.has(from) && !knownIds?.has(from)) || (!ids.has(to) && !knownIds?.has(to)))
+			throw new Error(`第 ${index + 1} 条连线 ${from || '(空)'} -> ${to || '(空)'} 引用了不存在的节点`);
+		return {
+			from,
+			to,
+			layer: edgeRaw?.layer === 'signal' ? 'signal' : 'power',
+			direction: edgeRaw?.direction === 'two-way' ? 'two-way' : 'one-way',
+		};
+	});
+
+	return { nodes, edges, meta: input.meta };
+}
+
+export interface ApplyFlowOptions {
+	/** replace 覆盖整张流程图；merge 按节点 id 合并（默认 replace） */
+	mode?: 'replace' | 'merge';
+	/** merge 模式下要删除的节点 id */
+	removeNodes?: string[];
+}
+
+export interface ApplyFlowResult {
+	revision: number;
+	nodes: number;
+	edges: number;
+	added: string[];
+	updated: string[];
+	removed: string[];
+}
+
+/**
+ * 写入 Agent 绘制的流程图。
+ * 只改扩展存储，不动原理图；用户在编辑器里载入后再决定是否生成到原理图。
+ */
+export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {}): Promise<ApplyFlowResult> {
+	const context = await getContext();
+	const mode = options.mode === 'merge' ? 'merge' : 'replace';
+	const stored = mode === 'merge' ? await readStoredGraph(context.projectId) : undefined;
+	const knownIds = new Set<string>((stored?.nodes ?? []).map(node => node.id));
+	const incoming = normalizeGraph(raw, knownIds);
+
+	const nodes = new Map<string, FlowNode>();
+	if (stored) {
+		for (const node of stored.nodes)
+			nodes.set(node.id, node);
+	}
+
+	const added: string[] = [];
+	const updated: string[] = [];
+	for (const node of incoming.nodes) {
+		if (nodes.has(node.id))
+			updated.push(node.id);
+		else
+			added.push(node.id);
+		nodes.set(node.id, node);
+	}
+
+	const removed: string[] = [];
+	for (const id of options.removeNodes ?? []) {
+		if (nodes.delete(id))
+			removed.push(id);
+	}
+
+	const edges = new Map<string, FlowEdge>();
+	if (stored) {
+		for (const edge of stored.edges)
+			edges.set(`${edge.from}->${edge.to}`, edge);
+	}
+	for (const edge of incoming.edges)
+		edges.set(`${edge.from}->${edge.to}`, edge);
+	for (const key of [...edges.keys()]) {
+		const edge = edges.get(key)!;
+		if (!nodes.has(edge.from) || !nodes.has(edge.to))
+			edges.delete(key);
+	}
+
+	const graph: FlowGraph = {
+		nodes: [...nodes.values()],
+		edges: [...edges.values()],
+		meta: { ...stored?.meta, ...incoming.meta, projectId: context.projectId },
+	};
+	const revision = await saveGraph(context.projectId, graph);
+
+	return {
+		revision,
+		nodes: graph.nodes.length,
+		edges: graph.edges.length,
+		added,
+		updated,
+		removed,
+	};
+}
+
+/** 读取已保存的流程图与修订号 */
+export async function getStoredFlow(): Promise<{ graph?: FlowGraph; revision: number }> {
+	const context = await getContext();
+	return {
+		graph: await readStoredGraph(context.projectId),
+		revision: await getRevision(context.projectId),
+	};
 }
 
 /**
@@ -496,6 +673,7 @@ export async function status(): Promise<{
 	context: SchematicContext;
 	nodeCount: number;
 	bindingCount: number;
+	revision: number;
 }> {
 	const context = await getContext();
 	const stored = await readStoredGraph(context.projectId);
@@ -504,6 +682,7 @@ export async function status(): Promise<{
 		context,
 		nodeCount: nodes.length,
 		bindingCount: nodes.filter(node => node.binding?.name).length,
+		revision: await getRevision(context.projectId),
 	};
 }
 

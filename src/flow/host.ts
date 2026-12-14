@@ -8,10 +8,11 @@
  */
 import type { FlowGraph } from './types';
 import {
+	applyFlowGraph,
 	generateFromFlow,
 	getContext,
+	getStoredFlow,
 	readFlowFromSchematic,
-	readStoredGraph,
 	saveGraph,
 	searchDevices,
 	status,
@@ -53,12 +54,14 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return true;
 		}
 
-		case 'load': {
-			const projectId = String(params?.projectId ?? '');
-			if (!projectId)
-				throw new Error('缺少工程标识');
-			return (await readStoredGraph(projectId)) ?? null;
-		}
+		case 'load':
+			return getStoredFlow();
+
+		case 'applyFlow':
+			return applyFlowGraph(params?.graph, {
+				mode: params?.mode,
+				removeNodes: Array.isArray(params?.removeNodes) ? params.removeNodes : undefined,
+			});
 
 		case 'openSchematic': {
 			const context = await getContext();
