@@ -2592,6 +2592,15 @@
 		document.querySelector('#file-import-input')?.click();
 	});
 	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
+	document.querySelector('#pb-collapse')?.addEventListener('click', async () => {
+		try {
+			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight });
+			window.setTimeout(pbSyncCollapsedState, 150);
+		}
+		catch (error) {
+			notify(`收起失败：${error.message}`);
+		}
+	});
 	document.querySelector('#file-roundtrip')?.addEventListener('click', () => {
 		fileMenu.hidden = true;
 		pbRoundTripCheck();

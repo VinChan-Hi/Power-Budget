@@ -25,7 +25,7 @@ import {
 	setPendingCircuitBinding,
 	status,
 } from './flow/engine';
-import { ensureBridge } from './flow/host';
+import { ensureBridge, expandFlowWindow } from './flow/host';
 
 /** 扩展激活时注册主线程桥，供 IFrame 与外部 Agent 使用 */
 export function activate(): void {
@@ -48,7 +48,7 @@ export async function openFlowEditor(): Promise<void> {
 		'power-budget-flow-editor',
 		{
 			title: '电源预算 - 电源树驱动的硬件开发',
-			minimizeButton: true,
+			minimizeButton: false,
 			minimizeStyle: 'constricted',
 			maximizeButton: false,
 			grayscaleMask: false,
@@ -112,14 +112,14 @@ export async function bindCircuitToFlowMenu(): Promise<void> {
 		'power-budget-flow-editor',
 		{
 			title: '电源预算 - 电源树与原理图联动',
-			minimizeButton: true,
+			minimizeButton: false,
 			minimizeStyle: 'constricted',
 			maximizeButton: false,
 			grayscaleMask: false,
 		},
 	);
 	if (!opened)
-		await eda.sys_IFrame.showIFrame('power-budget-flow-editor');
+		await expandFlowWindow();
 }
 
 /* ------------------------------------------------------------------ */

@@ -26,6 +26,23 @@ import {
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
 let lastWindowSize: { width: number; height: number } | null = null;
 
+/** 把流程图窗口从隐藏/收起状态恢复为原尺寸 */
+export async function expandFlowWindow(): Promise<boolean> {
+	try {
+		const size = lastWindowSize ?? { width: 1180, height: 720 };
+		try {
+			await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
+		}
+		catch {
+			// 窗口未隐藏时忽略
+		}
+		return Boolean(await (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height }));
+	}
+	catch {
+		return false;
+	}
+}
+
 /** 统一方法分发 */
 export async function invoke(method: string, params?: Record<string, any>): Promise<any> {
 	switch (method) {
@@ -106,6 +123,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { width: size.width, height: size.height });
 		}
 
+		case 'expandWindow':
+			return expandFlowWindow();
+
 		case 'openSchematic': {
 			const context = await getContext();
 			const tabId = await (eda as any).dmt_EditorControl.openDocument(context.pageUuid);
@@ -113,7 +133,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		}
 
 		case 'ping':
-			return { ok: true, version: '0.3.7' };
+			return { ok: true, version: '0.3.10' };
 
 		default:
 			throw new Error(`未知的桥接方法：${method}`);
@@ -129,7 +149,7 @@ export function ensureBridge(): void {
 	bridgeReady = true;
 
 	const global = globalThis as any;
-	global.powerBudgetHost = { invoke, version: '0.3.0' };
+	global.powerBudgetHost = { invoke, version: '0.3.10' };
 
 	try {
 		global.addEventListener('message', (event: MessageEvent) => {
