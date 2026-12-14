@@ -57,6 +57,7 @@
 		}
 	});
 	associateStaticWires();
+	raiseConnectionLayers();
 
 	function notify(message) {
 		toast.textContent = message;
@@ -104,6 +105,12 @@
 		return Math.round(value / step) * step;
 	}
 
+	function raiseConnectionLayers() {
+		const caption = diagram.querySelector('.canvas-caption');
+		for (const layer of diagram.querySelectorAll('.connections'))
+			diagram.insertBefore(layer, caption || null);
+	}
+
 	function setViewBox(box) {
 		currentViewBox = box;
 		diagram.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
@@ -145,6 +152,7 @@
 
 	function replaceScene(scene) {
 		diagram.innerHTML = scene;
+		raiseConnectionLayers();
 		if (placementPreview && placementType)
 			diagram.append(placementPreview);
 	}
@@ -711,7 +719,7 @@
 		const position = clampNodePosition(group, x - node.w / 2, y - node.h / 2, node.w, node.h);
 		group.setAttribute('transform', `translate(${position.x} ${position.y})`);
 		snapshot();
-		const marker = type === 'ground' ? diagram.querySelector('.connections') : diagram.querySelector('.canvas-caption');
+		const marker = diagram.querySelector('.connections') || diagram.querySelector('.canvas-caption');
 		diagram.insertBefore(group, marker || null);
 		if (type === 'ground')
 			createGroundResizeHandle(group);
@@ -1735,6 +1743,20 @@
 		diagram.querySelectorAll('.resize-handles > *').forEach(handle => handle.remove());
 
 		const caption = diagram.querySelector('.canvas-caption');
+		let powerLayer = diagram.querySelector('.connections.power-layer');
+		let signalLayer = diagram.querySelector('.connections.signal-layer');
+		if (!powerLayer) {
+			powerLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			powerLayer.setAttribute('class', 'connections power-layer');
+			diagram.insertBefore(powerLayer, caption || null);
+		}
+		if (!signalLayer) {
+			signalLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			signalLayer.setAttribute('class', 'connections signal-layer');
+			diagram.insertBefore(signalLayer, caption || null);
+		}
+		raiseConnectionLayers();
+		const nodeMarker = diagram.querySelector('.connections') || caption || null;
 		const built = new Map();
 		for (const node of graph.nodes) {
 			const definition = nodeDefinition(node.role);
@@ -1785,22 +1807,9 @@
 				}
 			}
 
-			diagram.insertBefore(group, caption || null);
+			diagram.insertBefore(group, nodeMarker);
 			built.set(node.id, group);
 			nextFlowNodeId = Math.max(nextFlowNodeId, Number(String(node.id).replace(/\D/g, '')) + 1 || nextFlowNodeId);
-		}
-
-		let powerLayer = diagram.querySelector('.connections.power-layer');
-		let signalLayer = diagram.querySelector('.connections.signal-layer');
-		if (!powerLayer) {
-			powerLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-			powerLayer.setAttribute('class', 'connections power-layer');
-			diagram.insertBefore(powerLayer, diagram.querySelector('.flow-node') || caption || null);
-		}
-		if (!signalLayer) {
-			signalLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-			signalLayer.setAttribute('class', 'connections signal-layer');
-			diagram.insertBefore(signalLayer, diagram.querySelector('.flow-node') || caption || null);
 		}
 
 		for (const edge of graph.edges || []) {
@@ -2477,6 +2486,11 @@
 				if (match.direction !== edge.direction)
 					diffs.push(`连线 ${edge.id} 方向变化`);
 			}
+			const children = [...diagram.children];
+			const lastNodeIndex = Math.max(...children.map((element, index) => (element.matches('.flow-node:not(.placement-preview)') ? index : -1)));
+			const firstLayerIndex = Math.min(...children.map((element, index) => (element.matches('.connections') ? index : Number.POSITIVE_INFINITY)));
+			if (!(firstLayerIndex > lastNodeIndex))
+				diffs.push('连线图层没有位于所有节点之上');
 		}
 		catch (error) {
 			diffs.push(`导入异常：${error.message}`);
