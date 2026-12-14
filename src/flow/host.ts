@@ -1,0 +1,110 @@
+/**
+ * 电源预算 / 扩展主线程桥
+ *
+ * 流程图编辑器运行在 IFrame 里，EDA API 只在扩展主线程可用。
+ * 这里把主线程能力暴露成两种通道，供 IFrame 与外部 Agent 使用：
+ * 1. 同源直连：IFrame 直接调用 window.parent.powerBudgetHost.invoke(...)
+ * 2. postMessage：跨源时的请求/响应通道
+ */
+import type { FlowGraph } from './types';
+import {
+	generateFromFlow,
+	getContext,
+	readFlowFromSchematic,
+	readStoredGraph,
+	saveGraph,
+	searchDevices,
+	status,
+} from './engine';
+
+/** 统一方法分发 */
+export async function invoke(method: string, params?: Record<string, any>): Promise<any> {
+	switch (method) {
+		case 'status':
+			return status();
+
+		case 'context':
+			return getContext();
+
+		case 'sync': {
+			const graph = await readFlowFromSchematic();
+			if (graph.meta?.projectId)
+				await saveGraph(graph.meta.projectId, graph);
+			return graph;
+		}
+
+		case 'generate': {
+			const graph = params?.graph as FlowGraph | undefined;
+			if (!graph || !Array.isArray(graph.nodes))
+				throw new Error('缺少流程图数据');
+			const context = await getContext();
+			return generateFromFlow(graph, context);
+		}
+
+		case 'search':
+			return searchDevices(String(params?.keyword ?? ''), Number(params?.limit ?? 20));
+
+		case 'save': {
+			const graph = params?.graph as FlowGraph | undefined;
+			const projectId = String(params?.projectId ?? graph?.meta?.projectId ?? '');
+			if (!graph || !projectId)
+				throw new Error('缺少流程图或工程标识');
+			await saveGraph(projectId, graph);
+			return true;
+		}
+
+		case 'load': {
+			const projectId = String(params?.projectId ?? '');
+			if (!projectId)
+				throw new Error('缺少工程标识');
+			return (await readStoredGraph(projectId)) ?? null;
+		}
+
+		case 'openSchematic': {
+			const context = await getContext();
+			const tabId = await (eda as any).dmt_EditorControl.openDocument(context.pageUuid);
+			return Boolean(tabId);
+		}
+
+		case 'ping':
+			return { ok: true, version: '0.3.0' };
+
+		default:
+			throw new Error(`未知的桥接方法：${method}`);
+	}
+}
+
+let bridgeReady = false;
+
+/** 注册桥接通道（幂等） */
+export function ensureBridge(): void {
+	if (bridgeReady)
+		return;
+	bridgeReady = true;
+
+	const global = globalThis as any;
+	global.powerBudgetHost = { invoke, version: '0.3.0' };
+
+	try {
+		global.addEventListener('message', (event: MessageEvent) => {
+			const data = event.data;
+			if (!data || data.__powerBudget !== 1 || data.kind !== 'request')
+				return;
+			const source = event.source as WindowProxy | null;
+			const reply = (payload: Record<string, any>) => {
+				try {
+					source?.postMessage({ __powerBudget: 1, kind: 'response', id: data.id, ...payload }, '*');
+				}
+				catch {
+					// 源窗口已关闭时忽略
+				}
+			};
+			invoke(data.method, data.params)
+				.then(value => reply({ ok: true, value }))
+				.catch(error => reply({ ok: false, error: String(error?.message ?? error) }));
+		});
+	}
+	catch {
+		// 宿主禁止消息通道时，仍保留同源直连
+	}
+}

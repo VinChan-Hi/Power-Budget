@@ -242,3 +242,189 @@ button { color: inherit; }
 	.inspector { flex-basis: 255px; min-width: 245px; }
 	.canvas-hint { display: none; }
 }
+
+/* ================= EDA 联动面板 ================= */
+
+.eda-panel {
+	position: fixed;
+	z-index: 30;
+	top: 100px;
+	right: 16px;
+	bottom: 18px;
+	display: flex;
+	flex-direction: column;
+	width: 350px;
+	min-width: 300px;
+	background: #fbfcfe;
+	color: var(--panel-text);
+	border: 1px solid #dce2e9;
+	border-radius: 10px;
+	box-shadow: 0 18px 46px #0b122029;
+	overflow: hidden;
+}
+
+.eda-panel[hidden] { display: none; }
+
+.eda-meta {
+	padding: 9px 16px;
+	border-bottom: 1px solid #e7ecf2;
+	background: #f4f7fb;
+	color: #6d7a8c;
+	font-size: 11px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.eda-meta[data-state="ready"] { color: #2f7d52; background: #f0f8f3; }
+.eda-meta[data-state="error"] { color: #b3544f; background: #fdf3f2; }
+
+.eda-actions {
+	display: flex;
+	gap: 8px;
+	padding: 12px 16px 4px;
+}
+
+.eda-actions button {
+	flex: 1 1 0;
+	height: 32px;
+	border: 1px solid #dfe5ec;
+	border-radius: 6px;
+	background: #fff;
+	color: #46556a;
+	cursor: pointer;
+	font-size: 11px;
+}
+
+.eda-actions button:hover { border-color: #c9b17d; color: #856019; }
+.eda-actions .eda-primary { border-color: transparent; background: #b58124; color: #fff; }
+.eda-actions .eda-primary:hover { background: #a1731f; color: #fff; }
+
+.eda-section {
+	padding: 10px 16px 0;
+}
+
+.eda-section-log {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	padding-bottom: 14px;
+}
+
+.eda-section-title {
+	margin-bottom: 7px;
+	color: #8a97a8;
+	font-size: 10px;
+	letter-spacing: .12em;
+	text-transform: uppercase;
+}
+
+.eda-field {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	margin-bottom: 7px;
+}
+
+.eda-field span { color: #8a97a8; font-size: 10px; }
+
+.eda-field input,
+.eda-search input {
+	height: 28px;
+	padding: 0 8px;
+	border: 1px solid #e0e6ed;
+	border-radius: 5px;
+	background: #fff;
+	color: #303030;
+	font-size: 11px;
+}
+
+.eda-field input:focus,
+.eda-search input:focus { outline: none; border-color: #c9b17d; }
+
+.eda-field-row { display: flex; gap: 8px; }
+.eda-field-row .eda-field { flex: 1 1 0; }
+
+.eda-binding-title {
+	margin-bottom: 8px;
+	color: #46556a;
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.eda-binding-actions { display: flex; gap: 8px; margin: 2px 0 4px; }
+
+.eda-binding-actions button {
+	flex: 1 1 0;
+	height: 26px;
+	border: 1px solid #e0e6ed;
+	border-radius: 5px;
+	background: #fff;
+	color: #6d7a8c;
+	cursor: pointer;
+	font-size: 10px;
+}
+
+.eda-binding-actions button:hover { border-color: #c9b17d; color: #856019; }
+
+.eda-hint { display: block; padding: 4px 0; color: #97a3b4; font-size: 10px; }
+
+.eda-search { display: flex; gap: 6px; }
+
+.eda-search input { flex: 1 1 auto; min-width: 0; }
+
+.eda-search button {
+	flex: 0 0 auto;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid #dfe5ec;
+	border-radius: 5px;
+	background: #fff;
+	color: #46556a;
+	cursor: pointer;
+	font-size: 11px;
+}
+
+.eda-search button:hover { border-color: #c9b17d; color: #856019; }
+
+.eda-results {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	max-height: 156px;
+	margin-top: 7px;
+	overflow: auto;
+}
+
+.eda-result {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px 8px;
+	border: 1px solid #e7ecf2;
+	border-radius: 5px;
+	background: #fff;
+	color: #46556a;
+	cursor: pointer;
+	text-align: left;
+}
+
+.eda-result:hover { border-color: #c9b17d; background: #fffaf0; }
+.eda-result strong { font-size: 11px; font-weight: 600; }
+.eda-result span { color: #97a3b4; font-size: 10px; }
+
+.eda-log {
+	flex: 1 1 auto;
+	min-height: 60px;
+	padding: 8px;
+	overflow: auto;
+	border: 1px solid #e7ecf2;
+	border-radius: 6px;
+	background: #fff;
+	font-family: "Cascadia Mono", "Consolas", monospace;
+	font-size: 10px;
+	line-height: 1.6;
+}
+
+.eda-log-line { color: #6d7a8c; white-space: pre-wrap; word-break: break-word; }

@@ -1,0 +1,510 @@
+/**
+ * 电源预算 / EDA 引擎
+ *
+ * 只做三件事：
+ * 1. 把流程图节点写成真实的原理图器件、电源符号与导线；
+ * 2. 从原理图器件属性与网表回读，重建流程图（原理图 → 流程图）；
+ * 3. 提供元件库检索。
+ *
+ * 已实测的 EDA 行为（见 scripts/api-probe.js）：
+ * - Source 类接口返回 { ok, value } 信封，文档层接口直接返回值；
+ * - 网络符号只有落在**导线端点**上才会成网，直接贴在引脚上不成网；
+ * - 器件自定义属性可通过 properties 写入，并能在 getState_OtherProperty() 读回。
+ */
+import type {
+	DeviceSummary,
+	FlowBinding,
+	FlowEdge,
+	FlowGraph,
+	FlowNode,
+	FlowRole,
+	GenerateResult,
+	SchematicContext,
+} from './types';
+import { PROP, ROLE_LABEL } from './types';
+
+const E = () => eda as any;
+
+/** 拆 Source 接口的 { ok, value } 信封；文档层结果原样返回 */
+function unwrap<T>(result: any): T {
+	if (result && typeof result === 'object' && 'ok' in result) {
+		if (result.ok)
+			return result.value as T;
+		throw new Error(`EDA 调用失败：${JSON.stringify(result.error)}`);
+	}
+	return result as T;
+}
+
+function storageKey(projectId: string): string {
+	return `powerBudget.graph.${projectId}`;
+}
+
+/** 取当前工程与原理图上下文 */
+export async function getContext(): Promise<SchematicContext> {
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	if (!info)
+		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
+
+	const data: any[] = Array.isArray(info.data) ? info.data : [];
+	const board = data.find(item => item.itemType === 'Board' && item.schematic?.page?.length);
+	const schematic = board?.schematic ?? data.find(item => item.itemType === 'Schematic' && item.page?.length);
+	if (!schematic?.page?.length)
+		throw new Error('当前工程没有可用的原理图图页');
+
+	return {
+		projectId: info.uuid,
+		projectName: info.friendlyName || info.name || '未命名工程',
+		schematicUuid: schematic.uuid,
+		schematicName: schematic.name,
+		pageUuid: schematic.page[0].uuid,
+		pageName: schematic.page[0].name,
+	};
+}
+
+/** 打开图页并等待画布就绪（读取网表/器件的前置条件） */
+async function ensurePageOpen(ctx: SchematicContext): Promise<void> {
+	const tabId = await E().dmt_EditorControl.openDocument(ctx.pageUuid);
+	if (tabId)
+		await E().dmt_EditorControl.waitForDocumentReady(tabId);
+}
+
+/** 元件库检索 */
+export async function searchDevices(keyword: string, limit = 20): Promise<DeviceSummary[]> {
+	const key = (keyword || '').trim();
+	if (!key)
+		return [];
+	const list = unwrap<any[]>(await E().lib_Device.search(key, undefined, undefined, undefined, limit, 1)) || [];
+	return list.map(item => ({
+		name: item.name,
+		uuid: item.uuid,
+		libraryUuid: item.libraryUuid,
+		symbolUuid: item.symbol?.uuid ?? item.symbolUuid,
+		symbolLibraryUuid: item.symbol?.libraryUuid ?? item.libraryUuid,
+		symbolName: item.symbol?.name ?? item.symbolName ?? item.name,
+		supplierId: item.supplierId,
+		manufacturer: item.manufacturer,
+		description: item.description,
+		footprintName: item.footprint?.name ?? item.footprintName,
+	}));
+}
+
+/** 读取工艺属性（兼容 getState_OtherProperty 与直接字段） */
+function otherProps(component: any): Record<string, string> {
+	const props = typeof component.getState_OtherProperty === 'function' ? component.getState_OtherProperty() : undefined;
+	return props && typeof props === 'object' ? props : {};
+}
+
+/** 引脚名匹配 */
+function pickPin(pins: any[], explicit: string | undefined, patterns: RegExp[], preferredSide?: string): any {
+	if (explicit) {
+		const hit = pins.find(pin => pin.pinName === explicit || pin.pinNumber === explicit);
+		if (hit)
+			return hit;
+	}
+	const hits = pins.filter(pin => patterns.some(pattern => pattern.test(pin.pinName || '')));
+	if (hits.length > 1 && preferredSide)
+		return hits.find(pin => pin.side === preferredSide) ?? hits[0];
+	return hits[0];
+}
+
+/** 依据引脚所在边计算引出线终点 */
+function outwardPoint(pin: any, distance = 150): { x: number; y: number } {
+	switch (pin.side) {
+		case 'left':
+			return { x: pin.x - distance, y: pin.y };
+		case 'right':
+			return { x: pin.x + distance, y: pin.y };
+		case 'top':
+			return { x: pin.x, y: pin.y - distance };
+		case 'bottom':
+			return { x: pin.x, y: pin.y + distance };
+		default:
+			return { x: pin.x - distance, y: pin.y };
+	}
+}
+
+/** 流程图坐标 → 原理图坐标（10 mil 单位） */
+export function flowToSchematic(x: number, y: number): { x: number; y: number } {
+	return { x: Math.round(1200 + x * 6), y: Math.round(900 + y * 6) };
+}
+
+/** 原理图坐标 → 流程图坐标 */
+export function schematicToFlow(x: number, y: number): { x: number; y: number } {
+	return { x: Math.max(0, Math.round((x - 1200) / 6)), y: Math.max(0, Math.round((y - 900) / 6)) };
+}
+
+/** 解析网表，返回 位号 → { 引脚号: 网络名 } */
+function parsePinNets(netlistText: string): Map<string, Record<string, string>> {
+	const map = new Map<string, Record<string, string>>();
+	if (!netlistText)
+		return map;
+	try {
+		const parsed = JSON.parse(netlistText);
+		const components = parsed.components && typeof parsed.components === 'object' ? parsed.components : {};
+		for (const component of Object.values<any>(components)) {
+			const designator = component?.props?.Designator;
+			if (!designator)
+				continue;
+			const nets: Record<string, string> = {};
+			const pinInfoMap = component.pinInfoMap && typeof component.pinInfoMap === 'object' ? component.pinInfoMap : {};
+			for (const [number, pin] of Object.entries<any>(pinInfoMap))
+				nets[number] = pin?.net || '';
+			map.set(designator, nets);
+		}
+	}
+	catch {
+		// 网表格式异常时忽略连通性，不影响器件回读
+	}
+	return map;
+}
+
+/** 从原理图回读流程图 */
+export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<FlowGraph> {
+	const context = ctx ?? await getContext();
+	await ensurePageOpen(context);
+	try {
+		unwrap(await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 }));
+	}
+	catch {
+		// 画布未就绪时忽略，不影响后续器件回读
+	}
+
+	const components: any[] = await E().sch_PrimitiveComponent.getAll('part');
+	const nodes: FlowNode[] = [];
+
+	for (const component of components) {
+		const props = otherProps(component);
+		const nodeId = props[PROP.nodeId];
+		if (!nodeId)
+			continue;
+		const role = (props[PROP.role] || 'process') as FlowRole;
+		const position = schematicToFlow(component.getState_X(), component.getState_Y());
+		nodes.push({
+			id: nodeId,
+			role,
+			title: props[PROP.title] || component.getState_Designator() || ROLE_LABEL[role],
+			x: position.x,
+			y: position.y,
+			binding: {
+				designator: component.getState_Designator(),
+				name: props.DeviceName || component.getState_Name(),
+				vin: props[PROP.vin],
+				vout: props[PROP.vout],
+				gndNet: props[PROP.gnd],
+			},
+			primitiveId: component.getState_PrimitiveId(),
+		});
+	}
+
+	let pinNets = new Map<string, Record<string, string>>();
+	try {
+		pinNets = parsePinNets(await E().sch_Netlist.getNetlist('EasyEDA'));
+	}
+	catch {
+		pinNets = new Map();
+	}
+
+	for (const node of nodes) {
+		const nets = node.binding?.designator ? pinNets.get(node.binding.designator!) : undefined;
+		if (!nets)
+			continue;
+		const values = Object.values(nets).filter(Boolean);
+		if (!node.binding!.vin && values.length)
+			node.binding!.vin = values[0];
+		if (!node.binding!.vout && values.length > 1)
+			node.binding!.vout = values[values.length - 1];
+	}
+
+	const stored = await readStoredGraph(context.projectId);
+	const edges = buildEdges(nodes);
+	appendGroundNodes(nodes, edges);
+
+	// 补回没有器件的节点（正极/负极/地网络），保留用户在流程图里的布局
+	for (const node of stored?.nodes ?? []) {
+		if (node.role === 'positive' || node.role === 'negative' || node.role === 'ground') {
+			if (!nodes.some(item => item.id === node.id))
+				nodes.push(node);
+		}
+	}
+	synthesizeTerminals(nodes, edges);
+
+	return {
+		nodes,
+		edges: dedupeEdges(edges),
+		meta: {
+			projectId: context.projectId,
+			schematicName: context.schematicName,
+			pageName: context.pageName,
+			updatedAt: new Date().toISOString(),
+		},
+	};
+}
+
+function buildEdges(nodes: FlowNode[]): FlowEdge[] {
+	const producer = new Map<string, string>();
+	for (const node of nodes) {
+		const vout = node.binding?.vout;
+		if (vout)
+			producer.set(vout, node.id);
+	}
+	const edges: FlowEdge[] = [];
+	for (const node of nodes) {
+		const vin = node.binding?.vin;
+		if (!vin)
+			continue;
+		const from = producer.get(vin);
+		if (from && from !== node.id)
+			edges.push({ from, to: node.id, layer: 'power', direction: 'one-way' });
+	}
+	return edges;
+}
+
+function appendGroundNodes(nodes: FlowNode[], edges: FlowEdge[]): void {
+	const grounds = new Map<string, string>();
+	for (const node of nodes) {
+		if (node.role === 'ground')
+			continue;
+		const net = node.binding?.gndNet;
+		if (!net)
+			continue;
+		if (!grounds.has(net)) {
+			const id = `auto-ground-${net}`;
+			grounds.set(net, id);
+			if (!nodes.some(item => item.id === id)) {
+				nodes.push({
+					id,
+					role: 'ground',
+					title: net,
+					x: 120,
+					y: 420 + grounds.size * 120,
+					binding: { gndNet: net },
+				});
+			}
+		}
+		edges.push({ from: node.id, to: grounds.get(net)!, layer: 'power', direction: 'one-way' });
+	}
+}
+
+function synthesizeTerminals(nodes: FlowNode[], edges: FlowEdge[]): void {
+	const produced = new Set(nodes.map(node => node.binding?.vout).filter(Boolean) as string[]);
+	const consumed = nodes.map(node => node.binding?.vin).filter(Boolean) as string[];
+	const sources = [...new Set(consumed)].filter(net => !produced.has(net));
+	for (const [index, net] of sources.entries()) {
+		const id = `auto-source-${net}`;
+		if (!nodes.some(node => node.id === id)) {
+			nodes.push({
+				id,
+				role: 'positive',
+				title: net,
+				x: 60,
+				y: 80 + index * 120,
+				binding: { vin: net },
+			});
+		}
+		const consumer = nodes.find(node => node.binding?.vin === net);
+		if (consumer)
+			edges.push({ from: id, to: consumer.id, layer: 'power', direction: 'one-way' });
+	}
+
+	const hasNegative = nodes.some(node => node.role === 'negative');
+	const groundNets = [...new Set(nodes.map(node => node.binding?.gndNet).filter(Boolean) as string[])];
+	if (!hasNegative && groundNets.length) {
+		const net = groundNets.find(item => /gnd/i.test(item)) || groundNets[0];
+		nodes.push({
+			id: 'auto-negative',
+			role: 'negative',
+			title: net,
+			x: 900,
+			y: 620,
+			binding: { gndNet: net },
+		});
+	}
+}
+
+function dedupeEdges(edges: FlowEdge[]): FlowEdge[] {
+	const seen = new Set<string>();
+	return edges.filter((edge) => {
+		const key = `${edge.from}->${edge.to}`;
+		if (seen.has(key))
+			return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/** 保存流程图快照（布局与无器件节点） */
+export async function saveGraph(projectId: string, graph: FlowGraph): Promise<void> {
+	try {
+		await E().sys_Storage.setExtensionUserConfig(storageKey(projectId), graph);
+	}
+	catch {
+		// 存储失败不影响原理图生成
+	}
+}
+
+/** 读取流程图快照 */
+export async function readStoredGraph(projectId: string): Promise<FlowGraph | undefined> {
+	try {
+		const stored = E().sys_Storage.getExtensionUserConfig(storageKey(projectId));
+		return stored && typeof stored === 'object' && Array.isArray(stored.nodes) ? stored as FlowGraph : undefined;
+	}
+	catch {
+		return undefined;
+	}
+}
+
+/**
+ * 流程图 → 原理图
+ *
+ * 每个有器件的节点放置一个器件，并把输入/输出/地引脚分别用
+ * 「引脚 → 短导线 → 网络符号」的方式接成网络。
+ */
+export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext): Promise<GenerateResult> {
+	const context = ctx ?? await getContext();
+	const result: GenerateResult = { created: [], skipped: [], warnings: [] };
+
+	if (!Array.isArray(graph.nodes) || !graph.nodes.length)
+		throw new Error('流程图里没有节点，先添加节点再生成');
+
+	for (const node of graph.nodes) {
+		const position = flowToSchematic(node.x, node.y);
+		const binding = node.binding ?? {};
+
+		if (node.role === 'positive') {
+			await placeNetFlag(context, binding.vin || 'VIN', position, 'Power');
+			continue;
+		}
+		if (node.role === 'negative') {
+			await placeNetFlag(context, binding.gndNet || 'GND', position, 'Ground');
+			continue;
+		}
+		if (node.role === 'ground') {
+			await placeNetFlag(context, binding.gndNet || binding.vout || 'GND', position, 'Ground');
+			continue;
+		}
+
+		if (!binding.name || !binding.libraryUuid) {
+			result.skipped.push({ nodeId: node.id, reason: '未绑定器件' });
+			continue;
+		}
+
+		try {
+			const placed = unwrap<{ primitiveId: string; designator: string }>(await E().sch_SourcePrimitiveComponent.add({
+				projectId: context.projectId,
+				schematicName: context.schematicName,
+				pageName: context.pageName,
+				libraryUuid: binding.libraryUuid,
+				name: binding.name,
+				x: position.x,
+				y: position.y,
+				designator: binding.designator || 'U?',
+				properties: {
+					[PROP.nodeId]: node.id,
+					[PROP.role]: node.role,
+					[PROP.title]: node.title,
+					[PROP.vin]: binding.vin || '',
+					[PROP.vout]: binding.vout || '',
+					[PROP.gnd]: binding.gndNet || '',
+				},
+			}));
+
+			const pins = unwrap<any[]>(await E().sch_SourcePin.getGeometry({
+				projectId: context.projectId,
+				schematicName: context.schematicName,
+				pageName: context.pageName,
+				primitiveId: placed.primitiveId,
+			})) || [];
+
+			const inputPin = pickPin(pins, binding.pinIn, [/^(VIN|V_IN|IN|VI|VCC|VDD|DCIN|PWRIN)$/i], 'left');
+			const outputPin = pickPin(pins, binding.pinOut, [/^(VOUT|V_OUT|OUT|VO|VCC_OUT)$/i], 'right');
+			const groundPin = pickPin(pins, binding.pinGnd, [/(^|_)GND($|_|\))|(^|_)VSS($|_)|(^|_)0V($|_)/i], 'bottom');
+
+			if (inputPin)
+				await wirePinToFlag(context, inputPin, binding.vin || `VIN_${node.id}`, 'Power');
+			else
+				result.warnings.push(`${node.title}：未找到输入引脚`);
+
+			if (outputPin)
+				await wirePinToFlag(context, outputPin, binding.vout || `VOUT_${node.id}`, 'Power');
+			else
+				result.warnings.push(`${node.title}：未找到输出引脚`);
+
+			if (groundPin)
+				await wirePinToFlag(context, groundPin, binding.gndNet || 'GND', 'Ground');
+
+			result.created.push({
+				nodeId: node.id,
+				designator: placed.designator,
+				role: node.role,
+				primitiveId: placed.primitiveId,
+			});
+		}
+		catch (error) {
+			result.skipped.push({ nodeId: node.id, reason: String((error as Error).message || error) });
+		}
+	}
+
+	try {
+		unwrap(await E().sch_SourceDocument.waitForPersistReady({ projectId: context.projectId }));
+	}
+	catch {
+		// 云端工程返回 notApplicable 或等待超时都不阻断生成结果
+	}
+	await saveGraph(context.projectId, graph);
+	return result;
+}
+
+/** 引脚 → 短导线 → 网络符号 */
+async function wirePinToFlag(ctx: SchematicContext, pin: any, net: string, type: 'Power' | 'Ground'): Promise<void> {
+	const end = outwardPoint(pin);
+	if (pin.x === end.x && pin.y === end.y)
+		return;
+	unwrap(await E().sch_SourcePrimitiveWire.add({
+		projectId: ctx.projectId,
+		schematicName: ctx.schematicName,
+		pageName: ctx.pageName,
+		line: [[pin.x, pin.y], [end.x, end.y]],
+	}));
+	unwrap(await E().sch_SourcePrimitiveComponent.addNetFlag({
+		projectId: ctx.projectId,
+		schematicName: ctx.schematicName,
+		pageName: ctx.pageName,
+		type,
+		net,
+		x: end.x,
+		y: end.y,
+		rotation: 0,
+	}));
+}
+
+/** 独立网络符号（正极/负极/地网络节点） */
+async function placeNetFlag(ctx: SchematicContext, net: string, position: { x: number; y: number }, type: 'Power' | 'Ground'): Promise<void> {
+	unwrap(await E().sch_SourcePrimitiveComponent.addNetFlag({
+		projectId: ctx.projectId,
+		schematicName: ctx.schematicName,
+		pageName: ctx.pageName,
+		type,
+		net,
+		x: position.x,
+		y: position.y,
+		rotation: 0,
+	}));
+}
+
+/** 供电状态摘要，供 UI 与 Agent 查询 */
+export async function status(): Promise<{
+	context: SchematicContext;
+	nodeCount: number;
+	bindingCount: number;
+}> {
+	const context = await getContext();
+	const stored = await readStoredGraph(context.projectId);
+	const nodes = stored?.nodes ?? [];
+	return {
+		context,
+		nodeCount: nodes.length,
+		bindingCount: nodes.filter(node => node.binding?.name).length,
+	};
+}
+
+export type { FlowBinding };

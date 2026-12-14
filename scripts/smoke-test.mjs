@@ -1,0 +1,184 @@
+/**
+ * 电源预算 / 打包产物冒烟测试
+ *
+ * 在 Node 里用 mock 的 eda 对象加载 dist/index.js，验证：
+ * - 扩展导出了哪些函数；
+ * - 生成链路是否按「放器件 → 取引脚 → 引脚连线 → 端点放网络符号」执行；
+ * - 状态查询与元件检索的返回结构。
+ *
+ * 运行：node scripts/smoke-test.mjs
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import vm from 'node:vm';
+
+const root = path.resolve(import.meta.dirname, '..');
+const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
+const calls = [];
+
+const eda = {
+	dmt_Project: {
+		getCurrentProjectInfo: async () => ({
+			uuid: 'project-1',
+			friendlyName: '冒烟测试工程',
+			data: [{
+				itemType: 'Board',
+				schematic: { uuid: 'sch-1', name: 'Schematic1', page: [{ uuid: 'page-1', name: 'P1' }] },
+			}],
+		}),
+	},
+	dmt_EditorControl: {
+		openDocument: async () => 'tab-1',
+		waitForDocumentReady: async () => true,
+	},
+	lib_Device: {
+		search: async () => [{
+			name: 'AMS1117-3.3',
+			uuid: 'dev-1',
+			libraryUuid: 'lib-1',
+			symbol: { uuid: 'sym-1', libraryUuid: 'lib-1', name: 'AMS1117-3.3' },
+			supplierId: 'C2891839',
+			manufacturer: 'YONGYUTAI',
+			description: '3.3V 1A',
+			footprint: { name: 'SOT-223' },
+		}],
+	},
+	sch_SourcePrimitiveComponent: {
+		add: async (options) => {
+			calls.push({ type: 'component.add', options });
+			return { ok: true, value: { primitiveId: 'prim-1', designator: 'U1' } };
+		},
+		addNetFlag: async (options) => {
+			calls.push({ type: 'netFlag.add', options });
+			return { ok: true, value: { primitiveId: `flag-${calls.length}` } };
+		},
+	},
+	sch_SourcePin: {
+		getGeometry: async () => ({
+			ok: true,
+			value: [
+				{ pinName: 'VIN', pinNumber: '3', x: 100, y: 100, side: 'left' },
+				{ pinName: 'VOUT', pinNumber: '4', x: 300, y: 100, side: 'right' },
+				{ pinName: 'GND', pinNumber: '1', x: 200, y: 200, side: 'bottom' },
+			],
+		}),
+	},
+	sch_SourcePrimitiveWire: {
+		add: async (options) => {
+			calls.push({ type: 'wire.add', options });
+			return { ok: true, value: { primitiveId: `wire-${calls.length}` } };
+		},
+	},
+	sch_SourceDocument: {
+		waitForPersistReady: async () => ({ ok: true, value: { notApplicable: true } }),
+	},
+	sch_Document: {
+		waitForAllDocsConsistent: async () => ({ ok: true, value: { ok: true } }),
+	},
+	sch_PrimitiveComponent: { getAll: async () => [] },
+	sch_Netlist: { getNetlist: async () => JSON.stringify({ components: {} }) },
+	sys_Storage: {
+		setExtensionUserConfig: async () => true,
+		getExtensionUserConfig: () => undefined,
+	},
+	sys_IFrame: { openIFrame: async () => true },
+	sys_Dialog: { showInformationMessage: () => undefined },
+	sys_I18n: { text: () => '电源预算' },
+};
+
+const context = {
+	eda,
+	console,
+	globalThis: null,
+	setTimeout,
+	clearTimeout,
+};
+context.globalThis = context;
+vm.createContext(context);
+vm.runInContext(code, context);
+
+const exported = context.edaEsbuildExportName ?? {};
+const names = Object.keys(exported);
+const required = [
+	'openFlowEditor',
+	'about',
+	'syncFromSchematicMenu',
+	'generateSchematicMenu',
+	'powerBudgetStatus',
+	'powerBudgetSync',
+	'powerBudgetGenerate',
+	'powerBudgetSearchDevices',
+];
+const missing = required.filter(name => !names.includes(name));
+
+const status = await exported.powerBudgetStatus();
+const devices = await exported.powerBudgetSearchDevices('AMS1117');
+
+const graph = {
+	nodes: [{
+		id: 'node-1',
+		role: 'convert',
+		title: '降压至 3.3V',
+		x: 100,
+		y: 100,
+		binding: {
+			name: 'AMS1117-3.3',
+			libraryUuid: 'lib-1',
+			vin: 'VIN_24V',
+			vout: 'VOUT_3V3',
+			gndNet: 'GND',
+			designator: 'U1',
+		},
+	}],
+	edges: [],
+};
+const generated = await exported.powerBudgetGenerate(graph);
+
+const wires = calls.filter(call => call.type === 'wire.add');
+const flags = calls.filter(call => call.type === 'netFlag.add');
+const component = calls.find(call => call.type === 'component.add');
+const flagNets = flags.map(call => call.options.net).sort();
+const flagTypes = flags.map(call => call.options.type);
+
+const failures = [];
+if (missing.length)
+	failures.push(`缺少导出：${missing.join(', ')}`);
+if (status.context.projectId !== 'project-1')
+	failures.push('状态查询未返回工程上下文');
+if (devices.length !== 1 || devices[0].supplierId !== 'C2891839')
+	failures.push('元件检索映射异常');
+if (!component)
+	failures.push('生成链路没有放置器件');
+if (wires.length !== 3)
+	failures.push(`期望 3 段引脚连线，实际 ${wires.length}`);
+if (flags.length !== 3)
+	failures.push(`期望 3 个网络符号，实际 ${flags.length}`);
+if (JSON.stringify(flagNets) !== JSON.stringify(['GND', 'VIN_24V', 'VOUT_3V3']))
+	failures.push(`网络符号网络名异常：${flagNets.join(',')}`);
+if (!flagTypes.includes('Ground'))
+	failures.push('地网络没有使用 Ground 符号');
+if (generated.created.length !== 1 || generated.created[0].designator !== 'U1')
+	failures.push('生成结果未回填位号');
+
+// 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
+for (const flag of flags) {
+	const endpoint = wires.find((wire) => {
+		const line = wire.options.line;
+		const last = line[line.length - 1];
+		return last[0] === flag.options.x && last[1] === flag.options.y;
+	});
+	if (!endpoint)
+		failures.push(`网络符号 ${flag.options.net} 没有落在导线端点上`);
+}
+
+if (failures.length) {
+	console.error('SMOKE TEST FAILED');
+	for (const failure of failures)
+		console.error(' -', failure);
+	process.exit(1);
+}
+
+console.log('SMOKE TEST PASSED');
+console.log(`exports: ${names.length}`);
+console.log(`generated: ${generated.created.length} component, ${wires.length} wires, ${flags.length} flags`);

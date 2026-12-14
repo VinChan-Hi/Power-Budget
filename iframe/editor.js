@@ -274,6 +274,7 @@
 			node.classList.add('selected');
 		inspectorMode = node && openProperties ? 'properties' : 'tree';
 		renderInspector();
+		window.dispatchEvent(new CustomEvent('pb:selection', { detail: node?.dataset.nodeId || null }));
 	}
 
 	function updateConnectionSelection(wire) {
@@ -1483,4 +1484,423 @@
 	renderTabs();
 	updateSelection(null);
 	applyLayer();
+
+	/* ================= EDA 联动：电源树 ↔ 原理图 ================= */
+
+	const pbPanel = document.querySelector('#eda-panel');
+	const pbMeta = document.querySelector('#eda-meta');
+	const pbLogBox = document.querySelector('#eda-log');
+	const pbResults = document.querySelector('#eda-results');
+	const pbBindingBox = document.querySelector('#eda-binding');
+	const pbSearchInput = document.querySelector('#eda-search-input');
+	const pbPending = new Map();
+	let pbSeq = 0;
+	let pbSelectedId = null;
+	let pbContext = null;
+	let pbBusy = false;
+
+	function pbLog(message) {
+		if (!pbLogBox)
+			return;
+		const line = document.createElement('div');
+		line.className = 'eda-log-line';
+		line.textContent = `${new Date().toLocaleTimeString('zh-CN', { hour12: false })}  ${message}`;
+		pbLogBox.append(line);
+		pbLogBox.scrollTop = pbLogBox.scrollHeight;
+	}
+
+	function pbHostApi() {
+		try {
+			return window.parent && window.parent !== window ? window.parent.powerBudgetHost : null;
+		}
+		catch {
+			return null;
+		}
+	}
+
+	function pbRequest(method, params = {}) {
+		const host = pbHostApi();
+		if (host && typeof host.invoke === 'function')
+			return host.invoke(method, params);
+		return new Promise((resolve, reject) => {
+			const id = `pb-${++pbSeq}`;
+			const timer = window.setTimeout(() => {
+				pbPending.delete(id);
+				reject(new Error('EDA 桥接无响应：请从嘉立创 EDA 菜单打开本编辑器'));
+			}, 20000);
+			pbPending.set(id, { resolve, reject, timer });
+			window.parent.postMessage({ __powerBudget: 1, kind: 'request', id, method, params }, '*');
+		});
+	}
+
+	window.addEventListener('message', (event) => {
+		const data = event.data;
+		if (!data || data.__powerBudget !== 1 || data.kind !== 'response')
+			return;
+		const pending = pbPending.get(data.id);
+		if (!pending)
+			return;
+		window.clearTimeout(pending.timer);
+		pbPending.delete(data.id);
+		if (data.ok)
+			pending.resolve(data.value);
+		else
+			pending.reject(new Error(data.error || 'EDA 调用失败'));
+	});
+
+	function pbNode(id) {
+		return id ? diagram.querySelector(`.flow-node[data-node-id="${id}"]`) : null;
+	}
+
+	function pbBindingOf(node) {
+		if (!node)
+			return {};
+		try {
+			const parsed = JSON.parse(node.dataset.binding || '{}');
+			return parsed && typeof parsed === 'object' ? parsed : {};
+		}
+		catch {
+			return {};
+		}
+	}
+
+	function pbSetBinding(node, binding) {
+		if (!node)
+			return;
+		node.dataset.binding = JSON.stringify(binding || {});
+		saveScene();
+	}
+
+	function pbGraph() {
+		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')].map((node) => {
+			const matrix = node.transform.baseVal.consolidate()?.matrix;
+			return {
+				id: node.dataset.nodeId,
+				role: node.dataset.node,
+				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
+				x: Math.round(matrix?.e || 0),
+				y: Math.round(matrix?.f || 0),
+				width: Number(node.dataset.width) || undefined,
+				height: Number(node.dataset.height) || undefined,
+				status: node.dataset.status || 'pending',
+				binding: pbBindingOf(node),
+			};
+		});
+		const edges = [...diagram.querySelectorAll('.wire[data-connection-id]')].map(wire => ({
+			id: wire.dataset.connectionId,
+			from: wire.dataset.from,
+			to: wire.dataset.to,
+			layer: wire.dataset.layer === 'signal' ? 'signal' : 'power',
+			direction: wire.dataset.direction || 'one-way',
+		})).filter(edge => edge.from && edge.to);
+		return { nodes, edges, meta: { documentTitle: activeDocument.title, projectId: pbContext?.projectId } };
+	}
+
+	function pbWirePath(fromNode, toNode) {
+		const a = nodeBounds(fromNode);
+		const b = nodeBounds(toNode);
+		const start = { x: a.x + a.width, y: a.cy };
+		const end = { x: b.x, y: b.cy };
+		const midX = Math.round((start.x + end.x) / 2);
+		return { start, end, d: `M ${start.x} ${start.y} H ${midX} V ${end.y} H ${end.x}` };
+	}
+
+	function pbApplyGraph(graph) {
+		if (!graph || !Array.isArray(graph.nodes))
+			return;
+		snapshot();
+		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => node.remove());
+		diagram.querySelectorAll('.wire').forEach(wire => wire.remove());
+		diagram.querySelectorAll('.resize-handles > *').forEach(handle => handle.remove());
+
+		const caption = diagram.querySelector('.canvas-caption');
+		const built = new Map();
+		for (const node of graph.nodes) {
+			const definition = nodeDefinition(node.role);
+			const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			group.setAttribute('class', `flow-node ${definition.cls}`);
+			group.dataset.node = node.role;
+			group.dataset.nodeId = node.id;
+			group.dataset.title = node.title || definition.title;
+			group.dataset.status = node.status || 'pending';
+			group.dataset.width = String(node.width || definition.w);
+			group.dataset.height = String(node.height || definition.h);
+			group.dataset.binding = JSON.stringify(node.binding || {});
+			group.setAttribute('tabindex', '0');
+			group.setAttribute('transform', `translate(${node.x} ${node.y})`);
+			group.innerHTML = definition.shape;
+
+			if (node.role === 'ground') {
+				const box = group.querySelector('.network-box');
+				box.setAttribute('width', String(node.width || definition.w));
+				box.setAttribute('height', String(node.height || definition.h));
+				const label = group.querySelector('.network-label');
+				label.textContent = node.title || '地网络';
+				label.setAttribute('y', String((node.height || definition.h) - 8));
+				createGroundResizeHandle(group);
+			}
+			else {
+				const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+				title.setAttribute('class', 'node-title');
+				title.setAttribute('x', String(definition.titleX));
+				title.setAttribute('y', String(definition.titleY));
+				title.setAttribute('text-anchor', 'middle');
+				title.textContent = node.title || definition.title;
+				group.append(title);
+
+				const bindingText = [node.binding?.designator, node.binding?.name].filter(Boolean).join(' · ');
+				if (bindingText) {
+					const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+					meta.setAttribute('class', 'node-meta');
+					meta.setAttribute('x', String(definition.titleX));
+					meta.setAttribute('y', String(definition.titleY + 17));
+					meta.setAttribute('text-anchor', 'middle');
+					meta.textContent = bindingText;
+					group.append(meta);
+				}
+			}
+
+			diagram.insertBefore(group, caption || null);
+			built.set(node.id, group);
+			nextFlowNodeId = Math.max(nextFlowNodeId, Number(String(node.id).replace(/\D/g, '')) + 1 || nextFlowNodeId);
+		}
+
+		let powerLayer = diagram.querySelector('.connections.power-layer');
+		let signalLayer = diagram.querySelector('.connections.signal-layer');
+		if (!powerLayer) {
+			powerLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			powerLayer.setAttribute('class', 'connections power-layer');
+			diagram.insertBefore(powerLayer, diagram.querySelector('.flow-node') || caption || null);
+		}
+		if (!signalLayer) {
+			signalLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			signalLayer.setAttribute('class', 'connections signal-layer');
+			diagram.insertBefore(signalLayer, diagram.querySelector('.flow-node') || caption || null);
+		}
+
+		for (const edge of graph.edges || []) {
+			const fromNode = built.get(edge.from);
+			const toNode = built.get(edge.to);
+			if (!fromNode || !toNode)
+				continue;
+			const layer = edge.layer === 'signal' ? 'signal' : 'power';
+			const wire = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+			wire.setAttribute('class', `wire${layer === 'signal' ? ' signal-wire' : ''}`);
+			wire.setAttribute('marker-end', `url(#arrow-${layer})`);
+			const route = pbWirePath(fromNode, toNode);
+			wire.setAttribute('d', route.d);
+			initializeConnectionWire(wire, fromNode, route.start, toNode, route.end, [], layer, edge.direction || 'one-way');
+			if (edge.id)
+				wire.dataset.connectionId = edge.id;
+			(layer === 'signal' ? signalLayer : powerLayer).append(wire);
+		}
+
+		activeDocument.empty = graph.nodes.length === 0;
+		setEmptyCanvas(activeDocument.empty);
+		saveScene();
+		resetHistory();
+		updateSelection(null);
+		applyLayer();
+	}
+
+	function pbRenderBinding() {
+		const node = pbNode(pbSelectedId);
+		if (!node) {
+			pbBindingBox.innerHTML = '<span class="eda-hint">未选择节点：在画布上点选一个节点即可绑定器件</span>';
+			return;
+		}
+		const binding = pbBindingOf(node);
+		const role = node.dataset.node;
+		const roleText = nodeTypeLabel(role);
+		pbBindingBox.innerHTML = `
+			<div class="eda-binding-title">${roleText} · ${(node.querySelector('.node-title, .network-label')?.textContent || '').trim()}</div>
+			<label class="eda-field"><span>器件</span><input id="pb-device" value="${(binding.name || '').replace(/"/g, '&quot;')}" placeholder="从下方检索结果选择" readonly /></label>
+			<label class="eda-field"><span>位号</span><input id="pb-designator" value="${(binding.designator || '').replace(/"/g, '&quot;')}" placeholder="留空自动分配" /></label>
+			<div class="eda-field-row">
+				<label class="eda-field"><span>输入网络</span><input id="pb-vin" value="${(binding.vin || '').replace(/"/g, '&quot;')}" placeholder="如 VBUS_24V" /></label>
+				<label class="eda-field"><span>输出网络</span><input id="pb-vout" value="${(binding.vout || '').replace(/"/g, '&quot;')}" placeholder="如 VOUT_5V" /></label>
+			</div>
+			<label class="eda-field"><span>参考地</span><input id="pb-gnd" value="${(binding.gndNet || '').replace(/"/g, '&quot;')}" placeholder="如 GND" /></label>
+			<div class="eda-binding-actions">
+				<button type="button" id="pb-open-sch">定位原理图</button>
+				<button type="button" id="pb-clear-binding">清除绑定</button>
+			</div>`;
+
+		const update = (patch) => {
+			pbSetBinding(node, { ...pbBindingOf(node), ...patch });
+		};
+		pbBindingBox.querySelector('#pb-designator').addEventListener('change', event => update({ designator: event.target.value.trim() }));
+		pbBindingBox.querySelector('#pb-vin').addEventListener('change', event => update({ vin: event.target.value.trim() }));
+		pbBindingBox.querySelector('#pb-vout').addEventListener('change', event => update({ vout: event.target.value.trim() }));
+		pbBindingBox.querySelector('#pb-gnd').addEventListener('change', event => update({ gndNet: event.target.value.trim() }));
+		pbBindingBox.querySelector('#pb-clear-binding').addEventListener('click', () => {
+			pbSetBinding(node, {});
+			pbRenderBinding();
+			pbLog('已清除节点绑定');
+		});
+		pbBindingBox.querySelector('#pb-open-sch').addEventListener('click', async () => {
+			try {
+				await pbRequest('openSchematic');
+				pbLog('已定位到原理图图页');
+			}
+			catch (error) {
+				pbLog(`定位失败：${error.message}`);
+			}
+		});
+	}
+
+	function pbRenderResults(items) {
+		pbResults.replaceChildren();
+		if (!items || !items.length) {
+			pbResults.innerHTML = '<span class="eda-hint">没有匹配的器件</span>';
+			return;
+		}
+		for (const item of items) {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'eda-result';
+			const title = document.createElement('strong');
+			title.textContent = item.name;
+			const meta = document.createElement('span');
+			meta.textContent = [item.supplierId, item.manufacturer].filter(Boolean).join(' · ') || item.footprintName || '';
+			button.append(title, meta);
+			button.addEventListener('click', () => {
+				const node = pbNode(pbSelectedId);
+				if (!node) {
+					pbLog('先在画布上选择一个节点');
+					return;
+				}
+				const binding = pbBindingOf(node);
+				pbSetBinding(node, {
+					...binding,
+					libraryUuid: item.libraryUuid,
+					name: item.name,
+					symbolUuid: item.symbolUuid,
+					symbolLibraryUuid: item.symbolLibraryUuid,
+					designator: binding.designator || 'U?',
+				});
+				pbRenderBinding();
+				pbLog(`已绑定 ${item.name}`);
+			});
+			pbResults.append(button);
+		}
+	}
+
+	async function pbSearch() {
+		const keyword = (pbSearchInput?.value || '').trim();
+		if (!keyword)
+			return;
+		pbResults.innerHTML = '<span class="eda-hint">检索中…</span>';
+		try {
+			const items = await pbRequest('search', { keyword, limit: 20 });
+			pbRenderResults(items);
+		}
+		catch (error) {
+			pbResults.innerHTML = `<span class="eda-hint">检索失败：${error.message}</span>`;
+		}
+	}
+
+	async function pbRefreshContext() {
+		try {
+			const info = await pbRequest('status');
+			pbContext = info.context;
+			pbMeta.textContent = `${info.context.projectName} · ${info.context.schematicName} / ${info.context.pageName}`;
+			pbMeta.dataset.state = 'ready';
+			pbLog(`已连接：${info.context.projectName}`);
+		}
+		catch (error) {
+			pbMeta.textContent = '未连接 EDA（请从嘉立创 EDA 菜单打开）';
+			pbMeta.dataset.state = 'error';
+			pbLog(`连接失败：${error.message}`);
+		}
+	}
+
+	async function pbSync() {
+		if (pbBusy)
+			return;
+		pbBusy = true;
+		pbLog('正在读取原理图…');
+		try {
+			const graph = await pbRequest('sync');
+			pbApplyGraph(graph);
+			pbLog(`同步完成：${graph.nodes.length} 个节点、${graph.edges.length} 条连线`);
+		}
+		catch (error) {
+			pbLog(`同步失败：${error.message}`);
+		}
+		finally {
+			pbBusy = false;
+		}
+	}
+
+	async function pbGenerate() {
+		if (pbBusy)
+			return;
+		const graph = pbGraph();
+		const bindable = graph.nodes.filter(node => node.binding?.name);
+		if (!bindable.length) {
+			pbLog('没有已绑定器件的节点，先在下方检索并绑定');
+			return;
+		}
+		pbBusy = true;
+		pbLog(`正在生成 ${bindable.length} 个器件…`);
+		try {
+			const result = await pbRequest('generate', { graph });
+			for (const created of result.created || []) {
+				const node = pbNode(created.nodeId);
+				if (node)
+					pbSetBinding(node, { ...pbBindingOf(node), designator: created.designator, primitiveId: created.primitiveId });
+			}
+			saveScene();
+			pbRenderBinding();
+			pbLog(`生成完成：新建 ${result.created.length} 个器件，跳过 ${result.skipped.length} 个节点`);
+			for (const warning of result.warnings || [])
+				pbLog(`提示：${warning}`);
+			for (const skipped of result.skipped || [])
+				pbLog(`跳过 ${skipped.nodeId}：${skipped.reason}`);
+		}
+		catch (error) {
+			pbLog(`生成失败：${error.message}`);
+		}
+		finally {
+			pbBusy = false;
+		}
+	}
+
+	function pbTogglePanel(show) {
+		if (!pbPanel)
+			return;
+		const opening = typeof show === 'boolean' ? show : pbPanel.hidden;
+		pbPanel.hidden = !opening;
+		document.querySelector('#toggle-eda')?.classList.toggle('active', opening);
+		if (opening) {
+			pbRenderBinding();
+			pbRefreshContext();
+		}
+	}
+
+	document.querySelector('#toggle-eda')?.addEventListener('click', () => pbTogglePanel());
+	document.querySelector('#eda-close')?.addEventListener('click', () => pbTogglePanel(false));
+	document.querySelector('#eda-sync')?.addEventListener('click', pbSync);
+	document.querySelector('#eda-generate')?.addEventListener('click', pbGenerate);
+	document.querySelector('#eda-search-button')?.addEventListener('click', pbSearch);
+	pbSearchInput?.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			pbSearch();
+		}
+	});
+	document.querySelector('#open-schematic')?.addEventListener('click', async () => {
+		try {
+			await pbRequest('openSchematic');
+			notify('已定位到原理图图页');
+		}
+		catch (error) {
+			notify(`定位失败：${error.message}`);
+		}
+	});
+	window.addEventListener('pb:selection', (event) => {
+		pbSelectedId = event.detail;
+		pbRenderBinding();
+	});
 })();

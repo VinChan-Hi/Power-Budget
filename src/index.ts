@@ -1,25 +1,31 @@
 /**
  * 入口文件 / Entry File
  *
- * 本文件为默认扩展入口文件，如果你想要配置其它文件作为入口文件，
- * 请修改 `extension.json` 中的 `entry` 字段。
- * This is the default extension entry file. If you want to use another file as the entry,
- * please modify the `entry` field in `extension.json`.
+ * 本扩展把「电源树流程图」与嘉立创 EDA 原理图打通：
+ * - 流程图 → 原理图：按节点放置器件、电源符号与导线；
+ * - 原理图 → 流程图：回读器件属性与网表，重建节点与连线；
+ * - 元件库检索：为节点绑定器件。
  *
- * 请在此处使用 `export`  导出所有你希望在 `headerMenus` 中引用的方法，
- * 方法通过方法名与 `headerMenus` 关联。
- * Please use `export` here to export all methods you want to reference in `headerMenus`.
- * Methods are associated with `headerMenus` by their method names.
- *
- * 如需了解更多开发细节，请阅读：
- * https://prodocs.lceda.cn/cn/api/guide/
- * For more development details, please visit:
- * https://prodocs.easyeda.com/en/api/guide/
+ * 所有能力同时导出为函数，CLI / Agent 可直接调用：
+ *   lceda-pro invoke --session <id> --ext-uuid <uuid> --fn powerBudgetSync
  */
+import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from './flow/types';
 import extensionConfig from '../extension.json' with { type: 'json' };
+import {
+	generateFromFlow,
+	getContext,
+	readFlowFromSchematic,
+	readStoredGraph,
+	saveGraph,
+	searchDevices,
+	status,
+} from './flow/engine';
+import { ensureBridge } from './flow/host';
 
-// eslint-disable-next-line unused-imports/no-unused-vars
-export function activate(status?: 'onStartupFinished', arg?: string): void {}
+/** 扩展激活时注册主线程桥，供 IFrame 与外部 Agent 使用 */
+export function activate(): void {
+	ensureBridge();
+}
 
 export function about(): void {
 	eda.sys_Dialog.showInformationMessage(
@@ -29,13 +35,14 @@ export function about(): void {
 }
 
 export async function openFlowEditor(): Promise<void> {
+	ensureBridge();
 	const opened = await eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
-		1000,
-		600,
+		1180,
+		720,
 		'power-budget-flow-editor',
 		{
-			title: '电源预算 - 流程图编辑器',
+			title: '电源预算 - 电源树与原理图联动',
 			minimizeButton: true,
 			minimizeStyle: 'constricted',
 			maximizeButton: false,
@@ -44,4 +51,80 @@ export async function openFlowEditor(): Promise<void> {
 	);
 	if (!opened)
 		throw new Error('无法打开电源预算流程图编辑器');
+}
+
+/* ------------------------------------------------------------------ */
+/* 菜单命令                                                           */
+/* ------------------------------------------------------------------ */
+
+/** 菜单：从原理图同步到流程图 */
+export async function syncFromSchematicMenu(): Promise<void> {
+	ensureBridge();
+	const graph = await readFlowFromSchematic();
+	if (graph.meta?.projectId)
+		await saveGraph(graph.meta.projectId, graph);
+	eda.sys_Dialog.showInformationMessage(
+		`已从原理图读回 ${graph.nodes.length} 个节点、${graph.edges.length} 条连线。\n打开「流程图编辑器」即可查看与继续编辑。`,
+		'电源预算 · 原理图 → 流程图',
+	);
+}
+
+/** 菜单：把上一次保存的流程图生成到原理图 */
+export async function generateSchematicMenu(): Promise<void> {
+	ensureBridge();
+	const context = await getContext();
+	const graph = await readStoredGraph(context.projectId);
+	if (!graph || !graph.nodes.length) {
+		eda.sys_Dialog.showInformationMessage(
+			'还没有可生成的流程图。请先打开「流程图编辑器」，为节点绑定器件后点击「生成到原理图」。',
+			'电源预算 · 流程图 → 原理图',
+		);
+		return;
+	}
+	const result = await generateFromFlow(graph, context);
+	eda.sys_Dialog.showInformationMessage(
+		`已在 ${context.schematicName} / ${context.pageName} 生成 ${result.created.length} 个器件，跳过 ${result.skipped.length} 个节点。`,
+		'电源预算 · 流程图 → 原理图',
+	);
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent / CLI 接口                                                   */
+/* ------------------------------------------------------------------ */
+
+/** 查询当前工程、原理图上下文与流程图规模 */
+export async function powerBudgetStatus(): Promise<{
+	context: SchematicContext;
+	nodeCount: number;
+	bindingCount: number;
+}> {
+	return status();
+}
+
+/** 从原理图回读流程图（原理图 → 流程图） */
+export async function powerBudgetSync(): Promise<FlowGraph> {
+	ensureBridge();
+	return readFlowFromSchematic();
+}
+
+/** 按流程图生成原理图（流程图 → 原理图）；不传参数时使用上次保存的流程图 */
+export async function powerBudgetGenerate(graph?: FlowGraph): Promise<GenerateResult> {
+	ensureBridge();
+	const context = await getContext();
+	const target = graph ?? await readStoredGraph(context.projectId);
+	if (!target || !Array.isArray(target.nodes) || !target.nodes.length)
+		throw new Error('没有可生成的流程图：请先在流程图编辑器中保存，或通过参数传入流程图 JSON');
+	return generateFromFlow(target, context);
+}
+
+/** 检索元件库 */
+export async function powerBudgetSearchDevices(keyword: string, limit?: number): Promise<DeviceSummary[]> {
+	return searchDevices(keyword, limit ?? 20);
+}
+
+/** 打开当前工程的原理图图页 */
+export async function powerBudgetOpenSchematic(): Promise<boolean> {
+	const context = await getContext();
+	const tabId = await (eda as any).dmt_EditorControl.openDocument(context.pageUuid);
+	return Boolean(tabId);
 }

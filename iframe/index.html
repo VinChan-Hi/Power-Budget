@@ -36,6 +36,7 @@
 					</div>
 					<div class="toolbar-separator"></div>
 					<button class="ai-button" id="toggle-ai"><span class="ai-spark">✦</span> AI 对话</button>
+					<button class="ai-button" id="toggle-eda" title="电源树与原理图双向联动"><span class="ai-spark">⚡</span> EDA 联动</button>
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
 						<button class="connection-mode-button active" id="connect-one-way" aria-label="单向连线" aria-pressed="true" title="单向连线">
@@ -243,6 +244,34 @@
 						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>电源设计助手</b><p>你好！我可以根据流程图中的节点与电源规格，帮你检查电源预算、分析连接关系，或整理原理图设计建议。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
 					</div>
 					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="询问电源设计相关问题…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送">↑</button></div></form>
+				</aside>
+
+				<aside class="eda-panel" id="eda-panel" hidden>
+					<div class="panel-heading">
+						<div><span class="eyebrow">EDA LINK</span><h2>电源树 ↔ 原理图</h2></div>
+						<button class="icon-button" id="eda-close" aria-label="关闭 EDA 面板">×</button>
+					</div>
+					<div class="eda-meta" id="eda-meta" data-state="idle">正在连接…</div>
+					<div class="eda-actions">
+						<button type="button" id="eda-sync">从原理图同步</button>
+						<button type="button" class="eda-primary" id="eda-generate">生成到原理图</button>
+					</div>
+					<div class="eda-section">
+						<div class="eda-section-title">节点绑定</div>
+						<div id="eda-binding"></div>
+					</div>
+					<div class="eda-section">
+						<div class="eda-section-title">元件库检索</div>
+						<div class="eda-search">
+							<input id="eda-search-input" placeholder="如 AMS1117-3.3 / C2891839" autocomplete="off" />
+							<button type="button" id="eda-search-button">搜索</button>
+						</div>
+						<div class="eda-results" id="eda-results"></div>
+					</div>
+					<div class="eda-section eda-section-log">
+						<div class="eda-section-title">运行日志</div>
+						<div class="eda-log" id="eda-log"></div>
+					</div>
 				</aside>
 			</main>
 			<div class="toast" id="toast" role="status" aria-live="polite"></div>
