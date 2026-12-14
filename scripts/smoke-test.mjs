@@ -16,6 +16,9 @@ import vm from 'node:vm';
 const root = path.resolve(import.meta.dirname, '..');
 const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
 const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8');
+const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
+if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
+	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
 const calls = [];
 const storage = new Map();
 
