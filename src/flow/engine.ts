@@ -377,6 +377,17 @@ export async function readStoredGraph(projectId: string): Promise<FlowGraph | un
 	}
 }
 
+/** 清除工程内保存的流程图快照与修订号（解绑当前工程时调用，避免旧样例/Agent 快照再次自动载入） */
+export async function clearStoredGraph(projectId: string): Promise<void> {
+	try {
+		await E().sys_Storage.deleteExtensionUserConfig(storageKey(projectId));
+		await E().sys_Storage.deleteExtensionUserConfig(revisionKey(projectId));
+	}
+	catch {
+		// 清理失败不阻断后续流程
+	}
+}
+
 const VALID_ROLES: FlowRole[] = ['positive', 'convert', 'process', 'ground', 'negative'];
 
 function clamp(value: number, min: number, max: number): number {

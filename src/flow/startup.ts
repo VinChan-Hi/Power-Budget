@@ -15,7 +15,7 @@
  * 文件读写通过 SYS_FileSystem：路径对话框拿绝对路径后再读写，避免浏览器下载
  * 拿不到真实路径、无法在下次启动时自动打开。
  */
-import { getContext } from './engine';
+import { clearStoredGraph, getContext } from './engine';
 
 const E = () => eda as any;
 const STARTUP_KEY = 'powerBudget.startup';
@@ -213,6 +213,8 @@ export async function startupLoad(): Promise<{
 	const config = loadStartupConfig();
 	const project = config.projects[context.projectId];
 	const autoBind = !project?.unbound;
+	if (!autoBind)
+		await clearStoredGraph(context.projectId);
 	const entries = autoBind && Array.isArray(project?.flowcharts) ? project.flowcharts : [];
 	const flowcharts: FlowFileRecord[] = [];
 	for (const entry of entries) {
@@ -268,6 +270,8 @@ export async function startupUnbind(): Promise<{ ok: boolean; existed: boolean }
 		updatedAt: new Date().toISOString(),
 	};
 	persistStartupConfig(config);
+	// 同时清除旧的流程图缓存，避免解绑后仍被自动载入
+	await clearStoredGraph(context.projectId);
 	return { ok: true, existed };
 }
 

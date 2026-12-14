@@ -3109,7 +3109,8 @@
 		if (!connected)
 			return;
 		await pbStartupLoad();
-		pbCheckUpdates(true);
+		if (pbAutoBind)
+			pbCheckUpdates(true);
 	});
 
 	window.powerBudgetDebug = {
