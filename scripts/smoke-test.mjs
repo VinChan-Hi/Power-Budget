@@ -268,6 +268,8 @@ if (!iframeEditor.includes('tab-dirty'))
 	failures.push('缺少未保存修改星标');
 if (!iframeEditor.includes('event.code !== \'KeyS\''))
 	failures.push('缺少 Ctrl+S 保存监听');
+if (!iframeEditor.includes("pbRequest('saveImportedFlow'"))
+	failures.push('导入流程图绑定时未调用工程副本保存');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

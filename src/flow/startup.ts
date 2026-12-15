@@ -146,24 +146,82 @@ export async function openFlowchartFolder(): Promise<{ folder?: string; files: F
 	return { folder, files: await readFlowchartPaths(paths) };
 }
 
-/** 保存单个流程图文件；没有路径或原路径不可写时让用户选择目录 */
+interface SavePathResult {
+	path?: string;
+	cancelled?: boolean;
+	supported: boolean;
+}
+
+/** 尝试调用客户端自带的“另存为”文件对话框并拿到用户选择的路径 */
+async function chooseSavePath(defaultName: string): Promise<SavePathResult> {
+	const clientUrl = E().sys_ClientUrl;
+	if (!clientUrl || typeof clientUrl.request !== 'function')
+		return { supported: false };
+	const body = JSON.stringify({
+		title: defaultName,
+		isExport: false,
+		filters: JSON.stringify([{ name: 'Power Budget Flow', extensions: ['json'] }]),
+	});
+	try {
+		// 扩展内的全局 fetch 被 EDA 禁用，使用 sys_ClientUrl.request 调本地客户端接口
+		const response = await clientUrl.request('https://client/api/fileDialog/saveFile', 'POST', body, {
+			headers: { 'Content-Type': 'application/json' },
+		});
+		if (!response?.ok)
+			return { supported: false };
+		const text = await response.text();
+		let data: any;
+		try {
+			data = JSON.parse(text);
+		}
+		catch {
+			return { supported: false };
+		}
+		const result = data?.result ?? data;
+		if (result && result.code === 1 && typeof result.path === 'string' && result.path)
+			return { path: result.path, supported: true };
+		if (result && result.code === 2)
+			return { cancelled: true, supported: true };
+		if (result && result.code === 0) {
+			const message = String(result.message || '').toLowerCase();
+			if (!message || message.includes('cancel') || message.includes('取消'))
+				return { cancelled: true, supported: true };
+			// 接口返回错误信息（如权限/参数问题），交给目录选择兜底
+		}
+	}
+	catch {
+		// 客户端不支持/权限不足时交给目录选择兜底
+	}
+	return { supported: false };
+}
+
+/** 保存单个流程图文件；没有路径或原路径不可写时弹出“另存为” */
 export async function saveFlowchartFile(params: { path?: string; title?: string; content: string }): Promise<{ ok: boolean; path?: string; cancelled?: boolean; error?: string }> {
 	if (!params || typeof params.content !== 'string')
 		throw new Error('缺少流程图内容');
 	const fileSystem = E().sys_FileSystem;
+	const defaultName = `${sanitizeFileName(params.title || 'power-budget')}.powerbudget.json`;
 
 	const pickFolderFile = async () => {
 		const folder = await fileSystem.openReadFolderPathDialog();
 		if (!folder)
 			return undefined;
-		return { folder, path: joinPath(folder, `${sanitizeFileName(params.title || 'power-budget')}.powerbudget.json`) };
+		return { folder, path: joinPath(folder, defaultName) };
+	};
+	const pickDestination = async (): Promise<SavePathResult> => {
+		const picked = await chooseSavePath(defaultName);
+		if (picked.path || picked.cancelled)
+			return picked;
+		// 客户端不支持另存为对话框时，退回选择目录
+		const legacy = await pickFolderFile();
+		return legacy ? { path: legacy.path, supported: true } : { cancelled: true, supported: true };
 	};
 	const write = (path: string) => fileSystem.saveFileToFileSystem(path, new Blob([params.content], { type: 'application/json' }));
 
 	let target = params.path;
 	if (!target) {
-		const picked = await pickFolderFile();
-		if (!picked)
+		const picked = await pickDestination();
+		if (!picked.path)
 			return { ok: false, cancelled: true };
 		target = picked.path;
 	}
@@ -178,9 +236,9 @@ export async function saveFlowchartFile(params: { path?: string; title?: string;
 	}
 
 	if (!saved) {
-		// 路径不在白名单或原文件不可写时，退回让用户选择目录
-		const picked = await pickFolderFile();
-		if (!picked)
+		// 路径不在白名单或原文件不可写时，让用户重新另存为
+		const picked = await pickDestination();
+		if (!picked.path)
 			return { ok: false, cancelled: true, error: error || '写入失败（路径不可写）' };
 		try {
 			saved = Boolean(await write(picked.path));
@@ -192,6 +250,63 @@ export async function saveFlowchartFile(params: { path?: string; title?: string;
 	}
 
 	return saved ? { ok: true, path: target } : { ok: false, error: error || '写入失败' };
+}
+
+/** 把导入的流程图保存为当前工程目录下的副本，返回副本绝对路径（不弹目录选择） */
+export async function saveImportedFlowchart(params: { title?: string; content: string }): Promise<{ ok: boolean; path?: string; error?: string }> {
+	if (!params || typeof params.content !== 'string')
+		throw new Error('缺少流程图内容');
+	const fileSystem = E().sys_FileSystem;
+	const context = await getContext();
+	let base = '';
+	try {
+		base = await fileSystem.getDocumentsPath();
+	}
+	catch {
+		base = '';
+	}
+	if (!base) {
+		try {
+			base = await fileSystem.getEdaPath();
+		}
+		catch {
+			base = '';
+		}
+	}
+	if (!base)
+		return { ok: false, error: '无法获取文档目录' };
+	const projectId = String(context.projectId || '');
+	const projectName = sanitizeFileName(context.projectName || 'project');
+	const folder = joinPath(joinPath(base, 'PowerBudget'), `${projectName}${projectId ? `-${projectId.slice(0, 8)}` : ''}`);
+	const baseName = sanitizeFileName(params.title || 'power-budget');
+	let target = joinPath(folder, `${baseName}.powerbudget.json`);
+	try {
+		if (await fileSystem.existsPathInFileSystem(target)) {
+			for (let index = 2; index < 1000; index++) {
+				const candidate = joinPath(folder, `${baseName}-${index}.powerbudget.json`);
+				if (!(await fileSystem.existsPathInFileSystem(candidate))) {
+					target = candidate;
+					break;
+				}
+			}
+		}
+	}
+	catch {
+		// 检查失败时使用默认文件名
+	}
+	try {
+		await fileSystem.createDirectoryInFileSystem(folder);
+	}
+	catch {
+		// 目录可能已存在，继续尝试写入
+	}
+	try {
+		const saved = Boolean(await fileSystem.saveFileToFileSystem(target, new Blob([params.content], { type: 'application/json' })));
+		return saved ? { ok: true, path: target } : { ok: false, error: '写入工程副本失败' };
+	}
+	catch (error) {
+		return { ok: false, error: String((error as Error).message || error) };
+	}
 }
 
 /** 读取当前工程的启动绑定与文件内容，供扩展打开时自动加载 */

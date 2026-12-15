@@ -25,6 +25,7 @@ import {
 	openFlowchartFolder,
 	openLocalFlowchart,
 	saveFlowchartFile,
+	saveImportedFlowchart,
 	startupAdd,
 	startupBind,
 	startupLoad,
@@ -306,6 +307,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'saveFlowFile':
 			return saveFlowchartFile(params as { path?: string; title?: string; content: string });
+
+		case 'saveImportedFlow':
+			return saveImportedFlowchart(params as { title?: string; content: string });
 
 		case 'startupLoad':
 			return startupLoad();

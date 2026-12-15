@@ -22,7 +22,7 @@
 	const definitions = diagram.querySelector('defs').outerHTML;
 	const history = [];
 	const redoHistory = [];
-	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false }];
+	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false }];
 	const defaultViewBox = { x: 0, y: 0, width: 1080, height: 700 };
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
@@ -274,7 +274,7 @@
 	function createDocument() {
 		saveScene();
 		const title = `流程图${nextDocumentId - 1}`;
-		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: false };
+		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false };
 		documents.push(documentState);
 		activeDocument = documentState;
 		replaceScene(documentState.scene);
@@ -2506,6 +2506,9 @@
 					throw new Error('不是有效的流程图工程文件');
 				const result = await pbRequest('applyFlow', { graph, mode: 'replace' });
 				pbApplyGraph(graph, payload.document);
+				// 导入的内容来自外部，不再指向原来的本地路径；绑定时由“另存为/工程副本”落盘
+				activeDocument.filePath = null;
+				activeDocument.imported = true;
 				pbRevision = Number(result.revision) || 0;
 				pbLog(`已导入流程图工程：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线（含 ${(graph.edges || []).filter(edge => edge.geometry?.d).length} 条还原布线）`);
 				notify('流程图工程已导入');
@@ -2549,7 +2552,7 @@
 			setEmptyCanvas(true);
 		}
 		else {
-			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false };
+			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false };
 			documents.push(doc);
 			activateDocument(doc);
 		}
@@ -2558,6 +2561,7 @@
 		doc.empty = graph.nodes.length === 0;
 		doc.filePath = path || null;
 		doc.dirty = false;
+		doc.imported = false;
 		setEmptyCanvas(doc.empty);
 		saveScene();
 		renderTabs();
@@ -2694,29 +2698,62 @@
 
 	async function pbBindProject() {
 		const original = activeDocument;
-		const list = [];
+		const flowcharts = [];
+		const managedCopies = [];
 		for (const doc of [...documents]) {
-			if (!doc.filePath) {
-				const saved = await pbSaveDocument(doc, false);
-				if (!saved)
-					continue;
+			let filePath = doc.filePath || '';
+			if (!filePath) {
+				if (doc.imported) {
+					// 从别处导入的流程图：直接保存一份工程副本，不弹目录选择
+					if (doc !== activeDocument)
+						activateDocument(doc);
+					else
+						saveScene();
+					const result = await pbRequest('saveImportedFlow', {
+						title: doc.title,
+						content: JSON.stringify(pbBuildFlowPayload()),
+					});
+					if (result?.ok && result.path) {
+						doc.filePath = result.path;
+						pbClearDirty(doc);
+						managedCopies.push(result.path);
+						pbLog(`已为导入的流程图保存工程副本：${result.path}`);
+					}
+					else {
+						pbLog(`保存工程副本失败：${result?.error || '未知错误'}`);
+						// 兜底：退回另存为
+						const saved = await pbSaveDocument(doc, true);
+						if (!saved)
+							continue;
+					}
+					filePath = doc.filePath || '';
+				}
+				else {
+					// 新流程图：显示另存为，保存后再绑定
+					const saved = await pbSaveDocument(doc, true);
+					if (!saved)
+						continue;
+					filePath = doc.filePath || '';
+				}
 			}
-			list.push({ path: doc.filePath, title: doc.title });
+			if (filePath)
+				flowcharts.push({ path: filePath, title: doc.title });
 		}
 		if (documents.includes(original) && activeDocument !== original)
 			activateDocument(original);
-		if (!list.length) {
+		if (!flowcharts.length) {
 			notify('没有可绑定的流程图');
 			return;
 		}
 		try {
-			const result = await pbRequest('startupBind', { flowcharts: list });
+			const result = await pbRequest('startupBind', { flowcharts });
 			if (result?.ok) {
 				pbProjectBound = true;
 				pbAutoBind = true;
 				pbUpdateBindButton();
-				notify(`已绑定 ${list.length} 张流程图到当前工程`);
-				pbLog(`已绑定 ${list.length} 张流程图到当前工程`);
+				const extra = managedCopies.length ? '（导入的流程图已自动保存工程副本）' : '';
+				notify(`已绑定 ${flowcharts.length} 张流程图到当前工程${extra}`);
+				pbLog(`已绑定 ${flowcharts.length} 张流程图到当前工程${extra}`);
 			}
 		}
 		catch (error) {
