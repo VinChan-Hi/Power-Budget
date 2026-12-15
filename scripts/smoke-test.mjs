@@ -287,8 +287,10 @@ if (!iframeCss.includes('#pb-expand { font-size: 12px; }'))
 	failures.push('收起栏绑定/展开按钮字号未设为 12px');
 const metaJson = JSON.parse(metaText);
 const headerMenuEntries = Object.values(metaJson.headerMenus || {}).flat();
-if (!headerMenuEntries.length || headerMenuEntries.some(item => item.registerFn !== 'openFlowEditor' || item.menuItems))
-	failures.push('顶部菜单应直接注册 openFlowEditor，不应再有下拉子项');
+if (!headerMenuEntries.length || headerMenuEntries.some(item => !Array.isArray(item.menuItems) || item.menuItems.length !== 1 || item.menuItems[0].registerFn !== 'openFlowEditor'))
+	failures.push('顶部菜单应通过「流程图编辑器」子项打开');
+if (headerMenuEntries.some(item => (item.menuItems || []).some(sub => sub.registerFn === 'about')))
+	failures.push('顶部菜单仍包含关于入口');
 if (!iframeHtml.includes('id="about-button"') || !iframeEditor.includes("pbRequest('about')"))
 	failures.push('编辑器设置缺少关于按钮或未接入宿主 about');
 if (iframeHtml.indexOf('id="pb-bind-selection"') > iframeHtml.indexOf('id="pb-expand"'))
