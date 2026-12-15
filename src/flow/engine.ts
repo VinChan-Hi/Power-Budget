@@ -764,7 +764,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 let pendingCircuitBinding: CircuitSelection | null = null;
 
-/** 菜单“绑定选中电路到流程图”捕获的选区，等待编辑器取走 */
+/** 旧菜单/兼容入口捕获的选区，等待编辑器取走 */
 export function setPendingCircuitBinding(selection: CircuitSelection): void {
 	pendingCircuitBinding = selection;
 }

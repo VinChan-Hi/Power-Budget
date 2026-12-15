@@ -274,6 +274,15 @@ if (!iframeHtml.includes('class="ground-layer"') || !iframeHtml.includes('class=
 	failures.push('缺少地网络/普通节点图层');
 if (!iframeEditor.includes('function diagramNodeLayers') || !iframeEditor.includes("querySelector('.ground-layer')"))
 	failures.push('缺少地网络层级处理');
+const metaText = metaBytes.toString('utf8');
+if (metaText.includes('bindCircuitToFlowMenu') || metaText.includes('绑定选中电路到流程图'))
+	failures.push('EDA 原理图菜单仍包含绑定选中电路入口');
+if (!iframeHtml.includes('id="pb-bind-selection"') || !iframeHtml.includes('stroke-dasharray'))
+	failures.push('紧凑栏缺少虚线方框绑定按钮');
+if (iframeHtml.indexOf('id="pb-bind-selection"') > iframeHtml.indexOf('id="pb-expand"'))
+	failures.push('紧凑栏绑定按钮应位于展开按钮左侧');
+if (!iframeEditor.includes("document.querySelector('#pb-bind-selection')"))
+	failures.push('缺少紧凑栏绑定按钮监听');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

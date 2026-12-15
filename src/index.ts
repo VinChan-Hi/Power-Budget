@@ -108,7 +108,7 @@ export async function generateSchematicMenu(): Promise<void> {
 	);
 }
 
-/** 菜单：把原理图当前选区绑定到流程图节点 */
+/** 兼容入口：把原理图当前选区带入流程图节点绑定模式（不再注册为 EDA 菜单项） */
 export async function bindCircuitToFlowMenu(): Promise<void> {
 	ensureBridge();
 	// 收起状态下先展开，再读选区，避免窗口恢复被选区读取拖慢

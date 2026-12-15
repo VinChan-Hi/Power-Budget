@@ -2191,6 +2191,30 @@
 
 	let pbPickCircuit = null;
 
+	async function pbEnterPickCircuit(selection) {
+		if (!selection?.count)
+			return false;
+		pbPickCircuit = selection;
+		if (document.body.classList.contains('pb-collapsed')) {
+			try {
+				await pbRequest('restoreWindow', { rect: pbCurrentRect() });
+				window.setTimeout(pbSyncCollapsedState, 150);
+				window.setTimeout(pbSyncCollapsedState, 500);
+			}
+			catch {
+				// 展开失败时仍保留待绑定状态，用户可手动点「展开」
+			}
+		}
+		document.body.classList.add('pb-picking');
+		notify('已捕获电路：选择目标流程图并点击节点完成绑定');
+		pbLog(`待绑定电路：${pbCircuitSummary(selection)}；选择目标流程图并点击节点完成绑定`);
+		if (inspectorMode !== 'tree') {
+			inspectorMode = 'tree';
+			renderInspector();
+		}
+		return true;
+	}
+
 	async function pbPollPendingBind() {
 		if (pbPickCircuit)
 			return;
@@ -2198,22 +2222,7 @@
 			const pending = await pbRequest('takePendingBind');
 			if (!pending?.count)
 				return;
-			pbPickCircuit = pending;
-			if (document.body.classList.contains('pb-collapsed')) {
-				try {
-					await pbRequest('restoreWindow', { rect: pbCurrentRect() });
-				}
-				catch {
-					// 展开失败时仍保留待绑定状态，用户可手动点「展开」
-				}
-			}
-			document.body.classList.add('pb-picking');
-			notify('已捕获电路：点击一个节点完成绑定');
-			pbLog(`待绑定电路：${pbCircuitSummary(pending)}；点击节点完成绑定`);
-			if (inspectorMode !== 'tree') {
-				inspectorMode = 'tree';
-				renderInspector();
-			}
+			await pbEnterPickCircuit(pending);
 		}
 		catch {
 			// 轮询失败静默处理
@@ -3166,6 +3175,17 @@
 			title.textContent = message;
 	}
 
+	document.querySelector('#pb-bind-selection')?.addEventListener('click', async () => {
+		try {
+			const selection = await pbRequest('captureSelection');
+			if (!selection?.count)
+				return;
+			await pbEnterPickCircuit(selection);
+		}
+		catch {
+			// 读取选区失败时不展开、不改变现有状态
+		}
+	});
 	document.querySelector('#pb-expand')?.addEventListener('click', async () => {
 		try {
 			const restored = await pbRequest('restoreWindow', { rect: pbCurrentRect() });

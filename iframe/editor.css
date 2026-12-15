@@ -543,7 +543,16 @@ body.pb-collapsed .app { display: none; }
 body.pb-collapsed .pb-collapsed-bar { display: flex; }
 
 .pb-collapsed-dot { width: 7px; height: 7px; border-radius: 50%; background: #19aebb; }
-.pb-collapsed-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-collapsed-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pb-bind-selection {
+	margin-left: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 28px;
+	padding: 0 8px;
+}
+#pb-bind-selection svg { display: block; width: 28px; height: 16px; pointer-events: none; }
 
 .pb-collapsed-bar button {
 	margin-left: auto;
