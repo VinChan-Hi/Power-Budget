@@ -91,14 +91,43 @@
 		return Math.round(value / step) * step;
 	}
 
+	function diagramNodeLayers() {
+		let groundLayer = diagram.querySelector('.ground-layer');
+		let flowLayer = diagram.querySelector('.flow-layer');
+		const caption = diagram.querySelector('.canvas-caption');
+		if (!groundLayer) {
+			groundLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			groundLayer.setAttribute('class', 'ground-layer');
+			diagram.insertBefore(groundLayer, flowLayer || caption || null);
+		}
+		if (!flowLayer) {
+			flowLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			flowLayer.setAttribute('class', 'flow-layer');
+			diagram.insertBefore(flowLayer, caption || null);
+		}
+		// 兼容旧结构：把直接挂在 SVG 上的节点收进对应图层
+		for (const child of [...diagram.children]) {
+			if (!child.matches('.flow-node:not(.placement-preview)'))
+				continue;
+			(child.classList.contains('ground-node') ? groundLayer : flowLayer).append(child);
+		}
+		return { groundLayer, flowLayer };
+	}
+
 	function raiseConnectionLayers() {
+		const { groundLayer, flowLayer } = diagramNodeLayers();
 		const caption = diagram.querySelector('.canvas-caption');
 		const layers = [...diagram.querySelectorAll('.connections')];
-		const ordered = [
-			...layers.filter(layer => !layer.classList.contains(`${activeLayer}-layer`)),
-			...layers.filter(layer => layer.classList.contains(`${activeLayer}-layer`)),
-		];
-		for (const layer of ordered)
+		// 固定节点组顺序：地网络在下，普通节点在上
+		diagram.insertBefore(groundLayer, caption || null);
+		diagram.insertBefore(flowLayer, caption || null);
+		const active = layers.filter(layer => layer.classList.contains(`${activeLayer}-layer`));
+		const inactive = layers.filter(layer => !layer.classList.contains(`${activeLayer}-layer`));
+		// 非当前层连线位于地网络之下
+		for (const layer of inactive)
+			diagram.insertBefore(layer, groundLayer);
+		// 当前层连线位于普通节点之上
+		for (const layer of active)
 			diagram.insertBefore(layer, caption || null);
 	}
 
@@ -315,6 +344,7 @@
 			<rect class="paper" x="16" y="12" width="1048" height="676" rx="4" />
 			<rect class="paper-grid" x="16" y="12" width="1048" height="676" rx="4" fill="url(#grid)" />
 			<g class="connections power-layer"></g><g class="connections signal-layer"></g>
+			<g class="ground-layer"></g><g class="flow-layer"></g>
 			<text class="canvas-caption" x="42" y="663">POWER BUDGET · FLOWCHART</text>
 			<g class="resize-handles"></g>
 			<g class="connection-anchor-preview" id="connection-anchor-preview" visibility="hidden" pointer-events="none"><circle r="4.5" /></g>`;
@@ -773,8 +803,9 @@
 		const position = clampNodePosition(group, x - node.w / 2, y - node.h / 2, node.w, node.h);
 		group.setAttribute('transform', `translate(${position.x} ${position.y})`);
 		snapshot();
-		const marker = diagram.querySelector('.connections') || diagram.querySelector('.canvas-caption');
-		diagram.insertBefore(group, marker || null);
+		const { groundLayer, flowLayer } = diagramNodeLayers();
+		(type === 'ground' ? groundLayer : flowLayer).append(group);
+		raiseConnectionLayers();
 		if (type === 'ground')
 			createGroundResizeHandle(group);
 		activeDocument.empty = false;
@@ -1775,7 +1806,7 @@
 			diagram.insertBefore(signalLayer, caption || null);
 		}
 		raiseConnectionLayers();
-		const nodeMarker = diagram.querySelector('.connections') || caption || null;
+		const { groundLayer, flowLayer } = diagramNodeLayers();
 		const built = new Map();
 		for (const node of graph.nodes) {
 			const definition = nodeDefinition(node.role);
@@ -1826,7 +1857,7 @@
 				}
 			}
 
-			diagram.insertBefore(group, nodeMarker);
+			(node.role === 'ground' ? groundLayer : flowLayer).append(group);
 			built.set(node.id, group);
 			nextFlowNodeId = Math.max(nextFlowNodeId, Number(String(node.id).replace(/\D/g, '')) + 1 || nextFlowNodeId);
 		}
@@ -2905,14 +2936,26 @@
 					diffs.push(`连线 ${edge.id} 方向变化`);
 			}
 			const children = [...diagram.children];
-			const lastNodeIndex = Math.max(...children.map((element, index) => (element.matches('.flow-node:not(.placement-preview)') ? index : -1)));
-			const firstLayerIndex = Math.min(...children.map((element, index) => (element.matches('.connections') ? index : Number.POSITIVE_INFINITY)));
-			if (!(firstLayerIndex > lastNodeIndex))
-				diffs.push('连线图层没有位于所有节点之上');
+			const groundLayer = diagram.querySelector('.ground-layer');
+			const flowLayer = diagram.querySelector('.flow-layer');
+			const groundIndex = children.indexOf(groundLayer);
+			const flowIndex = children.indexOf(flowLayer);
+			if (groundIndex < 0 || flowIndex < 0 || groundIndex >= flowIndex)
+				diffs.push('节点图层顺序异常（地网络应在普通节点之下）');
 			const layerElements = [...diagram.querySelectorAll('.connections')];
 			const activeLayerElement = layerElements.find(element => element.classList.contains(`${activeLayer}-layer`));
-			if (layerElements.length && layerElements[layerElements.length - 1] !== activeLayerElement)
-				diffs.push('当前图层没有位于连线层最上方');
+			if (!activeLayerElement)
+				diffs.push('缺少当前连线图层');
+			for (const element of layerElements) {
+				const index = children.indexOf(element);
+				if (element === activeLayerElement) {
+					if (index < 0 || index <= flowIndex)
+						diffs.push('当前层连线没有位于普通节点之上');
+				}
+				else if (groundIndex >= 0 && (index < 0 || index >= groundIndex)) {
+					diffs.push('非当前层连线没有位于地网络之下');
+				}
+			}
 		}
 		catch (error) {
 			diffs.push(`导入异常：${error.message}`);

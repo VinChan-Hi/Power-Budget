@@ -270,6 +270,10 @@ if (!iframeEditor.includes('event.code !== \'KeyS\''))
 	failures.push('缺少 Ctrl+S 保存监听');
 if (!iframeEditor.includes("pbRequest('saveImportedFlow'"))
 	failures.push('导入流程图绑定时未调用工程副本保存');
+if (!iframeHtml.includes('class="ground-layer"') || !iframeHtml.includes('class="flow-layer"'))
+	failures.push('缺少地网络/普通节点图层');
+if (!iframeEditor.includes('function diagramNodeLayers') || !iframeEditor.includes("querySelector('.ground-layer')"))
+	failures.push('缺少地网络层级处理');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {
