@@ -3649,14 +3649,16 @@
 			pbPreviewKey = '';
 			return;
 		}
-		const key = `${circuit.schematicName || ''}|${circuit.pageName || ''}|${JSON.stringify(circuit.bbox)}`;
+		const key = `${circuit.schematicUuid || ''}|${circuit.schematicName || ''}|${circuit.pageUuid || ''}|${circuit.pageName || ''}|${JSON.stringify(circuit.bbox)}`;
 		if (key === pbPreviewKey && image.getAttribute('src'))
 			return;
 		pbPreviewKey = key;
 		try {
 			const dataUrl = await pbRequest('renderCircuitPreview', {
 				bbox: circuit.bbox,
+				schematicUuid: circuit.schematicUuid,
 				schematicName: circuit.schematicName,
+				pageUuid: circuit.pageUuid,
 				pageName: circuit.pageName,
 			});
 			if (dataUrl && pbPreviewKey === key) {
@@ -3747,6 +3749,7 @@
 		}
 		catch (error) {
 			pbLog(`读取选区失败：${error.message}`);
+			notify(`读取选区失败：${error.message}`);
 		}
 	}
 
@@ -3761,7 +3764,9 @@
 			await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
 				bbox: circuit.bbox,
+				schematicUuid: circuit.schematicUuid,
 				schematicName: circuit.schematicName,
+				pageUuid: circuit.pageUuid,
 				pageName: circuit.pageName,
 			});
 			pbLog(`已定位到关联电路：${pbCircuitSummary(circuit)}`);
@@ -3838,7 +3843,9 @@
 			await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
 				bbox: circuit.bbox,
+				schematicUuid: circuit.schematicUuid,
 				schematicName: circuit.schematicName,
+				pageUuid: circuit.pageUuid,
 				pageName: circuit.pageName,
 			});
 		}
@@ -3996,7 +4003,7 @@
 					const meta = pbEdaBody.querySelector('#pb-schematic-meta');
 					if (meta) {
 						meta.textContent = selection?.count
-							? `当前选区 ${selection.count} 个图元：${(selection.designators || []).join('、') || '无位号'}`
+							? `当前选区（${selection.schematicName}/${selection.pageName}）${selection.count} 个图元：${(selection.designators || []).join('、') || '无位号'}`
 							: '当前没有选中任何图元';
 					}
 				}
@@ -4847,8 +4854,10 @@
 				return;
 			await pbEnterPickCircuit(selection);
 		}
-		catch {
+		catch (error) {
 			// 读取选区失败时不展开、不改变现有状态
+			pbLog(`读取选区失败：${error.message}`);
+			notify(`读取选区失败：${error.message}`);
 		}
 	});
 	document.querySelector('#pb-expand')?.addEventListener('click', async () => {

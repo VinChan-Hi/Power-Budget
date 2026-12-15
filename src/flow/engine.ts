@@ -57,26 +57,156 @@ export async function getRevision(projectId: string): Promise<number> {
 	}
 }
 
-/** 取当前工程与原理图上下文 */
+interface ProjectSchematicEntry {
+	uuid: string;
+	name: string;
+	boardName?: string;
+	pages: Array<{ uuid: string; name: string }>;
+}
+
+interface ResolvedProjectPage {
+	pageUuid: string;
+	pageName: string;
+	schematicUuid: string;
+	schematicName: string;
+}
+
+function projectDisplayName(info: any): string {
+	return String(info?.friendlyName || info?.name || '未命名工程');
+}
+
+/**
+ * 收集当前工程里的全部原理图与图页。
+ * 工程树中既可能有板子下属的原理图（Board.schematic），也可能有游离原理图（Schematic）。
+ */
+function collectProjectSchematics(info: any): ProjectSchematicEntry[] {
+	const entries = new Map<string, ProjectSchematicEntry>();
+	const add = (raw: any, boardName?: string): void => {
+		if (!raw || typeof raw !== 'object' || !raw.uuid)
+			return;
+		const pages = Array.isArray(raw.page)
+			? raw.page
+					.filter((page: any) => page && page.uuid)
+					.map((page: any) => ({ uuid: String(page.uuid), name: String(page.name || '图页') }))
+			: [];
+		if (!pages.length)
+			return;
+		const uuid = String(raw.uuid);
+		if (entries.has(uuid))
+			return;
+		entries.set(uuid, {
+			uuid,
+			name: String(raw.name || ''),
+			boardName: raw.parentBoardName ? String(raw.parentBoardName) : boardName,
+			pages,
+		});
+	};
+	for (const item of Array.isArray(info?.data) ? info.data : []) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const itemType = String(item.itemType || '');
+		if (item.schematic)
+			add(item.schematic, itemType === 'Board' ? String(item.name || '') : undefined);
+		if (Array.isArray(item.page) && (itemType === 'Schematic' || itemType === 'CBB Schematic'))
+			add(item);
+	}
+	return [...entries.values()];
+}
+
+function contextFromPage(project: any, entry: ProjectSchematicEntry, page: { uuid: string; name: string }): SchematicContext {
+	return {
+		projectId: String(project.uuid),
+		projectName: projectDisplayName(project),
+		schematicUuid: entry.uuid,
+		schematicName: entry.name,
+		pageUuid: page.uuid,
+		pageName: page.name,
+	};
+}
+
+function findContextByPageUuid(project: any, pageUuid: string): SchematicContext | undefined {
+	for (const entry of collectProjectSchematics(project)) {
+		const page = entry.pages.find(item => item.uuid === pageUuid);
+		if (page)
+			return contextFromPage(project, entry, page);
+	}
+	return undefined;
+}
+
+/** 通过当前焦点图页/原理图信息补全上下文（不打开或切换文档） */
+async function currentSchematicContext(project: any, pageUuidHint?: string): Promise<SchematicContext | undefined> {
+	let page: any;
+	let schematic: any;
+	try {
+		page = await E().dmt_Schematic?.getCurrentSchematicPageInfo?.();
+	}
+	catch {
+		page = undefined;
+	}
+	try {
+		schematic = await E().dmt_Schematic?.getCurrentSchematicInfo?.();
+	}
+	catch {
+		schematic = undefined;
+	}
+	const pageUuid = String(page?.uuid || pageUuidHint || '');
+	if (pageUuid) {
+		const fromTree = findContextByPageUuid(project, pageUuid);
+		if (fromTree)
+			return fromTree;
+	}
+	const schematicPages: any[] = Array.isArray(schematic?.page) ? schematic.page : [];
+	const pageName = String(page?.name || schematicPages.find((item: any) => String(item?.uuid) === pageUuid)?.name || '');
+	const schematicUuid = String(schematic?.uuid || page?.parentSchematicUuid || '');
+	if (!pageUuid || !pageName || !schematicUuid || !schematic?.name)
+		return undefined;
+	return {
+		projectId: String(project.uuid),
+		projectName: projectDisplayName(project),
+		schematicUuid,
+		schematicName: String(schematic.name),
+		pageUuid,
+		pageName,
+	};
+}
+
+/** 取当前焦点所在的原理图图页；焦点不在原理图页时返回 undefined */
+async function getActiveSchematicContext(project: any): Promise<SchematicContext | undefined> {
+	let doc: any;
+	try {
+		doc = await E().dmt_SelectControl?.getCurrentDocumentInfo?.();
+	}
+	catch {
+		doc = undefined;
+	}
+	if (doc?.uuid) {
+		const fromTree = findContextByPageUuid(project, String(doc.uuid));
+		if (fromTree)
+			return fromTree;
+		if (Number(doc.documentType) === 1)
+			return await currentSchematicContext(project, String(doc.uuid));
+		return undefined;
+	}
+	return await currentSchematicContext(project);
+}
+
+/**
+ * 取当前工程与原理图上下文。
+ * 优先使用当前激活的原理图图页，让绑定、定位与预览都能对应到用户正在看的图纸；
+ * 当焦点不在原理图（或宿主不提供当前文档信息）时，回退到工程内第一张可用图页。
+ */
 export async function getContext(): Promise<SchematicContext> {
 	const info = await E().dmt_Project.getCurrentProjectInfo();
 	if (!info)
 		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
-
-	const data: any[] = Array.isArray(info.data) ? info.data : [];
-	const board = data.find(item => item.itemType === 'Board' && item.schematic?.page?.length);
-	const schematic = board?.schematic ?? data.find(item => item.itemType === 'Schematic' && item.page?.length);
-	if (!schematic?.page?.length)
+	const entries = collectProjectSchematics(info);
+	const active = await getActiveSchematicContext(info);
+	if (active)
+		return active;
+	const entry = entries.find(item => item.boardName) ?? entries[0];
+	if (!entry)
 		throw new Error('当前工程没有可用的原理图图页');
-
-	return {
-		projectId: info.uuid,
-		projectName: info.friendlyName || info.name || '未命名工程',
-		schematicUuid: schematic.uuid,
-		schematicName: schematic.name,
-		pageUuid: schematic.page[0].uuid,
-		pageName: schematic.page[0].name,
-	};
+	return contextFromPage(info, entry, entry.pages[0]);
 }
 
 /** 打开图页并等待画布就绪（读取网表/器件的前置条件） */
@@ -189,6 +319,8 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 
 	const components: any[] = await E().sch_PrimitiveComponent.getAll('part');
 	const nodes: FlowNode[] = [];
+	const stored = await readStoredGraph(context.projectId);
+	const storedNodes = new Map((stored?.nodes ?? []).map(node => [node.id, node]));
 
 	for (const component of components) {
 		const props = otherProps(component);
@@ -197,19 +329,30 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 			continue;
 		const role = (props[PROP.role] || 'process') as FlowRole;
 		const position = schematicToFlow(component.getState_X(), component.getState_Y());
+		const binding: FlowBinding = {
+			designator: component.getState_Designator(),
+			name: props.DeviceName || component.getState_Name(),
+			vin: props[PROP.vin],
+			vout: props[PROP.vout],
+			gndNet: props[PROP.gnd],
+		};
+		// 回读时保留原理图属性里没有保存的绑定字段（电路选区、库/符号、引脚覆盖等）
+		const savedBinding = storedNodes.get(nodeId)?.binding;
+		if (savedBinding) {
+			for (const [key, value] of Object.entries(savedBinding)) {
+				if (value === undefined || value === null || value === '')
+					continue;
+				if ((binding as Record<string, unknown>)[key] === undefined || (binding as Record<string, unknown>)[key] === '')
+					(binding as Record<string, unknown>)[key] = value;
+			}
+		}
 		nodes.push({
 			id: nodeId,
 			role,
 			title: props[PROP.title] || component.getState_Designator() || ROLE_LABEL[role],
 			x: position.x,
 			y: position.y,
-			binding: {
-				designator: component.getState_Designator(),
-				name: props.DeviceName || component.getState_Name(),
-				vin: props[PROP.vin],
-				vout: props[PROP.vout],
-				gndNet: props[PROP.gnd],
-			},
+			binding,
 			primitiveId: component.getState_PrimitiveId(),
 		});
 	}
@@ -233,7 +376,6 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 			node.binding!.vout = values[values.length - 1];
 	}
 
-	const stored = await readStoredGraph(context.projectId);
 	const edges = buildEdges(nodes);
 	appendGroundNodes(nodes, edges);
 
@@ -791,15 +933,24 @@ export interface CircuitSelection {
 	frames: CircuitFrame[];
 	bbox?: CircuitBBox;
 	count: number;
+	/** 所属原理图 UUID（新捕获的选区会带上，用于跨原理图精确定位） */
+	schematicUuid?: string;
 	schematicName: string;
+	/** 所属图页 UUID（新捕获的选区会带上；旧绑定缺失时按名称回退） */
+	pageUuid?: string;
 	pageName: string;
 	capturedAt: string;
 }
 
 /** 读取原理图当前选区（器件位号 + 矩形框 + 包围盒） */
 export async function captureSelection(): Promise<CircuitSelection> {
-	const context = await getContext();
-	await ensurePageOpen(context);
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	if (!info)
+		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
+	const context = await getActiveSchematicContext(info);
+	if (!context)
+		throw new Error('当前激活的不是原理图图页，请先切换到要绑定的原理图并选中电路');
+	// 这里不能调用 openDocument/ensurePageOpen：否则会把用户从刚切到的图页拉回第一张图页
 	const ids: string[] = await E().sch_SelectControl.getAllSelectedPrimitives_PrimitiveId() ?? [];
 	const primitives: any[] = await E().sch_SelectControl.getAllSelectedPrimitives() ?? [];
 	const designators: string[] = [];
@@ -845,27 +996,49 @@ export async function captureSelection(): Promise<CircuitSelection> {
 		frames,
 		bbox,
 		count: ids.length,
+		schematicUuid: context.schematicUuid,
 		schematicName: context.schematicName,
+		pageUuid: context.pageUuid,
 		pageName: context.pageName,
 		capturedAt: new Date().toISOString(),
 	};
 }
 
-/** 在工程里按名称找到图页 UUID */
-async function resolvePageUuid(schematicName?: string, pageName?: string): Promise<string | undefined> {
-	if (!schematicName || !pageName)
-		return undefined;
+/** 在当前工程的全部原理图/图页中解析目标图页；优先 UUID，旧数据按名称回退 */
+async function resolveProjectPage(options: {
+	pageUuid?: string;
+	schematicUuid?: string;
+	schematicName?: string;
+	pageName?: string;
+}): Promise<ResolvedProjectPage | undefined> {
 	const info = await E().dmt_Project.getCurrentProjectInfo();
-	const items: any[] = Array.isArray(info?.data) ? info.data : [];
-	const schematics: any[] = [];
-	for (const item of items) {
-		if (item?.schematic)
-			schematics.push(item.schematic);
-		if (item?.itemType === 'Schematic')
-			schematics.push(item);
+	const entries = collectProjectSchematics(info);
+	const result = (entry: ProjectSchematicEntry, page: { uuid: string; name: string }): ResolvedProjectPage => ({
+		pageUuid: page.uuid,
+		pageName: page.name,
+		schematicUuid: entry.uuid,
+		schematicName: entry.name,
+	});
+	if (options.pageUuid) {
+		for (const entry of entries) {
+			const page = entry.pages.find(item => item.uuid === options.pageUuid);
+			if (page)
+				return result(entry, page);
+		}
 	}
-	const schematic = schematics.find(item => item.name === schematicName);
-	return schematic?.page?.find((page: any) => page.name === pageName)?.uuid;
+	if (options.schematicName && options.pageName) {
+		const entry = entries.find(item => item.name === options.schematicName);
+		const page = entry?.pages.find(item => item.name === options.pageName);
+		if (entry && page)
+			return result(entry, page);
+	}
+	if (options.schematicUuid) {
+		const entry = entries.find(item => item.uuid === options.schematicUuid);
+		const page = entry?.pages.find(item => item.name === options.pageName) ?? (options.pageName ? undefined : entry?.pages[0]);
+		if (entry && page)
+			return result(entry, page);
+	}
+	return undefined;
 }
 
 /**
@@ -877,14 +1050,17 @@ export async function focusCircuit(
 	options: {
 		bbox?: CircuitBBox;
 		hideWindow?: boolean;
+		schematicUuid?: string;
 		schematicName?: string;
+		pageUuid?: string;
 		pageName?: string;
 	} = {},
 ): Promise<boolean> {
 	if (!Array.isArray(primitiveIds) || !primitiveIds.length)
 		throw new Error('没有可定位的电路图元');
 	const context = await getContext();
-	const pageUuid = await resolvePageUuid(options.schematicName, options.pageName) ?? context.pageUuid;
+	const resolved = await resolveProjectPage(options);
+	const pageUuid = resolved?.pageUuid ?? context.pageUuid;
 	const tabId = await E().dmt_EditorControl.openDocument(pageUuid);
 	if (tabId)
 		await E().dmt_EditorControl.waitForDocumentReady(tabId);
@@ -915,13 +1091,19 @@ export async function focusCircuit(
 /** 对绑定的矩形区域做只读截图，供流程图面板预览 */
 export async function renderCircuitPreview(
 	bbox: CircuitBBox,
-	page: { schematicName?: string; pageName?: string } = {},
+	page: { schematicUuid?: string; schematicName?: string; pageUuid?: string; pageName?: string } = {},
 ): Promise<string | undefined> {
 	const context = await getContext();
+	const resolved = await resolveProjectPage({
+		pageUuid: page.pageUuid,
+		schematicUuid: page.schematicUuid,
+		schematicName: page.schematicName,
+		pageName: page.pageName,
+	});
 	const result = await E().sch_Document.renderRegion({
 		projectId: context.projectId,
-		schematicName: page.schematicName || context.schematicName,
-		pageName: page.pageName || context.pageName,
+		schematicName: resolved?.schematicName || page.schematicName || context.schematicName,
+		pageName: resolved?.pageName || page.pageName || context.pageName,
 		region: { minX: bbox.minX, minY: bbox.minY, maxX: bbox.maxX, maxY: bbox.maxY },
 		width: 520,
 		format: 'png',

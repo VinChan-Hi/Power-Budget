@@ -23,23 +23,59 @@ if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
 const calls = [];
 const storage = new Map();
+const openDocumentCalls = [];
+const projectData = [
+	{
+		itemType: 'Board',
+		name: 'Board1',
+		schematic: { uuid: 'sch-1', name: 'Schematic1_1', parentBoardName: 'Board1', page: [{ uuid: 'page-1', name: 'P1' }] },
+	},
+	{
+		itemType: 'Board',
+		name: 'Board1_1',
+		schematic: { uuid: 'sch-2', name: 'Schematic1_2', parentBoardName: 'Board1_1', page: [{ uuid: 'page-2', name: 'P1' }] },
+	},
+	{
+		itemType: 'Schematic',
+		name: 'Schematic1',
+		uuid: 'sch-3',
+		parentBoardName: '',
+		page: [{ uuid: 'page-3', name: 'P1' }],
+	},
+];
+const schematicRecords = projectData.flatMap(item => item.schematic ? [item.schematic] : item.itemType === 'Schematic' ? [item] : []);
+const pageRecords = schematicRecords.flatMap(schematic => schematic.page.map(page => ({ ...page, schematicUuid: schematic.uuid, schematicName: schematic.name })));
+let activeDocument = { documentType: 1, uuid: 'page-2', tabId: 'tab-2', parentProjectUuid: 'project-1' };
 
 const eda = {
 	dmt_Project: {
 		getCurrentProjectInfo: async () => ({
 			uuid: 'project-1',
 			friendlyName: '冒烟测试工程',
-			data: [{
-				itemType: 'Board',
-				schematic: { uuid: 'sch-1', name: 'Schematic1', page: [{ uuid: 'page-1', name: 'P1' }] },
-			}],
+			data: projectData,
 		}),
 	},
 	dmt_EditorControl: {
-		openDocument: async () => 'tab-1',
+		openDocument: async (pageUuid) => {
+			openDocumentCalls.push(String(pageUuid));
+			return `tab-${pageUuid}`;
+		},
 		waitForDocumentReady: async () => true,
 		zoomToRegion: async () => true,
 		zoomToSelectedPrimitives: async () => ({}),
+	},
+	dmt_SelectControl: {
+		getCurrentDocumentInfo: async () => activeDocument,
+	},
+	dmt_Schematic: {
+		getCurrentSchematicPageInfo: async () => {
+			const page = pageRecords.find(item => item.uuid === activeDocument.uuid);
+			return page ? { uuid: page.uuid, name: page.name, parentSchematicUuid: page.schematicUuid } : undefined;
+		},
+		getCurrentSchematicInfo: async () => {
+			const page = pageRecords.find(item => item.uuid === activeDocument.uuid);
+			return page ? schematicRecords.find(item => item.uuid === page.schematicUuid) : undefined;
+		},
 	},
 	lib_Device: {
 		search: async () => [{
@@ -84,6 +120,10 @@ const eda = {
 	},
 	sch_Document: {
 		waitForAllDocsConsistent: async () => ({ ok: true, value: { ok: true } }),
+		renderRegion: async (options) => {
+			calls.push({ type: 'renderRegion', options });
+			return { ok: true, value: { size: 3, type: 'image/png', arrayBuffer: async () => new Uint8Array([137, 80, 78]).buffer } };
+		},
 	},
 	sch_PrimitiveComponent: { getAll: async () => [] },
 	sch_Netlist: { getNetlist: async () => JSON.stringify({ components: {} }) },
@@ -194,8 +234,11 @@ const merged = await exported.powerBudgetApplyFlow({
 		edges: [{ from: 'node-1', to: 'node-2' }],
 	}, { mode: 'merge' });
 const storedFlow = await exported.powerBudgetGetFlow();
+openDocumentCalls.length = 0;
 const selection = await exported.powerBudgetCaptureSelection();
+const captureOpenCalls = [...openDocumentCalls];
 const focused = await exported.powerBudgetFocusCircuit(selection.primitiveIds);
+const focusOpenCalls = [...openDocumentCalls];
 let invalidRejected = false;
 try {
 	await exported.powerBudgetApplyFlow({ nodes: [{ id: 'bad', role: 'bogus', x: 0, y: 0 }] });
@@ -255,6 +298,9 @@ if (missing.length)
 	failures.push(`缺少导出：${missing.join(', ')}`);
 if (status.context.projectId !== 'project-1')
 	failures.push('状态查询未返回工程上下文');
+if (status.context.schematicUuid !== 'sch-2' || status.context.schematicName !== 'Schematic1_2'
+	|| status.context.pageUuid !== 'page-2' || status.context.pageName !== 'P1')
+	failures.push('状态查询未使用当前激活的原理图图页');
 if (devices.length !== 1 || devices[0].supplierId !== 'C2891839')
 	failures.push('元件检索映射异常');
 if (!component)
@@ -301,6 +347,76 @@ if (selection.frames?.length !== 1 || selection.bbox?.minX !== 100)
 	failures.push('矩形框/包围盒捕获异常');
 if (!focused)
 	failures.push('电路定位失败');
+if (component && (component.options.schematicName !== 'Schematic1_2' || component.options.pageName !== 'P1'))
+	failures.push('生成未使用当前激活的原理图图页');
+if (captureOpenCalls.length)
+	failures.push('读取选区时不应切换或打开图页');
+if (selection.schematicUuid !== 'sch-2' || selection.schematicName !== 'Schematic1_2'
+	|| selection.pageUuid !== 'page-2' || selection.pageName !== 'P1')
+	failures.push('选区未记录当前激活的原理图/图页');
+if (!focusOpenCalls.includes('page-2'))
+	failures.push('定位绑定电路时未打开目标图页');
+
+// 跨原理图绑定：当前焦点在其他图页时，按 UUID 或旧版名称仍能定位/预览绑定的图页
+activeDocument = { documentType: 1, uuid: 'page-1', tabId: 'tab-1', parentProjectUuid: 'project-1' };
+openDocumentCalls.length = 0;
+const focusedByUuid = await exported.powerBudgetFocusCircuit(selection.primitiveIds, {
+	bbox: selection.bbox,
+	schematicUuid: selection.schematicUuid,
+	schematicName: selection.schematicName,
+	pageUuid: selection.pageUuid,
+	pageName: selection.pageName,
+});
+if (!focusedByUuid || openDocumentCalls[openDocumentCalls.length - 1] !== 'page-2')
+	failures.push('按图页 UUID 定位跨原理图绑定失败');
+openDocumentCalls.length = 0;
+const focusedByName = await exported.powerBudgetFocusCircuit(selection.primitiveIds, {
+	schematicName: selection.schematicName,
+	pageName: selection.pageName,
+});
+if (!focusedByName || openDocumentCalls[openDocumentCalls.length - 1] !== 'page-2')
+	failures.push('按原理图/图页名称定位旧绑定失败');
+const preview = await context.powerBudgetHost.invoke('renderCircuitPreview', {
+	bbox: selection.bbox,
+	schematicUuid: selection.schematicUuid,
+	schematicName: selection.schematicName,
+	pageUuid: selection.pageUuid,
+	pageName: selection.pageName,
+});
+const previewCall = [...calls].reverse().find(call => call.type === 'renderRegion');
+if (!preview || !previewCall || previewCall.options.schematicName !== 'Schematic1_2' || previewCall.options.pageName !== 'P1')
+	failures.push('跨原理图预览未使用绑定图页');
+
+// 焦点在非原理图文档时：状态回退首张图页；读取选区报错且不切换图页
+activeDocument = { documentType: 3, uuid: 'pcb-1', tabId: 'tab-pcb', parentProjectUuid: 'project-1' };
+const pcbStatus = await exported.powerBudgetStatus();
+if (pcbStatus.context.pageUuid !== 'page-1')
+	failures.push('非原理图焦点时未回退到工程首张图页');
+openDocumentCalls.length = 0;
+let selectionRejected = false;
+try {
+	await exported.powerBudgetCaptureSelection();
+}
+catch {
+	selectionRejected = true;
+}
+if (!selectionRejected || openDocumentCalls.length)
+	failures.push('非原理图焦点时读取选区应报错且不切换图页');
+
+// 兼容不提供 getCurrentDocumentInfo 的宿主：按当前图页/原理图信息识别
+const originalGetCurrentDocumentInfo = eda.dmt_SelectControl.getCurrentDocumentInfo;
+eda.dmt_SelectControl.getCurrentDocumentInfo = undefined;
+activeDocument = { documentType: 1, uuid: 'page-2', tabId: 'tab-2', parentProjectUuid: 'project-1' };
+const fallbackStatus = await exported.powerBudgetStatus();
+eda.dmt_SelectControl.getCurrentDocumentInfo = originalGetCurrentDocumentInfo;
+if (fallbackStatus.context.pageUuid !== 'page-2')
+	failures.push('缺少当前文档 API 时未按当前原理图识别图页');
+activeDocument = { documentType: 1, uuid: 'page-3', tabId: 'tab-3', parentProjectUuid: 'project-1' };
+const standaloneStatus = await exported.powerBudgetStatus();
+if (standaloneStatus.context.pageUuid !== 'page-3' || standaloneStatus.context.schematicUuid !== 'sch-3'
+	|| standaloneStatus.context.schematicName !== 'Schematic1')
+	failures.push('游离原理图图页未纳入识别');
+activeDocument = { documentType: 1, uuid: 'page-2', tabId: 'tab-2', parentProjectUuid: 'project-1' };
 if (iframeHtml.indexOf('id="pb-collapsed-bar"') > iframeHtml.indexOf('<script src="./editor.js"></script>'))
 	failures.push('紧凑栏位于脚本之后，展开按钮会失去监听');
 if (iframeHtml.includes('AGV 小车电源树'))
@@ -375,6 +491,10 @@ if (!iframeEditor.includes('function pbRenderNodeLocation') || !iframeEditor.inc
 	failures.push('缺少节点网络位置自动识别或拖动刷新实现');
 if (!iframeCss.includes('.node-summary') || !iframeCss.includes('.node-location'))
 	failures.push('缺少节点摘要或自动网络位置样式');
+if (!iframeEditor.includes('schematicUuid: circuit.schematicUuid') || !iframeEditor.includes('pageUuid: circuit.pageUuid'))
+	failures.push('绑定预览/定位未传递跨原理图 UUID');
+if (!code.includes('getCurrentDocumentInfo') || !code.includes('getActiveSchematicContext'))
+	failures.push('缺少当前激活原理图页识别');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {
@@ -453,7 +573,23 @@ await exported.powerBudgetApplyFlow({
 			title: '同步节点',
 			x: 100,
 			y: 100,
-			binding: { name: 'SYNC-REG', libraryUuid: 'lib-sync', designator: 'U9', vin: 'VIN_SYNC', vout: 'VOUT_SYNC', gndNet: 'GND' },
+			binding: {
+				name: 'SYNC-REG',
+				libraryUuid: 'lib-sync',
+				designator: 'U9',
+				vin: 'VIN_SYNC',
+				vout: 'VOUT_SYNC',
+				gndNet: 'GND',
+				circuit: {
+					primitiveIds: ['prim-sync'],
+					designators: ['U9'],
+					count: 1,
+					schematicUuid: 'sch-2',
+					schematicName: 'Schematic1_2',
+					pageUuid: 'page-2',
+					pageName: 'P1',
+				},
+			},
 			power: { outputConstant: true, outputVoltage: 5, outputCurrent: 2, maxPower: 12 },
 		},
 		{
@@ -509,6 +645,9 @@ const syncedFlow = await exported.powerBudgetSync();
 const syncedPower = syncedFlow.nodes.find(node => node.id === 'sync-1')?.power;
 if (!syncedPower || syncedPower.maxPower !== 12 || syncedPower.outputVoltage !== 5)
 	failures.push('从原理图回读时未保留节点电源规格');
+const syncedCircuit = syncedFlow.nodes.find(node => node.id === 'sync-1')?.binding?.circuit;
+if (!syncedCircuit || syncedCircuit.pageUuid !== 'page-2' || syncedCircuit.schematicUuid !== 'sch-2')
+	failures.push('从原理图回读时未保留节点关联电路绑定');
 const syncedSignal = syncedFlow.edges.find(edge => edge.id === 'c-sync-signal');
 if (!syncedSignal || syncedSignal.layer !== 'signal' || syncedSignal.direction !== 'two-way'
 	|| syncedSignal.signal?.protocol !== 'uart' || syncedSignal.signal?.level !== 3.3)

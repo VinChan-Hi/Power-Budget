@@ -40,7 +40,9 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
           "frames": [{ "primitiveId": "<id>", "x": 100, "y": 200, "width": 400, "height": 300 }],
           "bbox": { "minX": 100, "minY": 200, "maxX": 500, "maxY": 500 },
           "count": 2,
-          "schematicName": "Schematic1_1",
+          "schematicUuid": "<schematic-uuid>",  // 可选，新数据包含
+          "schematicName": "Schematic1_1",      // 任意原理图图页
+          "pageUuid": "<page-uuid>",            // 可选，新数据包含
           "pageName": "P1",
           "capturedAt": "2026-12-14T03:00:00.000Z"
         }
@@ -69,6 +71,7 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
 - 坐标超出范围会被夹到 0-1040 / 0-680；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。
 - 0.4.2 起，编辑器面板只读显示节点名称、类型与自动识别的所在地网络（`位于：...`）；位号、器件、输入/输出网络、参考地输入框已移除。`binding` 字段仍保留并参与导出、生成与回读，Agent 可直接写入；`位于` 由节点与地网络容器的位置实时计算，不写入数据。
+- 0.4.3 起，`powerBudgetCaptureSelection` 读取当前激活的原理图图页并带上 `schematicUuid` / `pageUuid`；`binding.circuit` 可以指向当前工程内任意原理图图页，旧数据缺少 UUID 时按「原理图名 + 图页名」回退。
 
 ### 节点电源特性（可选）
 
@@ -204,12 +207,12 @@ lceda-pro invoke ... --fn powerBudgetApplyFlow \
 
 ## 绑定一段原理图电路
 
-节点可以关联原理图里的一段电路：在原理图用矩形工具画框（可同时选中框和器件），选区会记录**图元 ID、位号、矩形框 ID 与包围盒**：
+节点可以关联当前工程内任意原理图图页中的一段电路：先切到目标原理图图页，在原理图用矩形工具画框（可同时选中框和器件），选区会记录**图元 ID、位号、矩形框 ID、包围盒与所属原理图/图页**：
 
 ```bash
 # 1. 在原理图里画框并选中，然后读取当前选区
 lceda-pro invoke ... --fn powerBudgetCaptureSelection
-# 返回 { primitiveIds, designators, frames:[{primitiveId,x,y,width,height}], bbox:{minX,minY,maxX,maxY}, count, schematicName, pageName, capturedAt }
+# 返回 { primitiveIds, designators, frames:[{primitiveId,x,y,width,height}], bbox:{minX,minY,maxX,maxY}, count, schematicUuid, schematicName, pageUuid, pageName, capturedAt }
 
 # 2. 把选区写进节点的 binding.circuit（通过 powerBudgetApplyFlow merge）
 lceda-pro invoke ... --fn powerBudgetApplyFlow \
@@ -217,18 +220,20 @@ lceda-pro invoke ... --fn powerBudgetApplyFlow \
 
 # 3. 定位：打开图页、选中图元，并按矩形框包围盒适应缩放
 lceda-pro invoke ... --fn powerBudgetFocusCircuit \
-  --args '{"primitiveIds":["..."],"bbox":{"minX":100,"minY":200,"maxX":500,"maxY":500}}'
+  --args '{"primitiveIds":["..."],"bbox":{"minX":100,"minY":200,"maxX":500,"maxY":500},"schematicUuid":"<schematic-uuid>","pageUuid":"<page-uuid>"}'
 ```
+
+`powerBudgetCaptureSelection` 只读取当前激活的原理图图页，不会切换图页；焦点不在原理图图页时会报错。`powerBudgetFocusCircuit` 优先使用 `pageUuid` 定位，缺失时按 `schematicName` / `pageName` 回退，因此可以定位到工程内任意原理图中的旧绑定。
 
 编辑器里对应操作：
 
-- 选中节点 → 参数面板「关联电路」→ **读取 EDA 当前选区** / **定位** / **解除**；
-- 面板会用 `renderRegion` 显示矩形区域的只读预览；
+- 先切到目标原理图图页；选中节点 → 参数面板「关联电路」→ **读取 EDA 当前选区** / **定位** / **解除**；
+- 面板会用 `renderRegion` 显示矩形区域的只读预览；跨原理图的绑定预览与定位会自动使用绑定所在图页；
 - **双击节点**会把浮窗收缩成紧凑栏并跳转到电路（`collapseWindow` + `focusCircuit`）；工具栏「收起」效果相同，点紧凑栏「展开」恢复。Agent 调 `powerBudgetFocusCircuit` 时可传 `hideWindow: true` 改为直接隐藏窗口。
-- 紧凑栏「展开」左侧的**绑定按钮**会读取当前原理图选区：有选区时立即展开浮窗并进入“选择目标流程图 + 点节点完成绑定”模式；没有选区时不展开、不改变状态（原 EDA 菜单「绑定选中电路到流程图」入口已移除）。
+- 紧凑栏「展开」左侧的**绑定按钮**会读取当前激活原理图图页的选区：有选区时立即展开浮窗并进入“选择目标流程图 + 点节点完成绑定”模式；没有选区时不展开、不改变状态（原 EDA 菜单「绑定选中电路到流程图」入口已移除）。
 - 顶部 **电源预算** 菜单下通过 **流程图编辑器** 子项打开编辑器；版本信息在 **编辑器设置 → 关于**。
 
-选区（含矩形框与包围盒）随导出的流程图工程一起保存。
+选区（含矩形框、包围盒、所属原理图/图页 UUID 与名称）随导出的流程图工程一起保存。
 
 ## 生成原理图
 
@@ -239,6 +244,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 
 生成规则：
 
+- 生成目标为当前激活的原理图图页；焦点不在原理图图页时回退到工程内第一张可用图页。
 - 每个器件节点放一个器件，位号留空时由 EDA 分配；
 - 输入/输出/地引脚先引出 150 单位短导线，网络符号放在导线端点（直接贴引脚不成网）；
 - 器件写入 `PowerBudgetNodeId` / `PowerBudgetRole` / `PowerBudgetVin` / `PowerBudgetVout` / `PowerBudgetGnd`，供回读；
@@ -248,10 +254,10 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 
 ## 回读与继续编辑
 
-- `powerBudgetSync`：从原理图回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power`，并保留两端节点仍存在的信号连线及其 `signal` 属性。
+- `powerBudgetSync`：从当前激活的原理图图页回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power` 与 `binding.circuit` 等绑定字段，并保留两端节点仍存在的信号连线及其 `signal` 属性。
 - `powerBudgetGetFlow`：读取已保存的流程图与修订号，适合 Agent 在用户剪枝后继续加工。
-- `powerBudgetStatus`：返回工程/原理图上下文、节点数、已绑定数、修订号。
-- `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取 / 还原原理图选区。
+- `powerBudgetStatus`：返回当前激活的原理图上下文（焦点不在原理图页时回退首张图页）、节点数、已绑定数、修订号。
+- `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取当前图页选区 / 按图页 UUID 或名称还原选区。
 
 ## 流程图工程文件
 
@@ -272,8 +278,8 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 ## 推荐协作流程
 
 1. Agent 用 `powerBudgetApplyFlow` 生成初版树（正极 → 多路变换 → 处理 → 负极，地网络分组）。
-2. 用户打开流程图编辑器，剪枝、加叶，按需绑定器件/关联电路并调整电源特性。
+2. 用户打开流程图编辑器，剪枝、加叶，切到目标原理图图页后按需绑定器件/关联电路并调整电源特性。
 3. 用户点 **生成到原理图**；或 Agent 调 `powerBudgetGenerate`。
-4. 用户在原理图里调整后，`powerBudgetSync` 可把改动回读成新的流程图。
+4. 用户在原理图里调整后，切到目标图页，`powerBudgetSync` 可把该图页改动回读成新的流程图。
 
 > 参考：`references/easyeda-enhanced-schematic-skill` 的引脚扇出工作流、`references/eext-ai-reuse-block-placement` 的确认卡模式，以及 `references/using-easyeda-cli-to-design-pcb-with-ai` 的 CLI 全流程案例。

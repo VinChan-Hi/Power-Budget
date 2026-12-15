@@ -34,6 +34,24 @@ export interface FlowBinding {
 	pinOut?: string;
 	/** 地引脚名（覆盖自动匹配） */
 	pinGnd?: string;
+	/** 关联的原理图电路（可来自工程内任意原理图图页） */
+	circuit?: FlowCircuitBinding;
+}
+
+/** 节点关联的一段原理图电路（通常来自选区捕获） */
+export interface FlowCircuitBinding {
+	primitiveIds: string[];
+	designators?: string[];
+	frames?: Array<{ primitiveId: string; x: number; y: number; width: number; height: number }>;
+	bbox?: { minX: number; minY: number; maxX: number; maxY: number };
+	count?: number;
+	/** 所属原理图 UUID（新数据包含；旧数据可能只有名称） */
+	schematicUuid?: string;
+	schematicName?: string;
+	/** 所属图页 UUID（新数据包含；旧数据可能只有名称） */
+	pageUuid?: string;
+	pageName?: string;
+	capturedAt?: string;
 }
 
 /** 连线几何：用于导出/导入精确还原布线与折点 */

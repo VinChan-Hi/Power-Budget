@@ -180,7 +180,14 @@ export async function powerBudgetCaptureSelection() {
 /** 在原理图中选中节点绑定的电路；传 bbox 时按区域适应缩放 */
 export async function powerBudgetFocusCircuit(
 	primitiveIds: string[],
-	options?: { bbox?: { minX: number; minY: number; maxX: number; maxY: number }; hideWindow?: boolean; schematicName?: string; pageName?: string },
+	options?: {
+		bbox?: { minX: number; minY: number; maxX: number; maxY: number };
+		hideWindow?: boolean;
+		schematicUuid?: string;
+		schematicName?: string;
+		pageUuid?: string;
+		pageName?: string;
+	},
 ): Promise<boolean> {
 	ensureBridge();
 	return focusCircuit(primitiveIds, options);

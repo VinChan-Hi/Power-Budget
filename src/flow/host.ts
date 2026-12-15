@@ -268,7 +268,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return focusCircuit(Array.isArray(params?.primitiveIds) ? params.primitiveIds : [], {
 				bbox: params?.bbox,
 				hideWindow: Boolean(params?.hideWindow),
+				schematicUuid: params?.schematicUuid,
 				schematicName: params?.schematicName,
+				pageUuid: params?.pageUuid,
 				pageName: params?.pageName,
 			});
 
@@ -276,7 +278,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			if (!params?.bbox)
 				throw new Error('缺少预览区域');
 			return renderCircuitPreview(params.bbox, {
+				schematicUuid: params?.schematicUuid,
 				schematicName: params?.schematicName,
+				pageUuid: params?.pageUuid,
 				pageName: params?.pageName,
 			});
 
