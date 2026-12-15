@@ -237,6 +237,7 @@ button { color: inherit; }
 .context-menu { position: fixed; z-index: 20; width: 148px; padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--card-bg); box-shadow: 0 8px 24px #18283a33; }
 .context-menu[hidden] { display: none; }
 .context-menu button { display: block; width: 100%; padding: 8px 9px; border: 0; border-radius: 4px; background: transparent; color: #46556a; text-align: left; cursor: pointer; font-size: 11px; }
+.context-menu button[hidden] { display: none; }
 .context-menu button:hover { background: #fff4dc; color: #856019; }
 .context-menu .danger-action { color: #c75c68; }
 .context-menu .status-option { font-weight: 600; }

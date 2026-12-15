@@ -173,7 +173,7 @@ lceda-pro invoke --session <id> --ext-uuid 3a40c3b345894009847cca15e975a2e6 --fn
 
 ## 开发
 
-扩展版本按 `0.4.x` 命名，日常修订递增最后一位。构建成功后，扩展包位于 `build/dist/power-budget_v0.4.6.eext`。
+扩展版本按 `0.4.x` 命名，日常修订递增最后一位。构建成功后，扩展包位于 `build/dist/power-budget_v0.4.7.eext`。
 
 本机 Node.js 位于 WSL（v20.20.2，满足 SDK 要求的 ≥ 20.17.0）：
 

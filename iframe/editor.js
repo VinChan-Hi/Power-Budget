@@ -1122,6 +1122,9 @@
 		nodeContextMenu.querySelectorAll('[data-status]').forEach((button) => {
 			button.classList.toggle('active', button.dataset.status === currentStatus);
 		});
+		const unbindButton = document.querySelector('#context-unbind-circuit');
+		if (unbindButton)
+			unbindButton.hidden = !pbIsCircuitBound(node);
 		nodeContextMenu.hidden = false;
 		const menuBounds = nodeContextMenu.getBoundingClientRect();
 		nodeContextMenu.style.left = `${Math.min(event.clientX, window.innerWidth - menuBounds.width - 8)}px`;
@@ -1161,7 +1164,7 @@
 		const needsBinding = role === 'positive' || role === 'negative';
 		const bound = pbIsCircuitBound(node);
 		let badge = node.querySelector('.status-badge');
-		if (needsBinding && !bound) {
+		if (!bound) {
 			badge?.remove();
 			return;
 		}
@@ -1680,6 +1683,18 @@
 			hideContextMenu();
 			pbSetNodeStatus(node, button.dataset.status);
 		});
+	});
+	document.querySelector('#context-unbind-circuit')?.addEventListener('click', () => {
+		if (!contextNode)
+			return;
+		const node = contextNode;
+		hideContextMenu();
+		const binding = { ...pbBindingOf(node) };
+		delete binding.circuit;
+		pbSetBinding(node, binding);
+		if (typeof pbRenderBindingFields === 'function')
+			pbRenderBindingFields();
+		notify('已解绑节点原理图');
 	});
 	document.querySelector('#context-delete').addEventListener('click', () => {
 		if (contextNode) {
