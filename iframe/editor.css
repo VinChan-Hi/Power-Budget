@@ -14,7 +14,7 @@
 	--panel-muted: #777;
 	--paper: #fffcf6;
 	--paper-outer: #f7f3e8;
-	--paper-edge: #ece4d2;
+	--paper-edge: rgba(214, 166, 79, 0.4);
 	--panel-bg: #fbf9f3;
 	--card-bg: #fffdf8;
 	--soft-bg: #f7f3e8;
@@ -98,7 +98,7 @@ button { color: inherit; }
 .canvas-viewport { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; align-items: center; justify-content: center; padding: 0 11px 12px 0; background: #1e1e1e; }
 .canvas-viewport.is-panning, .canvas-viewport.is-panning * { cursor: grabbing !important; }
 .diagram { display: block; width: 100%; height: 100%; min-width: 0; background: var(--paper-outer); box-shadow: 0 6px 25px #10141b55; }
-.paper { fill: var(--paper); stroke: var(--paper-edge); stroke-width: 1.5; }
+.paper { fill: var(--paper); stroke: var(--paper-edge); stroke-width: 4; }
 .paper-grid { pointer-events: none; }
 .network-box { fill: #d6a64f18; stroke: #b59456; stroke-width: 1.4; stroke-dasharray: 6 5; }
 .network-label { fill: #777; font-family: inherit; font-size: 13px; font-weight: 700; letter-spacing: .3px; }
