@@ -16,7 +16,9 @@
 	const toast = document.querySelector('#toast');
 	const toolStatus = document.querySelector('#tool-status');
 	const selectedTitle = document.querySelector('#selected-title');
-	const nodeType = document.querySelector('#node-type');
+	const selectedNodeType = document.querySelector('#selected-node-type');
+	const nodeLocation = document.querySelector('#node-location');
+	const nodeLocationValue = document.querySelector('#node-location-value');
 	const inspectorProperties = document.querySelector('#inspector-properties');
 	const treeItems = document.querySelector('#tree-items');
 	const definitions = diagram.querySelector('defs').outerHTML;
@@ -406,8 +408,8 @@
 			edaView.hidden = !showEda;
 		if (selectedNode) {
 			selectedTitle.textContent = selectedNode.dataset.title || '流程节点';
-			const labels = { positive: '正极节点', convert: '变换节点', process: '处理节点', negative: '负极节点', ground: '地网络' };
-			nodeType.value = labels[selectedNode.dataset.node] || '处理节点';
+			selectedNodeType.textContent = nodeTypeLabel(selectedNode.dataset.node);
+			pbRenderNodeLocation();
 		}
 		if (selectedConnection) {
 			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.from}"]`);
@@ -812,6 +814,68 @@
 
 	function nodeTypeLabel(type) {
 		return ({ positive: '正极', convert: '变换', process: '处理', negative: '负极', ground: '地网络' })[type] || '节点';
+	}
+
+	function pbNodeRect(node) {
+		if (!node)
+			return null;
+		const matrix = node.transform.baseVal.consolidate()?.matrix;
+		const x = matrix?.e || 0;
+		const y = matrix?.f || 0;
+		const width = Number(node.dataset.width);
+		const height = Number(node.dataset.height);
+		if (width > 0 && height > 0)
+			return { x, y, width, height };
+		const bounds = node.getBBox?.();
+		if (!bounds)
+			return null;
+		return { x: x + bounds.x, y: y + bounds.y, width: bounds.width, height: bounds.height };
+	}
+
+	function pbRectsOverlap(a, b) {
+		if (!a || !b)
+			return false;
+		const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+		const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+		return overlapX > 0.5 && overlapY > 0.5;
+	}
+
+	function pbGroundNetworkName(node) {
+		const raw = (node?.querySelector('.network-label')?.textContent || node?.dataset.title || '地网络').trim();
+		if (!raw)
+			return '地网络';
+		const prefix = raw.match(/^[A-Za-z0-9_.+\-/]+/);
+		if (prefix)
+			return prefix[0];
+		return raw.split(/[·（(]/)[0].trim() || raw;
+	}
+
+	function pbNodeLocationNetworks(node) {
+		const rect = pbNodeRect(node);
+		if (!rect)
+			return [];
+		const records = [...diagram.querySelectorAll('.flow-node[data-node="ground"]')]
+			.map(ground => ({ node: ground, rect: pbNodeRect(ground) }))
+			.filter(record => record.rect && pbRectsOverlap(rect, record.rect));
+		records.sort((left, right) => (left.rect.x - right.rect.x) || (left.rect.y - right.rect.y));
+		const networks = [];
+		for (const record of records) {
+			const name = pbGroundNetworkName(record.node);
+			if (name && !networks.includes(name))
+				networks.push(name);
+		}
+		return networks;
+	}
+
+	function pbRenderNodeLocation() {
+		if (!nodeLocationValue)
+			return;
+		const node = selectedNodeId ? pbNode(selectedNodeId) : null;
+		const networks = node ? pbNodeLocationNetworks(node) : [];
+		nodeLocationValue.textContent = networks.length ? networks.join('/') : '—';
+		nodeLocationValue.classList.toggle('is-empty', networks.length === 0);
+		if (nodeLocation)
+			nodeLocation.title = networks.length ? `位于：${networks.join('/')}` : '未位于任何地网络容器';
 	}
 
 	function toSvgPoint(event) {
@@ -1288,6 +1352,7 @@
 				}
 				resizeGroundNode(resizeTarget, width, height);
 				updateConnectedWires(resizeTarget);
+				pbRenderNodeLocation();
 			}
 			return;
 		}
@@ -1305,6 +1370,7 @@
 			if (dragTarget.dataset.node === 'ground')
 				syncGroundResizeHandle(dragTarget);
 			updateConnectedWires(dragTarget);
+			pbRenderNodeLocation();
 		}
 	});
 	diagram.addEventListener('pointerleave', () => {
@@ -1322,6 +1388,7 @@
 		}
 		dragTarget = null;
 		dragOrigin = null;
+		pbRenderNodeLocation();
 	});
 
 	viewport.addEventListener('wheel', (event) => {
@@ -1563,13 +1630,6 @@
 			? diagram.querySelector(`.flow-node[data-node-id="${selectedNodeId}"]`)
 			: null;
 		updateSelection(selected, false);
-	});
-	document.querySelector('.edit-name').addEventListener('click', () => {
-		const node = diagram.querySelector('.flow-node.selected');
-		if (node)
-			renameNode(node);
-		else
-			notify('请先选择一个节点');
 	});
 	document.querySelector('#connection-back').addEventListener('click', () => updateConnectionSelection(null));
 	connectionLayerField.addEventListener('change', () => updateConnectionProperty('layer', connectionLayerField.value));
@@ -3553,18 +3613,6 @@
 	function pbRenderBindingFields() {
 		const node = pbNode(pbSelectedId);
 		const binding = pbBindingOf(node);
-		const designator = document.querySelector('#pb-designator');
-		const device = document.querySelector('#pb-device');
-		const vin = document.querySelector('#pb-vin');
-		const vout = document.querySelector('#pb-vout');
-		const gnd = document.querySelector('#pb-gnd');
-		if (!designator)
-			return;
-		designator.value = binding.designator || '';
-		device.value = binding.name || '';
-		vin.value = binding.vin || '';
-		vout.value = binding.vout || '';
-		gnd.value = binding.gndNet || '';
 		const info = document.querySelector('#pb-circuit-info');
 		if (!info)
 			return;
@@ -3619,15 +3667,6 @@
 		catch {
 			image.hidden = true;
 		}
-	}
-
-	function pbUpdateBindingField(key, input) {
-		input?.addEventListener('change', () => {
-			const node = pbNode(pbSelectedId);
-			if (!node)
-				return;
-			pbSetBinding(node, { ...pbBindingOf(node), [key]: input.value.trim() });
-		});
 	}
 
 	/* ---------- 元件库检索 ---------- */
@@ -4634,11 +4673,6 @@
 	const signalInspectorPanel = document.querySelector('#pb-signal-panel');
 	signalInspectorPanel?.addEventListener('change', pbSignalPanelChange);
 	signalInspectorPanel?.addEventListener('keydown', pbSignalPanelKeydown);
-
-	pbUpdateBindingField('designator', document.querySelector('#pb-designator'));
-	pbUpdateBindingField('vin', document.querySelector('#pb-vin'));
-	pbUpdateBindingField('vout', document.querySelector('#pb-vout'));
-	pbUpdateBindingField('gndNet', document.querySelector('#pb-gnd'));
 
 	document.querySelector('#pb-capture-circuit')?.addEventListener('click', pbCaptureCircuit);
 	document.querySelector('#pb-focus-circuit')?.addEventListener('click', pbFocusCircuit);

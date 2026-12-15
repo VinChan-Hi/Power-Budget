@@ -365,6 +365,16 @@ if (!iframeEditor.includes('processLoad: true'))
 	failures.push('处理节点默认负载模式未改为勾选');
 if (!iframeEditor.includes('电源层仅支持单向连线'))
 	failures.push('缺少电源层仅支持单向连线的限制');
+if (!iframeHtml.includes('id="node-summary"') || !iframeHtml.includes('id="node-location-value"') || !iframeHtml.includes('id="selected-node-type"') || !iframeHtml.includes('位于：'))
+	failures.push('检查器缺少只读节点摘要或自动网络位置');
+if (iframeHtml.includes('id="node-type"') || iframeHtml.includes('id="pb-designator"') || iframeHtml.includes('id="pb-device"')
+	|| iframeHtml.includes('id="pb-vin"') || iframeHtml.includes('id="pb-vout"') || iframeHtml.includes('id="pb-gnd"') || iframeHtml.includes('edit-name'))
+	failures.push('节点属性/网络绑定输入框或重命名铅笔未从检查器移除');
+if (!iframeEditor.includes('function pbRenderNodeLocation') || !iframeEditor.includes('function pbNodeLocationNetworks')
+	|| !iframeEditor.includes('function pbGroundNetworkName') || !iframeEditor.includes('pbRenderNodeLocation();'))
+	failures.push('缺少节点网络位置自动识别或拖动刷新实现');
+if (!iframeCss.includes('.node-summary') || !iframeCss.includes('.node-location'))
+	failures.push('缺少节点摘要或自动网络位置样式');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {

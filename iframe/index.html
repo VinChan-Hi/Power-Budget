@@ -130,24 +130,16 @@
 						</div>
 						<div id="inspector-properties" hidden>
 						<button class="inspector-back" id="inspector-back" type="button"><span class="back-arrow" aria-hidden="true">←</span> 返回</button>
-						<div class="selection-card">
-							<span class="selection-icon" id="selection-icon">□</span>
-							<div><span class="field-caption">当前选中</span><strong id="selected-title">主控单片机</strong></div>
-							<button class="icon-button edit-name" title="重命名">✎</button>
-						</div>
-						<div class="property-section">
-							<div class="section-title">节点属性 <span class="section-rule"></span></div>
-							<label class="form-field"><span>节点类型</span><input id="node-type" readonly /></label>
-							<label class="form-field"><span>位号</span><input id="pb-designator" placeholder="留空自动分配" autocomplete="off" /></label>
-							<label class="form-field"><span>器件</span><input id="pb-device" placeholder="在下方检索后选择" readonly /></label>
-						</div>
-						<div class="property-section">
-							<div class="section-title">网络绑定 <span class="section-rule"></span></div>
-							<div class="spec-grid">
-								<label class="form-field"><span>输入网络</span><input id="pb-vin" placeholder="如 VBUS_24V" autocomplete="off" /></label>
-								<label class="form-field"><span>输出网络</span><input id="pb-vout" placeholder="如 VOUT_5V" autocomplete="off" /></label>
+						<div class="node-summary" id="node-summary">
+							<div class="node-identity">
+								<strong id="selected-title">主控单片机</strong>
+								<span class="node-identity-sep" aria-hidden="true">·</span>
+								<span class="node-identity-type" id="selected-node-type">处理</span>
 							</div>
-							<label class="form-field"><span>参考地</span><input id="pb-gnd" placeholder="如 GND" autocomplete="off" /></label>
+							<div class="node-location" id="node-location">
+								<span class="node-location-label">位于：</span>
+								<span class="node-location-value" id="node-location-value">—</span>
+							</div>
 						</div>
 						<div class="property-section" id="pb-power-section">
 							<div class="section-title">电源特性 <span class="section-rule"></span></div>
@@ -196,7 +188,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.1</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.2</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
