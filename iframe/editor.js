@@ -1452,6 +1452,9 @@
 	document.querySelector('#done-modal').addEventListener('click', () => {
 		document.querySelector('#modal').hidden = true;
 	});
+	document.querySelector('#about-button')?.addEventListener('click', () => {
+		pbRequest('about').catch((error) => notify(`关于信息打开失败：${error.message}`));
+	});
 	document.querySelector('#text-form').addEventListener('submit', (event) => {
 		event.preventDefault();
 		closeTextPrompt(document.querySelector('#text-input').value.trim() || null);
@@ -2730,7 +2733,7 @@
 		const button = document.querySelector('#pb-bind-toggle');
 		if (!button)
 			return;
-		button.textContent = '联动&断联';
+		button.textContent = pbProjectBound ? '断联' : '联动';
 		button.classList.toggle('active', pbProjectBound);
 		button.title = pbProjectBound ? '当前工程已联动，点击断开' : '点击将当前打开的流程图联动到当前工程';
 		button.setAttribute('aria-pressed', String(pbProjectBound));

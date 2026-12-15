@@ -158,6 +158,7 @@ lceda-pro invoke ... --fn powerBudgetFocusCircuit \
 - 面板会用 `renderRegion` 显示矩形区域的只读预览；
 - **双击节点**会把浮窗收缩成紧凑栏并跳转到电路（`collapseWindow` + `focusCircuit`）；工具栏「收起」效果相同，点紧凑栏「展开」恢复。Agent 调 `powerBudgetFocusCircuit` 时可传 `hideWindow: true` 改为直接隐藏窗口。
 - 紧凑栏「展开」左侧的**绑定按钮**会读取当前原理图选区：有选区时立即展开浮窗并进入“选择目标流程图 + 点节点完成绑定”模式；没有选区时不展开、不改变状态（原 EDA 菜单「绑定选中电路到流程图」入口已移除）。
+- 顶部 **电源预算** 菜单直接打开编辑器；版本信息在 **编辑器设置 → 关于**。
 
 选区（含矩形框与包围盒）随导出的流程图工程一起保存。
 

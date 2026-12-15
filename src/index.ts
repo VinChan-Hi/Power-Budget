@@ -10,7 +10,6 @@
  *   lceda-pro invoke --session <id> --ext-uuid <uuid> --fn powerBudgetSync
  */
 import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from './flow/types';
-import extensionConfig from '../extension.json' with { type: 'json' };
 import {
 	applyFlowGraph,
 	captureSelection,
@@ -25,7 +24,7 @@ import {
 	setPendingCircuitBinding,
 	status,
 } from './flow/engine';
-import { ensureBridge, expandFlowWindow, isFlowWindowCollapsed, prepareFlowWindowLayout } from './flow/host';
+import { ensureBridge, expandFlowWindow, isFlowWindowCollapsed, prepareFlowWindowLayout, showAbout } from './flow/host';
 
 /** 扩展激活时注册主线程桥，供 IFrame 与外部 Agent 使用 */
 export function activate(): void {
@@ -33,10 +32,7 @@ export function activate(): void {
 }
 
 export function about(): void {
-	eda.sys_Dialog.showInformationMessage(
-		eda.sys_I18n.text('Power budget flowchart extension v', undefined, undefined, extensionConfig.version),
-		eda.sys_I18n.text('About'),
-	);
+	showAbout();
 }
 
 /** 依据持久化的展开位置构造打开参数 */

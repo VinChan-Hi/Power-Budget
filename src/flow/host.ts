@@ -7,6 +7,7 @@
  * 2. postMessage：跨源时的请求/响应通道
  */
 import type { FlowGraph } from './types';
+import extensionConfig from '../../extension.json' with { type: 'json' };
 import {
 	applyFlowGraph,
 	captureSelection,
@@ -32,8 +33,17 @@ import {
 	startupUnbind,
 } from './startup';
 
-/** 流程图浮窗 ID */
+/** 流程图窗口 ID */
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
+
+/** 显示关于对话框（导出命令与编辑器设置里的「关于」按钮共用） */
+export function showAbout(): void {
+	eda.sys_Dialog.showInformationMessage(
+		eda.sys_I18n.text('Power budget flowchart extension v', undefined, undefined, extensionConfig.version),
+		eda.sys_I18n.text('About'),
+	);
+}
+
 /** 收起状态变量：收起后置 true，展开后置 false，供绑定菜单优先判断 */
 let flowWindowCollapsed = false;
 
@@ -206,6 +216,9 @@ export async function expandFlowWindow(): Promise<boolean> {
 /** 统一方法分发 */
 export async function invoke(method: string, params?: Record<string, any>): Promise<any> {
 	switch (method) {
+		case 'about':
+			return showAbout();
+
 		case 'status':
 			return status();
 

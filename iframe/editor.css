@@ -581,7 +581,7 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 
 /* 收起栏的 绑定 / 展开 按钮保持同一尺寸与字号 */
 #pb-bind-selection,
-#pb-expand { font-size: 15px; }
+#pb-expand { font-size: 12px; }
 #pb-bind-selection { margin-left: 0; }
 
 #pb-collapse:hover,

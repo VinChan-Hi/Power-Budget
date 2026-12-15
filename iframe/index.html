@@ -47,7 +47,7 @@
 							<button id="file-import" type="button">导入流程图工程</button>
 						</div>
 					</div>
-					<button class="ai-button" id="pb-bind-toggle" type="button" title="联动或断开当前工程">联动&amp;断联</button>
+					<button class="ai-button" id="pb-bind-toggle" type="button" title="点击联动当前工程">联动</button>
 					<input type="file" id="file-import-input" accept=".json,application/json" hidden />
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
@@ -187,7 +187,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.25</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.3.26</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -209,7 +209,7 @@
 					<label class="setting-row"><span><b>显示画布网格</b><small>在画布上显示对齐网格</small></span><input type="checkbox" checked id="grid-setting" /></label>
 					<label class="setting-row"><span><b>吸附到网格</b><small>节点按 15 px、连线按 7.5 px 对齐</small></span><input type="checkbox" checked id="snap-setting" /></label>
 					<label class="setting-row"><span><b>画布主题</b><small>当前使用浅色画布</small></span><span class="theme-chip">浅色</span></label>
-					<div class="modal-actions"><button class="primary-button" id="done-modal">完成</button></div>
+					<div class="modal-actions"><button class="secondary-button" id="about-button" type="button">关于</button><button class="primary-button" id="done-modal">完成</button></div>
 				</div>
 			</div>
 			<div class="modal-backdrop" id="text-modal" hidden>

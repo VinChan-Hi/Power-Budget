@@ -262,7 +262,7 @@ if (iframeHtml.includes('AGV 小车电源树'))
 if (!iframeHtml.includes('id="tab-context-menu"'))
 	failures.push('缺少 Tab 右键菜单');
 if (!iframeHtml.includes('id="pb-bind-toggle"'))
-	failures.push('缺少绑定 / 解绑切换按钮');
+	failures.push('缺少联动 / 断联切换按钮');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))
@@ -281,10 +281,16 @@ if (metaText.includes('bindCircuitToFlowMenu') || metaText.includes('绑定选�
 const bindSelectionButton = iframeHtml.match(/<button[^>]*id="pb-bind-selection"[^>]*>([\s\S]*?)<\/button>/);
 if (!bindSelectionButton || !/绑定/.test(bindSelectionButton[1]) || bindSelectionButton[1].includes('<svg'))
 	failures.push('紧凑栏绑定按钮应为文字“绑定”');
-if (!/font-size:\s*15px/.test(iframeCss))
-	failures.push('收起栏绑定/展开按钮字号未设为 15px');
-if (!iframeHtml.includes('联动&amp;断联') || !iframeEditor.includes("button.textContent = '联动&断联'"))
-	failures.push('工程联动按钮未改名为“联动&断联”');
+if (!iframeEditor.includes("button.textContent = pbProjectBound ? '断联' : '联动'"))
+	failures.push('工程联动按钮未按状态显示联动/断联');
+if (!iframeCss.includes('#pb-expand { font-size: 12px; }'))
+	failures.push('收起栏绑定/展开按钮字号未设为 12px');
+const metaJson = JSON.parse(metaText);
+const headerMenuEntries = Object.values(metaJson.headerMenus || {}).flat();
+if (!headerMenuEntries.length || headerMenuEntries.some(item => item.registerFn !== 'openFlowEditor' || item.menuItems))
+	failures.push('顶部菜单应直接注册 openFlowEditor，不应再有下拉子项');
+if (!iframeHtml.includes('id="about-button"') || !iframeEditor.includes("pbRequest('about')"))
+	failures.push('编辑器设置缺少关于按钮或未接入宿主 about');
 if (iframeHtml.indexOf('id="pb-bind-selection"') > iframeHtml.indexOf('id="pb-expand"'))
 	failures.push('紧凑栏绑定按钮应位于展开按钮左侧');
 if (!iframeEditor.includes("document.querySelector('#pb-bind-selection')"))
