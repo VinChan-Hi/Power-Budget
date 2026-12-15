@@ -19,6 +19,7 @@
 	const selectedNodeType = document.querySelector('#selected-node-type');
 	const nodeLocation = document.querySelector('#node-location');
 	const nodeLocationValue = document.querySelector('#node-location-value');
+	const nodeDescription = document.querySelector('#node-description');
 	const inspectorProperties = document.querySelector('#inspector-properties');
 	const treeItems = document.querySelector('#tree-items');
 	const definitions = diagram.querySelector('defs').outerHTML;
@@ -45,6 +46,7 @@
 	let currentViewBox = { ...defaultViewBox };
 	let toastTimer;
 	let textPromptResolver = null;
+	let textPromptWithDescription = false;
 	raiseConnectionLayers();
 
 	function notify(message) {
@@ -66,12 +68,21 @@
 		diagram.querySelector('#connection-anchor-preview')?.setAttribute('visibility', 'hidden');
 	}
 
-	function requestText(title, initialValue) {
+	function requestText(title, initialValue, options = {}) {
 		return new Promise((resolve) => {
 			document.querySelector('#text-modal-title').textContent = title;
 			const input = document.querySelector('#text-input');
+			const inputLabel = document.querySelector('#text-input-label');
+			const descriptionField = document.querySelector('#text-description-field');
+			const descriptionInput = document.querySelector('#text-description');
+			const withDescription = options.description !== undefined;
 			input.value = initialValue;
+			if (inputLabel)
+				inputLabel.textContent = withDescription ? '名称' : '文字内容';
+			descriptionField.hidden = !withDescription;
+			descriptionInput.value = withDescription ? String(options.description || '') : '';
 			textPromptResolver = resolve;
+			textPromptWithDescription = withDescription;
 			document.querySelector('#text-modal').hidden = false;
 			input.focus();
 			input.select();
@@ -83,6 +94,7 @@
 			return;
 		const resolve = textPromptResolver;
 		textPromptResolver = null;
+		textPromptWithDescription = false;
 		document.querySelector('#text-modal').hidden = true;
 		resolve(value);
 	}
@@ -411,6 +423,7 @@
 			selectedTitle.textContent = selectedNode.dataset.title || '流程节点';
 			selectedNodeType.textContent = nodeTypeLabel(selectedNode.dataset.node);
 			pbRenderNodeLocation();
+			pbRenderNodeDescription();
 		}
 		if (selectedConnection) {
 			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.from}"]`);
@@ -879,6 +892,15 @@
 			nodeLocation.title = networks.length ? `位于：${networks.join('/')}` : '未位于任何地网络容器';
 	}
 
+	function pbRenderNodeDescription() {
+		if (!nodeDescription)
+			return;
+		const node = selectedNodeId ? pbNode(selectedNodeId) : null;
+		const description = pbNodeDescription(node);
+		nodeDescription.textContent = description;
+		nodeDescription.hidden = !description;
+	}
+
 	function toSvgPoint(event) {
 		const point = diagram.createSVGPoint();
 		point.x = event.clientX;
@@ -1131,15 +1153,56 @@
 		nodeContextMenu.style.top = `${Math.min(event.clientY, window.innerHeight - menuBounds.height - 8)}px`;
 	}
 
+	function pbNodeDescription(node) {
+		if (!node)
+			return '';
+		const stored = node.dataset.description;
+		if (typeof stored === 'string' && stored.trim())
+			return stored.trim();
+		return (node.querySelector('.node-meta')?.textContent || '').trim();
+	}
+
+	function pbApplyNodeDescription(node, description) {
+		if (!node)
+			return;
+		const text = String(description || '').trim();
+		let meta = node.querySelector('.node-meta');
+		const role = node.dataset.node;
+		// 正极/负极节点较矮，不显示第二行；描述只在右侧检查器展示
+		if (role === 'positive' || role === 'negative') {
+			meta?.remove();
+			return;
+		}
+		if (!text) {
+			meta?.remove();
+			return;
+		}
+		if (!meta) {
+			const definition = nodeDefinition(role);
+			meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+			meta.setAttribute('class', 'node-meta');
+			meta.setAttribute('x', String(role === 'ground' ? 15 : definition.titleX));
+			meta.setAttribute('y', String(role === 'ground' ? 38 : definition.titleY + 17));
+			meta.setAttribute('text-anchor', role === 'ground' ? 'start' : 'middle');
+			node.append(meta);
+		}
+		meta.textContent = text;
+	}
+
 	async function renameNode(node) {
-		const updated = await requestText('编辑节点名称', node.dataset.title || '流程节点');
+		const updated = await requestText('编辑节点', node.dataset.title || '流程节点', { description: pbNodeDescription(node) });
 		if (!updated)
 			return;
+		const name = String(updated.name || '').trim();
+		if (!name)
+			return;
 		snapshot();
-		node.dataset.title = updated;
+		node.dataset.title = name;
 		const label = node.querySelector('.node-title, .network-label');
 		if (label)
-			label.textContent = updated;
+			label.textContent = name;
+		node.dataset.description = String(updated.description || '').trim();
+		pbApplyNodeDescription(node, updated.description);
 		renderInspector();
 		saveScene();
 	}
@@ -1645,7 +1708,12 @@
 	});
 	document.querySelector('#text-form').addEventListener('submit', (event) => {
 		event.preventDefault();
-		closeTextPrompt(document.querySelector('#text-input').value.trim() || null);
+		const name = document.querySelector('#text-input').value.trim();
+		if (textPromptWithDescription) {
+			closeTextPrompt(name ? { name, description: document.querySelector('#text-description').value.trim() } : null);
+			return;
+		}
+		closeTextPrompt(name || null);
 	});
 	document.querySelector('#cancel-text').addEventListener('click', () => closeTextPrompt(null));
 	document.querySelector('#cancel-text-close').addEventListener('click', () => closeTextPrompt(null));
@@ -3670,6 +3738,7 @@
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
 				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
+				description: pbNodeDescription(node),
 				x: Math.round(matrix?.e || 0),
 				y: Math.round(matrix?.f || 0),
 				width: Number(node.dataset.width) || undefined,
@@ -3760,6 +3829,8 @@
 
 			const restoredSvg = node.svg ? pbSanitizeNodeSvg(node.svg) : '';
 			group.innerHTML = restoredSvg || definition.shape;
+			const description = node.description !== undefined ? node.description : pbNodeDescription(group);
+			group.dataset.description = String(description || '');
 
 			if (node.role === 'ground') {
 				const box = group.querySelector('.network-box');
@@ -3792,6 +3863,8 @@
 					group.append(meta);
 				}
 			}
+			if (node.description !== undefined)
+				pbApplyNodeDescription(group, description);
 
 			(node.role === 'ground' ? groundLayer : flowLayer).append(group);
 			built.set(node.id, group);
