@@ -178,6 +178,7 @@
 		raiseConnectionLayers();
 		if (placementPreview && placementType)
 			diagram.append(placementPreview);
+		pbSyncAllStatusBadges();
 	}
 
 	function renderTabs() {
@@ -887,10 +888,10 @@
 
 	function nodeDefinition(type) {
 		const definitions = {
-			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/><circle class="node-icon" cx="14" cy="15" r="6.5"/><path class="icon-mark" d="M 14 11 V 19 M 10 15 H 18"/>` },
+			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/>` },
 			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 67.5, titleY: 27, shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
 			process: { title: '处理环节', cls: 'process-node', w: 135, h: 60, titleX: 67.5, titleY: 35, shape: `<rect class="node-shape" width="135" height="60"/>` },
-			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/><circle class="return-icon" cx="14" cy="15" r="6.5"/><path class="return-mark" d="M 10 15 H 18 M 12 12 L 16 18 M 16 12 L 12 18"/>` },
+			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/>` },
 			ground: { title: '地网络', cls: 'ground-node', w: 165, h: 90, titleX: 15, titleY: 22, shape: `<rect class="network-box" width="165" height="90" rx="10"/><text class="network-label" x="15" y="22">地网络</text>` },
 		};
 		return definitions[type] || definitions.process;
@@ -929,6 +930,7 @@
 		raiseConnectionLayers();
 		if (type === 'ground')
 			createGroundResizeHandle(group);
+		pbSyncStatusBadge(group);
 		activeDocument.empty = false;
 		setEmptyCanvas(false);
 		updateSelection(group);
@@ -1116,7 +1118,10 @@
 		event.preventDefault();
 		updateSelection(node);
 		contextNode = node;
-		document.querySelector('#context-status').textContent = node.dataset.status === 'complete' ? '标记为待检查' : '标记为通过';
+		const currentStatus = node.dataset.status || 'pending';
+		nodeContextMenu.querySelectorAll('[data-status]').forEach((button) => {
+			button.classList.toggle('active', button.dataset.status === currentStatus);
+		});
 		nodeContextMenu.hidden = false;
 		const menuBounds = nodeContextMenu.getBoundingClientRect();
 		nodeContextMenu.style.left = `${Math.min(event.clientX, window.innerWidth - menuBounds.width - 8)}px`;
@@ -1136,22 +1141,77 @@
 		saveScene();
 	}
 
-	function toggleNodeStatus(node) {
-		snapshot();
-		node.dataset.status = node.dataset.status === 'complete' ? 'pending' : 'complete';
+	function pbIsCircuitBound(node) {
+		const circuit = pbBindingOf(node)?.circuit;
+		return Boolean(circuit && Array.isArray(circuit.primitiveIds) && circuit.primitiveIds.length);
+	}
+
+	function pbStatusClass(status) {
+		return status === 'complete' ? 'complete' : status === 'failed' ? 'failed' : 'pending';
+	}
+
+	function pbSyncStatusBadge(node) {
+		if (!node || node.classList.contains('placement-preview'))
+			return;
+		const role = node.dataset.node;
+		// 正极/负极不再显示左侧图标，状态点占据该位置
+		if (role === 'positive' || role === 'negative')
+			node.querySelectorAll('.node-icon, .icon-mark, .return-icon, .return-mark').forEach(element => element.remove());
+
+		const needsBinding = role === 'positive' || role === 'negative';
+		const bound = pbIsCircuitBound(node);
 		let badge = node.querySelector('.status-badge');
+		if (needsBinding && !bound) {
+			badge?.remove();
+			return;
+		}
+
+		const definition = nodeDefinition(role);
+		const width = Number(node.dataset.width) || definition.w;
+		const height = Number(node.dataset.height) || definition.h;
+		let cx;
+		let cy;
+		if (needsBinding) {
+			cx = 14;
+			cy = 15;
+		}
+		else if (role === 'convert') {
+			cx = width - 20;
+			cy = height / 2;
+		}
+		else if (role === 'ground') {
+			cx = 16;
+			cy = 16;
+		}
+		else {
+			cx = width - 12;
+			cy = 12;
+		}
+
 		if (!badge) {
-			const bounds = node.getBBox();
 			badge = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
 			badge.setAttribute('class', 'status-badge');
-			badge.setAttribute('cx', String(bounds.x + bounds.width - 12));
-			badge.setAttribute('cy', String(bounds.y + 12));
 			badge.setAttribute('r', '5');
 			node.append(badge);
 		}
-		badge.classList.toggle('complete', node.dataset.status === 'complete');
-		badge.classList.toggle('pending', node.dataset.status !== 'complete');
+		badge.setAttribute('cx', String(cx));
+		badge.setAttribute('cy', String(cy));
+		badge.setAttribute('class', `status-badge ${pbStatusClass(node.dataset.status || 'pending')}`);
+	}
+
+	function pbSyncAllStatusBadges() {
+		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(pbSyncStatusBadge);
+	}
+
+	function pbSetNodeStatus(node, status) {
+		if (!node)
+			return;
+		snapshot();
+		node.dataset.status = status;
+		pbSyncStatusBadge(node);
 		saveScene();
+		if (typeof pbMarkDirty === 'function')
+			pbMarkDirty();
 	}
 
 	function deleteNode(node) {
@@ -1612,11 +1672,14 @@
 		if (node)
 			renameNode(node);
 	});
-	document.querySelector('#context-status').addEventListener('click', () => {
-		if (contextNode) {
-			toggleNodeStatus(contextNode);
+	nodeContextMenu.querySelectorAll('[data-status]').forEach((button) => {
+		button.addEventListener('click', () => {
+			if (!contextNode)
+				return;
+			const node = contextNode;
 			hideContextMenu();
-		}
+			pbSetNodeStatus(node, button.dataset.status);
+		});
 	});
 	document.querySelector('#context-delete').addEventListener('click', () => {
 		if (contextNode) {
@@ -1788,7 +1851,14 @@
 	function pbSetBinding(node, binding) {
 		if (!node)
 			return;
+		const hadCircuit = pbIsCircuitBound(node);
 		node.dataset.binding = JSON.stringify(binding || {});
+		const hasCircuit = pbIsCircuitBound(node);
+		const role = node.dataset.node;
+		// 正极/负极首次绑定原理图时默认标红（不通过），之后可右键改为待检测/通过
+		if (!hadCircuit && hasCircuit && (role === 'positive' || role === 'negative') && (node.dataset.status || 'pending') === 'pending')
+			node.dataset.status = 'failed';
+		pbSyncStatusBadge(node);
 		saveScene();
 		pbMarkDirty();
 	}
@@ -3779,6 +3849,7 @@
 
 		activeDocument.empty = graph.nodes.length === 0;
 		setEmptyCanvas(activeDocument.empty);
+		pbSyncAllStatusBadges();
 		saveScene();
 		resetHistory();
 		updateSelection(null);

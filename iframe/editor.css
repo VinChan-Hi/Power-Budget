@@ -98,6 +98,8 @@ button { color: inherit; }
 .canvas-viewport { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; align-items: center; justify-content: center; padding: 0 11px 12px 0; background: #1e1e1e; }
 .canvas-viewport.is-panning, .canvas-viewport.is-panning * { cursor: grabbing !important; }
 .diagram { display: block; width: 100%; height: 100%; min-width: 0; background: var(--paper-outer); box-shadow: 0 6px 25px #10141b55; }
+.diagram,
+.diagram * { -webkit-user-select: none; user-select: none; }
 .paper { fill: var(--paper); stroke: var(--paper-edge); stroke-width: 4; }
 .paper-grid { pointer-events: none; }
 .network-box { fill: #d6a64f18; stroke: #b59456; stroke-width: 1.4; stroke-dasharray: 6 5; }
@@ -121,6 +123,7 @@ button { color: inherit; }
 .icon-mark { fill: none; stroke: #c99026; stroke-width: 1.5; stroke-linecap: round; }
 .status-badge { fill: #45be8a; stroke: var(--card-bg); stroke-width: 2; }
 .status-badge.pending { fill: #e2ad4b; }
+.status-badge.failed { fill: #e05a5a; }
 .return-icon { fill: #fff0f2; stroke: #d8818d; stroke-width: 1.3; }
 .return-mark { fill: none; stroke: #cc6474; stroke-width: 1.2; }
 .ground-mark { fill: none; stroke: #8877c6; stroke-width: 1.7; stroke-linecap: round; }
@@ -236,6 +239,14 @@ button { color: inherit; }
 .context-menu button { display: block; width: 100%; padding: 8px 9px; border: 0; border-radius: 4px; background: transparent; color: #46556a; text-align: left; cursor: pointer; font-size: 11px; }
 .context-menu button:hover { background: #fff4dc; color: #856019; }
 .context-menu .danger-action { color: #c75c68; }
+.context-menu .status-option { font-weight: 600; }
+.context-menu .status-pass { color: #2f8f5b; }
+.context-menu .status-pending { color: #a97a1a; }
+.context-menu .status-fail { color: #c75c68; }
+.context-menu .status-option.active { background: #fff4dc; }
+.context-menu .status-pass:hover { background: #ecf8f0; color: #2a7f4f; }
+.context-menu .status-pending:hover { background: #fff6e0; color: #946a16; }
+.context-menu .status-fail:hover { background: #fdf0f1; color: #b04a55; }
 .context-divider { height: 1px; margin: 4px 2px; background: var(--border-soft); }
 
 @media (max-width: 1050px) {

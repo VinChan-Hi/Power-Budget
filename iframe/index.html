@@ -188,7 +188,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.5</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.6</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -222,7 +222,9 @@
 			</div>
 			<div class="context-menu" id="node-context-menu" role="menu" hidden>
 				<button id="context-rename" role="menuitem">重命名</button>
-				<button id="context-status" role="menuitem">标记为通过</button>
+				<button id="context-pass" class="status-option status-pass" role="menuitem" data-status="complete">标记为通过</button>
+				<button id="context-pending" class="status-option status-pending" role="menuitem" data-status="pending">标记为待检测</button>
+				<button id="context-fail" class="status-option status-fail" role="menuitem" data-status="failed">标记不通过</button>
 				<div class="context-divider"></div>
 				<button class="danger-action" id="context-delete" role="menuitem">删除节点</button>
 			</div>
