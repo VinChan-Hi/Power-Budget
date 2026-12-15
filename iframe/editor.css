@@ -571,7 +571,7 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 	background: #d6a64f;
 	color: #2a2110;
 	cursor: pointer;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 	line-height: 1;
 	transition: background .15s, border-color .15s;
