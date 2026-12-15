@@ -470,6 +470,9 @@ if (!iframeEditor.includes('function pbRenderPowerPanel') || !iframeEditor.inclu
 	failures.push('缺少节点电源特性渲染或联动计算实现');
 if (!iframeCss.includes('.pb-power-panel') || !iframeCss.includes('.pb-return-current'))
 	failures.push('缺少节点电源特性样式');
+if (!iframeEditor.includes('function pbPowerConductionMetrics') || !iframeEditor.includes('function pbPowerConductionLossForLoad')
+	|| !iframeEditor.includes('线损功率（I²R）') || !iframeEditor.includes('输出功率（扣除线损）'))
+	failures.push('缺少导通电阻自动功率链实现');
 if (!iframeHtml.includes('id="pb-signal-section"') || !iframeHtml.includes('id="pb-signal-panel"') || !iframeHtml.includes('id="connection-direction-hint"'))
 	failures.push('连线属性缺少信号属性或电源层单向提示');
 if (!iframeEditor.includes('function pbRenderSignalPanel') || !iframeEditor.includes('function pbSignalAutoInfo')

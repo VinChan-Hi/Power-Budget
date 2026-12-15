@@ -1986,39 +1986,151 @@
 		return (spec.outputVoltageMax ?? spec.outputVoltage) * (spec.outputCurrentMax ?? spec.outputCurrent);
 	}
 
-	function pbPowerResistanceLossForOutputSpec(spec, maximum) {
-		if (!spec.conductionResistanceEnabled)
-			return undefined;
-		const current = maximum ? (spec.outputCurrentMax ?? spec.outputCurrent) : spec.outputCurrent;
-		if (current === undefined)
-			return undefined;
-		return current * current * (spec.conductionResistanceOhms || 0);
+	/**
+	 * 导通电阻模式：计入功率。
+	 * 优先按本节点（来自上级继承或手动填写）的输出 V×I；本节点未填时，
+	 * 先按上级有效电压×电流计算，再回退到上级有效功率；
+	 * 最后不超过上级可提供的最大功率。
+	 */
+	function pbPowerConductionBase(model, id, spec) {
+		const upstream = pbPowerFirstInput(model, id);
+		const upstreamMin = upstream ? pbPowerEffectivePower(model, upstream, false) : undefined;
+		const upstreamMax = upstream ? pbPowerEffectivePower(model, upstream, true) : undefined;
+		const ownMin = pbPowerOutputPowerMin(spec);
+		const ownMax = pbPowerOutputPowerMax(spec);
+		const voltageMin = pbPowerEffectiveVoltage(model, id, false);
+		const voltageMax = pbPowerEffectiveVoltage(model, id, true);
+		const currentMin = pbPowerEffectiveCurrent(model, id, false);
+		const currentMax = pbPowerEffectiveCurrent(model, id, true);
+		let min;
+		let max;
+		if (voltageMin !== undefined && voltageMax !== undefined && currentMin !== undefined && currentMax !== undefined) {
+			min = voltageMin * currentMin;
+			max = voltageMax * currentMax;
+		}
+		else if (upstream) {
+			min = upstreamMin;
+			max = upstreamMax;
+		}
+		const cappedMin = min !== undefined && upstreamMax !== undefined ? Math.min(min, upstreamMax) : min;
+		const cappedMax = max !== undefined && upstreamMax !== undefined ? Math.min(max, upstreamMax) : max;
+		return {
+			upstreamMin,
+			upstreamMax,
+			ownMin,
+			ownMax,
+			min: cappedMin,
+			max: cappedMax,
+		};
 	}
 
-	function pbPowerResistanceEfficiencyForOutputSpec(spec, maximum) {
-		if (!spec.conductionResistanceEnabled)
-			return undefined;
-		const voltage = maximum ? (spec.outputVoltageMax ?? spec.outputVoltage) : spec.outputVoltage;
-		const current = maximum ? (spec.outputCurrentMax ?? spec.outputCurrent) : spec.outputCurrent;
-		if (voltage === undefined || current === undefined)
-			return undefined;
-		const output = voltage * current;
-		const loss = current * current * (spec.conductionResistanceOhms || 0);
-		const input = output + loss;
-		return input > 0 ? output / input * 100 : 100;
+	/** 导通电阻模式：流经本节点的电流（优先输出电流/上级电流，其次由功率与电压推算） */
+	function pbPowerConductionCurrents(model, id, spec, baseMin, baseMax) {
+		const upstream = pbPowerFirstInput(model, id);
+		let min = spec.outputCurrent;
+		let max = spec.outputConstant ? spec.outputCurrent : (spec.outputCurrentMax ?? spec.outputCurrent);
+		if (min === undefined && upstream)
+			min = pbPowerEffectiveCurrent(model, upstream, false);
+		if (max === undefined && upstream)
+			max = pbPowerEffectiveCurrent(model, upstream, true);
+		const upstreamVoltageMin = upstream ? pbPowerEffectiveVoltage(model, upstream, false) : undefined;
+		const upstreamVoltageMax = upstream ? pbPowerEffectiveVoltage(model, upstream, true) : undefined;
+		const ownVoltageMin = spec.outputVoltage;
+		const ownVoltageMax = spec.outputConstant ? spec.outputVoltage : (spec.outputVoltageMax ?? spec.outputVoltage);
+		const voltageMin = ownVoltageMin ?? upstreamVoltageMin;
+		const voltageMax = ownVoltageMax ?? upstreamVoltageMax;
+		if (min === undefined && baseMin !== undefined && voltageMax > 0)
+			min = baseMin / voltageMax;
+		if (max === undefined && baseMax !== undefined && voltageMin > 0)
+			max = baseMax / voltageMin;
+		if (min === undefined && max !== undefined)
+			min = max;
+		if (max === undefined && min !== undefined)
+			max = min;
+		if (min === undefined && max === undefined) {
+			const delivered = pbPowerDeliveredTotal(model, id);
+			const voltage = voltageMin ?? voltageMax;
+			if (delivered > 0 && voltage > 0)
+				min = max = delivered / voltage;
+		}
+		return { min, max };
 	}
 
-	function pbPowerResistanceLossForPower(spec, outputPower) {
+	/**
+	 * 导通电阻模式的功率链：
+	 * 计入功率取「上级可提供功率」与「本节点输出 V×I」的较小值；
+	 * 线损 = I²R；输出功率 = 计入功率 − 线损；效率 = 输出功率 / 计入功率。
+	 */
+	function pbPowerConductionMetrics(model, id, spec) {
+		const base = pbPowerConductionBase(model, id, spec);
+		const rawMin = base.min ?? base.max;
+		const rawMax = base.max ?? base.min;
+		const baseMin = rawMin !== undefined && rawMax !== undefined ? Math.min(rawMin, rawMax) : rawMin;
+		const baseMax = rawMin !== undefined && rawMax !== undefined ? Math.max(rawMin, rawMax) : rawMax;
+		const hasBase = baseMin !== undefined || baseMax !== undefined;
+		let current = { min: undefined, max: undefined };
+		let lossMin = 0;
+		let lossMax = 0;
+		if (hasBase) {
+			current = pbPowerConductionCurrents(model, id, spec, baseMin, baseMax);
+			const resistance = spec.conductionResistanceOhms || 0;
+			if (current.min !== undefined)
+				lossMin = current.min * current.min * resistance;
+			if (current.max !== undefined)
+				lossMax = current.max * current.max * resistance;
+			else
+				lossMax = lossMin;
+			if (current.min === undefined && current.max !== undefined)
+				lossMin = lossMax;
+		}
+		const inputMin = baseMin ?? 0;
+		const inputMax = baseMax ?? inputMin;
+		const lossLow = Math.min(lossMin, lossMax);
+		const lossHigh = Math.max(lossMin, lossMax);
+		const outputLow = Math.max(0, inputMin - lossLow);
+		const outputHigh = Math.max(0, inputMax - lossHigh);
+		const outputMin = Math.min(outputLow, outputHigh);
+		const outputMax = Math.max(outputLow, outputHigh);
+		const efficiencyMinRaw = inputMin > 0.000001 ? outputMin / inputMin * 100 : 100;
+		const efficiencyMaxRaw = inputMax > 0.000001 ? outputMax / inputMax * 100 : efficiencyMinRaw;
+		const efficiencyMin = Math.min(efficiencyMinRaw, efficiencyMaxRaw);
+		const efficiencyMax = Math.max(efficiencyMinRaw, efficiencyMaxRaw);
+		return {
+			hasBase,
+			upstreamMin: base.upstreamMin,
+			upstreamMax: base.upstreamMax,
+			ownMin: base.ownMin,
+			ownMax: base.ownMax,
+			inputMin,
+			inputMax,
+			currentMin: current.min,
+			currentMax: current.max,
+			lossMin: lossLow,
+			lossMax: lossHigh,
+			outputMin,
+			outputMax,
+			efficiencyMin,
+			efficiencyMax,
+		};
+	}
+
+	/** 按实际下级功率估算导通电阻损耗（用于向上取电与系统总需求） */
+	function pbPowerConductionLossForLoad(model, id, spec, outputPower) {
 		if (!spec.conductionResistanceEnabled || !(outputPower > 0))
 			return 0;
-		let voltage = spec.outputVoltage;
-		if (!(voltage > 0))
-			voltage = spec.outputVoltageMax;
-		let current = 0;
+		const upstream = pbPowerFirstInput(model, id);
+		const voltage = spec.outputVoltage
+			?? (upstream ? pbPowerEffectiveVoltage(model, upstream, false) : undefined)
+			?? spec.outputVoltageMax;
+		let current;
 		if (voltage > 0)
 			current = outputPower / voltage;
 		else if (spec.outputCurrent !== undefined)
 			current = spec.outputCurrent;
+		else if (upstream)
+			current = pbPowerEffectiveCurrent(model, upstream, false);
+		if (current === undefined)
+			return 0;
 		return current * current * (spec.conductionResistanceOhms || 0);
 	}
 
@@ -2041,7 +2153,18 @@
 		if (role === 'positive' || role === 'convert') {
 			if (maximum && spec.outputVoltageMax !== undefined)
 				return spec.outputVoltageMax;
-			return spec.outputVoltage;
+			if (spec.outputVoltage !== undefined)
+				return spec.outputVoltage;
+			if (role === 'convert' && spec.conductionResistanceEnabled) {
+				const upstream = pbPowerFirstInput(model, id);
+				if (upstream) {
+					stack.add(id);
+					const value = pbPowerEffectiveVoltage(model, upstream, maximum, depth + 1, stack);
+					stack.delete(id);
+					return value;
+				}
+			}
+			return undefined;
 		}
 		return undefined;
 	}
@@ -2074,7 +2197,18 @@
 		if (role === 'positive' || role === 'convert') {
 			if (maximum && spec.outputCurrentMax !== undefined)
 				return spec.outputCurrentMax;
-			return spec.outputCurrent;
+			if (spec.outputCurrent !== undefined)
+				return spec.outputCurrent;
+			if (role === 'convert' && spec.conductionResistanceEnabled) {
+				const upstream = pbPowerFirstInput(model, id);
+				if (upstream) {
+					stack.add(id);
+					const value = pbPowerEffectiveCurrent(model, upstream, maximum, depth + 1, stack);
+					stack.delete(id);
+					return value;
+				}
+			}
+			return undefined;
 		}
 		return undefined;
 	}
@@ -2104,6 +2238,10 @@
 			if (maximum)
 				return spec.maxPower !== undefined ? spec.maxPower : pbPowerOutputPowerMax(spec);
 			return spec.ratedPower !== undefined ? spec.ratedPower : pbPowerOutputPowerMin(spec);
+		}
+		if (role === 'convert' && spec.conductionResistanceEnabled) {
+			const metrics = pbPowerConductionMetrics(model, id, spec);
+			return maximum ? metrics.outputMax : metrics.outputMin;
 		}
 		const upstream = pbPowerFirstInput(model, id);
 		stack.add(id);
@@ -2147,27 +2285,29 @@
 		return undefined;
 	}
 
-	function pbPowerEffectiveEfficiency(model, id, maximum, depth = 0) {
-		if (!id || depth > 32)
+	function pbPowerEffectiveEfficiency(model, id, maximum, depth = 0, stack = new Set()) {
+		if (!id || depth > 32 || stack.has(id))
 			return undefined;
 		const role = model.roles.get(id);
 		if (!role)
 			return undefined;
 		const spec = model.specs.get(id);
-		if (role === 'process')
-			return spec.processLoad ? undefined : 100;
+		if (role === 'process') {
+			if (spec.processLoad)
+				return undefined;
+			const upstream = pbPowerFirstInput(model, id);
+			if (!upstream)
+				return 100;
+			stack.add(id);
+			const value = pbPowerEffectiveEfficiency(model, upstream, maximum, depth + 1, stack);
+			stack.delete(id);
+			return value ?? 100;
+		}
 		if (role === 'negative' || role === 'ground')
 			return undefined;
 		if (role === 'convert' && spec.conductionResistanceEnabled) {
-			let value = pbPowerResistanceEfficiencyForOutputSpec(spec, maximum);
-			if (value === undefined) {
-				const delivered = pbPowerDeliveredTotal(model, id);
-				if (delivered > 0.0001) {
-					const loss = pbPowerResistanceLossForPower(spec, delivered);
-					value = delivered / (delivered + loss) * 100;
-				}
-			}
-			return value;
+			const metrics = pbPowerConductionMetrics(model, id, spec);
+			return maximum ? metrics.efficiencyMax : metrics.efficiencyMin;
 		}
 		if (role === 'convert' && spec.manualLossPowerMode)
 			return 100;
@@ -2224,7 +2364,7 @@
 		const downstream = pbPowerDeliveredPower(model, id, visited, depth);
 		if (role === 'convert') {
 			if (spec.conductionResistanceEnabled)
-				return downstream + pbPowerResistanceLossForPower(spec, downstream);
+				return downstream + pbPowerConductionLossForLoad(model, id, spec, downstream);
 			const efficiency = spec.manualLossPowerMode
 				? 100
 				: (spec.outputEfficiency !== undefined ? spec.outputEfficiency : 100);
@@ -2412,17 +2552,6 @@
 		return Number.isFinite(value) && value >= 0 ? value : emptyValue;
 	}
 
-	function pbPowerResistanceLossText(model, id, spec) {
-		const delivered = pbPowerDeliveredTotal(model, id);
-		let minimum = pbPowerResistanceLossForOutputSpec(spec, false);
-		let maximum = spec.outputConstant ? minimum : pbPowerResistanceLossForOutputSpec(spec, true);
-		if (minimum === undefined && delivered > 0.0001) {
-			minimum = pbPowerResistanceLossForPower(spec, delivered);
-			maximum = minimum;
-		}
-		return pbPowerFormatRange(minimum, maximum, 4);
-	}
-
 	function pbPowerAutoRow(label, value, unit = '') {
 		const text = value === undefined || value === null || value === '' ? '--' : String(value);
 		const suffix = unit && text !== '--' ? ` ${unit}` : '';
@@ -2519,19 +2648,32 @@
 		const input = pbPowerRequiredInputTotal(model, id);
 		const rating = pbPowerEffectivePower(model, id, true);
 		const f = value => pbPowerFormatNumber(value, 2);
+		if (spec.conductionResistanceEnabled) {
+			const metrics = pbPowerConductionMetrics(model, id, spec);
+			if (!metrics.hasBase)
+				return [{ tone: 'ok', text: `导通电阻 R=${pbPowerResistanceLabel(spec)}；尚未读取到上级功率或本节点输出规格，暂无法计算线损` }];
+			const pick = (minimum, maximum, decimals) => pbPowerFormatRange(minimum, spec.outputConstant ? minimum : maximum, decimals);
+			const inputText = pick(metrics.inputMin, metrics.inputMax, 2);
+			const lossText = pick(metrics.lossMin, metrics.lossMax, 4);
+			const outputText = pick(metrics.outputMin, metrics.outputMax, 2);
+			const efficiencyText = pick(metrics.efficiencyMin, metrics.efficiencyMax, 2);
+			if (delivered <= 0.0001) {
+				return [{ tone: 'ok', text: `计入功率 ${inputText} W − 线损 ${lossText} W = 输出 ${outputText} W（效率 ${efficiencyText}%）；暂无下级负载` }];
+			}
+			const detail = `R=${pbPowerResistanceLabel(spec)}，满容量线损 ${lossText} W，效率 ${efficiencyText}%`;
+			if (rating === undefined)
+				return [{ tone: 'error', text: `下级功率合计 ${f(delivered)} W；向上取电 ${f(input)} W（本节点未设置输出功率）` }];
+			if (delivered > rating + 0.0001)
+				return [{ tone: 'error', text: `下级功率合计 ${f(delivered)} W，超过本节点可提供 ${f(rating)} W；向上取电 ${f(input)} W（${detail}）` }];
+			return [{ tone: 'ok', text: `下级功率合计 ${f(delivered)} W ≤ 可提供 ${f(rating)} W；向上取电 ${f(input)} W（${detail}）` }];
+		}
 		if (delivered <= 0.0001)
 			return [{ tone: 'ok', text: '暂无下级负载，本节点不消耗功率' }];
 		let efficiency = pbPowerEffectiveEfficiency(model, id, false);
 		let loss = spec.lossPower || 0;
-		if (spec.conductionResistanceEnabled) {
-			loss = Math.max(0, input - delivered);
-			efficiency = input > 0 ? delivered / input * 100 : 100;
-		}
 		const lossSuffix = loss > 0.0001 ? `，损耗 ${f(loss)} W` : '';
 		let detail;
-		if (spec.conductionResistanceEnabled)
-			detail = `效率 ${pbPowerFormatNumber(efficiency, 1)}%，R=${pbPowerResistanceLabel(spec)}${lossSuffix}`;
-		else if (spec.manualLossPowerMode)
+		if (spec.manualLossPowerMode)
 			detail = `手动损耗功率${lossSuffix}`;
 		else
 			detail = `效率 ${pbPowerFormatNumber(efficiency ?? 100, 1)}%${lossSuffix}`;
@@ -2617,21 +2759,37 @@
 		const inputs = model.inputs.get(id) || [];
 		const resistance = isConvert && spec.conductionResistanceEnabled;
 		const lossMode = isConvert && spec.manualLossPowerMode;
+		const conduction = resistance ? pbPowerConductionMetrics(model, id, spec) : null;
 		let efficiencyMin;
 		let efficiencyMax;
-		if (resistance) {
-			const delivered = pbPowerDeliveredTotal(model, id);
-			efficiencyMin = pbPowerResistanceEfficiencyForOutputSpec(spec, false);
-			efficiencyMax = spec.outputConstant ? undefined : pbPowerResistanceEfficiencyForOutputSpec(spec, true);
-			if (efficiencyMin === undefined && delivered > 0.0001) {
-				const loss = pbPowerResistanceLossForPower(spec, delivered);
-				efficiencyMin = delivered / (delivered + loss) * 100;
-			}
-			if (!spec.outputConstant && efficiencyMax === undefined && efficiencyMin !== undefined)
-				efficiencyMax = efficiencyMin;
+		if (conduction) {
+			efficiencyMin = conduction.efficiencyMin;
+			efficiencyMax = spec.outputConstant ? undefined : conduction.efficiencyMax;
 		} else if (isConvert && lossMode) {
 			efficiencyMin = 100;
 			efficiencyMax = 100;
+		}
+		let displayVoltageMin = spec.outputVoltage;
+		let displayVoltageMax = spec.outputVoltageMax;
+		let displayCurrentMin = spec.outputCurrent;
+		let displayCurrentMax = spec.outputCurrentMax;
+		let inheritedVoltage = false;
+		let inheritedCurrent = false;
+		if (resistance) {
+			if (displayVoltageMin === undefined && displayVoltageMax === undefined) {
+				displayVoltageMin = pbPowerEffectiveVoltage(model, id, false);
+				displayVoltageMax = pbPowerEffectiveVoltage(model, id, true);
+				inheritedVoltage = displayVoltageMin !== undefined || displayVoltageMax !== undefined;
+			}
+			if (displayCurrentMin === undefined && displayCurrentMax === undefined) {
+				displayCurrentMin = pbPowerEffectiveCurrent(model, id, false);
+				displayCurrentMax = pbPowerEffectiveCurrent(model, id, true);
+				if (conduction && displayCurrentMin === undefined && displayCurrentMax === undefined) {
+					displayCurrentMin = conduction.currentMin;
+					displayCurrentMax = conduction.currentMax;
+				}
+				inheritedCurrent = displayCurrentMin !== undefined || displayCurrentMax !== undefined;
+			}
 		}
 		let html = '<div class="pb-power-subtitle">输出特性（可编辑）</div>';
 		if (isConvert) {
@@ -2658,8 +2816,10 @@
 			const options = inputs.map(inputId => `<option value="${pbEscape(inputId)}">${pbEscape(pbPowerNodeDisplay(model, inputId))}</option>`).join('');
 			html += `<div class="pb-power-inherit"><button type="button" class="pb-power-button" data-power-action="inherit">继承上级</button><select data-power-inherit>${options}</select></div>`;
 		}
-		html += pbPowerRangeRow('输出电压', 'V', 'outputVoltage', 'outputVoltageMax', spec, 2);
-		html += pbPowerRangeRow('输出电流', 'A', 'outputCurrent', 'outputCurrentMax', spec, 2);
+		html += pbPowerRangeRow('输出电压', 'V', 'outputVoltage', 'outputVoltageMax', spec, 2, inheritedVoltage ? { valueMin: displayVoltageMin, valueMax: displayVoltageMax } : {});
+		html += pbPowerRangeRow('输出电流', 'A', 'outputCurrent', 'outputCurrentMax', spec, 2, inheritedCurrent ? { valueMin: displayCurrentMin, valueMax: displayCurrentMax } : {});
+		if (inheritedVoltage || inheritedCurrent)
+			html += '<div class="pb-power-hint">输出电压/电流为空时按上级继承值计算；点「继承上级」可写入本节点。</div>';
 		html += pbPowerRangeRow('纹波', '%', 'outputRipple', 'outputRippleMax', spec, 1);
 		if (isConvert && (resistance || lossMode)) {
 			html += pbPowerRangeRow('效率', '%', 'outputEfficiency', 'outputEfficiencyMax', spec, resistance ? 2 : 1, {
@@ -2670,20 +2830,37 @@
 		} else {
 			html += pbPowerRangeRow('效率', '%', 'outputEfficiency', 'outputEfficiencyMax', spec, 1);
 		}
-		const powerMin = pbPowerOutputPowerMin(spec);
-		const powerMax = spec.outputConstant ? powerMin : pbPowerOutputPowerMax(spec);
-		html += pbPowerAutoRow('输出功率（V×I）', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		if (resistance) {
+			html += '<div class="pb-power-hint">效率已按 I²R 线损自动计算；输出功率见下方「功率参数」。</div>';
+		} else {
+			const powerMin = pbPowerOutputPowerMin(spec);
+			const powerMax = spec.outputConstant ? powerMin : pbPowerOutputPowerMax(spec);
+			html += pbPowerAutoRow('输出功率（V×I）', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		}
 		return html;
 	}
 
 	function pbPowerPowerParamsHtml(model, id, spec) {
 		const isConvert = model.roles.get(id) === 'convert';
-		let html = '<div class="pb-power-subtitle">功率参数（可编辑）</div>';
 		if (isConvert && spec.conductionResistanceEnabled) {
-			html += '<div class="pb-power-hint">导通电阻模式下自动计算损耗与效率，额定/最大输出功率不适用。</div>';
-			html += pbPowerAutoRow('损耗功率（自动）', pbPowerResistanceLossText(model, id, spec), 'W');
+			const metrics = pbPowerConductionMetrics(model, id, spec);
+			const pick = (minimum, maximum, decimals) => pbPowerFormatRange(minimum, spec.outputConstant ? minimum : maximum, decimals);
+			let html = '<div class="pb-power-subtitle">功率参数（自动）</div>';
+			html += '<div class="pb-power-hint">导通电阻模式：线损 = I²R；输出功率 = 上级继承功率 − 线损（计入功率按输出 V×I / 上级继承规格，且不超过上级最大功率）；下级继承扣除线损后的功率。额定/最大输出功率不适用。</div>';
+			html += pbPowerAutoRow('上级继承功率', pick(metrics.inputMin, metrics.inputMax, 2), 'W');
+			const currentText = metrics.currentMin !== undefined || metrics.currentMax !== undefined
+				? pick(metrics.currentMin, metrics.currentMax, 2)
+				: (metrics.hasBase ? '--' : '0.00');
+			html += pbPowerAutoRow('计算电流', currentText, 'A');
+			html += pbPowerAutoRow('线损功率（I²R）', pick(metrics.lossMin, metrics.lossMax, 4), 'W');
+			html += pbPowerAutoRow('输出功率（扣除线损）', pick(metrics.outputMin, metrics.outputMax, 2), 'W');
+			if (!metrics.hasBase)
+				html += '<div class="pb-power-hint">尚未读取到上级功率或本节点输出电压/电流，当前按 0 W 计算；请先填写上级输出特性或本节点输出规格。</div>';
+			else if (metrics.currentMin === undefined && metrics.currentMax === undefined)
+				html += '<div class="pb-power-hint">未能确定电流（上级/本节点未提供电流或电压），线损按 0 W 计算。</div>';
 			return html;
 		}
+		let html = '<div class="pb-power-subtitle">功率参数（可编辑）</div>';
 		html += pbPowerSingleRow('额定功率', 'W', 'ratedPower', spec.ratedPower, { placeholder: '自动' });
 		html += pbPowerSingleRow('最大输出功率', 'W', 'maxPower', spec.maxPower, { placeholder: '自动' });
 		html += `<div class="pb-power-hint">${isConvert ? '额定/最大功率留空时按电压×电流计算。变换节点可选导通电阻自动计算损耗与效率，或手动选择效率/损耗功率。' : '额定/最大功率留空时按电压×电流计算。'}</div>`;
@@ -4898,6 +5075,7 @@
 			render: pbRenderPowerPanel,
 			calc: (id) => {
 				const model = pbBuildPowerModel();
+				const spec = model.specs.get(id);
 				return {
 					role: model.roles.get(id),
 					inputs: [...(model.inputs.get(id) || [])],
@@ -4905,6 +5083,8 @@
 					voltage: [pbPowerEffectiveVoltage(model, id, false), pbPowerEffectiveVoltage(model, id, true)],
 					current: [pbPowerEffectiveCurrent(model, id, false), pbPowerEffectiveCurrent(model, id, true)],
 					power: [pbPowerEffectivePower(model, id, false), pbPowerEffectivePower(model, id, true)],
+					efficiency: [pbPowerEffectiveEfficiency(model, id, false), pbPowerEffectiveEfficiency(model, id, true)],
+					conduction: spec?.conductionResistanceEnabled ? pbPowerConductionMetrics(model, id, spec) : undefined,
 					delivered: pbPowerDeliveredTotal(model, id),
 					required: pbPowerRequiredInputTotal(model, id),
 				};

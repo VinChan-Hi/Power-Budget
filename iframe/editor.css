@@ -762,7 +762,7 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 .pb-power-radio-row { margin: 2px 0; }
 .pb-power-inherit { margin: 3px 0; }
 .pb-power-button { height: 25px; padding: 0 7px; }
-.pb-power-auto-row { margin: 3px 0; }
+.pb-power-auto-row { grid-template-columns: 104px minmax(0, 1fr); margin: 3px 0; }
 .pb-power-message { margin-top: 5px; padding: 5px 7px; line-height: 1.4; }
 .pb-return-current { line-height: 1.4; }
 .pb-ground-group { gap: 4px; }
