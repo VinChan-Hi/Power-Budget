@@ -2730,9 +2730,9 @@
 		const button = document.querySelector('#pb-bind-toggle');
 		if (!button)
 			return;
-		button.textContent = pbProjectBound ? '解绑' : '绑定';
+		button.textContent = '联动&断联';
 		button.classList.toggle('active', pbProjectBound);
-		button.title = pbProjectBound ? '当前工程已绑定，点击解绑' : '将当前打开的流程图绑定到当前工程';
+		button.title = pbProjectBound ? '当前工程已联动，点击断开' : '点击将当前打开的流程图联动到当前工程';
 		button.setAttribute('aria-pressed', String(pbProjectBound));
 	}
 

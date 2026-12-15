@@ -17,6 +17,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
 const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8');
 const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8');
+const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
 if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
@@ -277,8 +278,13 @@ if (!iframeEditor.includes('function diagramNodeLayers') || !iframeEditor.includ
 const metaText = metaBytes.toString('utf8');
 if (metaText.includes('bindCircuitToFlowMenu') || metaText.includes('绑定选中电路到流程图'))
 	failures.push('EDA 原理图菜单仍包含绑定选中电路入口');
-if (!iframeHtml.includes('id="pb-bind-selection"') || !iframeHtml.includes('stroke-dasharray'))
-	failures.push('紧凑栏缺少虚线方框绑定按钮');
+const bindSelectionButton = iframeHtml.match(/<button[^>]*id="pb-bind-selection"[^>]*>([\s\S]*?)<\/button>/);
+if (!bindSelectionButton || !/绑定/.test(bindSelectionButton[1]) || bindSelectionButton[1].includes('<svg'))
+	failures.push('紧凑栏绑定按钮应为文字“绑定”');
+if (!/font-size:\s*15px/.test(iframeCss))
+	failures.push('收起栏绑定/展开按钮字号未设为 15px');
+if (!iframeHtml.includes('联动&amp;断联') || !iframeEditor.includes("button.textContent = '联动&断联'"))
+	failures.push('工程联动按钮未改名为“联动&断联”');
 if (iframeHtml.indexOf('id="pb-bind-selection"') > iframeHtml.indexOf('id="pb-expand"'))
 	failures.push('紧凑栏绑定按钮应位于展开按钮左侧');
 if (!iframeEditor.includes("document.querySelector('#pb-bind-selection')"))
