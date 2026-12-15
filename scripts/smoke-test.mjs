@@ -285,6 +285,8 @@ if (!iframeEditor.includes("button.textContent = pbProjectBound ? '断联' : '�
 	failures.push('工程联动按钮未按状态显示联动/断联');
 if (!iframeCss.includes('#pb-expand { font-size: 12px; }'))
 	failures.push('收起栏绑定/展开按钮字号未设为 12px');
+if (!iframeCss.includes('background: #3a3225') || !iframeCss.includes('border: 1px solid var(--accent)'))
+	failures.push('收起栏绑定按钮未采用深底琥珀边框样式');
 const metaJson = JSON.parse(metaText);
 const headerMenuEntries = Object.values(metaJson.headerMenus || {}).flat();
 if (!headerMenuEntries.length || headerMenuEntries.some(item => !Array.isArray(item.menuItems) || item.menuItems.length !== 1 || item.menuItems[0].registerFn !== 'openFlowEditor'))

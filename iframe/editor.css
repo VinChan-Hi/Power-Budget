@@ -560,8 +560,7 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 
 /* 展开/收起：统一尺寸 + 琥珀黄内填充 */
 #pb-collapse,
-#pb-expand,
-#pb-bind-selection {
+#pb-expand {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -582,14 +581,37 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 /* 收起栏的 绑定 / 展开 按钮保持同一尺寸与字号 */
 #pb-bind-selection,
 #pb-expand { font-size: 12px; }
-#pb-bind-selection { margin-left: 0; }
+
+/* 收起栏「绑定」：与工具栏断联按钮一致的深底、浅色字、琥珀黄边框 */
+#pb-bind-selection {
+	margin-left: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 64px;
+	height: 28px;
+	padding: 0 14px;
+	border: 1px solid var(--accent);
+	border-radius: 6px;
+	background: #3a3225;
+	color: #d4d4d4;
+	cursor: pointer;
+	font-size: 12px;
+	line-height: 1;
+	transition: background .15s, border-color .15s, color .15s;
+}
 
 #pb-collapse:hover,
-#pb-expand:hover,
-#pb-bind-selection:hover {
+#pb-expand:hover {
 	border-color: #f2cf88;
 	background: #e3b763;
 	color: #201a0c;
+}
+
+#pb-bind-selection:hover {
+	border-color: #f2cf88;
+	background: #4a3d2a;
+	color: #ffffff;
 }
 
 /* 收起按钮位于节点面板右侧，与流程图节点用分隔线隔开 */
