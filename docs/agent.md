@@ -44,6 +44,15 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
           "pageName": "P1",
           "capturedAt": "2026-12-14T03:00:00.000Z"
         }
+      },
+      "power": {                // 可选；节点电源特性，缺省使用默认值
+        "outputConstant": true,
+        "outputVoltage": 24,    // V；留空表示未设置
+        "outputCurrent": 5,     // A
+        "outputRipple": 1,      // %，默认 1
+        "outputEfficiency": 100, // %，默认 100
+        "ratedPower": 100,      // W；留空时正极/变换按 V×I 自动推算
+        "maxPower": 120         // W；填写后优先于 V×I
       }
     }
   ],
@@ -59,6 +68,29 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 - `convert` / `process` 只有 `binding.name` + `binding.libraryUuid` 同时存在才会放置器件，否则跳过。
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
 - 坐标超出范围会被夹到 0-1040 / 0-680；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。
+
+### 节点电源特性（可选）
+
+`power` 缺省时，编辑器按默认值计算；字段均为可选，数值需为非负有限数：
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `outputConstant` | `true` | `false` 时使用各 `...Max` 范围字段 |
+| `outputVoltage` / `outputCurrent` | 未设置 | 输出规格；输出功率按 `V×I` 计算 |
+| `outputRipple` / `outputEfficiency` | `1` / `100` | 纹波 %、效率 % |
+| `outputVoltageMax` / `outputCurrentMax` / `outputRippleMax` / `outputEfficiencyMax` | 未设置 | 范围上限，缺省回退到对应最小值 |
+| `ratedPower` / `maxPower` | 未设置 | 正极、变换节点的额定/最大功率；正极留空按 `V×I`、填写后覆盖；变换节点与上级能力、自身额定/最大功率和 `V×I` 取最小值 |
+| `lossPower` / `manualLossPowerMode` | `0` / `false` | 变换节点手动损耗功率与模式；`false` 为手动效率 |
+| `conductionResistanceEnabled` / `conductionResistanceOhms` / `conductionResistanceMilliOhms` | `false` / `0` / `true` | 变换节点按导通电阻 `I²R` 自动计算损耗与效率；单位默认 mΩ，存储单位 Ω |
+| `processLoad` | `false` | 处理节点是否为负载；`false` 为滤波模式，自动继承上级输出 |
+| `processOutputEnabled` / `processOutputPower` | `false` / `0` | 负载模式下向下级输出功率；输出电压继承上级 |
+| `filterRipple` | `1` | 滤波模式纹波 % |
+| `groundResistances` | `{}` | 接地电阻，key 为电源层输入节点 id，value 为 Ω；每路缺省 0.02 Ω（20 mΩ） |
+
+- 功率联动只读取 `layer: "power"` 的连线，按 `from → to` 确定输入/输出；`layer: "signal"` 不参与计算。电源层连线即使标记为 `two-way`，也按 `from → to` 单向计算。
+- 正极无输入时为源头节点；负极无输出时为回流节点，输出全为负极时为接地节点；地网络节点有电源层输入时也按接地节点计算接地电阻。
+- 回流电流按上游负载的最大功率（`maxPower`，未填则取 `ratedPower`）与有效输入电压计算；接地电阻功率为 `I²R`。
+- 布尔值也接受 `"true"` / `"false"` 字符串；`groundResistances` 中非数值项会被丢弃。
 
 ### 精确外观与布线（可选）
 
@@ -134,6 +166,12 @@ lceda-pro invoke ... --fn powerBudgetApplyFlow \
 
 `revision` 每次写入递增。编辑器打开时每 5 秒检查一次；空白画布会自动载入（可在「EDA 编辑器 → Agent 生成流程图」关闭），非空画布只提示，需手动载入。
 
+节点电源规格的保留规则：
+
+- `merge` 更新已有节点时，若传入节点未带 `power`，保留已保存的 `power`；传入 `power: {}` 可清空。
+- `replace` 覆盖整张流程图时，同 id 的已有节点若未带 `power` 也会保留原规格；传入 `power` 则覆盖。
+- 新节点未带 `power` 时使用编辑器默认值；不要求 Agent 手写全部字段。
+
 ## 绑定一段原理图电路
 
 节点可以关联原理图里的一段电路：在原理图用矩形工具画框（可同时选中框和器件），选区会记录**图元 ID、位号、矩形框 ID 与包围盒**：
@@ -175,10 +213,11 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - 输入/输出/地引脚先引出 150 单位短导线，网络符号放在导线端点（直接贴引脚不成网）；
 - 器件写入 `PowerBudgetNodeId` / `PowerBudgetRole` / `PowerBudgetVin` / `PowerBudgetVout` / `PowerBudgetGnd`，供回读；
 - 正极/负极/地网络节点只放网络符号。
+- 传入图缺少 `power` 时，回写已有节点会从已保存流程图补齐原规格；传入 `power` 则覆盖。
 
 ## 回读与继续编辑
 
-- `powerBudgetSync`：从原理图回读，重建流程图（器件、网络、拓扑）。
+- `powerBudgetSync`：从原理图回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power`。
 - `powerBudgetGetFlow`：读取已保存的流程图与修订号，适合 Agent 在用户剪枝后继续加工。
 - `powerBudgetStatus`：返回工程/原理图上下文、节点数、已绑定数、修订号。
 - `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取 / 还原原理图选区。
@@ -190,14 +229,14 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 ```json
 {
   "format": "power-budget-flow",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-12-14T03:00:00.000Z",
   "project": { "projectId": "...", "schematicName": "Schematic1_1", "pageName": "P1" },
   "graph": { "nodes": [], "edges": [] }
 }
 ```
 
-**文件 → 导入流程图工程** 会按 `replace` 写入并刷新画布；导入的内容同样进入扩展存储，修订号递增。
+**文件 → 导入流程图工程** 会按 `replace` 写入并刷新画布；导入的内容同样进入扩展存储，修订号递增。`graph.nodes[].power` 随工程文件一起保存和还原。
 
 ## 推荐协作流程
 

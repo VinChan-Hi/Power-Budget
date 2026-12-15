@@ -455,6 +455,7 @@
 		}
 		document.querySelector('#tree-count').textContent = String(nodes.length);
 		document.querySelector('#tree-empty').hidden = nodes.length > 0;
+		pbRenderPowerPanel();
 	}
 
 	function setTool(tool, placement) {
@@ -710,6 +711,7 @@
 		setConnectionMarkers(path);
 		diagram.querySelector(draft.layer === 'signal' ? '.signal-layer' : '.power-layer').append(path);
 		saveScene();
+		pbRenderPowerPanel();
 		notify('已创建流程图连线');
 	}
 
@@ -1675,6 +1677,1224 @@
 		pbMarkDirty();
 	}
 
+	/* ---------- 节点电源特性：数据模型与联动计算 ---------- */
+
+	const PB_POWER_DEFAULTS = {
+		outputConstant: true,
+		outputRipple: 1,
+		outputEfficiency: 100,
+		processLoad: false,
+		processOutputEnabled: false,
+		processOutputPower: 0,
+		filterRipple: 1,
+		lossPower: 0,
+		conductionResistanceEnabled: false,
+		conductionResistanceOhms: 0,
+		conductionResistanceMilliOhms: true,
+		manualLossPowerMode: false,
+	};
+	const PB_POWER_NUMERIC_FIELDS = [
+		'outputVoltage', 'outputCurrent', 'outputRipple', 'outputEfficiency',
+		'outputVoltageMax', 'outputCurrentMax', 'outputRippleMax', 'outputEfficiencyMax',
+		'ratedPower', 'maxPower', 'processOutputPower', 'filterRipple', 'lossPower',
+		'conductionResistanceOhms',
+	];
+	const PB_POWER_BOOLEAN_FIELDS = [
+		'outputConstant', 'processLoad', 'processOutputEnabled',
+		'conductionResistanceEnabled', 'conductionResistanceMilliOhms', 'manualLossPowerMode',
+	];
+
+	function pbPowerNormalize(raw) {
+		const result = {};
+		if (!raw || typeof raw !== 'object')
+			return result;
+		for (const key of PB_POWER_NUMERIC_FIELDS) {
+			if (raw[key] === undefined || raw[key] === null || raw[key] === '')
+				continue;
+			const value = Number(raw[key]);
+			if (Number.isFinite(value) && value >= 0)
+				result[key] = value;
+		}
+		for (const key of PB_POWER_BOOLEAN_FIELDS) {
+			if (typeof raw[key] === 'boolean')
+				result[key] = raw[key];
+			else if (raw[key] === 'true' || raw[key] === 'false')
+				result[key] = raw[key] === 'true';
+		}
+		if (raw.groundResistances && typeof raw.groundResistances === 'object') {
+			const resistances = {};
+			for (const [id, value] of Object.entries(raw.groundResistances)) {
+				const number = Number(value);
+				if (id && Number.isFinite(number) && number >= 0)
+					resistances[id] = number;
+			}
+			result.groundResistances = resistances;
+		}
+		return result;
+	}
+
+	function pbPowerStored(node) {
+		if (!node)
+			return {};
+		try {
+			return pbPowerNormalize(JSON.parse(node.dataset.power || '{}'));
+		}
+		catch {
+			return {};
+		}
+	}
+
+	function pbPowerOf(node) {
+		const stored = pbPowerStored(node);
+		return {
+			...PB_POWER_DEFAULTS,
+			...stored,
+			groundResistances: { ...(stored.groundResistances || {}) },
+		};
+	}
+
+	function pbSetPower(node, patch, options = {}) {
+		if (!node)
+			return false;
+		const current = pbPowerStored(node);
+		const next = { ...current, ...patch };
+		if (patch && patch.groundResistances !== undefined)
+			next.groundResistances = { ...patch.groundResistances };
+		for (const key of Object.keys(next)) {
+			if (next[key] === undefined)
+				delete next[key];
+		}
+		if (next.groundResistances && typeof next.groundResistances === 'object')
+			next.groundResistances = pbPowerNormalize({ groundResistances: next.groundResistances }).groundResistances || {};
+		const before = JSON.stringify(current);
+		const after = JSON.stringify(next);
+		if (before === after) {
+			pbRenderPowerPanel();
+			return false;
+		}
+		if (options.undoable !== false)
+			snapshot();
+		if (Object.keys(next).length)
+			node.dataset.power = after;
+		else
+			delete node.dataset.power;
+		saveScene();
+		pbMarkDirty();
+		pbRenderPowerPanel();
+		return true;
+	}
+
+	function pbPowerTypeName(role) {
+		return ({ positive: '正极', convert: '变换', process: '处理', negative: '负极', ground: '地网络' })[role] || '节点';
+	}
+
+	function pbPowerNodeNumber(id) {
+		const match = String(id || '').match(/(\d+)$/);
+		return match ? Number(match[1]) : 0;
+	}
+
+	function pbPowerDisplayId(id) {
+		const number = pbPowerNodeNumber(id);
+		return number > 0 ? `N${number}` : String(id || '');
+	}
+
+	function pbPowerCompareIds(a, b) {
+		const na = pbPowerNodeNumber(a);
+		const nb = pbPowerNodeNumber(b);
+		if (na !== nb)
+			return na - nb;
+		return String(a).localeCompare(String(b));
+	}
+
+	function pbBuildPowerModel() {
+		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')];
+		const byId = new Map();
+		const roles = new Map();
+		const specs = new Map();
+		const inputs = new Map();
+		const outputs = new Map();
+		for (const node of nodes) {
+			const id = node.dataset.nodeId;
+			byId.set(id, node);
+			roles.set(id, node.dataset.node);
+			specs.set(id, pbPowerOf(node));
+			inputs.set(id, []);
+			outputs.set(id, []);
+		}
+		const seen = new Set();
+		for (const wire of diagram.querySelectorAll('.wire[data-from][data-to]')) {
+			const layer = wire.dataset.layer || (wire.closest('.signal-layer') ? 'signal' : 'power');
+			if (layer !== 'power')
+				continue;
+			const from = wire.dataset.from;
+			const to = wire.dataset.to;
+			if (!from || !to || from === to || !byId.has(from) || !byId.has(to))
+				continue;
+			const key = `${from}->${to}`;
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			outputs.get(from).push(to);
+			inputs.get(to).push(from);
+		}
+		for (const list of inputs.values())
+			list.sort(pbPowerCompareIds);
+		for (const list of outputs.values())
+			list.sort(pbPowerCompareIds);
+		return { nodes, byId, roles, specs, inputs, outputs };
+	}
+
+	function pbPowerNodeDisplay(model, id) {
+		const node = model.byId.get(id);
+		if (!node)
+			return pbPowerDisplayId(id);
+		const title = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '流程节点').trim();
+		return `${title} · ${pbPowerDisplayId(id)}（${pbPowerTypeName(model.roles.get(id))}）`;
+	}
+
+	function pbPowerFirstInput(model, id) {
+		return (model.inputs.get(id) || [])[0];
+	}
+
+	function pbPowerOutputPowerMin(spec) {
+		if (spec.outputVoltage === undefined || spec.outputCurrent === undefined)
+			return undefined;
+		return spec.outputVoltage * spec.outputCurrent;
+	}
+
+	function pbPowerOutputPowerMax(spec) {
+		if (spec.outputVoltage === undefined || spec.outputCurrent === undefined)
+			return undefined;
+		if (spec.outputConstant)
+			return spec.outputVoltage * spec.outputCurrent;
+		return (spec.outputVoltageMax ?? spec.outputVoltage) * (spec.outputCurrentMax ?? spec.outputCurrent);
+	}
+
+	function pbPowerResistanceLossForOutputSpec(spec, maximum) {
+		if (!spec.conductionResistanceEnabled)
+			return undefined;
+		const current = maximum ? (spec.outputCurrentMax ?? spec.outputCurrent) : spec.outputCurrent;
+		if (current === undefined)
+			return undefined;
+		return current * current * (spec.conductionResistanceOhms || 0);
+	}
+
+	function pbPowerResistanceEfficiencyForOutputSpec(spec, maximum) {
+		if (!spec.conductionResistanceEnabled)
+			return undefined;
+		const voltage = maximum ? (spec.outputVoltageMax ?? spec.outputVoltage) : spec.outputVoltage;
+		const current = maximum ? (spec.outputCurrentMax ?? spec.outputCurrent) : spec.outputCurrent;
+		if (voltage === undefined || current === undefined)
+			return undefined;
+		const output = voltage * current;
+		const loss = current * current * (spec.conductionResistanceOhms || 0);
+		const input = output + loss;
+		return input > 0 ? output / input * 100 : 100;
+	}
+
+	function pbPowerResistanceLossForPower(spec, outputPower) {
+		if (!spec.conductionResistanceEnabled || !(outputPower > 0))
+			return 0;
+		let voltage = spec.outputVoltage;
+		if (!(voltage > 0))
+			voltage = spec.outputVoltageMax;
+		let current = 0;
+		if (voltage > 0)
+			current = outputPower / voltage;
+		else if (spec.outputCurrent !== undefined)
+			current = spec.outputCurrent;
+		return current * current * (spec.conductionResistanceOhms || 0);
+	}
+
+	function pbPowerEffectiveVoltage(model, id, maximum, depth = 0, stack = new Set()) {
+		if (!id || depth > 32 || stack.has(id))
+			return undefined;
+		const role = model.roles.get(id);
+		if (!role)
+			return undefined;
+		const spec = model.specs.get(id);
+		if (role === 'process') {
+			const upstream = pbPowerFirstInput(model, id);
+			if (!upstream)
+				return undefined;
+			stack.add(id);
+			const value = pbPowerEffectiveVoltage(model, upstream, maximum, depth + 1, stack);
+			stack.delete(id);
+			return value;
+		}
+		if (role === 'positive' || role === 'convert') {
+			if (maximum && spec.outputVoltageMax !== undefined)
+				return spec.outputVoltageMax;
+			return spec.outputVoltage;
+		}
+		return undefined;
+	}
+
+	function pbPowerEffectiveCurrent(model, id, maximum, depth = 0, stack = new Set()) {
+		if (!id || depth > 32 || stack.has(id))
+			return undefined;
+		const role = model.roles.get(id);
+		if (!role)
+			return undefined;
+		const spec = model.specs.get(id);
+		if (role === 'process') {
+			if (!spec.processLoad) {
+				const upstream = pbPowerFirstInput(model, id);
+				if (!upstream)
+					return undefined;
+				stack.add(id);
+				const value = pbPowerEffectiveCurrent(model, upstream, maximum, depth + 1, stack);
+				stack.delete(id);
+				return value;
+			}
+			// 处理节点输出功率固定时，电压越高电流越小：取范围时按相反电压端换算，
+			// 这样返回的仍是“最小电流 / 最大电流”，不会把范围写反。
+			const voltage = pbPowerEffectiveVoltage(model, id, !maximum);
+			if (!voltage || voltage <= 0)
+				return undefined;
+			// 对下级而言，处理节点提供的是“输出电压 + 输出功率”；负载消耗不并入输出电流。
+			return (spec.processOutputEnabled ? (spec.processOutputPower || 0) : 0) / voltage;
+		}
+		if (role === 'positive' || role === 'convert') {
+			if (maximum && spec.outputCurrentMax !== undefined)
+				return spec.outputCurrentMax;
+			return spec.outputCurrent;
+		}
+		return undefined;
+	}
+
+	function pbPowerEffectivePower(model, id, maximum, depth = 0, stack = new Set()) {
+		if (!id || depth > 32 || stack.has(id))
+			return undefined;
+		const role = model.roles.get(id);
+		if (!role)
+			return undefined;
+		const spec = model.specs.get(id);
+		if (role === 'process') {
+			if (!spec.processLoad) {
+				const upstream = pbPowerFirstInput(model, id);
+				if (!upstream)
+					return undefined;
+				stack.add(id);
+				const value = pbPowerEffectivePower(model, upstream, maximum, depth + 1, stack);
+				stack.delete(id);
+				return value;
+			}
+			return spec.processOutputEnabled ? Math.max(0, spec.processOutputPower || 0) : 0;
+		}
+		if (role === 'negative' || role === 'ground')
+			return undefined;
+		if (role === 'positive') {
+			if (maximum)
+				return spec.maxPower !== undefined ? spec.maxPower : pbPowerOutputPowerMax(spec);
+			return spec.ratedPower !== undefined ? spec.ratedPower : pbPowerOutputPowerMin(spec);
+		}
+		const upstream = pbPowerFirstInput(model, id);
+		stack.add(id);
+		const upstreamMin = upstream ? pbPowerEffectivePower(model, upstream, false, depth + 1, stack) : undefined;
+		const upstreamMax = upstream ? pbPowerEffectivePower(model, upstream, true, depth + 1, stack) : undefined;
+		stack.delete(id);
+		const outputMin = pbPowerOutputPowerMin(spec);
+		const outputMax = pbPowerOutputPowerMax(spec);
+		const ownRated = spec.conductionResistanceEnabled ? undefined : spec.ratedPower;
+		const ownMax = spec.conductionResistanceEnabled ? undefined : spec.maxPower;
+		const candidatesMin = [upstreamMin, ownRated, outputMin].filter(value => value !== undefined);
+		const candidatesMax = [upstreamMax, ownMax, outputMax].filter(value => value !== undefined);
+		if (maximum)
+			return candidatesMax.length ? Math.min(...candidatesMax) : undefined;
+		return candidatesMin.length ? Math.min(...candidatesMin) : undefined;
+	}
+
+	function pbPowerEffectiveRipple(model, id, maximum, depth = 0, stack = new Set()) {
+		if (!id || depth > 32 || stack.has(id))
+			return undefined;
+		const role = model.roles.get(id);
+		if (!role)
+			return undefined;
+		const spec = model.specs.get(id);
+		if (role === 'process') {
+			if (!spec.processLoad && spec.filterRipple !== undefined)
+				return spec.filterRipple;
+			const upstream = pbPowerFirstInput(model, id);
+			if (!upstream)
+				return undefined;
+			stack.add(id);
+			const value = pbPowerEffectiveRipple(model, upstream, maximum, depth + 1, stack);
+			stack.delete(id);
+			return value;
+		}
+		if (role === 'positive' || role === 'convert') {
+			if (maximum && spec.outputRippleMax !== undefined)
+				return spec.outputRippleMax;
+			return spec.outputRipple;
+		}
+		return undefined;
+	}
+
+	function pbPowerEffectiveEfficiency(model, id, maximum, depth = 0) {
+		if (!id || depth > 32)
+			return undefined;
+		const role = model.roles.get(id);
+		if (!role)
+			return undefined;
+		const spec = model.specs.get(id);
+		if (role === 'process')
+			return spec.processLoad ? undefined : 100;
+		if (role === 'negative' || role === 'ground')
+			return undefined;
+		if (role === 'convert' && spec.conductionResistanceEnabled) {
+			let value = pbPowerResistanceEfficiencyForOutputSpec(spec, maximum);
+			if (value === undefined) {
+				const delivered = pbPowerDeliveredTotal(model, id);
+				if (delivered > 0.0001) {
+					const loss = pbPowerResistanceLossForPower(spec, delivered);
+					value = delivered / (delivered + loss) * 100;
+				}
+			}
+			return value;
+		}
+		if (role === 'convert' && spec.manualLossPowerMode)
+			return 100;
+		if (maximum && spec.outputEfficiencyMax !== undefined)
+			return spec.outputEfficiencyMax;
+		return spec.outputEfficiency;
+	}
+
+	function pbPowerProcessDemand(model, id) {
+		const spec = model.specs.get(id);
+		if (!spec)
+			return 0;
+		if (spec.maxPower !== undefined)
+			return spec.maxPower;
+		if (spec.ratedPower !== undefined)
+			return spec.ratedPower;
+		return 0;
+	}
+
+	function pbPowerDeliveredPower(model, id, visited = new Set(), depth = 0) {
+		if (!id || visited.has(id) || depth > 32)
+			return 0;
+		const role = model.roles.get(id);
+		if (!role)
+			return 0;
+		visited.add(id);
+		const spec = model.specs.get(id);
+		if (role === 'process' && spec.processLoad && !spec.processOutputEnabled)
+			return 0;
+		if (role === 'negative' || role === 'ground')
+			return 0;
+		let sum = 0;
+		for (const child of model.outputs.get(id) || [])
+			sum += pbPowerRequiredInputPower(model, child, visited, depth + 1);
+		return sum;
+	}
+
+	function pbPowerRequiredInputPower(model, id, visited = new Set(), depth = 0) {
+		if (!id || visited.has(id) || depth > 32)
+			return 0;
+		const role = model.roles.get(id);
+		if (!role)
+			return 0;
+		const spec = model.specs.get(id);
+		if (role === 'process') {
+			if (spec.processLoad) {
+				const own = pbPowerProcessDemand(model, id);
+				return spec.processOutputEnabled ? own + pbPowerDeliveredPower(model, id, visited, depth) : own;
+			}
+			return pbPowerDeliveredPower(model, id, visited, depth);
+		}
+		if (role === 'negative' || role === 'ground')
+			return 0;
+		const downstream = pbPowerDeliveredPower(model, id, visited, depth);
+		if (role === 'convert') {
+			if (spec.conductionResistanceEnabled)
+				return downstream + pbPowerResistanceLossForPower(spec, downstream);
+			const efficiency = spec.manualLossPowerMode
+				? 100
+				: (spec.outputEfficiency !== undefined ? spec.outputEfficiency : 100);
+			const factor = efficiency > 0 ? efficiency / 100 : 1;
+			return downstream / factor + (spec.lossPower || 0);
+		}
+		return downstream;
+	}
+
+	function pbPowerDeliveredTotal(model, id) {
+		return pbPowerDeliveredPower(model, id, new Set(), 0);
+	}
+
+	function pbPowerRequiredInputTotal(model, id) {
+		return pbPowerRequiredInputPower(model, id, new Set(), 0);
+	}
+
+	function pbPowerCollectReturnLoads(model, id, visited = new Set(), depth = 0, loads = []) {
+		if (!id || visited.has(id) || depth > 64)
+			return loads;
+		visited.add(id);
+		for (const upstreamId of model.inputs.get(id) || []) {
+			const role = model.roles.get(upstreamId);
+			if (!role)
+				continue;
+			const spec = model.specs.get(upstreamId);
+			if (role === 'process' && spec.processLoad) {
+				if (!visited.has(upstreamId)) {
+					visited.add(upstreamId);
+					loads.push(upstreamId);
+				}
+				continue;
+			}
+			if (role === 'negative' || role === 'ground' || (role === 'process' && !spec.processLoad))
+				pbPowerCollectReturnLoads(model, upstreamId, visited, depth + 1, loads);
+		}
+		return loads;
+	}
+
+	function pbPowerReturnCurrentForInput(model, inputId) {
+		const role = model.roles.get(inputId);
+		const spec = model.specs.get(inputId);
+		const loads = role === 'process' && spec.processLoad
+			? [inputId]
+			: pbPowerCollectReturnLoads(model, inputId, new Set(), 0, []);
+		let minimum = 0;
+		let maximum = 0;
+		let count = 0;
+		for (const loadId of loads) {
+			const demand = pbPowerProcessDemand(model, loadId);
+			if (!(demand > 0))
+				continue;
+			const voltageMin = pbPowerEffectiveVoltage(model, loadId, false);
+			const voltageMax = pbPowerEffectiveVoltage(model, loadId, true);
+			if (!(voltageMin > 0))
+				continue;
+			const currentMax = demand / voltageMin;
+			minimum += voltageMax > 0 ? demand / voltageMax : currentMax;
+			maximum += currentMax;
+			count++;
+		}
+		if (!count) {
+			const isProcessLoad = role === 'process' && spec.processLoad;
+			const currentMin = isProcessLoad ? undefined : pbPowerEffectiveCurrent(model, inputId, false);
+			const currentMax = isProcessLoad ? undefined : pbPowerEffectiveCurrent(model, inputId, true);
+			if (currentMin !== undefined)
+				minimum = currentMin;
+			if (currentMax !== undefined)
+				maximum = currentMax;
+			else
+				maximum = minimum;
+			if (currentMin !== undefined || currentMax !== undefined)
+				count = 1;
+		}
+		return { minimum, maximum, count, loads };
+	}
+
+	function pbPowerIsGroundHub(model, id) {
+		const role = model.roles.get(id);
+		const inputs = model.inputs.get(id) || [];
+		const outputs = model.outputs.get(id) || [];
+		if (role === 'negative')
+			return outputs.length > 0 && outputs.every(target => model.roles.get(target) === 'negative');
+		if (role === 'ground')
+			return inputs.length > 0 || (outputs.length > 0 && outputs.every(target => model.roles.get(target) === 'negative'));
+		return false;
+	}
+
+	function pbPowerShortCircuitRiskFromNode(model, id, visited, depth = 0) {
+		if (!id || visited.has(id) || depth > 64)
+			return false;
+		visited.add(id);
+		const role = model.roles.get(id);
+		if (!role)
+			return false;
+		const spec = model.specs.get(id);
+		if (role === 'process' && spec.processLoad)
+			return false;
+		if ((role === 'negative' || role === 'ground') && pbPowerIsGroundHub(model, id)) {
+			for (const inputId of model.inputs.get(id) || []) {
+				if (pbPowerShortCircuitRiskFromNode(model, inputId, visited, depth + 1))
+					return true;
+			}
+			return false;
+		}
+		let upstreamRisk = false;
+		for (const inputId of model.inputs.get(id) || []) {
+			if (pbPowerShortCircuitRiskFromNode(model, inputId, visited, depth + 1))
+				upstreamRisk = true;
+		}
+		const nonLoad = role !== 'process' || !spec.processLoad;
+		return nonLoad || upstreamRisk;
+	}
+
+	function pbPowerHasShortCircuitRisk(model, id) {
+		const role = model.roles.get(id);
+		// 地网络容器在原理图回读时可能接收器件地引脚，不按“非负载直连短路”处理；
+		// 短路提示只用于负极回流/接地节点（含输出全为负极的汇集节点）。
+		if (role !== 'negative')
+			return false;
+		const visited = new Set();
+		for (const inputId of model.inputs.get(id) || []) {
+			if (pbPowerShortCircuitRiskFromNode(model, inputId, visited))
+				return true;
+		}
+		return false;
+	}
+
+	function pbPowerNodeTitle(node) {
+		return (node?.querySelector('.node-title, .network-label')?.textContent || node?.dataset.title || '流程节点').trim();
+	}
+
+	function pbPowerInputAttribute(model, id) {
+		const role = model.roles.get(id);
+		if (role === 'process')
+			return model.specs.get(id).processLoad ? '负载' : '滤波';
+		return pbPowerTypeName(role);
+	}
+
+	/* ---------- 节点电源特性：格式与面板渲染 ---------- */
+
+	function pbPowerFormatNumber(value, decimals = 2) {
+		if (value === undefined || value === null || !Number.isFinite(Number(value)))
+			return '--';
+		return Number(value).toFixed(decimals);
+	}
+
+	function pbPowerFormatRange(minimum, maximum, decimals = 2) {
+		const hasMin = minimum !== undefined && minimum !== null && Number.isFinite(Number(minimum));
+		const hasMax = maximum !== undefined && maximum !== null && Number.isFinite(Number(maximum));
+		if (!hasMin && !hasMax)
+			return '--';
+		if (!hasMin)
+			return Number(maximum).toFixed(decimals);
+		if (!hasMax)
+			return Number(minimum).toFixed(decimals);
+		if (Math.abs(Number(minimum) - Number(maximum)) < 1e-12)
+			return Number(minimum).toFixed(decimals);
+		return `${Number(minimum).toFixed(decimals)} ~ ${Number(maximum).toFixed(decimals)}`;
+	}
+
+	function pbPowerEditText(value, decimals = 2) {
+		if (value === undefined || value === null || !Number.isFinite(Number(value)))
+			return '';
+		return Number(value).toFixed(decimals);
+	}
+
+	function pbPowerCompact(value, decimals = 3) {
+		if (value === undefined || value === null || !Number.isFinite(Number(value)))
+			return '0';
+		return Number(value).toFixed(decimals).replace(/\.?0+$/, '') || '0';
+	}
+
+	function pbPowerResistanceLabel(spec) {
+		if (spec.conductionResistanceMilliOhms !== false)
+			return `${pbPowerCompact((spec.conductionResistanceOhms || 0) * 1000, 3)} mΩ`;
+		return `${pbPowerCompact(spec.conductionResistanceOhms || 0, 6)} Ω`;
+	}
+
+	function pbPowerParseNumber(target, emptyValue = undefined) {
+		const text = String(target?.value ?? '').trim();
+		if (!text)
+			return emptyValue;
+		const value = Number(text);
+		return Number.isFinite(value) && value >= 0 ? value : emptyValue;
+	}
+
+	function pbPowerResistanceLossText(model, id, spec) {
+		const delivered = pbPowerDeliveredTotal(model, id);
+		let minimum = pbPowerResistanceLossForOutputSpec(spec, false);
+		let maximum = spec.outputConstant ? minimum : pbPowerResistanceLossForOutputSpec(spec, true);
+		if (minimum === undefined && delivered > 0.0001) {
+			minimum = pbPowerResistanceLossForPower(spec, delivered);
+			maximum = minimum;
+		}
+		return pbPowerFormatRange(minimum, maximum, 4);
+	}
+
+	function pbPowerAutoRow(label, value, unit = '') {
+		const text = value === undefined || value === null || value === '' ? '--' : String(value);
+		const suffix = unit && text !== '--' ? ` ${unit}` : '';
+		return `<div class="pb-power-auto-row"><span>${pbEscape(label)}</span> <span class="pb-power-value">${pbEscape(text + suffix)}</span></div>`;
+	}
+
+	function pbPowerRangeRow(label, unit, minField, maxField, spec, decimals, options = {}) {
+		const disabled = options.disabled ? ' disabled' : '';
+		const showMax = !spec.outputConstant;
+		const minValue = Object.prototype.hasOwnProperty.call(options, 'valueMin') ? options.valueMin : spec[minField];
+		const maxValue = Object.prototype.hasOwnProperty.call(options, 'valueMax') ? options.valueMax : spec[maxField];
+		const minPlaceholder = options.disabled ? 'Auto' : '0.00';
+		const maxPlaceholder = options.disabled ? 'Auto' : 'Max';
+		let content = `<input type="number" step="any" min="0" inputmode="decimal" data-power-field="${minField}" value="${pbPowerEditText(minValue, decimals)}" placeholder="${minPlaceholder}"${disabled}>`;
+		if (showMax)
+			content += `<span class="pb-power-sep">~</span><input type="number" step="any" min="0" inputmode="decimal" data-power-field="${maxField}" value="${pbPowerEditText(maxValue, decimals)}" placeholder="${maxPlaceholder}"${disabled}>`;
+		content += `<span class="pb-power-unit">${unit}</span>`;
+		return `<div class="pb-power-row"><label>${pbEscape(label)}</label><div class="pb-power-inputs">${content}</div></div>`;
+	}
+
+	function pbPowerSingleRow(label, unit, field, value, options = {}) {
+		const decimals = options.decimals ?? 2;
+		const placeholder = options.placeholder ?? '0.00';
+		const disabled = options.disabled ? ' disabled' : '';
+		return `<div class="pb-power-row"><label>${pbEscape(label)}</label><div class="pb-power-inputs"><input type="number" step="any" min="0" inputmode="decimal" data-power-field="${field}" value="${pbPowerEditText(value, decimals)}" placeholder="${pbEscape(placeholder)}"${disabled}><span class="pb-power-unit">${unit}</span></div></div>`;
+	}
+
+	function pbPowerRoleBadge(model, id) {
+		const role = model.roles.get(id);
+		const inputs = model.inputs.get(id) || [];
+		const outputs = model.outputs.get(id) || [];
+		if (role === 'positive' && inputs.length === 0)
+			return { label: '源头节点', cls: 'pb-role-source' };
+		if (role === 'negative') {
+			if (outputs.length === 0)
+				return { label: '回流节点', cls: 'pb-role-return' };
+			if (outputs.every(target => model.roles.get(target) === 'negative'))
+				return { label: '接地节点', cls: 'pb-role-ground' };
+		}
+		if (role === 'ground' && (inputs.length > 0 || outputs.length > 0))
+			return { label: '接地节点', cls: 'pb-role-ground' };
+		return null;
+	}
+
+	function pbPowerConnectionsHtml(model, id) {
+		const role = model.roles.get(id);
+		const inputs = model.inputs.get(id) || [];
+		const outputs = model.outputs.get(id) || [];
+		const isSource = role === 'positive' && inputs.length === 0;
+		const skipOutputs = outputs.length === 0 && (role === 'negative' || role === 'ground');
+		const rows = [];
+		if (!isSource) {
+			if (!inputs.length)
+				rows.push('<div class="pb-power-link pb-power-empty">无输入节点</div>');
+			else
+				inputs.forEach((inputId, index) => rows.push(`<div class="pb-power-link">输入节点${index + 1}：${pbEscape(pbPowerNodeDisplay(model, inputId))}</div>`));
+		}
+		if (!skipOutputs) {
+			if (!outputs.length)
+				rows.push('<div class="pb-power-link pb-power-empty">无输出节点</div>');
+			else
+				outputs.forEach((outputId, index) => rows.push(`<div class="pb-power-link">输出节点${index + 1}：${pbEscape(pbPowerNodeDisplay(model, outputId))}</div>`));
+		}
+		return rows.length ? `<div class="pb-power-connections">${rows.join('')}</div>` : '';
+	}
+
+	function pbPowerPositiveBalance(model, id) {
+		const spec = model.specs.get(id);
+		const total = pbPowerRequiredInputTotal(model, id);
+		const capacity = pbPowerEffectivePower(model, id, true);
+		const rated = spec.ratedPower;
+		const f = value => pbPowerFormatNumber(value, 2);
+		if (total <= 0.0001)
+			return [{ tone: 'ok', text: '暂无负载，系统总功耗为 0 W' }];
+		if (capacity !== undefined && total > capacity + 0.0001)
+			return [{ tone: 'error', text: `系统总功耗 ${f(total)} W，超过最大输出功率 ${f(capacity)} W` }];
+		if (rated !== undefined && total > rated + 0.0001) {
+			const maxText = capacity !== undefined ? `最大输出功率 ${f(capacity)} W` : '最大输出功率未设置';
+			return [{ tone: 'warn', text: `系统总功耗 ${f(total)} W，超过额定功率 ${f(rated)} W；${maxText}` }];
+		}
+		if (capacity === undefined && rated === undefined)
+			return [{ tone: 'error', text: `系统总功耗 ${f(total)} W（源头未设置输出功率）` }];
+		const limits = [];
+		if (rated !== undefined)
+			limits.push(`额定 ${f(rated)} W`);
+		if (capacity !== undefined)
+			limits.push(`最大 ${f(capacity)} W`);
+		return [{ tone: 'ok', text: `系统总功耗 ${f(total)} W ≤ ${limits.join(' / ')}（含变换损耗）` }];
+	}
+
+	function pbPowerConvertBalance(model, id) {
+		const spec = model.specs.get(id);
+		const delivered = pbPowerDeliveredTotal(model, id);
+		const input = pbPowerRequiredInputTotal(model, id);
+		const rating = pbPowerEffectivePower(model, id, true);
+		const f = value => pbPowerFormatNumber(value, 2);
+		if (delivered <= 0.0001)
+			return [{ tone: 'ok', text: '暂无下级负载，本节点不消耗功率' }];
+		let efficiency = pbPowerEffectiveEfficiency(model, id, false);
+		let loss = spec.lossPower || 0;
+		if (spec.conductionResistanceEnabled) {
+			loss = Math.max(0, input - delivered);
+			efficiency = input > 0 ? delivered / input * 100 : 100;
+		}
+		const lossSuffix = loss > 0.0001 ? `，损耗 ${f(loss)} W` : '';
+		let detail;
+		if (spec.conductionResistanceEnabled)
+			detail = `效率 ${pbPowerFormatNumber(efficiency, 1)}%，R=${pbPowerResistanceLabel(spec)}${lossSuffix}`;
+		else if (spec.manualLossPowerMode)
+			detail = `手动损耗功率${lossSuffix}`;
+		else
+			detail = `效率 ${pbPowerFormatNumber(efficiency ?? 100, 1)}%${lossSuffix}`;
+		if (rating === undefined)
+			return [{ tone: 'error', text: `下级功率合计 ${f(delivered)} W；向上取电 ${f(input)} W（本节点未设置输出功率）` }];
+		if (delivered > rating + 0.0001)
+			return [{ tone: 'error', text: `下级功率合计 ${f(delivered)} W，超过本节点可提供 ${f(rating)} W；向上取电 ${f(input)} W（${detail}）` }];
+		return [{ tone: 'ok', text: `下级功率合计 ${f(delivered)} W ≤ 可提供 ${f(rating)} W；向上取电 ${f(input)} W（${detail}）` }];
+	}
+
+	function pbPowerProcessBalance(model, id) {
+		const spec = model.specs.get(id);
+		if (!spec.processLoad)
+			return [];
+		const upstreamId = pbPowerFirstInput(model, id);
+		if (!upstreamId)
+			return [];
+		const f = value => pbPowerFormatNumber(value, 2);
+		const available = pbPowerEffectivePower(model, upstreamId, true);
+		const own = pbPowerProcessDemand(model, id);
+		const downstream = spec.processOutputEnabled ? pbPowerDeliveredTotal(model, id) : 0;
+		const totalNeed = own + downstream;
+		const messages = [];
+		if (available === undefined) {
+			messages.push({ tone: 'error', text: `上级节点暂无可提供功率；本级最大功率 ${f(own)} W${spec.processOutputEnabled ? ` + 下级需求 ${f(downstream)} W` : ''}` });
+		} else if (totalNeed > available + 0.0001) {
+			messages.push({ tone: 'error', text: `本级最大功率 ${f(own)} W${spec.processOutputEnabled ? ` + 下级需求 ${f(downstream)} W` : ''}，超过上级可提供 ${f(available)} W` });
+		} else if (spec.processOutputEnabled) {
+			messages.push({ tone: 'ok', text: `上级可提供 ${f(available)} W；本级最大功率 ${f(own)} W，下级需求 ${f(downstream)} W` });
+		} else {
+			messages.push({ tone: 'ok', text: `上级可提供 ${f(available)} W，本级最大功率 ${f(own)} W` });
+		}
+		if (spec.processOutputEnabled) {
+			const capacity = spec.processOutputPower || 0;
+			if (downstream > capacity + 0.0001)
+				messages.push({ tone: 'error', text: `下级功率合计 ${f(downstream)} W，超过本级输出功率 ${f(capacity)} W` });
+		}
+		return messages;
+	}
+
+	function pbPowerBalanceHtml(model, id) {
+		const role = model.roles.get(id);
+		let messages = [];
+		if (role === 'positive')
+			messages = pbPowerPositiveBalance(model, id);
+		else if (role === 'convert')
+			messages = pbPowerConvertBalance(model, id);
+		else if (role === 'process')
+			messages = pbPowerProcessBalance(model, id);
+		return messages.map(message => `<div class="pb-power-message pb-power-message-${message.tone}">${pbEscape(message.text)}</div>`).join('');
+	}
+
+	function pbPowerInputSpecsHtml(model, id) {
+		const role = model.roles.get(id);
+		if (role === 'negative' || role === 'ground')
+			return '';
+		const inputs = model.inputs.get(id) || [];
+		if (!inputs.length)
+			return '';
+		const upstreamId = inputs[0];
+		const voltageMin = pbPowerEffectiveVoltage(model, upstreamId, false);
+		const voltageMax = pbPowerEffectiveVoltage(model, upstreamId, true);
+		const currentMin = pbPowerEffectiveCurrent(model, upstreamId, false);
+		const currentMax = pbPowerEffectiveCurrent(model, upstreamId, true);
+		const rippleMin = pbPowerEffectiveRipple(model, upstreamId, false);
+		const rippleMax = pbPowerEffectiveRipple(model, upstreamId, true);
+		const efficiencyMin = pbPowerEffectiveEfficiency(model, upstreamId, false);
+		const efficiencyMax = pbPowerEffectiveEfficiency(model, upstreamId, true);
+		const powerMin = pbPowerEffectivePower(model, upstreamId, false);
+		const powerMax = pbPowerEffectivePower(model, upstreamId, true);
+		let html = '<div class="pb-power-subtitle">上级输入特性（自动）</div>';
+		html += `<div class="pb-power-hint">继承自（电源层）：${pbEscape(pbPowerNodeDisplay(model, upstreamId))}${inputs.length > 1 ? '（取输入节点1）' : ''}</div>`;
+		html += pbPowerAutoRow('输出电压', pbPowerFormatRange(voltageMin, voltageMax, 2), 'V');
+		html += pbPowerAutoRow('输出电流', pbPowerFormatRange(currentMin, currentMax, 2), 'A');
+		html += pbPowerAutoRow('纹波', pbPowerFormatRange(rippleMin, rippleMax, 1), '%');
+		html += pbPowerAutoRow('效率', pbPowerFormatRange(efficiencyMin, efficiencyMax, 1), '%');
+		html += pbPowerAutoRow('输入功率（自动）', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		return html;
+	}
+
+	function pbPowerOutputSpecsHtml(model, id, spec) {
+		const isConvert = model.roles.get(id) === 'convert';
+		const inputs = model.inputs.get(id) || [];
+		const resistance = isConvert && spec.conductionResistanceEnabled;
+		const lossMode = isConvert && spec.manualLossPowerMode;
+		let efficiencyMin;
+		let efficiencyMax;
+		if (resistance) {
+			const delivered = pbPowerDeliveredTotal(model, id);
+			efficiencyMin = pbPowerResistanceEfficiencyForOutputSpec(spec, false);
+			efficiencyMax = spec.outputConstant ? undefined : pbPowerResistanceEfficiencyForOutputSpec(spec, true);
+			if (efficiencyMin === undefined && delivered > 0.0001) {
+				const loss = pbPowerResistanceLossForPower(spec, delivered);
+				efficiencyMin = delivered / (delivered + loss) * 100;
+			}
+			if (!spec.outputConstant && efficiencyMax === undefined && efficiencyMin !== undefined)
+				efficiencyMax = efficiencyMin;
+		} else if (isConvert && lossMode) {
+			efficiencyMin = 100;
+			efficiencyMax = 100;
+		}
+		let html = '<div class="pb-power-subtitle">输出特性（可编辑）</div>';
+		if (isConvert) {
+			if (!resistance) {
+				html += `<div class="pb-power-radio-row">
+					<label><input type="radio" name="pb-loss-mode" data-power-mode="efficiency"${lossMode ? '' : ' checked'}>手动效率</label>
+					<label><input type="radio" name="pb-loss-mode" data-power-mode="loss"${lossMode ? ' checked' : ''}>手动损耗功率</label>
+				</div>`;
+			}
+			const unitMilli = spec.conductionResistanceMilliOhms !== false;
+			const resistanceValue = unitMilli ? (spec.conductionResistanceOhms || 0) * 1000 : (spec.conductionResistanceOhms || 0);
+			const decimals = unitMilli ? 3 : 6;
+			html += `<div class="pb-power-inline">
+				<label class="pb-power-check"><input type="checkbox" data-power-toggle="conductionResistanceEnabled"${resistance ? ' checked' : ''}>导通电阻</label>
+				<input type="number" step="any" min="0" inputmode="decimal" data-power-field="conductionResistance" value="${pbPowerEditText(resistanceValue, decimals)}"${resistance ? '' : ' disabled'}>
+				<select data-power-resistance-unit${resistance ? '' : ' disabled'}>
+					<option value="ohm"${unitMilli ? '' : ' selected'}>Ω</option>
+					<option value="mohm"${unitMilli ? ' selected' : ''}>mΩ</option>
+				</select>
+			</div>`;
+		}
+		html += `<label class="pb-power-check"><input type="checkbox" data-power-toggle="outputConstant"${spec.outputConstant ? ' checked' : ''}>恒定</label>`;
+		if (inputs.length) {
+			const options = inputs.map(inputId => `<option value="${pbEscape(inputId)}">${pbEscape(pbPowerNodeDisplay(model, inputId))}</option>`).join('');
+			html += `<div class="pb-power-inherit"><button type="button" class="pb-power-button" data-power-action="inherit">继承上级</button><select data-power-inherit>${options}</select></div>`;
+		}
+		html += pbPowerRangeRow('输出电压', 'V', 'outputVoltage', 'outputVoltageMax', spec, 2);
+		html += pbPowerRangeRow('输出电流', 'A', 'outputCurrent', 'outputCurrentMax', spec, 2);
+		html += pbPowerRangeRow('纹波', '%', 'outputRipple', 'outputRippleMax', spec, 1);
+		if (isConvert && (resistance || lossMode)) {
+			html += pbPowerRangeRow('效率', '%', 'outputEfficiency', 'outputEfficiencyMax', spec, resistance ? 2 : 1, {
+				disabled: true,
+				valueMin: efficiencyMin,
+				valueMax: efficiencyMax,
+			});
+		} else {
+			html += pbPowerRangeRow('效率', '%', 'outputEfficiency', 'outputEfficiencyMax', spec, 1);
+		}
+		const powerMin = pbPowerOutputPowerMin(spec);
+		const powerMax = spec.outputConstant ? powerMin : pbPowerOutputPowerMax(spec);
+		html += pbPowerAutoRow('输出功率（V×I）', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		return html;
+	}
+
+	function pbPowerPowerParamsHtml(model, id, spec) {
+		const isConvert = model.roles.get(id) === 'convert';
+		let html = '<div class="pb-power-subtitle">功率参数（可编辑）</div>';
+		if (isConvert && spec.conductionResistanceEnabled) {
+			html += '<div class="pb-power-hint">导通电阻模式下自动计算损耗与效率，额定/最大输出功率不适用。</div>';
+			html += pbPowerAutoRow('损耗功率（自动）', pbPowerResistanceLossText(model, id, spec), 'W');
+			return html;
+		}
+		html += pbPowerSingleRow('额定功率', 'W', 'ratedPower', spec.ratedPower, { placeholder: '自动' });
+		html += pbPowerSingleRow('最大输出功率', 'W', 'maxPower', spec.maxPower, { placeholder: '自动' });
+		html += `<div class="pb-power-hint">${isConvert ? '额定/最大功率留空时按电压×电流计算。变换节点可选导通电阻自动计算损耗与效率，或手动选择效率/损耗功率。' : '额定/最大功率留空时按电压×电流计算。'}</div>`;
+		if (isConvert) {
+			if (spec.manualLossPowerMode)
+				html += pbPowerSingleRow('损耗功率', 'W', 'lossPower', spec.lossPower, { placeholder: '0.00' });
+			else
+				html += pbPowerSingleRow('损耗功率', 'W', 'lossPower', spec.lossPower, { disabled: true });
+		}
+		return html;
+	}
+
+	function pbPowerProcessHtml(model, id, spec) {
+		let html = '<div class="pb-power-subtitle">处理节点功率（可编辑）</div>';
+		html += `<label class="pb-power-check"><input type="checkbox" data-power-toggle="processLoad"${spec.processLoad ? ' checked' : ''}>负载</label>`;
+		if (spec.processLoad) {
+			html += '<div class="pb-power-hint">负载模式：输入电压/电流由上级自动带入；可填写额定/最大功率，默认不向下级供电；勾选输出功率后可向下级供电，输出电压仍继承上级。</div>';
+			html += pbPowerSingleRow('额定功率', 'W', 'ratedPower', spec.ratedPower, { placeholder: '0.00' });
+			html += pbPowerSingleRow('最大功率', 'W', 'maxPower', spec.maxPower, { placeholder: '0.00' });
+			html += `<div class="pb-power-inline">
+				<label class="pb-power-check"><input type="checkbox" data-power-toggle="processOutputEnabled"${spec.processOutputEnabled ? ' checked' : ''}>输出功率</label>
+				<input type="number" step="any" min="0" inputmode="decimal" data-power-field="processOutputPower" value="${pbPowerEditText(spec.processOutputPower ?? 0, 2)}"${spec.processOutputEnabled ? '' : ' disabled'}>
+				<span class="pb-power-unit">W</span>
+			</div>`;
+			if (spec.processOutputEnabled)
+				html += '<div class="pb-power-hint">勾选后，该节点在作为负载的同时向下级提供所填输出功率；输出电压继承上级。</div>';
+			if (spec.processOutputEnabled) {
+				const upstream = pbPowerFirstInput(model, id);
+				if (upstream) {
+					const voltageMin = pbPowerEffectiveVoltage(model, upstream, false);
+					const voltageMax = pbPowerEffectiveVoltage(model, upstream, true);
+					const outputPower = spec.processOutputPower || 0;
+					const currentMin = voltageMax > 0 ? outputPower / voltageMax : undefined;
+					const currentMax = voltageMin > 0 ? outputPower / voltageMin : undefined;
+					html += pbPowerAutoRow('输出电压（继承上级）', pbPowerFormatRange(voltageMin, voltageMax, 2), 'V');
+					html += pbPowerAutoRow('输出电流（自动）', pbPowerFormatRange(currentMin, currentMax, 2), 'A');
+				}
+			}
+		} else {
+			html += '<div class="pb-power-hint">滤波模式：输出电压/电流/功率自动继承上级；只需填写纹波。</div>';
+			html += pbPowerSingleRow('纹波', '%', 'filterRipple', spec.filterRipple, { placeholder: '1.0', decimals: 1 });
+			const upstream = pbPowerFirstInput(model, id);
+			if (upstream) {
+				const powerMin = pbPowerEffectivePower(model, upstream, false);
+				const powerMax = pbPowerEffectivePower(model, upstream, true);
+				html += `<div class="pb-power-hint">输出功率自动继承上级：${pbEscape(pbPowerFormatRange(powerMin, powerMax, 2))} W；电压/电流/效率也自动继承。</div>`;
+			}
+		}
+		return html;
+	}
+
+	function pbPowerReturnHtml(model, id, spec, inputs) {
+		const isGroundHub = pbPowerIsGroundHub(model, id);
+		const rows = [];
+		const parts = [];
+		let totalMin = 0;
+		let totalMax = 0;
+		let hasCurrent = false;
+		for (const inputId of inputs) {
+			const current = pbPowerReturnCurrentForInput(model, inputId);
+			const text = pbPowerFormatRange(current.minimum, current.maximum, 2);
+			parts.push(`${text} A`);
+			if (current.count > 0) {
+				totalMin += current.minimum;
+				totalMax += current.maximum;
+				hasCurrent = true;
+			}
+			if (isGroundHub) {
+				const ohms = spec.groundResistances && spec.groundResistances[inputId] !== undefined
+					? spec.groundResistances[inputId]
+					: 0.02;
+				const lossMin = current.minimum * current.minimum * ohms;
+				const lossMax = current.maximum * current.maximum * ohms;
+				const lossText = pbPowerFormatRange(lossMin, lossMax, 4);
+				const title = pbPowerNodeTitle(model.byId.get(inputId));
+				rows.push(`<div class="pb-ground-row">
+					<div class="pb-ground-label">${pbEscape(title)} ${pbEscape(pbPowerInputAttribute(model, inputId))} ${pbEscape(text)} A:</div>
+					<div class="pb-ground-inputs">
+						<input type="number" step="any" min="0" inputmode="decimal" data-ground-input="${pbEscape(inputId)}" value="${pbPowerEditText(ohms * 1000, 3)}" aria-label="接地电阻（mΩ）">
+						<span class="pb-power-unit">mΩ</span>
+						<span class="pb-ground-loss">电阻功率 ${pbEscape(lossText)} W</span>
+					</div>
+				</div>`);
+			}
+		}
+		let currentLabel;
+		if (!inputs.length || !hasCurrent)
+			currentLabel = '回流电流：0.00 A';
+		else if (parts.length === 1)
+			currentLabel = `回流电流：${parts[0]}`;
+		else
+			currentLabel = `回流电流：${parts.join(' + ')} = ${pbPowerFormatRange(totalMin, totalMax, 2)} A`;
+		let html = '';
+		if (pbPowerHasShortCircuitRisk(model, id))
+			html += '<div class="pb-power-message pb-power-message-error">有短路风险！</div>';
+		html += `<div class="pb-return-current">${pbEscape(currentLabel)}</div>`;
+		if (isGroundHub && rows.length) {
+			html += '<div class="pb-power-hint">多路负载回流汇集后接入地；每路输入默认 20 mΩ，按 I²R 自动计算电阻功率。</div>';
+			html += `<div class="pb-power-subtitle">接地电阻（每路输入）</div><div class="pb-ground-group">${rows.join('')}</div>`;
+		}
+		return html;
+	}
+
+	function pbPowerInheritPatch(model, upstreamId) {
+		if (!upstreamId || !model.byId.has(upstreamId))
+			return null;
+		const role = model.roles.get(upstreamId);
+		const sourceSpec = model.specs.get(upstreamId);
+		if (role === 'positive' || role === 'convert') {
+			return {
+				outputConstant: sourceSpec.outputConstant,
+				outputVoltage: sourceSpec.outputVoltage,
+				outputVoltageMax: sourceSpec.outputVoltageMax,
+				outputCurrent: sourceSpec.outputCurrent,
+				outputCurrentMax: sourceSpec.outputCurrentMax,
+				outputRipple: sourceSpec.outputRipple,
+				outputRippleMax: sourceSpec.outputRippleMax,
+				outputEfficiency: sourceSpec.outputEfficiency,
+				outputEfficiencyMax: sourceSpec.outputEfficiencyMax,
+			};
+		}
+		const voltageMin = pbPowerEffectiveVoltage(model, upstreamId, false);
+		const voltageMax = pbPowerEffectiveVoltage(model, upstreamId, true);
+		const currentMin = pbPowerEffectiveCurrent(model, upstreamId, false);
+		const currentMax = pbPowerEffectiveCurrent(model, upstreamId, true);
+		const rippleMin = pbPowerEffectiveRipple(model, upstreamId, false);
+		const rippleMax = pbPowerEffectiveRipple(model, upstreamId, true);
+		const efficiencyMin = pbPowerEffectiveEfficiency(model, upstreamId, false);
+		const efficiencyMax = pbPowerEffectiveEfficiency(model, upstreamId, true);
+		const differs = (left, right) => left !== undefined && right !== undefined && Math.abs(left - right) > 1e-12;
+		const isRange = differs(voltageMin, voltageMax) || differs(currentMin, currentMax) || differs(rippleMin, rippleMax) || differs(efficiencyMin, efficiencyMax);
+		return {
+			outputConstant: !isRange,
+			outputVoltage: voltageMin,
+			outputVoltageMax: isRange ? voltageMax : voltageMin,
+			outputCurrent: currentMin,
+			outputCurrentMax: isRange ? currentMax : currentMin,
+			outputRipple: rippleMin,
+			outputRippleMax: isRange ? rippleMax : rippleMin,
+			outputEfficiency: efficiencyMin,
+			outputEfficiencyMax: isRange ? efficiencyMax : efficiencyMin,
+		};
+	}
+
+	function pbRenderPowerPanel() {
+		const panel = document.querySelector('#pb-power-panel');
+		if (!panel)
+			return;
+		const node = pbNode(selectedNodeId);
+		if (!node) {
+			panel.replaceChildren();
+			return;
+		}
+		const id = node.dataset.nodeId;
+		const model = pbBuildPowerModel();
+		const role = model.roles.get(id) || node.dataset.node;
+		const spec = model.specs.get(id) || pbPowerOf(node);
+		const inputs = model.inputs.get(id) || [];
+		const outputs = model.outputs.get(id) || [];
+		if (role === 'ground' && inputs.length === 0 && outputs.length === 0) {
+			panel.innerHTML = '<div class="pb-power-hint">地网络是分组容器，当前没有电源层连线，不参与功率计算。</div>';
+			return;
+		}
+		let html = '';
+		const badge = pbPowerRoleBadge(model, id);
+		if (badge)
+			html += `<div class="pb-power-role ${badge.cls}">${pbEscape(badge.label)}</div>`;
+		html += pbPowerConnectionsHtml(model, id);
+		if (role === 'positive' || role === 'convert') {
+			html += pbPowerOutputSpecsHtml(model, id, spec);
+			html += pbPowerPowerParamsHtml(model, id, spec);
+			html += pbPowerInputSpecsHtml(model, id);
+			html += pbPowerBalanceHtml(model, id);
+		} else if (role === 'process') {
+			html += pbPowerProcessHtml(model, id, spec);
+			html += pbPowerInputSpecsHtml(model, id);
+			html += pbPowerBalanceHtml(model, id);
+		} else if (role === 'negative' || role === 'ground') {
+			html += pbPowerReturnHtml(model, id, spec, inputs);
+		}
+		panel.innerHTML = html;
+	}
+
+	function pbPowerHandleFieldChange(node, spec, field, target) {
+		if (field === 'conductionResistance') {
+			const value = pbPowerParseNumber(target, 0) ?? 0;
+			const milli = spec.conductionResistanceMilliOhms !== false;
+			pbSetPower(node, { conductionResistanceOhms: value * (milli ? 0.001 : 1) });
+			return;
+		}
+		if (field === 'processOutputPower') {
+			pbSetPower(node, { processOutputPower: pbPowerParseNumber(target, 0) ?? 0 });
+			return;
+		}
+		if (field === 'filterRipple') {
+			pbSetPower(node, { filterRipple: pbPowerParseNumber(target, undefined) });
+			return;
+		}
+		const maxMap = {
+			outputVoltage: 'outputVoltageMax',
+			outputCurrent: 'outputCurrentMax',
+			outputRipple: 'outputRippleMax',
+			outputEfficiency: 'outputEfficiencyMax',
+		};
+		if (maxMap[field]) {
+			const value = pbPowerParseNumber(target, undefined);
+			const patch = { [field]: value };
+			if (spec.outputConstant)
+				patch[maxMap[field]] = value;
+			pbSetPower(node, patch);
+			return;
+		}
+		if (field === 'outputVoltageMax' || field === 'outputCurrentMax' || field === 'outputRippleMax' || field === 'outputEfficiencyMax'
+			|| field === 'ratedPower' || field === 'maxPower' || field === 'lossPower') {
+			pbSetPower(node, { [field]: pbPowerParseNumber(target, undefined) });
+		}
+	}
+
+	function pbPowerHandleToggle(node, spec, toggle, target) {
+		const checked = Boolean(target.checked);
+		if (toggle === 'outputConstant') {
+			const patch = { outputConstant: checked };
+			const pairs = [
+				['outputVoltage', 'outputVoltageMax'],
+				['outputCurrent', 'outputCurrentMax'],
+				['outputRipple', 'outputRippleMax'],
+				['outputEfficiency', 'outputEfficiencyMax'],
+			];
+			for (const [minKey, maxKey] of pairs) {
+				if (checked)
+					patch[maxKey] = spec[minKey];
+				else if (spec[maxKey] === undefined && spec[minKey] !== undefined)
+					patch[maxKey] = spec[minKey];
+			}
+			pbSetPower(node, patch);
+			return;
+		}
+		if (toggle === 'processLoad') {
+			pbSetPower(node, { processLoad: checked });
+			return;
+		}
+		if (toggle === 'processOutputEnabled') {
+			pbSetPower(node, { processOutputEnabled: checked });
+			return;
+		}
+		if (toggle === 'conductionResistanceEnabled') {
+			pbSetPower(node, { conductionResistanceEnabled: checked });
+		}
+	}
+
+	function pbPowerHandleMode(node, spec, mode, target) {
+		if (!target.checked)
+			return;
+		if (mode === 'loss') {
+			pbSetPower(node, {
+				manualLossPowerMode: true,
+				outputEfficiency: 100,
+				outputEfficiencyMax: 100,
+				lossPower: spec.lossPower ?? 0,
+			});
+		} else if (mode === 'efficiency') {
+			pbSetPower(node, { manualLossPowerMode: false, lossPower: 0 });
+		}
+	}
+
+	function pbPowerPanelChange(event) {
+		const target = event.target;
+		if (!(target instanceof Element))
+			return;
+		const node = pbNode(selectedNodeId);
+		if (!node)
+			return;
+		const spec = pbPowerOf(node);
+		if (target.dataset.powerField) {
+			pbPowerHandleFieldChange(node, spec, target.dataset.powerField, target);
+			return;
+		}
+		if (target.dataset.powerToggle) {
+			pbPowerHandleToggle(node, spec, target.dataset.powerToggle, target);
+			return;
+		}
+		if (target.dataset.powerMode) {
+			pbPowerHandleMode(node, spec, target.dataset.powerMode, target);
+			return;
+		}
+		if (target.matches('[data-power-resistance-unit]')) {
+			pbSetPower(node, { conductionResistanceMilliOhms: target.value === 'mohm' });
+			return;
+		}
+		if (target.dataset.groundInput !== undefined) {
+			const inputId = target.dataset.groundInput;
+			const value = pbPowerParseNumber(target, undefined);
+			const map = { ...(spec.groundResistances || {}) };
+			if (value === undefined)
+				delete map[inputId];
+			else
+				map[inputId] = value / 1000;
+			pbSetPower(node, { groundResistances: map });
+		}
+	}
+
+	function pbPowerPanelClick(event) {
+		const button = event.target instanceof Element
+			? event.target.closest('[data-power-action="inherit"]')
+			: null;
+		if (!button)
+			return;
+		event.preventDefault();
+		const node = pbNode(selectedNodeId);
+		if (!node)
+			return;
+		const select = button.parentElement?.querySelector('[data-power-inherit]');
+		const model = pbBuildPowerModel();
+		const patch = pbPowerInheritPatch(model, select?.value);
+		if (patch)
+			pbSetPower(node, patch);
+	}
+
+	function pbPowerPanelKeydown(event) {
+		if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement))
+			return;
+		if (event.target.matches('#pb-power-panel input[type="number"]')) {
+			event.preventDefault();
+			event.target.blur();
+		}
+	}
+
 	function pbNodeSvg(node) {
 		const clone = node.cloneNode(true);
 		clone.querySelectorAll('.network-resize-control, .network-resize-handle').forEach(element => element.remove());
@@ -1755,6 +2975,7 @@
 				height: Number(node.dataset.height) || undefined,
 				status: node.dataset.status || 'pending',
 				binding: pbBindingOf(node),
+				power: pbPowerOf(node),
 				svg: pbNodeSvg(node),
 			};
 		});
@@ -1822,6 +3043,8 @@
 			group.dataset.width = String(node.width || definition.w);
 			group.dataset.height = String(node.height || definition.h);
 			group.dataset.binding = JSON.stringify(node.binding || {});
+			if (node.power && typeof node.power === 'object')
+				group.dataset.power = JSON.stringify(pbPowerNormalize(node.power));
 			group.setAttribute('tabindex', '0');
 			group.setAttribute('transform', `translate(${node.x} ${node.y})`);
 
@@ -2933,6 +4156,8 @@
 					diffs.push(`节点「${node.title}」外观变化`);
 				if (JSON.stringify(match.binding || {}) !== JSON.stringify(node.binding || {}))
 					diffs.push(`节点「${node.title}」绑定信息变化`);
+				if (JSON.stringify(match.power || {}) !== JSON.stringify(node.power || {}))
+					diffs.push(`节点「${node.title}」电源特性变化`);
 			}
 			if (before.edges.length !== after.edges.length)
 				diffs.push(`连线数量 ${before.edges.length} → ${after.edges.length}`);
@@ -3006,6 +4231,11 @@
 	}
 
 	/* ---------- 事件绑定 ---------- */
+
+	const powerInspectorPanel = document.querySelector('#pb-power-panel');
+	powerInspectorPanel?.addEventListener('change', pbPowerPanelChange);
+	powerInspectorPanel?.addEventListener('click', pbPowerPanelClick);
+	powerInspectorPanel?.addEventListener('keydown', pbPowerPanelKeydown);
 
 	pbUpdateBindingField('designator', document.querySelector('#pb-designator'));
 	pbUpdateBindingField('vin', document.querySelector('#pb-vin'));
@@ -3220,6 +4450,25 @@
 		graph: pbGraph,
 		apply: pbApplyGraph,
 		roundTrip: pbRoundTripCheck,
+		power: {
+			model: pbBuildPowerModel,
+			spec: id => pbPowerOf(pbNode(id)),
+			select: id => updateSelection(pbNode(id)),
+			render: pbRenderPowerPanel,
+			calc: (id) => {
+				const model = pbBuildPowerModel();
+				return {
+					role: model.roles.get(id),
+					inputs: [...(model.inputs.get(id) || [])],
+					outputs: [...(model.outputs.get(id) || [])],
+					voltage: [pbPowerEffectiveVoltage(model, id, false), pbPowerEffectiveVoltage(model, id, true)],
+					current: [pbPowerEffectiveCurrent(model, id, false), pbPowerEffectiveCurrent(model, id, true)],
+					power: [pbPowerEffectivePower(model, id, false), pbPowerEffectivePower(model, id, true)],
+					delivered: pbPowerDeliveredTotal(model, id),
+					required: pbPowerRequiredInputTotal(model, id),
+				};
+			},
+		},
 	};
 
 	// 无头自检：file://.../iframe/index.html?selftest=1 会跑一次导出→导入并把结果写进 DOM

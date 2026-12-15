@@ -67,10 +67,59 @@ export interface FlowNode {
 	height?: number;
 	status?: string;
 	binding?: FlowBinding;
+	/** 节点电源特性（规格、损耗、接地电阻等）；缺省时使用编辑器默认值 */
+	power?: FlowNodePower;
 	/** 生成结果：器件图元 ID */
 	primitiveId?: string;
 	/** 节点内部 SVG（形状、标题、meta 文本、状态标记），导入时原样还原 */
 	svg?: string;
+}
+
+/**
+ * 节点电源特性。
+ *
+ * 角色适用范围：
+ * - positive / convert：输出规格、额定/最大功率；convert 另有损耗、导通电阻与手动损耗模式
+ * - process：负载/滤波模式、纹波、额定/最大功率；负载模式下可选择向下级输出功率
+ * - negative / ground：接地电阻（按输入节点 id 记录，单位 Ω）
+ *
+ * 数值字段均为非负有限数；缺省输出纹波为 1%，效率为 100%。
+ */
+export interface FlowNodePower {
+	/** 输出规格是否恒定；false 时使用 ...Max 范围字段 */
+	outputConstant?: boolean;
+	outputVoltage?: number;
+	outputCurrent?: number;
+	outputRipple?: number;
+	outputEfficiency?: number;
+	outputVoltageMax?: number;
+	outputCurrentMax?: number;
+	outputRippleMax?: number;
+	outputEfficiencyMax?: number;
+	/** 额定功率（留空时按输出电压×电流计算） */
+	ratedPower?: number;
+	/** 最大输出功率（留空时按输出电压×电流计算） */
+	maxPower?: number;
+	/** 处理节点是否为负载；false 时为滤波模式，自动继承上级输出 */
+	processLoad?: boolean;
+	/** 负载模式下是否向下级输出功率 */
+	processOutputEnabled?: boolean;
+	/** 负载模式下向下级输出的功率（W） */
+	processOutputPower?: number;
+	/** 滤波模式纹波（%） */
+	filterRipple?: number;
+	/** 手动损耗功率（W） */
+	lossPower?: number;
+	/** 是否启用以导通电阻计算损耗与效率 */
+	conductionResistanceEnabled?: boolean;
+	/** 导通电阻（Ω） */
+	conductionResistanceOhms?: number;
+	/** 导通电阻输入单位是否为 mΩ */
+	conductionResistanceMilliOhms?: boolean;
+	/** false = 手动效率，true = 手动损耗功率 */
+	manualLossPowerMode?: boolean;
+	/** 接地电阻，key 为电源层输入节点 id，value 为 Ω（默认 0.02 Ω） */
+	groundResistances?: Record<string, number>;
 }
 
 /** 流程连线 */

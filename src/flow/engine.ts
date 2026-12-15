@@ -18,6 +18,7 @@ import type {
 	FlowEdgeGeometry,
 	FlowGraph,
 	FlowNode,
+	FlowNodePower,
 	FlowRole,
 	GenerateResult,
 	SchematicContext,
@@ -243,6 +244,14 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 		}
 	}
 	synthesizeTerminals(nodes, edges);
+	const storedPower = new Map((stored?.nodes ?? []).map(node => [node.id, node.power]));
+	for (const node of nodes) {
+		if (node.power === undefined) {
+			const savedPower = storedPower.get(node.id);
+			if (savedPower !== undefined)
+				node.power = savedPower;
+		}
+	}
 
 	return {
 		nodes,
@@ -390,6 +399,68 @@ export async function clearStoredGraph(projectId: string): Promise<void> {
 
 const VALID_ROLES: FlowRole[] = ['positive', 'convert', 'process', 'ground', 'negative'];
 
+const POWER_NUMERIC_KEYS = [
+	'outputVoltage',
+	'outputCurrent',
+	'outputRipple',
+	'outputEfficiency',
+	'outputVoltageMax',
+	'outputCurrentMax',
+	'outputRippleMax',
+	'outputEfficiencyMax',
+	'ratedPower',
+	'maxPower',
+	'processOutputPower',
+	'filterRipple',
+	'lossPower',
+	'conductionResistanceOhms',
+] as const;
+const POWER_BOOLEAN_KEYS = [
+	'outputConstant',
+	'processLoad',
+	'processOutputEnabled',
+	'conductionResistanceEnabled',
+	'conductionResistanceMilliOhms',
+	'manualLossPowerMode',
+] as const;
+
+/**
+ * 清洗节点电源特性。缺省/非法输入返回 undefined；显式空对象返回 {}（用于清空已有规格）。
+ */
+export function normalizeNodePower(raw: unknown): FlowNodePower | undefined {
+	if (raw === undefined || raw === null)
+		return undefined;
+	if (typeof raw !== 'object' || Array.isArray(raw))
+		return undefined;
+	const input = raw as Record<string, unknown>;
+	const power: Record<string, unknown> = {};
+	for (const key of POWER_NUMERIC_KEYS) {
+		const value = input[key];
+		if (value === undefined || value === null || value === '')
+			continue;
+		const number = Number(value);
+		if (Number.isFinite(number) && number >= 0)
+			power[key] = number;
+	}
+	for (const key of POWER_BOOLEAN_KEYS) {
+		const value = input[key];
+		if (typeof value === 'boolean')
+			power[key] = value;
+		else if (value === 'true' || value === 'false')
+			power[key] = value === 'true';
+	}
+	if (input.groundResistances && typeof input.groundResistances === 'object' && !Array.isArray(input.groundResistances)) {
+		const resistances: Record<string, number> = {};
+		for (const [id, value] of Object.entries(input.groundResistances as Record<string, unknown>)) {
+			const number = Number(value);
+			if (id && Number.isFinite(number) && number >= 0)
+				resistances[id] = number;
+		}
+		power.groundResistances = resistances;
+	}
+	return power as FlowNodePower;
+}
+
 function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
@@ -462,6 +533,7 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			height: Number.isFinite(Number(nodeRaw?.height)) ? Number(nodeRaw.height) : undefined,
 			status: nodeRaw?.status ? String(nodeRaw.status) : 'pending',
 			binding,
+			power: normalizeNodePower(nodeRaw?.power),
 			svg: typeof nodeRaw?.svg === 'string' && nodeRaw.svg.trim() ? nodeRaw.svg.slice(0, 20000) : undefined,
 		};
 	});
@@ -512,7 +584,9 @@ export interface ApplyFlowResult {
 export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {}): Promise<ApplyFlowResult> {
 	const context = await getContext();
 	const mode = options.mode === 'merge' ? 'merge' : 'replace';
-	const stored = mode === 'merge' ? await readStoredGraph(context.projectId) : undefined;
+	const previous = await readStoredGraph(context.projectId);
+	const stored = mode === 'merge' ? previous : undefined;
+	const previousPower = new Map((previous?.nodes ?? []).map(node => [node.id, node.power]));
 	const knownIds = new Set<string>((stored?.nodes ?? []).map(node => node.id));
 	const incoming = normalizeGraph(raw, knownIds);
 
@@ -525,6 +599,11 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const added: string[] = [];
 	const updated: string[] = [];
 	for (const node of incoming.nodes) {
+		if (node.power === undefined) {
+			const savedPower = previousPower.get(node.id);
+			if (savedPower !== undefined)
+				node.power = savedPower;
+		}
 		if (nodes.has(node.id))
 			updated.push(node.id);
 		else
@@ -872,6 +951,15 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 	}
 	catch {
 		// 云端工程返回 notApplicable 或等待超时都不阻断生成结果
+	}
+	const stored = await readStoredGraph(context.projectId);
+	const storedPower = new Map((stored?.nodes ?? []).map(node => [node.id, node.power]));
+	for (const node of graph.nodes) {
+		if (node.power === undefined) {
+			const savedPower = storedPower.get(node.id);
+			if (savedPower !== undefined)
+				node.power = savedPower;
+		}
 	}
 	await saveGraph(context.projectId, graph);
 	return result;

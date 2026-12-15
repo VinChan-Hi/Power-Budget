@@ -161,15 +161,38 @@ const graph = {
 			gndNet: 'GND',
 			designator: 'U1',
 		},
+		power: {
+			outputConstant: true,
+			outputVoltage: 12,
+			outputCurrent: 2,
+			outputRipple: 1,
+			outputEfficiency: 100,
+			ratedPower: 30,
+			maxPower: 36,
+			conductionResistanceEnabled: true,
+			conductionResistanceOhms: 0.1,
+			conductionResistanceMilliOhms: true,
+			groundResistances: { 'node-2': 0.02 },
+		},
 	}],
 	edges: [],
 };
 const generated = await exported.powerBudgetGenerate(graph);
 const applied = await exported.powerBudgetApplyFlow(graph, { mode: 'replace' });
 const merged = await exported.powerBudgetApplyFlow({
-	nodes: [{ id: 'node-2', role: 'process', title: '主控', x: 400, y: 200, binding: { vin: 'VOUT_3V3', gndNet: 'GND' } }],
-	edges: [{ from: 'node-1', to: 'node-2' }],
-}, { mode: 'merge' });
+		nodes: [
+			{
+				id: 'node-1',
+				role: 'convert',
+				title: '降压至 3.3V',
+				x: 100,
+				y: 100,
+				binding: { name: 'AMS1117-3.3', libraryUuid: 'lib-1', vin: 'VIN_24V', vout: 'VOUT_3V3', gndNet: 'GND', designator: 'U1' },
+			},
+			{ id: 'node-2', role: 'process', title: '主控', x: 400, y: 200, binding: { vin: 'VOUT_3V3', gndNet: 'GND' } },
+		],
+		edges: [{ from: 'node-1', to: 'node-2' }],
+	}, { mode: 'merge' });
 const storedFlow = await exported.powerBudgetGetFlow();
 const selection = await exported.powerBudgetCaptureSelection();
 const focused = await exported.powerBudgetFocusCircuit(selection.primitiveIds);
@@ -183,7 +206,7 @@ catch {
 
 const richGraph = {
 	nodes: [
-		{ id: 'rich-1', role: 'positive', title: 'A', x: 10, y: 10, svg: '<path class="node-shape" d="M 0 0 H 105 V 30 H 0 Z"/><text class="node-title">A</text>' },
+		{ id: 'rich-1', role: 'positive', title: 'A', x: 10, y: 10, power: { outputConstant: true, outputVoltage: 5, outputCurrent: 2, ratedPower: 28, maxPower: 36, groundResistances: { 'rich-2': 0.02 } }, svg: '<path class="node-shape" d="M 0 0 H 105 V 30 H 0 Z"/><text class="node-title">A</text>' },
 		{ id: 'rich-2', role: 'negative', title: 'B', x: 200, y: 10, svg: '<rect class="node-shape" width="105" height="30"/>' },
 	],
 	edges: [{
@@ -241,10 +264,16 @@ if (merged.nodes !== 2 || merged.edges !== 1)
 	failures.push('powerBudgetApplyFlow(merge) 未按 id 合并');
 if (storedFlow.revision !== merged.revision)
 	failures.push('powerBudgetGetFlow 修订号与写入不一致');
+const storedNode1 = storedFlow.graph?.nodes.find(node => node.id === 'node-1');
+if (!storedNode1?.power || storedNode1.power.maxPower !== 36 || storedNode1.power.conductionResistanceEnabled !== true
+	|| storedNode1.power.groundResistances?.['node-2'] !== 0.02)
+	failures.push('合并更新后未保留节点电源规格');
 if (!invalidRejected)
 	failures.push('非法 role 没有被拒绝');
 if (!richNode?.svg?.includes('node-title'))
 	failures.push('节点 SVG 外观没有被保留');
+if (!richNode?.power || richNode.power.maxPower !== 36 || richNode.power.groundResistances?.['rich-2'] !== 0.02)
+	failures.push('节点电源规格没有被导入导出保留');
 if (richEdge?.geometry?.d !== 'M 100 20 H 150 V 20 H 200')
 	failures.push('连线路径 d 没有被保留');
 if (richEdge?.direction !== 'two-way' || richEdge?.geometry?.waypoints?.length !== 1)
@@ -299,6 +328,15 @@ if (iframeHtml.indexOf('id="pb-bind-selection"') > iframeHtml.indexOf('id="pb-ex
 	failures.push('紧凑栏绑定按钮应位于展开按钮左侧');
 if (!iframeEditor.includes("document.querySelector('#pb-bind-selection')"))
 	failures.push('缺少紧凑栏绑定按钮监听');
+if (!iframeHtml.includes('id="pb-power-panel"') || !iframeHtml.includes('id="pb-power-section"'))
+	failures.push('检查器缺少节点电源特性面板');
+if (iframeHtml.indexOf('id="pb-power-section"') < iframeHtml.indexOf('id="inspector-properties"'))
+	failures.push('节点电源特性面板应位于检查器属性区域内');
+if (!iframeEditor.includes('function pbRenderPowerPanel') || !iframeEditor.includes('function pbPowerRequiredInputPower')
+	|| !iframeEditor.includes('data-ground-input') || !iframeEditor.includes('groundResistances'))
+	failures.push('缺少节点电源特性渲染或联动计算实现');
+if (!iframeCss.includes('.pb-power-panel') || !iframeCss.includes('.pb-return-current'))
+	failures.push('缺少节点电源特性样式');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {
@@ -310,6 +348,49 @@ for (const flag of flags) {
 	if (!endpoint)
 		failures.push(`网络符号 ${flag.options.net} 没有落在导线端点上`);
 }
+
+// generateFromFlow：调用方传入的图缺 power 时，回写已有节点应保留存储中的规格
+await exported.powerBudgetGenerate({
+	nodes: [{ id: 'rich-1', role: 'positive', title: 'A', x: 10, y: 10 }],
+	edges: [],
+});
+const generatedStored = await exported.powerBudgetGetFlow();
+const generatedPower = generatedStored.graph?.nodes.find(node => node.id === 'rich-1')?.power;
+if (!generatedPower || generatedPower.maxPower !== 36 || generatedPower.groundResistances?.['rich-2'] !== 0.02)
+	failures.push('generate 回写时未保留已有节点电源规格');
+
+// readFlowFromSchematic：从原理图回读器件节点时按 id 保留已保存的电源规格
+await exported.powerBudgetApplyFlow({
+	nodes: [{
+		id: 'sync-1',
+		role: 'convert',
+		title: '同步节点',
+		x: 100,
+		y: 100,
+		binding: { name: 'SYNC-REG', libraryUuid: 'lib-sync', designator: 'U9', vin: 'VIN_SYNC', vout: 'VOUT_SYNC', gndNet: 'GND' },
+		power: { outputConstant: true, outputVoltage: 5, outputCurrent: 2, maxPower: 12 },
+	}],
+	edges: [],
+}, { mode: 'replace' });
+eda.sch_PrimitiveComponent.getAll = async () => [{
+	getState_OtherProperty: () => ({
+		PowerBudgetNodeId: 'sync-1',
+		PowerBudgetRole: 'convert',
+		PowerBudgetTitle: '同步节点',
+		PowerBudgetVin: 'VIN_SYNC',
+		PowerBudgetVout: 'VOUT_SYNC',
+		PowerBudgetGnd: 'GND',
+	}),
+	getState_X: () => 1300,
+	getState_Y: () => 1000,
+	getState_Designator: () => 'U9',
+	getState_Name: () => 'SYNC-REG',
+	getState_PrimitiveId: () => 'prim-sync',
+}];
+const syncedFlow = await exported.powerBudgetSync();
+const syncedPower = syncedFlow.nodes.find(node => node.id === 'sync-1')?.power;
+if (!syncedPower || syncedPower.maxPower !== 12 || syncedPower.outputVoltage !== 5)
+	failures.push('从原理图回读时未保留节点电源规格');
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');
