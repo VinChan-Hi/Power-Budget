@@ -413,8 +413,17 @@
 			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.from}"]`);
 			const toNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.to}"]`);
 			connectionTitle.textContent = `${fromNode?.dataset.title || '起点'} → ${toNode?.dataset.title || '终点'}`;
-			connectionLayerField.value = selectedConnection.dataset.layer || (selectedConnection.closest('.signal-layer') ? 'signal' : 'power');
-			connectionDirectionField.value = selectedConnection.dataset.direction || (selectedConnection.hasAttribute('marker-start') ? 'two-way' : 'one-way');
+			const wireLayer = pbWireLayer(selectedConnection);
+			const wireDirection = wireLayer === 'signal' && (selectedConnection.dataset.direction === 'two-way' || selectedConnection.hasAttribute('marker-start'))
+				? 'two-way'
+				: 'one-way';
+			connectionLayerField.value = wireLayer;
+			connectionDirectionField.value = wireDirection;
+			connectionDirectionField.disabled = wireLayer === 'power';
+			connectionDirectionField.title = wireLayer === 'power' ? '电源层仅支持单向连线' : '';
+			const directionHint = document.querySelector('#connection-direction-hint');
+			if (directionHint)
+				directionHint.hidden = wireLayer !== 'power';
 		}
 
 		treeItems.replaceChildren();
@@ -456,6 +465,7 @@
 		document.querySelector('#tree-count').textContent = String(nodes.length);
 		document.querySelector('#tree-empty').hidden = nodes.length > 0;
 		pbRenderPowerPanel();
+		pbRenderSignalPanel();
 	}
 
 	function setTool(tool, placement) {
@@ -495,28 +505,57 @@
 			notify('请连接到下一节点');
 	}
 
+	function pbUpdateConnectionModeUi() {
+		const oneWay = document.querySelector('#connect-one-way');
+		const twoWay = document.querySelector('#connect-two-way');
+		if (!oneWay || !twoWay)
+			return;
+		const twoWayAllowed = activeLayer === 'signal';
+		if (!twoWayAllowed && connectionDirection !== 'one-way')
+			connectionDirection = 'one-way';
+		if (connectionDraft && connectionDraft.layer === 'power')
+			connectionDraft.direction = 'one-way';
+		const current = twoWayAllowed ? connectionDirection : 'one-way';
+		oneWay.classList.toggle('active', current === 'one-way');
+		oneWay.setAttribute('aria-pressed', String(current === 'one-way'));
+		twoWay.classList.toggle('active', current === 'two-way');
+		twoWay.setAttribute('aria-pressed', String(current === 'two-way'));
+		twoWay.disabled = !twoWayAllowed;
+		oneWay.title = twoWayAllowed
+			? (current === 'one-way' ? '单向连线（已选 · ` 切换）' : '单向连线（` 切换）')
+			: '单向连线（电源层仅支持单向）';
+		twoWay.title = twoWayAllowed
+			? (current === 'two-way' ? '双向连线（已选 · ` 切换）' : '双向连线（` 切换）')
+			: '双向连线（仅信号层可用）';
+		if (activeTool === 'connect')
+			toolStatus.textContent = current === 'one-way' ? '单向连线工具' : '双向连线工具';
+	}
+
 	function setConnectionMode(direction) {
+		const next = direction === 'two-way' ? 'two-way' : 'one-way';
+		if (next === 'two-way' && activeLayer !== 'signal') {
+			notify('电源层仅支持单向连线，请切换到信号层');
+			pbUpdateConnectionModeUi();
+			return;
+		}
 		if (connectionDraft)
 			cancelConnection(true);
-		connectionDirection = direction;
-		document.querySelector('#connect-one-way').classList.toggle('active', direction === 'one-way');
-		document.querySelector('#connect-one-way').setAttribute('aria-pressed', String(direction === 'one-way'));
-		document.querySelector('#connect-two-way').classList.toggle('active', direction === 'two-way');
-		document.querySelector('#connect-two-way').setAttribute('aria-pressed', String(direction === 'two-way'));
-		document.querySelector('#connect-one-way').title = direction === 'one-way' ? '单向连线（已选 · ` 切换）' : '单向连线（` 切换）';
-		document.querySelector('#connect-two-way').title = direction === 'two-way' ? '双向连线（已选 · ` 切换）' : '双向连线（` 切换）';
+		connectionDirection = next;
+		pbUpdateConnectionModeUi();
 		setTool('connect');
 	}
 
 	function toggleConnectionDirection() {
+		if (activeLayer !== 'signal') {
+			notify('电源层仅支持单向连线，请切换到信号层');
+			pbUpdateConnectionModeUi();
+			return;
+		}
 		const next = connectionDirection === 'one-way' ? 'two-way' : 'one-way';
 		if (connectionDraft)
 			cancelConnection(true);
 		connectionDirection = next;
-		document.querySelector('#connect-one-way').classList.toggle('active', next === 'one-way');
-		document.querySelector('#connect-one-way').setAttribute('aria-pressed', String(next === 'one-way'));
-		document.querySelector('#connect-two-way').classList.toggle('active', next === 'two-way');
-		document.querySelector('#connect-two-way').setAttribute('aria-pressed', String(next === 'two-way'));
+		pbUpdateConnectionModeUi();
 		notify(next === 'one-way' ? '连线方向：单向' : '连线方向：双向');
 	}
 
@@ -528,7 +567,7 @@
 			startNode: node,
 			startPoint,
 			waypoints: [],
-			direction: connectionDirection,
+			direction: layer === 'signal' ? connectionDirection : 'one-way',
 			layer,
 			preview,
 		};
@@ -707,7 +746,8 @@
 		path.setAttribute('class', `wire${draft.layer === 'signal' ? ' signal-wire' : ''}`);
 		const targetPoint = pointOnNodeEdge(endNode, endPoint);
 		path.setAttribute('d', connectionPathData(draft.startPoint, draft.waypoints, targetPoint));
-		initializeConnectionWire(path, draft.startNode, draft.startPoint, endNode, targetPoint, draft.waypoints, draft.layer, draft.direction);
+		const direction = draft.layer === 'signal' ? draft.direction : 'one-way';
+		initializeConnectionWire(path, draft.startNode, draft.startPoint, endNode, targetPoint, draft.waypoints, draft.layer, direction);
 		setConnectionMarkers(path);
 		diagram.querySelector(draft.layer === 'signal' ? '.signal-layer' : '.power-layer').append(path);
 		saveScene();
@@ -718,7 +758,11 @@
 	function setConnectionMarkers(wire) {
 		const layer = wire.dataset.layer || (wire.closest('.signal-layer') ? 'signal' : 'power');
 		wire.setAttribute('marker-end', `url(#arrow-${layer})`);
-		if (wire.dataset.direction === 'two-way')
+		if (layer === 'power') {
+			wire.dataset.direction = 'one-way';
+			wire.removeAttribute('marker-start');
+		}
+		else if (wire.dataset.direction === 'two-way')
 			wire.setAttribute('marker-start', `url(#arrow-${layer})`);
 		else
 			wire.removeAttribute('marker-start');
@@ -730,15 +774,26 @@
 			: null;
 		if (!wire)
 			return;
+		const layer = wire.dataset.layer || (wire.closest('.signal-layer') ? 'signal' : 'power');
+		if (property === 'direction' && layer === 'power' && value !== 'one-way') {
+			notify('电源层仅支持单向连线，请切换到信号层');
+			renderInspector();
+			return;
+		}
 		snapshot();
 		if (property === 'layer') {
-			const targetLayer = diagram.querySelector(value === 'signal' ? '.signal-layer' : '.power-layer');
+			const nextLayer = value === 'signal' ? 'signal' : 'power';
+			const targetLayer = diagram.querySelector(nextLayer === 'signal' ? '.signal-layer' : '.power-layer');
 			targetLayer.append(wire);
-			wire.classList.toggle('signal-wire', value === 'signal');
-			wire.dataset.layer = value;
+			wire.classList.toggle('signal-wire', nextLayer === 'signal');
+			wire.dataset.layer = nextLayer;
+			if (nextLayer === 'power') {
+				wire.dataset.direction = 'one-way';
+				delete wire.dataset.signal;
+			}
 		}
 		else {
-			wire.dataset.direction = value;
+			wire.dataset.direction = layer === 'signal' && value === 'two-way' ? 'two-way' : 'one-way';
 		}
 		setConnectionMarkers(wire);
 		renderInspector();
@@ -941,7 +996,7 @@
 		wire.dataset.from = startNode.dataset.nodeId;
 		wire.dataset.to = endNode.dataset.nodeId;
 		wire.dataset.layer = layer;
-		wire.dataset.direction = direction;
+		wire.dataset.direction = layer === 'signal' && direction === 'two-way' ? 'two-way' : 'one-way';
 		wire.dataset.waypoints = JSON.stringify(waypoints);
 		storeWireEndpoint(wire, 'from', startNode, startPoint);
 		storeWireEndpoint(wire, 'to', endNode, endPoint);
@@ -1063,6 +1118,7 @@
 		visibilityButton.setAttribute('aria-pressed', String(!mutedOtherLayer));
 		visibilityButton.title = visibilityLabel;
 		raiseConnectionLayers();
+		pbUpdateConnectionModeUi();
 	}
 
 	function syncDocumentState() {
@@ -1683,7 +1739,7 @@
 		outputConstant: true,
 		outputRipple: 1,
 		outputEfficiency: 100,
-		processLoad: false,
+		processLoad: true,
 		processOutputEnabled: false,
 		processOutputPower: 0,
 		filterRipple: 1,
@@ -2895,6 +2951,329 @@
 		}
 	}
 
+	/* ---------- 信号连线属性：数据模型与自动高电平 ---------- */
+
+	function pbWireLayer(wire) {
+		return wire?.dataset.layer || (wire?.closest('.signal-layer') ? 'signal' : 'power');
+	}
+
+	const PB_SIGNAL_CATEGORIES = ['protocol', 'control', 'acquisition'];
+	const PB_SIGNAL_CATEGORY_LABELS = { protocol: '协议', control: '控制', acquisition: '采集' };
+	const PB_SIGNAL_ROW_LABELS = { protocol: '协议类型', control: '控制方式', acquisition: '采集方式' };
+	const PB_SIGNAL_CUSTOM_LABELS = { protocol: '自定义协议', control: '自定义控制', acquisition: '自定义采集' };
+	const PB_SIGNAL_DEFAULT_OPTIONS = { protocol: 'i2c', control: 'pwm', acquisition: 'adc' };
+	const PB_SIGNAL_OPTIONS = {
+		protocol: [
+			{ value: 'i2c', label: 'I2C' },
+			{ value: 'spi', label: 'SPI' },
+			{ value: 'uart', label: 'UART' },
+			{ value: 'can', label: 'CAN' },
+			{ value: 'usb', label: 'USB' },
+			{ value: 'other', label: '其他（手输）' },
+		],
+		control: [
+			{ value: 'pwm', label: 'PWM' },
+			{ value: 'io', label: 'IO' },
+			{ value: 'other', label: '其他（手输）' },
+		],
+		acquisition: [
+			{ value: 'adc', label: 'ADC' },
+			{ value: 'dac', label: 'DAC' },
+			{ value: 'pwm-capture', label: 'PWM捕获' },
+			{ value: 'io-input', label: 'IO输入' },
+			{ value: 'other', label: '其他（手输）' },
+		],
+	};
+	const PB_SIGNAL_ALIASES = {
+		protocol: { iic: 'i2c', 'i²c': 'i2c', '其他': 'other', '其他（手输）': 'other', '其他(手输)': 'other' },
+		control: { 'pwm控制': 'pwm', '其他': 'other', '其他（手输）': 'other', '其他(手输)': 'other' },
+		acquisition: {
+			'pwm捕获': 'pwm-capture',
+			'pwm capture': 'pwm-capture',
+			'io输入': 'io-input',
+			'io input': 'io-input',
+			'其他': 'other',
+			'其他（手输）': 'other',
+			'其他(手输)': 'other',
+		},
+	};
+
+	function pbSignalOptionValue(category, raw) {
+		if (typeof raw !== 'string')
+			return undefined;
+		const options = PB_SIGNAL_OPTIONS[category] || [];
+		const key = raw.trim().toLowerCase();
+		if (!key)
+			return undefined;
+		const alias = PB_SIGNAL_ALIASES[category]?.[key];
+		const value = alias || key;
+		return options.some(option => option.value === value) ? value : undefined;
+	}
+
+	function pbSignalNormalize(raw) {
+		const result = {};
+		if (!raw || typeof raw !== 'object')
+			return result;
+		for (const category of PB_SIGNAL_CATEGORIES) {
+			const value = pbSignalOptionValue(category, raw[category]);
+			if (!value)
+				continue;
+			result[category] = value;
+			if (value === 'other') {
+				const custom = raw[`${category}Custom`];
+				if (typeof custom === 'string' && custom.trim())
+					result[`${category}Custom`] = custom.trim().slice(0, 80);
+			}
+		}
+		if (raw.level !== undefined && raw.level !== null && raw.level !== '') {
+			const level = Number(raw.level);
+			if (Number.isFinite(level) && level >= 0)
+				result.level = level;
+		}
+		return result;
+	}
+
+	function pbSignalStored(wire) {
+		if (!wire)
+			return {};
+		try {
+			return pbSignalNormalize(JSON.parse(wire.dataset.signal || '{}'));
+		}
+		catch {
+			return {};
+		}
+	}
+
+	function pbSignalSet(wire, patch, options = {}) {
+		if (!wire)
+			return false;
+		const current = pbSignalStored(wire);
+		const next = { ...current, ...patch };
+		for (const key of Object.keys(next)) {
+			if (next[key] === undefined)
+				delete next[key];
+		}
+		const normalized = pbSignalNormalize(next);
+		const before = JSON.stringify(current);
+		const after = JSON.stringify(normalized);
+		if (before === after) {
+			pbRenderSignalPanel();
+			return false;
+		}
+		if (options.undoable !== false)
+			snapshot();
+		if (Object.keys(normalized).length)
+			wire.dataset.signal = after;
+		else
+			delete wire.dataset.signal;
+		saveScene();
+		pbMarkDirty();
+		pbRenderSignalPanel();
+		return true;
+	}
+
+	function pbParseVoltageText(text) {
+		if (!text)
+			return undefined;
+		const source = String(text);
+		const values = [];
+		const pattern = /(\d+)V(\d+)(?![A-Za-z0-9])|(\d+(?:\.\d+)?)\s*V(?![A-Za-z0-9])/gi;
+		let match;
+		while ((match = pattern.exec(source))) {
+			const value = match[1] !== undefined
+				? Number(`${match[1]}.${match[2]}`)
+				: Number(match[3]);
+			if (Number.isFinite(value) && value > 0)
+				values.push(value);
+		}
+		return values.length ? values[values.length - 1] : undefined;
+	}
+
+	function pbSignalLevelText(value) {
+		if (value === undefined || value === null || !Number.isFinite(Number(value)))
+			return '';
+		return Number(value).toFixed(3).replace(/\.?0+$/, '') || '0';
+	}
+
+	function pbSignalNodeLevel(model, node) {
+		if (!node)
+			return undefined;
+		const id = node.dataset.nodeId;
+		if (id && model.byId.has(id)) {
+			const maximum = pbPowerEffectiveVoltage(model, id, true);
+			const effective = maximum !== undefined ? maximum : pbPowerEffectiveVoltage(model, id, false);
+			if (effective > 0)
+				return effective;
+			const spec = model.specs.get(id);
+			const stored = spec?.outputVoltageMax ?? spec?.outputVoltage;
+			if (stored > 0)
+				return stored;
+		}
+		const binding = pbBindingOf(node);
+		let parsed = pbParseVoltageText(binding.vout);
+		if (parsed === undefined)
+			parsed = pbParseVoltageText(binding.vin);
+		if (parsed !== undefined)
+			return parsed;
+		parsed = pbParseVoltageText(node.querySelector('.node-meta')?.textContent);
+		if (parsed !== undefined)
+			return parsed;
+		parsed = pbParseVoltageText(node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title);
+		return parsed;
+	}
+
+	function pbSignalAutoInfo(wire) {
+		const model = pbBuildPowerModel();
+		const endpoints = [];
+		for (const id of [wire.dataset.from, wire.dataset.to]) {
+			const node = model.byId.get(id);
+			if (!node)
+				continue;
+			endpoints.push({
+				id,
+				title: pbPowerNodeTitle(node),
+				level: pbSignalNodeLevel(model, node),
+			});
+		}
+		const known = endpoints.filter(item => item.level !== undefined && item.level > 0);
+		return {
+			endpoints,
+			autoLevel: known.length ? Math.max(...known.map(item => item.level)) : undefined,
+		};
+	}
+
+	function pbSignalAutoHintText(spec, autoInfo) {
+		const names = autoInfo.endpoints.map(item => item.level !== undefined
+			? `${item.title} ${pbSignalLevelText(item.level)} V`
+			: `${item.title}（未识别）`);
+		if (autoInfo.autoLevel !== undefined) {
+			const manualNote = spec.level !== undefined && Math.abs(Number(spec.level) - autoInfo.autoLevel) > 1e-9
+				? '；当前为手动值。'
+				: '。';
+			return `默认最高电平：${pbSignalLevelText(autoInfo.autoLevel)} V（${names.join(' / ')}）${manualNote}`;
+		}
+		if (names.length)
+			return `未能从两端节点识别到电平（${names.join(' / ')}），请手动填写。`;
+		return '未能从两端节点识别到电平，请手动填写。';
+	}
+
+	function pbSignalForGraph(wire) {
+		if (!wire || pbWireLayer(wire) !== 'signal')
+			return undefined;
+		const stored = pbSignalStored(wire);
+		if (!Object.keys(stored).length)
+			return undefined;
+		if (stored.level === undefined) {
+			const auto = pbSignalAutoInfo(wire).autoLevel;
+			if (auto !== undefined)
+				stored.level = auto;
+		}
+		return stored;
+	}
+
+	function pbRenderSignalPanel() {
+		const section = document.querySelector('#pb-signal-section');
+		const panel = document.querySelector('#pb-signal-panel');
+		if (!section || !panel)
+			return;
+		const wire = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!wire || pbWireLayer(wire) !== 'signal') {
+			section.hidden = true;
+			panel.replaceChildren();
+			return;
+		}
+		section.hidden = false;
+		const spec = pbSignalStored(wire);
+		const checked = PB_SIGNAL_CATEGORIES.filter(category => Boolean(spec[category]));
+		let html = `<div class="pb-power-row"><label>信号类型</label><div class="pb-power-radio-row pb-signal-categories">${
+			PB_SIGNAL_CATEGORIES.map(category => `<label><input type="checkbox" data-signal-category="${category}"${spec[category] ? ' checked' : ''}>${PB_SIGNAL_CATEGORY_LABELS[category]}</label>`).join('')
+		}</div></div>`;
+		for (const category of checked) {
+			const current = spec[category];
+			const options = PB_SIGNAL_OPTIONS[category].map(option => `<option value="${option.value}"${option.value === current ? ' selected' : ''}>${pbEscape(option.label)}</option>`).join('');
+			html += `<div class="pb-power-row"><label>${PB_SIGNAL_ROW_LABELS[category]}</label><div class="pb-power-inputs"><select data-signal-select="${category}">${options}</select></div></div>`;
+			if (current === 'other') {
+				const custom = spec[`${category}Custom`] || '';
+				html += `<div class="pb-power-row"><label>${PB_SIGNAL_CUSTOM_LABELS[category]}</label><div class="pb-power-inputs"><input type="text" maxlength="80" data-signal-custom="${category}" value="${pbEscape(custom)}" placeholder="请输入${PB_SIGNAL_CATEGORY_LABELS[category]}方式"></div></div>`;
+			}
+		}
+		if (checked.length || spec.level !== undefined) {
+			const autoInfo = pbSignalAutoInfo(wire);
+			const displayLevel = spec.level !== undefined ? spec.level : autoInfo.autoLevel;
+			const levelText = pbSignalLevelText(displayLevel);
+			const placeholder = autoInfo.autoLevel !== undefined ? pbSignalLevelText(autoInfo.autoLevel) : '如 5';
+			html += `<div class="pb-power-row"><label>通信高电平</label><div class="pb-power-inputs"><input type="number" step="any" min="0" inputmode="decimal" data-signal-level value="${pbEscape(levelText)}" placeholder="${pbEscape(placeholder)}"><span class="pb-power-unit">V</span></div></div>`;
+			html += `<div class="pb-power-hint">${pbEscape(pbSignalAutoHintText(spec, autoInfo))}</div>`;
+		}
+		else {
+			html += '<div class="pb-power-hint">勾选协议 / 控制 / 采集后，可选择具体方式并填写通信高电平。</div>';
+		}
+		panel.innerHTML = html;
+	}
+
+	function pbSignalPanelChange(event) {
+		const target = event.target;
+		if (!(target instanceof Element))
+			return;
+		const wire = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!wire || pbWireLayer(wire) !== 'signal')
+			return;
+		const spec = pbSignalStored(wire);
+		const autoInfo = pbSignalAutoInfo(wire);
+		const category = target.dataset.signalCategory;
+		if (category) {
+			const active = PB_SIGNAL_CATEGORIES.filter(item => Boolean(spec[item]));
+			if (target.checked) {
+				const patch = { [category]: spec[category] || PB_SIGNAL_DEFAULT_OPTIONS[category] };
+				if (!active.includes(category) && spec.level === undefined && autoInfo.autoLevel !== undefined)
+					patch.level = autoInfo.autoLevel;
+				pbSignalSet(wire, patch);
+			}
+			else {
+				const remaining = active.filter(item => item !== category);
+				const patch = { [category]: undefined, [`${category}Custom`]: undefined };
+				if (!remaining.length)
+					patch.level = undefined;
+				pbSignalSet(wire, patch);
+			}
+			return;
+		}
+		const selectCategory = target.dataset.signalSelect;
+		if (selectCategory) {
+			const nextValue = pbSignalOptionValue(selectCategory, target.value) || PB_SIGNAL_DEFAULT_OPTIONS[selectCategory];
+			const patch = { [selectCategory]: nextValue };
+			if (nextValue !== 'other')
+				patch[`${selectCategory}Custom`] = undefined;
+			if (spec.level === undefined && autoInfo.autoLevel !== undefined)
+				patch.level = autoInfo.autoLevel;
+			pbSignalSet(wire, patch);
+			return;
+		}
+		const customCategory = target.dataset.signalCustom;
+		if (customCategory) {
+			const custom = String(target.value || '').trim();
+			pbSignalSet(wire, { [`${customCategory}Custom`]: custom || undefined });
+			return;
+		}
+		if (target.matches('[data-signal-level]')) {
+			const level = pbPowerParseNumber(target, undefined);
+			pbSignalSet(wire, { level: level !== undefined ? level : autoInfo.autoLevel });
+		}
+	}
+
+	function pbSignalPanelKeydown(event) {
+		if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement))
+			return;
+		if (event.target.matches('#pb-signal-panel input[type="text"], #pb-signal-panel input[type="number"]')) {
+			event.preventDefault();
+			event.target.blur();
+		}
+	}
+
 	function pbNodeSvg(node) {
 		const clone = node.cloneNode(true);
 		clone.querySelectorAll('.network-resize-control, .network-resize-handle').forEach(element => element.remove());
@@ -2979,14 +3358,23 @@
 				svg: pbNodeSvg(node),
 			};
 		});
-		const edges = [...diagram.querySelectorAll('.wire[data-connection-id]')].map(wire => ({
-			id: wire.dataset.connectionId,
-			from: wire.dataset.from,
-			to: wire.dataset.to,
-			layer: wire.dataset.layer === 'signal' ? 'signal' : 'power',
-			direction: wire.dataset.direction || 'one-way',
-			geometry: pbWireGeometry(wire),
-		})).filter(edge => edge.from && edge.to);
+		const edges = [...diagram.querySelectorAll('.wire[data-connection-id]')].map((wire) => {
+			const layer = pbWireLayer(wire);
+			const edge = {
+				id: wire.dataset.connectionId,
+				from: wire.dataset.from,
+				to: wire.dataset.to,
+				layer,
+				direction: layer === 'signal' && wire.dataset.direction === 'two-way' ? 'two-way' : 'one-way',
+				geometry: pbWireGeometry(wire),
+			};
+			if (layer === 'signal') {
+				const signal = pbSignalForGraph(wire);
+				if (signal)
+					edge.signal = signal;
+			}
+			return edge;
+		}).filter(edge => edge.from && edge.to);
 		return {
 			nodes,
 			edges,
@@ -3106,7 +3494,12 @@
 			const wire = document.createElementNS('http://www.w3.org/2000/svg', 'path');
 			wire.setAttribute('class', `wire${layer === 'signal' ? ' signal-wire' : ''}`);
 			wire.setAttribute('d', geometry.d || pbPathFromPoints([start, ...waypoints, end]));
-			initializeConnectionWire(wire, fromNode, start, toNode, end, waypoints, layer, edge.direction || 'one-way');
+			initializeConnectionWire(wire, fromNode, start, toNode, end, waypoints, layer, layer === 'signal' ? (edge.direction || 'one-way') : 'one-way');
+			if (layer === 'signal' && edge.signal && typeof edge.signal === 'object') {
+				const signal = pbSignalNormalize(edge.signal);
+				if (Object.keys(signal).length)
+					wire.dataset.signal = JSON.stringify(signal);
+			}
 			if (geometry.fromLocal) {
 				wire.dataset.fromX = String(geometry.fromLocal.x);
 				wire.dataset.fromY = String(geometry.fromLocal.y);
@@ -4171,6 +4564,8 @@
 					diffs.push(`连线 ${edge.id} 路径变化`);
 				if (match.direction !== edge.direction)
 					diffs.push(`连线 ${edge.id} 方向变化`);
+				if (JSON.stringify(match.signal || {}) !== JSON.stringify(edge.signal || {}))
+					diffs.push(`连线 ${edge.id} 信号属性变化`);
 			}
 			const children = [...diagram.children];
 			const groundLayer = diagram.querySelector('.ground-layer');
@@ -4236,6 +4631,9 @@
 	powerInspectorPanel?.addEventListener('change', pbPowerPanelChange);
 	powerInspectorPanel?.addEventListener('click', pbPowerPanelClick);
 	powerInspectorPanel?.addEventListener('keydown', pbPowerPanelKeydown);
+	const signalInspectorPanel = document.querySelector('#pb-signal-panel');
+	signalInspectorPanel?.addEventListener('change', pbSignalPanelChange);
+	signalInspectorPanel?.addEventListener('keydown', pbSignalPanelKeydown);
 
 	pbUpdateBindingField('designator', document.querySelector('#pb-designator'));
 	pbUpdateBindingField('vin', document.querySelector('#pb-vin'));
@@ -4467,6 +4865,19 @@
 					delivered: pbPowerDeliveredTotal(model, id),
 					required: pbPowerRequiredInputTotal(model, id),
 				};
+			},
+		},
+		connection: {
+			select: (id) => {
+				const wire = id
+					? diagram.querySelector(`.wire[data-connection-id="${id}"]`)
+					: null;
+				updateConnectionSelection(wire);
+			},
+			signalSpec: (id) => pbSignalStored(id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null),
+			auto: (id) => {
+				const wire = id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null;
+				return wire ? pbSignalAutoInfo(wire) : null;
 			},
 		},
 	};

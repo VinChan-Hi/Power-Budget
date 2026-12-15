@@ -16,6 +16,7 @@ import type {
 	FlowBinding,
 	FlowEdge,
 	FlowEdgeGeometry,
+	FlowEdgeSignal,
 	FlowGraph,
 	FlowNode,
 	FlowNodePower,
@@ -252,6 +253,24 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 				node.power = savedPower;
 		}
 	}
+	// 信号连线无法从网表推导，回读时保留已有信号连线及其通信属性
+	for (const edge of stored?.edges ?? []) {
+		if (edge.layer !== 'signal')
+			continue;
+		if (!nodes.some(node => node.id === edge.from) || !nodes.some(node => node.id === edge.to))
+			continue;
+		const restored: FlowEdge = {
+			...edge,
+			layer: 'signal',
+			direction: edge.direction === 'two-way' ? 'two-way' : 'one-way',
+		};
+		const signal = normalizeEdgeSignal(edge.signal);
+		if (signal && Object.keys(signal).length)
+			restored.signal = signal;
+		else
+			delete restored.signal;
+		edges.push(restored);
+	}
 
 	return {
 		nodes,
@@ -349,7 +368,7 @@ function synthesizeTerminals(nodes: FlowNode[], edges: FlowEdge[]): void {
 function dedupeEdges(edges: FlowEdge[]): FlowEdge[] {
 	const seen = new Set<string>();
 	return edges.filter((edge) => {
-		const key = `${edge.from}->${edge.to}`;
+		const key = edgeStorageKey(edge);
 		if (seen.has(key))
 			return false;
 		seen.add(key);
@@ -461,6 +480,67 @@ export function normalizeNodePower(raw: unknown): FlowNodePower | undefined {
 	return power as FlowNodePower;
 }
 
+const SIGNAL_OPTIONS = {
+	protocol: ['i2c', 'spi', 'uart', 'can', 'usb', 'other'],
+	control: ['pwm', 'io', 'other'],
+	acquisition: ['adc', 'dac', 'pwm-capture', 'io-input', 'other'],
+} as const;
+const SIGNAL_ALIASES: Record<string, Record<string, string>> = {
+	protocol: { 'iic': 'i2c', 'i²c': 'i2c', '其他': 'other', '其他（手输）': 'other', '其他(手输)': 'other' },
+	control: { 'pwm控制': 'pwm', '其他': 'other', '其他（手输）': 'other', '其他(手输)': 'other' },
+	acquisition: {
+		'pwm捕获': 'pwm-capture',
+		'pwm capture': 'pwm-capture',
+		'io输入': 'io-input',
+		'io input': 'io-input',
+		'其他': 'other',
+		'其他（手输）': 'other',
+		'其他(手输)': 'other',
+	},
+};
+
+/**
+ * 清洗信号层连线属性。缺省/非法输入返回 undefined；显式空对象返回 {}（用于清空已有属性）。
+ */
+export function normalizeEdgeSignal(raw: unknown): FlowEdgeSignal | undefined {
+	if (raw === undefined || raw === null)
+		return undefined;
+	if (typeof raw !== 'object' || Array.isArray(raw))
+		return undefined;
+	const input = raw as Record<string, unknown>;
+	const result: Record<string, unknown> = {};
+	for (const category of ['protocol', 'control', 'acquisition'] as const) {
+		const rawValue = input[category];
+		if (typeof rawValue !== 'string')
+			continue;
+		const key = rawValue.trim().toLowerCase();
+		if (!key)
+			continue;
+		const alias = SIGNAL_ALIASES[category][key];
+		const value = alias || key;
+		const allowed = new Set<string>(SIGNAL_OPTIONS[category]);
+		if (!allowed.has(value))
+			continue;
+		result[category] = value;
+		if (value === 'other') {
+			const custom = input[`${category}Custom`];
+			if (typeof custom === 'string' && custom.trim())
+				result[`${category}Custom`] = custom.trim().slice(0, 80);
+		}
+	}
+	const rawLevel = input.level;
+	if (rawLevel !== undefined && rawLevel !== null && rawLevel !== '') {
+		const level = Number(rawLevel);
+		if (Number.isFinite(level) && level >= 0)
+			result.level = level;
+	}
+	return result as FlowEdgeSignal;
+}
+
+function edgeStorageKey(edge: Pick<FlowEdge, 'from' | 'to' | 'layer'>): string {
+	return `${edge.layer === 'signal' ? 'signal' : 'power'}:${edge.from}->${edge.to}`;
+}
+
 function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
@@ -548,13 +628,16 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 		const to = String(edgeRaw?.to ?? '');
 		if ((!ids.has(from) && !knownIds?.has(from)) || (!ids.has(to) && !knownIds?.has(to)))
 			throw new Error(`第 ${index + 1} 条连线 ${from || '(空)'} -> ${to || '(空)'} 引用了不存在的节点`);
+		const layer = edgeRaw?.layer === 'signal' ? 'signal' : 'power';
+		const signal = layer === 'signal' ? normalizeEdgeSignal(edgeRaw?.signal) : undefined;
 		return {
 			id: edgeRaw?.id ? String(edgeRaw.id) : undefined,
 			from,
 			to,
-			layer: edgeRaw?.layer === 'signal' ? 'signal' : 'power',
-			direction: edgeRaw?.direction === 'two-way' ? 'two-way' : 'one-way',
+			layer,
+			direction: layer === 'signal' && edgeRaw?.direction === 'two-way' ? 'two-way' : 'one-way',
 			geometry: normalizeEdgeGeometry(edgeRaw?.geometry),
+			...(signal !== undefined ? { signal } : {}),
 		};
 	});
 
@@ -587,6 +670,11 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const previous = await readStoredGraph(context.projectId);
 	const stored = mode === 'merge' ? previous : undefined;
 	const previousPower = new Map((previous?.nodes ?? []).map(node => [node.id, node.power]));
+	const previousSignals = new Map<string, FlowEdgeSignal>();
+	for (const edge of previous?.edges ?? []) {
+		if (edge.layer === 'signal' && edge.signal && Object.keys(edge.signal).length)
+			previousSignals.set(edgeStorageKey(edge), edge.signal);
+	}
 	const knownIds = new Set<string>((stored?.nodes ?? []).map(node => node.id));
 	const incoming = normalizeGraph(raw, knownIds);
 
@@ -620,10 +708,32 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const edges = new Map<string, FlowEdge>();
 	if (stored) {
 		for (const edge of stored.edges)
-			edges.set(`${edge.from}->${edge.to}`, edge);
+			edges.set(edgeStorageKey(edge), edge);
 	}
-	for (const edge of incoming.edges)
-		edges.set(`${edge.from}->${edge.to}`, edge);
+	for (const edge of incoming.edges) {
+		if (edge.layer === 'signal' && edge.signal === undefined) {
+			const savedSignal = previousSignals.get(edgeStorageKey(edge));
+			if (savedSignal !== undefined)
+				edge.signal = savedSignal;
+		}
+		edges.set(edgeStorageKey(edge), edge);
+	}
+	for (const edge of edges.values()) {
+		if (edge.layer !== 'signal') {
+			edge.layer = 'power';
+			edge.direction = 'one-way';
+			delete edge.signal;
+			continue;
+		}
+		edge.direction = edge.direction === 'two-way' ? 'two-way' : 'one-way';
+		if (edge.signal !== undefined) {
+			const signal = normalizeEdgeSignal(edge.signal);
+			if (signal && Object.keys(signal).length)
+				edge.signal = signal;
+			else
+				delete edge.signal;
+		}
+	}
 	for (const key of [...edges.keys()]) {
 		const edge = edges.get(key)!;
 		if (!nodes.has(edge.from) || !nodes.has(edge.to))
@@ -959,6 +1069,33 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 			const savedPower = storedPower.get(node.id);
 			if (savedPower !== undefined)
 				node.power = savedPower;
+		}
+	}
+	const storedSignals = new Map<string, FlowEdgeSignal>();
+	for (const edge of stored?.edges ?? []) {
+		if (edge.layer === 'signal' && edge.signal && Object.keys(edge.signal).length)
+			storedSignals.set(edgeStorageKey(edge), edge.signal);
+	}
+	for (const edge of graph.edges ?? []) {
+		if (edge.layer === 'signal') {
+			edge.direction = edge.direction === 'two-way' ? 'two-way' : 'one-way';
+			if (edge.signal === undefined) {
+				const savedSignal = storedSignals.get(edgeStorageKey(edge));
+				if (savedSignal !== undefined)
+					edge.signal = savedSignal;
+			}
+			else {
+				const signal = normalizeEdgeSignal(edge.signal);
+				if (signal && Object.keys(signal).length)
+					edge.signal = signal;
+				else
+					delete edge.signal;
+			}
+		}
+		else {
+			edge.layer = 'power';
+			edge.direction = 'one-way';
+			delete edge.signal;
 		}
 	}
 	await saveGraph(context.projectId, graph);

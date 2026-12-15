@@ -187,11 +187,16 @@
 								<div class="section-title">连线属性 <span class="section-rule"></span></div>
 								<label class="form-field"><span>所属图层</span><select id="connection-layer"><option value="power">电源</option><option value="signal">信号</option></select></label>
 								<label class="form-field"><span>方向</span><select id="connection-direction"><option value="one-way">单向</option><option value="two-way">双向</option></select></label>
+								<div class="pb-power-hint" id="connection-direction-hint" hidden>电源层仅支持单向连线；切换为信号层后可选择双向。</div>
+							</div>
+							<div class="property-section" id="pb-signal-section" hidden>
+								<div class="section-title">信号属性 <span class="section-rule"></span></div>
+								<div id="pb-signal-panel" class="pb-signal-panel"></div>
 							</div>
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.0</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.1</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

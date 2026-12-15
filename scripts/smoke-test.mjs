@@ -209,29 +209,40 @@ const richGraph = {
 		{ id: 'rich-1', role: 'positive', title: 'A', x: 10, y: 10, power: { outputConstant: true, outputVoltage: 5, outputCurrent: 2, ratedPower: 28, maxPower: 36, groundResistances: { 'rich-2': 0.02 } }, svg: '<path class="node-shape" d="M 0 0 H 105 V 30 H 0 Z"/><text class="node-title">A</text>' },
 		{ id: 'rich-2', role: 'negative', title: 'B', x: 200, y: 10, svg: '<rect class="node-shape" width="105" height="30"/>' },
 	],
-	edges: [{
-		id: 'c-rich',
-		from: 'rich-1',
-		to: 'rich-2',
-		direction: 'two-way',
-		geometry: {
-			d: 'M 100 20 H 150 V 20 H 200',
-			from: { x: 100, y: 20 },
-			to: { x: 200, y: 20 },
-			fromLocal: { x: 10, y: 5 },
-			toLocal: { x: 0, y: 5 },
-			fromAxis: 'horizontal',
-			toAxis: 'horizontal',
-			fromOutward: 1,
-			toOutward: -1,
-			waypoints: [{ x: 150, y: 20 }],
+	edges: [
+		{
+			id: 'c-rich',
+			from: 'rich-1',
+			to: 'rich-2',
+			direction: 'two-way',
+			geometry: {
+				d: 'M 100 20 H 150 V 20 H 200',
+				from: { x: 100, y: 20 },
+				to: { x: 200, y: 20 },
+				fromLocal: { x: 10, y: 5 },
+				toLocal: { x: 0, y: 5 },
+				fromAxis: 'horizontal',
+				toAxis: 'horizontal',
+				fromOutward: 1,
+				toOutward: -1,
+				waypoints: [{ x: 150, y: 20 }],
+			},
 		},
-	}],
+		{
+			id: 'c-signal',
+			from: 'rich-1',
+			to: 'rich-2',
+			layer: 'signal',
+			direction: 'two-way',
+			signal: { protocol: 'spi', control: 'pwm', acquisition: 'adc', level: 5 },
+		},
+	],
 };
 await exported.powerBudgetApplyFlow(richGraph, { mode: 'replace' });
 const richStored = await exported.powerBudgetGetFlow();
 const richNode = richStored.graph?.nodes.find(node => node.id === 'rich-1');
 const richEdge = richStored.graph?.edges.find(edge => edge.id === 'c-rich');
+const richSignalEdge = richStored.graph?.edges.find(edge => edge.id === 'c-signal');
 
 const wires = calls.filter(call => call.type === 'wire.add');
 const flags = calls.filter(call => call.type === 'netFlag.add');
@@ -276,8 +287,14 @@ if (!richNode?.power || richNode.power.maxPower !== 36 || richNode.power.groundR
 	failures.push('节点电源规格没有被导入导出保留');
 if (richEdge?.geometry?.d !== 'M 100 20 H 150 V 20 H 200')
 	failures.push('连线路径 d 没有被保留');
-if (richEdge?.direction !== 'two-way' || richEdge?.geometry?.waypoints?.length !== 1)
-	failures.push('连线方向/折点没有被保留');
+if (richEdge?.direction !== 'one-way')
+	failures.push('电源层连线未被强制为单向');
+if (richEdge?.geometry?.waypoints?.length !== 1)
+	failures.push('连线折点没有被保留');
+if (!richSignalEdge || richSignalEdge.layer !== 'signal' || richSignalEdge.direction !== 'two-way'
+	|| richSignalEdge.signal?.protocol !== 'spi' || richSignalEdge.signal?.control !== 'pwm'
+	|| richSignalEdge.signal?.acquisition !== 'adc' || richSignalEdge.signal?.level !== 5)
+	failures.push('信号层连线方向或通信属性没有被保留');
 if (selection.count !== 2 || selection.designators[0] !== 'U1')
 	failures.push('选区捕获结果异常');
 if (selection.frames?.length !== 1 || selection.bbox?.minX !== 100)
@@ -337,6 +354,17 @@ if (!iframeEditor.includes('function pbRenderPowerPanel') || !iframeEditor.inclu
 	failures.push('缺少节点电源特性渲染或联动计算实现');
 if (!iframeCss.includes('.pb-power-panel') || !iframeCss.includes('.pb-return-current'))
 	failures.push('缺少节点电源特性样式');
+if (!iframeHtml.includes('id="pb-signal-section"') || !iframeHtml.includes('id="pb-signal-panel"') || !iframeHtml.includes('id="connection-direction-hint"'))
+	failures.push('连线属性缺少信号属性或电源层单向提示');
+if (!iframeEditor.includes('function pbRenderSignalPanel') || !iframeEditor.includes('function pbSignalAutoInfo')
+	|| !iframeEditor.includes('PB_SIGNAL_OPTIONS') || !iframeEditor.includes('data-signal-category'))
+	failures.push('缺少信号连线属性渲染或自动电平实现');
+if (!iframeCss.includes('.pb-signal-panel') || !iframeCss.includes('.connection-mode-button:disabled'))
+	failures.push('缺少信号连线属性或单向模式禁用样式');
+if (!iframeEditor.includes('processLoad: true'))
+	failures.push('处理节点默认负载模式未改为勾选');
+if (!iframeEditor.includes('电源层仅支持单向连线'))
+	failures.push('缺少电源层仅支持单向连线的限制');
 
 // 每个网络符号都必须落在对应导线的端点上，这是实测得出的连通性前提
 for (const flag of flags) {
@@ -359,38 +387,124 @@ const generatedPower = generatedStored.graph?.nodes.find(node => node.id === 'ri
 if (!generatedPower || generatedPower.maxPower !== 36 || generatedPower.groundResistances?.['rich-2'] !== 0.02)
 	failures.push('generate 回写时未保留已有节点电源规格');
 
-// readFlowFromSchematic：从原理图回读器件节点时按 id 保留已保存的电源规格
+// 信号连线属性：merge / replace 未携带 signal 时保留原属性
 await exported.powerBudgetApplyFlow({
-	nodes: [{
-		id: 'sync-1',
-		role: 'convert',
-		title: '同步节点',
-		x: 100,
-		y: 100,
-		binding: { name: 'SYNC-REG', libraryUuid: 'lib-sync', designator: 'U9', vin: 'VIN_SYNC', vout: 'VOUT_SYNC', gndNet: 'GND' },
-		power: { outputConstant: true, outputVoltage: 5, outputCurrent: 2, maxPower: 12 },
+	nodes: [
+		{ id: 'sig-1', role: 'process', title: 'S', x: 10, y: 10 },
+		{ id: 'sig-2', role: 'process', title: 'T', x: 200, y: 10 },
+	],
+	edges: [{
+		id: 'c-sig',
+		from: 'sig-1',
+		to: 'sig-2',
+		layer: 'signal',
+		direction: 'one-way',
+		signal: { protocol: 'can', level: 3.3 },
 	}],
-	edges: [],
 }, { mode: 'replace' });
-eda.sch_PrimitiveComponent.getAll = async () => [{
-	getState_OtherProperty: () => ({
-		PowerBudgetNodeId: 'sync-1',
-		PowerBudgetRole: 'convert',
-		PowerBudgetTitle: '同步节点',
-		PowerBudgetVin: 'VIN_SYNC',
-		PowerBudgetVout: 'VOUT_SYNC',
-		PowerBudgetGnd: 'GND',
-	}),
-	getState_X: () => 1300,
-	getState_Y: () => 1000,
-	getState_Designator: () => 'U9',
-	getState_Name: () => 'SYNC-REG',
-	getState_PrimitiveId: () => 'prim-sync',
-}];
+await exported.powerBudgetApplyFlow({
+	nodes: [],
+	edges: [{ id: 'c-sig', from: 'sig-1', to: 'sig-2', layer: 'signal', direction: 'two-way' }],
+}, { mode: 'merge' });
+let signalStoredFlow = await exported.powerBudgetGetFlow();
+let preservedSignalEdge = signalStoredFlow.graph?.edges.find(edge => edge.id === 'c-sig');
+if (!preservedSignalEdge || preservedSignalEdge.signal?.protocol !== 'can' || preservedSignalEdge.signal?.level !== 3.3
+	|| preservedSignalEdge.direction !== 'two-way')
+	failures.push('merge 更新连线时未保留信号属性');
+await exported.powerBudgetApplyFlow({
+	nodes: [
+		{ id: 'sig-1', role: 'process', title: 'S', x: 10, y: 10 },
+		{ id: 'sig-2', role: 'process', title: 'T', x: 200, y: 10 },
+	],
+	edges: [{ id: 'c-sig', from: 'sig-1', to: 'sig-2', layer: 'signal', direction: 'one-way' }],
+}, { mode: 'replace' });
+signalStoredFlow = await exported.powerBudgetGetFlow();
+preservedSignalEdge = signalStoredFlow.graph?.edges.find(edge => edge.id === 'c-sig');
+if (!preservedSignalEdge || preservedSignalEdge.signal?.protocol !== 'can' || preservedSignalEdge.signal?.level !== 3.3)
+	failures.push('replace 更新连线时未保留信号属性');
+await exported.powerBudgetGenerate({
+	nodes: [
+		{ id: 'sig-1', role: 'process', title: 'S', x: 10, y: 10 },
+		{ id: 'sig-2', role: 'process', title: 'T', x: 200, y: 10 },
+	],
+	edges: [{ id: 'c-sig', from: 'sig-1', to: 'sig-2', layer: 'signal', direction: 'one-way' }],
+});
+signalStoredFlow = await exported.powerBudgetGetFlow();
+preservedSignalEdge = signalStoredFlow.graph?.edges.find(edge => edge.id === 'c-sig');
+if (!preservedSignalEdge || preservedSignalEdge.signal?.protocol !== 'can' || preservedSignalEdge.signal?.level !== 3.3)
+	failures.push('generate 回写时未保留信号连线属性');
+
+// readFlowFromSchematic：从原理图回读器件节点时按 id 保留已保存的电源规格与信号连线
+await exported.powerBudgetApplyFlow({
+	nodes: [
+		{
+			id: 'sync-1',
+			role: 'convert',
+			title: '同步节点',
+			x: 100,
+			y: 100,
+			binding: { name: 'SYNC-REG', libraryUuid: 'lib-sync', designator: 'U9', vin: 'VIN_SYNC', vout: 'VOUT_SYNC', gndNet: 'GND' },
+			power: { outputConstant: true, outputVoltage: 5, outputCurrent: 2, maxPower: 12 },
+		},
+		{
+			id: 'sync-2',
+			role: 'process',
+			title: '同步从机',
+			x: 300,
+			y: 100,
+			binding: { name: 'SYNC-SLAVE', libraryUuid: 'lib-sync', designator: 'U10', vin: 'VOUT_SYNC', gndNet: 'GND' },
+		},
+	],
+	edges: [{
+		id: 'c-sync-signal',
+		from: 'sync-1',
+		to: 'sync-2',
+		layer: 'signal',
+		direction: 'two-way',
+		signal: { protocol: 'uart', level: 3.3 },
+	}],
+}, { mode: 'replace' });
+eda.sch_PrimitiveComponent.getAll = async () => [
+	{
+		getState_OtherProperty: () => ({
+			PowerBudgetNodeId: 'sync-1',
+			PowerBudgetRole: 'convert',
+			PowerBudgetTitle: '同步节点',
+			PowerBudgetVin: 'VIN_SYNC',
+			PowerBudgetVout: 'VOUT_SYNC',
+			PowerBudgetGnd: 'GND',
+		}),
+		getState_X: () => 1300,
+		getState_Y: () => 1000,
+		getState_Designator: () => 'U9',
+		getState_Name: () => 'SYNC-REG',
+		getState_PrimitiveId: () => 'prim-sync',
+	},
+	{
+		getState_OtherProperty: () => ({
+			PowerBudgetNodeId: 'sync-2',
+			PowerBudgetRole: 'process',
+			PowerBudgetTitle: '同步从机',
+			PowerBudgetVin: 'VOUT_SYNC',
+			PowerBudgetGnd: 'GND',
+		}),
+		getState_X: () => 1600,
+		getState_Y: () => 1100,
+		getState_Designator: () => 'U10',
+		getState_Name: () => 'SYNC-SLAVE',
+		getState_PrimitiveId: () => 'prim-sync-2',
+	},
+];
 const syncedFlow = await exported.powerBudgetSync();
 const syncedPower = syncedFlow.nodes.find(node => node.id === 'sync-1')?.power;
 if (!syncedPower || syncedPower.maxPower !== 12 || syncedPower.outputVoltage !== 5)
 	failures.push('从原理图回读时未保留节点电源规格');
+const syncedSignal = syncedFlow.edges.find(edge => edge.id === 'c-sync-signal');
+if (!syncedSignal || syncedSignal.layer !== 'signal' || syncedSignal.direction !== 'two-way'
+	|| syncedSignal.signal?.protocol !== 'uart' || syncedSignal.signal?.level !== 3.3)
+	failures.push('从原理图回读时未保留信号连线属性');
+if (!syncedFlow.edges.some(edge => edge.layer === 'power' && edge.from === 'sync-1' && edge.to === 'sync-2'))
+	failures.push('从原理图回读时未保留同端点的电源连线');
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');

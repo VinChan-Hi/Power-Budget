@@ -131,6 +131,27 @@ export interface FlowEdge {
 	direction?: 'one-way' | 'two-way';
 	/** 精确布线几何 */
 	geometry?: FlowEdgeGeometry;
+	/** 信号层连线的通信/控制/采集属性 */
+	signal?: FlowEdgeSignal;
+}
+
+export type SignalProtocol = 'i2c' | 'spi' | 'uart' | 'can' | 'usb' | 'other';
+export type SignalControl = 'pwm' | 'io' | 'other';
+export type SignalAcquisition = 'adc' | 'dac' | 'pwm-capture' | 'io-input' | 'other';
+
+/**
+ * 信号层连线属性。
+ * 协议 / 控制 / 采集可同时勾选；自定义内容仅在对应选项为 other 时使用。
+ */
+export interface FlowEdgeSignal {
+	protocol?: SignalProtocol;
+	protocolCustom?: string;
+	control?: SignalControl;
+	controlCustom?: string;
+	acquisition?: SignalAcquisition;
+	acquisitionCustom?: string;
+	/** 通信高电平（V） */
+	level?: number;
 }
 
 /** 完整流程图 */

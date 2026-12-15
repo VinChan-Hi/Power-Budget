@@ -82,15 +82,42 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 | `ratedPower` / `maxPower` | 未设置 | 正极、变换节点的额定/最大功率；正极留空按 `V×I`、填写后覆盖；变换节点与上级能力、自身额定/最大功率和 `V×I` 取最小值 |
 | `lossPower` / `manualLossPowerMode` | `0` / `false` | 变换节点手动损耗功率与模式；`false` 为手动效率 |
 | `conductionResistanceEnabled` / `conductionResistanceOhms` / `conductionResistanceMilliOhms` | `false` / `0` / `true` | 变换节点按导通电阻 `I²R` 自动计算损耗与效率；单位默认 mΩ，存储单位 Ω |
-| `processLoad` | `false` | 处理节点是否为负载；`false` 为滤波模式，自动继承上级输出 |
+| `processLoad` | `true` | 处理节点是否为负载；`true` 为负载（默认），`false` 为滤波模式，自动继承上级输出 |
 | `processOutputEnabled` / `processOutputPower` | `false` / `0` | 负载模式下向下级输出功率；输出电压继承上级 |
 | `filterRipple` | `1` | 滤波模式纹波 % |
 | `groundResistances` | `{}` | 接地电阻，key 为电源层输入节点 id，value 为 Ω；每路缺省 0.02 Ω（20 mΩ） |
 
-- 功率联动只读取 `layer: "power"` 的连线，按 `from → to` 确定输入/输出；`layer: "signal"` 不参与计算。电源层连线即使标记为 `two-way`，也按 `from → to` 单向计算。
+- 功率联动只读取 `layer: "power"` 的连线，按 `from → to` 确定输入/输出；`layer: "signal"` 不参与计算。电源层连线固定为单向（输入 `two-way` 会被归一为 `one-way`）；双向仅用于信号层。
 - 正极无输入时为源头节点；负极无输出时为回流节点，输出全为负极时为接地节点；地网络节点有电源层输入时也按接地节点计算接地电阻。
 - 回流电流按上游负载的最大功率（`maxPower`，未填则取 `ratedPower`）与有效输入电压计算；接地电阻功率为 `I²R`。
 - 布尔值也接受 `"true"` / `"false"` 字符串；`groundResistances` 中非数值项会被丢弃。
+
+### 信号连线属性（可选）
+
+信号层连线可带 `signal` 字段，用于记录通信协议、控制/采集方式及通信高电平：
+
+```json
+{
+  "id": "sig1",
+  "from": "mcu",
+  "to": "motor",
+  "layer": "signal",
+  "direction": "two-way",
+  "signal": { "protocol": "can", "control": "pwm", "acquisition": "other", "acquisitionCustom": "电压采样", "level": 5 }
+}
+```
+
+| 字段 | 可选值 | 说明 |
+| --- | --- | --- |
+| `protocol` / `protocolCustom` | `i2c` `spi` `uart` `can` `usb` `other` | 勾选协议时填写；`other` 可配自定义文本 |
+| `control` / `controlCustom` | `pwm` `io` `other` | 勾选控制时填写；`other` 可配自定义文本 |
+| `acquisition` / `acquisitionCustom` | `adc` `dac` `pwm-capture` `io-input` `other` | 勾选采集时填写；`other` 可配自定义文本 |
+| `level` | 非负数值（V） | 通信高电平；编辑器默认取两端节点最高电平，可手动修改 |
+
+- 协议、控制、采集可同时填写；`other` 对应的自定义文本最长 80 字符。`signal` 只对 `layer: "signal"` 生效，电源层连线上的 `signal` 会被丢弃。
+- 信号层 `direction` 可为 `one-way` / `two-way`；电源层始终为 `one-way`。
+- 编辑器自动计算高电平时，依次尝试：节点的电源规格/有效输出电压、绑定网络名（`vout` 优先于 `vin`）、节点说明 `.node-meta`、节点标题中的电压标注（支持 `5V`、`3.3V`、`3V3` 等写法），并取两端最大值。
+- 勾选第一个信号类型时编辑器会把高电平默认值一并保存；取消最后一个信号类型会清空高电平。显式传入 `signal: {}` 可清空已有信号属性。
 
 ### 精确外观与布线（可选）
 
@@ -171,6 +198,8 @@ lceda-pro invoke ... --fn powerBudgetApplyFlow \
 - `merge` 更新已有节点时，若传入节点未带 `power`，保留已保存的 `power`；传入 `power: {}` 可清空。
 - `replace` 覆盖整张流程图时，同 id 的已有节点若未带 `power` 也会保留原规格；传入 `power` 则覆盖。
 - 新节点未带 `power` 时使用编辑器默认值；不要求 Agent 手写全部字段。
+- 信号连线按「图层 + 起点 + 终点」匹配：`merge` / `replace` 更新已有信号连线时，若未带 `signal`，保留已保存的信号属性；传入 `signal: {}` 可清空。
+- 电源层连线方向始终归一为 `one-way`；同端点的电源线与信号线可同时存在（互不覆盖）。
 
 ## 绑定一段原理图电路
 
@@ -214,10 +243,11 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - 器件写入 `PowerBudgetNodeId` / `PowerBudgetRole` / `PowerBudgetVin` / `PowerBudgetVout` / `PowerBudgetGnd`，供回读；
 - 正极/负极/地网络节点只放网络符号。
 - 传入图缺少 `power` 时，回写已有节点会从已保存流程图补齐原规格；传入 `power` 则覆盖。
+- 传入图中的信号连线缺少 `signal` 时，按图层/端点回填已保存属性；电源层连线方向归一为单向。
 
 ## 回读与继续编辑
 
-- `powerBudgetSync`：从原理图回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power`。
+- `powerBudgetSync`：从原理图回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power`，并保留两端节点仍存在的信号连线及其 `signal` 属性。
 - `powerBudgetGetFlow`：读取已保存的流程图与修订号，适合 Agent 在用户剪枝后继续加工。
 - `powerBudgetStatus`：返回工程/原理图上下文、节点数、已绑定数、修订号。
 - `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取 / 还原原理图选区。
@@ -236,7 +266,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 }
 ```
 
-**文件 → 导入流程图工程** 会按 `replace` 写入并刷新画布；导入的内容同样进入扩展存储，修订号递增。`graph.nodes[].power` 随工程文件一起保存和还原。
+**文件 → 导入流程图工程** 会按 `replace` 写入并刷新画布；导入的内容同样进入扩展存储，修订号递增。`graph.nodes[].power` 与 `graph.edges[].signal` 随工程文件一起保存和还原；电源层连线方向在导出/导入时归一为单向。
 
 ## 推荐协作流程
 
