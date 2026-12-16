@@ -504,6 +504,13 @@ if (!code.includes(baseWindowTitleEscaped))
 	failures.push('宿主窗口基础标题缺失');
 if (!iframeCss.includes('#pb-cancel-bind { border-color: #d9536a') || !iframeCss.includes('.pb-pick-hint'))
 	failures.push('缺少取消按钮红色样式或底部绑定提示样式');
+if (!iframeHtml.includes('title="添加负极 (W)"') || !iframeHtml.includes('title="添加变换 (E)"')
+	|| !iframeHtml.includes('title="添加处理 (R)"') || !iframeHtml.includes('右键拖动 · 滚轮缩放 · 1-3工具 · Q-T节点 · S/D切换图层'))
+	failures.push('节点快捷键提示或画布提示文案未更新');
+const shortcutBlock = iframeEditor.slice(iframeEditor.indexOf("case 'q':"), iframeEditor.indexOf("case 's':"));
+const shortcutOrder = [...shortcutBlock.matchAll(/setTool\('place', '([^']+)'\)/g)].map(match => match[1]);
+if (shortcutOrder.join(',') !== 'positive,negative,convert,process,ground')
+	failures.push('节点快捷键映射未按 Q 正极 / W 负极 / E 变换 / R 处理 / T 地网络顺序');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

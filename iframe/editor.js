@@ -1695,13 +1695,13 @@
 					setTool('place', 'positive');
 					break;
 				case 'w':
-					setTool('place', 'convert');
+					setTool('place', 'negative');
 					break;
 				case 'e':
-					setTool('place', 'process');
+					setTool('place', 'convert');
 					break;
 				case 'r':
-					setTool('place', 'negative');
+					setTool('place', 'process');
 					break;
 				case 't':
 					setTool('place', 'ground');
