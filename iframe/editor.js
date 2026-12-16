@@ -1070,6 +1070,44 @@
 		return points;
 	}
 
+	function pbPointSegmentDistance(point, start, end) {
+		const dx = end.x - start.x;
+		const dy = end.y - start.y;
+		if (dx === 0 && dy === 0)
+			return Math.hypot(point.x - start.x, point.y - start.y);
+		const lengthSquared = dx * dx + dy * dy;
+		const t = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared));
+		return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
+	}
+
+	/** 信号层连线额外命中检测：线宽不变，鼠标左右各多 1 个屏幕像素的触发范围 */
+	function pbFindNearbySignalWire(event) {
+		const clientPoint = diagram.createSVGPoint();
+		clientPoint.x = event.clientX;
+		clientPoint.y = event.clientY;
+		let nearestWire = null;
+		let nearestDistance = Infinity;
+		for (const wire of diagram.querySelectorAll('.wire.signal-wire:not(.connection-preview)')) {
+			const matrix = wire.getScreenCTM();
+			if (!matrix)
+				continue;
+			const localPoint = clientPoint.matrixTransform(matrix.inverse());
+			const scaleX = Math.hypot(matrix.a, matrix.b);
+			const scaleY = Math.hypot(matrix.c, matrix.d);
+			const scale = (scaleX + scaleY) / 2 || 1;
+			const threshold = 1.1 + 1 / scale;
+			const points = parseWireVertices(wire);
+			for (let index = 1; index < points.length; index++) {
+				const distance = pbPointSegmentDistance(localPoint, points[index - 1], points[index]);
+				if (distance <= threshold && distance < nearestDistance) {
+					nearestDistance = distance;
+					nearestWire = wire;
+				}
+			}
+		}
+		return nearestWire;
+	}
+
 	function storeWireEndpoint(wire, endpoint, node, point) {
 		if (!node)
 			return;
@@ -1365,10 +1403,12 @@
 
 	diagram.addEventListener('click', (event) => {
 		const node = event.target.closest('.flow-node');
-		const wire = event.target.closest('.wire:not(.connection-preview)');
+		let wire = event.target.closest('.wire:not(.connection-preview)');
 		if (placementType)
 			return;
 		if (activeTool === 'select' && !node) {
+			if (!wire)
+				wire = pbFindNearbySignalWire(event);
 			if (wire) {
 				updateConnectionSelection(wire);
 				notify('已选中连线，可在右侧调整属性');
