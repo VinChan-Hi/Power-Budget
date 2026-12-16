@@ -1919,7 +1919,7 @@
 		}
 	}
 
-	function pbRequest(method, params = {}) {
+	function pbRequest(method, params = {}, timeout = 20000) {
 		const host = pbHostApi();
 		if (host && typeof host.invoke === 'function')
 			return host.invoke(method, params);
@@ -1928,7 +1928,7 @@
 			const timer = window.setTimeout(() => {
 				pbPending.delete(id);
 				reject(new Error('EDA 桥接无响应：请从嘉立创 EDA 菜单打开本编辑器'));
-			}, 20000);
+			}, timeout);
 			pbPending.set(id, { resolve, reject, timer });
 			window.parent.postMessage({ __powerBudget: 1, kind: 'request', id, method, params }, '*');
 		});
@@ -4605,6 +4605,147 @@
 		}
 	}
 
+	/* ---------- PDF 导出：当前流程图 + 已绑定原理图 ---------- */
+
+	function pbFlowchartExportCss() {
+		const chunks = [];
+		for (const style of document.querySelectorAll('style')) {
+			if (style.textContent)
+				chunks.push(style.textContent);
+		}
+		if (!chunks.length) {
+			for (const sheet of document.styleSheets) {
+				try {
+					chunks.push([...sheet.cssRules].map(rule => rule.cssText).join('\n'));
+				}
+				catch {
+					// 跨域样式表跳过
+				}
+			}
+		}
+		return chunks.join('\n').replace(/@font-face\s*\{[^}]*\}/g, '');
+	}
+
+	async function pbRenderFlowchartImage() {
+		await document.fonts?.ready;
+		const source = diagram.cloneNode(true);
+		source.querySelectorAll('.placement-preview, .connection-preview, .resize-handles, .network-resize-control, .connection-anchor-preview, #connection-anchor-preview').forEach(element => element.remove());
+		source.querySelectorAll('.selected').forEach(element => element.classList.remove('selected'));
+		source.removeAttribute('class');
+		source.removeAttribute('id');
+		source.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+		source.setAttribute('viewBox', '0 0 1080 700');
+		source.setAttribute('width', '2160');
+		source.setAttribute('height', '1400');
+		const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+		style.textContent = pbFlowchartExportCss();
+		source.insertBefore(style, source.firstChild);
+		const xml = new XMLSerializer().serializeToString(source);
+		const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
+		try {
+			const image = new Image();
+			await new Promise((resolve, reject) => {
+				image.onload = resolve;
+				image.onerror = () => reject(new Error('流程图渲染失败'));
+				image.src = url;
+			});
+			const canvas = document.createElement('canvas');
+			canvas.width = 2160;
+			canvas.height = 1400;
+			const context = canvas.getContext('2d');
+			context.fillStyle = getComputedStyle(diagram).backgroundColor || '#f7f3e8';
+			context.fillRect(0, 0, canvas.width, canvas.height);
+			context.drawImage(image, 0, 0, canvas.width, canvas.height);
+			const blob = await new Promise((resolve, reject) => {
+				canvas.toBlob(value => value ? resolve(value) : reject(new Error('流程图图片生成失败')), 'image/png');
+			});
+			const base64 = await new Promise((resolve, reject) => {
+				const reader = new FileReader();
+				reader.onload = () => {
+					const result = String(reader.result || '');
+					resolve(result.includes(',') ? result.slice(result.indexOf(',') + 1) : result);
+				};
+				reader.onerror = () => reject(reader.error || new Error('读取流程图图片失败'));
+				reader.readAsDataURL(blob);
+			});
+			return { base64, width: canvas.width, height: canvas.height };
+		}
+		finally {
+			URL.revokeObjectURL(url);
+		}
+	}
+
+	function pbCollectBoundSchematicPages() {
+		const pages = [];
+		const seen = new Set();
+		for (const node of diagram.querySelectorAll('.flow-node:not(.placement-preview)')) {
+			const circuit = pbBindingOf(node)?.circuit;
+			if (!circuit || typeof circuit !== 'object')
+				continue;
+			if (!circuit.pageUuid && !circuit.pageName && !circuit.schematicUuid && !circuit.schematicName)
+				continue;
+			const key = circuit.pageUuid || `${circuit.schematicUuid || ''}|${circuit.schematicName || ''}|${circuit.pageName || ''}`;
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			pages.push({
+				pageUuid: circuit.pageUuid,
+				pageName: circuit.pageName,
+				schematicUuid: circuit.schematicUuid,
+				schematicName: circuit.schematicName,
+			});
+		}
+		return pages;
+	}
+
+	let pbPdfBusy = false;
+
+	async function pbExportPdf() {
+		if (pbPdfBusy)
+			return;
+		pbPdfBusy = true;
+		const button = document.querySelector('#export-pdf-button');
+		if (button) {
+			button.disabled = true;
+			button.textContent = 'PDF…';
+		}
+		try {
+			const pages = pbCollectBoundSchematicPages();
+			pbLog(`正在生成 PDF：流程图 + ${pages.length} 张已绑定原理图页面…`);
+			const image = await pbRenderFlowchartImage();
+			const result = await pbRequest('exportPdf', {
+				fileName: `${activeDocument.title || '流程图'}.pdf`,
+				flowImage: image.base64,
+				flowWidth: image.width,
+				flowHeight: image.height,
+				pages,
+			}, 180000);
+			if (!result?.ok) {
+				const message = result?.error || '导出失败';
+				pbLog(`PDF 导出失败：${message}`);
+				notify(`PDF 导出失败：${message}`);
+				return;
+			}
+			for (const warning of result.warnings || [])
+				pbLog(`PDF：${warning}`);
+			for (const skipped of result.skipped || [])
+				pbLog(`PDF：已跳过非当前工程的原理图 ${skipped}`);
+			pbLog(`PDF 导出完成：${result.fileName}（流程图 ${result.flowchartPages} 页 + 原理图 ${result.schematicPages} 页）`);
+			notify(`已导出 PDF：${result.fileName}`);
+		}
+		catch (error) {
+			pbLog(`PDF 导出失败：${error.message}`);
+			notify(`PDF 导出失败：${error.message}`);
+		}
+		finally {
+			pbPdfBusy = false;
+			if (button) {
+				button.disabled = false;
+				button.textContent = 'PDF';
+			}
+		}
+	}
+
 	function pbImportFlow(file) {
 		if (!file)
 			return;
@@ -5284,6 +5425,7 @@
 		if (modal)
 			modal.hidden = true;
 	});
+	document.querySelector('#export-pdf-button')?.addEventListener('click', pbExportPdf);
 	document.querySelector('#pb-bind-toggle')?.addEventListener('click', () => {
 		if (activeDocument?.projectBound)
 			pbUnbindProject();

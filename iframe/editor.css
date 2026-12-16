@@ -84,6 +84,7 @@ button { color: inherit; }
 .history-tools .tool-button { width: 27px; color: var(--accent); font-size: 19px; }
 .ai-button { height: 30px; padding: 0 11px; border: 1px solid #454545; border-radius: 5px; background: #2d2d30; color: #d4d4d4; cursor: pointer; }
 .ai-button:hover, .ai-button.active { border-color: var(--accent); background: #3a3225; }
+.ai-button:disabled { opacity: .6; cursor: wait; }
 .ai-spark { color: var(--accent); padding-right: 4px; }
 .toolbar-spacer { flex: 1 1 auto; }
 .layer-tools { gap: 2px; }

@@ -22,6 +22,7 @@ import {
 	status,
 	takePendingCircuitBinding,
 } from './engine';
+import { exportFlowchartPdf } from './pdf';
 import {
 	openFlowchartFolder,
 	openLocalFlowchart,
@@ -350,6 +351,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				String(params?.title ?? '电源预算'),
 			);
 			return true;
+
+		case 'exportPdf':
+			return exportFlowchartPdf(params ?? {});
 
 		case 'openSchematic': {
 			const context = await getContext();

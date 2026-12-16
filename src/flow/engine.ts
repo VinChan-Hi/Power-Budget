@@ -57,7 +57,7 @@ export async function getRevision(projectId: string): Promise<number> {
 	}
 }
 
-interface ProjectSchematicEntry {
+export interface ProjectSchematicEntry {
 	uuid: string;
 	name: string;
 	boardName?: string;
@@ -121,6 +121,22 @@ function contextFromPage(project: any, entry: ProjectSchematicEntry, page: { uui
 		schematicName: entry.name,
 		pageUuid: page.uuid,
 		pageName: page.name,
+	};
+}
+
+/** 当前工程的全部原理图与图页（用于校验绑定并导出 PDF） */
+export async function getProjectSchematicEntries(): Promise<{
+	projectId: string;
+	projectName: string;
+	entries: ProjectSchematicEntry[];
+}> {
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	if (!info)
+		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
+	return {
+		projectId: String(info.uuid),
+		projectName: projectDisplayName(info),
+		entries: collectProjectSchematics(info),
 	};
 }
 
