@@ -22,6 +22,9 @@ const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
 if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
 const calls = [];
+const iframeCalls = [];
+// 模拟扩展更新后遗留的隐藏 iframe：close 之前 openIFrame 返回 true 但不会真正显示
+let iframeExists = true;
 const storage = new Map();
 const openDocumentCalls = [];
 const projectData = [
@@ -149,7 +152,32 @@ const eda = {
 		},
 		getExtensionUserConfig: key => storage.get(key),
 	},
-	sys_IFrame: { openIFrame: async () => true, hideIFrame: async () => true },
+	sys_IFrame: {
+		openIFrame: async () => {
+			iframeCalls.push('open');
+			if (!iframeExists)
+				iframeExists = true;
+			return true;
+		},
+		closeIFrame: async () => {
+			iframeCalls.push('close');
+			iframeExists = false;
+			return true;
+		},
+		showIFrame: async () => {
+			iframeCalls.push('show');
+			return true;
+		},
+		hideIFrame: async () => {
+			iframeCalls.push('hide');
+			return true;
+		},
+		modifyIFrame: async () => {
+			iframeCalls.push('modify');
+			return true;
+		},
+		isIFrameAlreadyExist: async () => false,
+	},
 	sys_Dialog: { showInformationMessage: () => undefined },
 	sys_I18n: { text: () => '电源预算' },
 };
@@ -182,6 +210,17 @@ const required = [
 	'powerBudgetFocusCircuit',
 ];
 const missing = required.filter(name => !names.includes(name));
+
+// 回归：EDA 4.1.128 的 isIFrameAlreadyExist 不可靠，首次打开必须清理残留 iframe 后再 open/show
+iframeCalls.length = 0;
+await exported.openFlowEditor();
+if (iframeCalls[0] !== 'close' || iframeCalls.indexOf('open') === -1 || iframeCalls.indexOf('show') < iframeCalls.indexOf('open'))
+	throw new Error(`openFlowEditor 未正确清理/显示残留 iframe：${iframeCalls.join(' → ')}`);
+// 同一扩展实例内再次打开不应重复关闭已有窗口
+iframeCalls.length = 0;
+await exported.openFlowEditor();
+if (iframeCalls.includes('close'))
+	throw new Error(`openFlowEditor 在窗口已打开时重复 close：${iframeCalls.join(' → ')}`);
 
 const status = await exported.powerBudgetStatus();
 const devices = await exported.powerBudgetSearchDevices('AMS1117');

@@ -52,20 +52,58 @@ function flowWindowOpenArgs(title: string): { width: number; height: number; opt
 	return { width, height, options };
 }
 
-export async function openFlowEditor(): Promise<void> {
+const FLOW_WINDOW_ID = 'power-budget-flow-editor';
+let flowWindowOpenedThisActivation = false;
+
+/**
+ * 打开流程图窗口。
+ * EDA 4.1.128 的 sys_IFrame.isIFrameAlreadyExist 不可靠（窗口真实存在时也会返回 false），
+ * 且扩展更新后旧版本遗留的同 ID 窗口会残留为隐藏窗口，导致 openIFrame 返回 true 但界面无反应。
+ * 因此本扩展实例第一次打开前先清理残留窗口，打开后再显式 show 并恢复展开尺寸。
+ */
+async function showFlowWindow(): Promise<void> {
 	ensureBridge();
 	const args = flowWindowOpenArgs('电源树驱动的硬件开发');
-	const opened = await eda.sys_IFrame.openIFrame(
+	const open = (): Promise<boolean> => eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
 		args.width,
 		args.height,
-		'power-budget-flow-editor',
+		FLOW_WINDOW_ID,
 		args.options,
 	);
+	if (!flowWindowOpenedThisActivation) {
+		try { await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID); } catch {}
+		await new Promise(resolve => setTimeout(resolve, 400));
+	}
+	let opened = await open();
 	if (!opened) {
+		try { await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID); } catch {}
+		await new Promise(resolve => setTimeout(resolve, 400));
+		opened = await open();
+	}
+	if (!opened)
+		throw new Error('无法打开电源预算流程图编辑器');
+	flowWindowOpenedThisActivation = true;
+	try { await eda.sys_IFrame.showIFrame(FLOW_WINDOW_ID); } catch {}
+	if (isFlowWindowCollapsed())
 		await expandFlowWindow();
-		if (!(await eda.sys_IFrame.isIFrameAlreadyExist('power-budget-flow-editor')))
-			throw new Error('无法打开电源预算流程图编辑器');
+}
+
+export async function openFlowEditor(): Promise<void> {
+	try {
+		await showFlowWindow();
+	}
+	catch (error) {
+		try {
+			eda.sys_Dialog.showInformationMessage(
+				`无法打开流程图编辑器：${String((error as Error)?.message || error)}`,
+				'电源预算',
+			);
+		}
+		catch {
+			// 对话框不可用时仍向上抛错
+		}
+		throw error;
 	}
 }
 
@@ -121,17 +159,7 @@ export async function bindCircuitToFlowMenu(): Promise<void> {
 		return;
 	}
 	setPendingCircuitBinding(selection);
-	const args = flowWindowOpenArgs('电源树驱动的硬件开发');
-	const opened = await eda.sys_IFrame.openIFrame(
-		'/iframe/index.html',
-		args.width,
-		args.height,
-		'power-budget-flow-editor',
-		args.options,
-	);
-	// 窗口已存在时 openIFrame 可能返回 true，不能依赖返回值判断是否需要展开
-	if (!opened)
-		await expandFlowWindow();
+	await showFlowWindow();
 }
 
 /* ------------------------------------------------------------------ */

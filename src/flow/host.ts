@@ -180,15 +180,15 @@ async function applyWindowRect(target: FlowWindowRect, state: 'expanded' | 'coll
 /** 把流程图窗口从隐藏/收起状态恢复为原尺寸（有保存的展开位置时回到该位置） */
 export async function expandFlowWindow(): Promise<boolean> {
 	try {
-		const exists = await (eda as any).sys_IFrame.isIFrameAlreadyExist(FLOW_WINDOW_ID);
-		if (!exists)
-			return false;
+		let shown = false;
 		try {
-			await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID);
+			shown = Boolean(await (eda as any).sys_IFrame.showIFrame(FLOW_WINDOW_ID));
 		}
 		catch {
-			// 窗口未隐藏时忽略
+			shown = false;
 		}
+		if (!shown)
+			return false;
 		const expanded = prepareFlowWindowLayout();
 		const target: FlowWindowRect = {
 			x: expanded.x,
