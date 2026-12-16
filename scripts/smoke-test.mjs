@@ -211,6 +211,24 @@ const required = [
 ];
 const missing = required.filter(name => !names.includes(name));
 
+// 回归：EDA 扩展沙箱会在 with(sandbox) 中把 Function 等浏览器全局置为 undefined。
+// @pdf-lib/fontkit 依赖在模块顶层访问 Function.prototype，入口必须自带本地 Function 声明。
+const sandboxBlocked = [
+	'window', 'self', 'document', 'URL', 'Image', 'localStorage', 'indexedDB', 'location',
+	'navigator', 'postMessage', 'sessionStorage', 'eval', 'Function', 'queueMicrotask',
+	'structuredClone', 'fetch', 'alert', 'AbortController', 'AbortSignal', 'Event', 'EventTarget',
+	'CustomEvent', 'Headers', 'Request', 'Response', 'WebSocket', 'XMLHttpRequest', 'BroadcastChannel',
+	'Worker', 'SharedWorker', 'MessageChannel', 'MessageEvent', 'MessagePort', 'URLSearchParams',
+];
+const sandbox = { eda, external: {}, setTimeout, setInterval, crypto: globalThis.crypto };
+for (const name of sandboxBlocked)
+	sandbox[name] = undefined;
+const SandboxAsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const sandboxRun = new SandboxAsyncFunction('sandbox', `with (sandbox) { ${code}\n; return Object.keys(edaEsbuildExportName); }`);
+const sandboxExports = await sandboxRun(sandbox);
+if (!sandboxExports.includes('openFlowEditor') || !sandboxExports.includes('powerBudgetStatus'))
+	throw new Error('扩展入口在 EDA 沙箱（Function 为 undefined）中无法加载');
+
 // 回归：EDA 4.1.128 的 isIFrameAlreadyExist 不可靠，首次打开必须清理残留 iframe 后再 open/show
 iframeCalls.length = 0;
 await exported.openFlowEditor();

@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.4.18
+
+- 真正修复 0.4.16/0.4.17 导入后「流程图编辑器」菜单点击无响应：新增的 `@pdf-lib/fontkit` 依赖在模块顶层访问 `Function.prototype`，而 EDA 扩展沙箱把 `Function` 置为 `undefined`，导致整个入口模块加载失败。构建时在入口作用域注入 `const Function = (function(){}).constructor;` 兼容声明。
+- 窗口打开逻辑改用 `globalThis` 记录上次成功打开的扩展版本，只有扩展更新后的首次打开才清理旧 iframe 并等待重建，避免每次点击菜单都重启窗口；打开后始终 show 并恢复展开尺寸。
+- 冒烟测试新增 EDA 沙箱（`with(sandbox)`、`Function` 为 undefined）入口加载回归。
+
 ## 0.4.17
 
 - 修复扩展更新后「高级 → 电源预算 → 流程图编辑器」点击无响应：EDA 4.1.128 的 `isIFrameAlreadyExist` 不可靠，且旧版本残留的同 ID 隐藏 iframe 会让 `openIFrame` 返回 true 却不显示。

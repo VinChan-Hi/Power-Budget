@@ -10,6 +10,7 @@
  *   lceda-pro invoke --session <id> --ext-uuid <uuid> --fn powerBudgetSync
  */
 import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from './flow/types';
+import extensionConfig from '../extension.json' with { type: 'json' };
 import {
 	applyFlowGraph,
 	captureSelection,
@@ -53,13 +54,35 @@ function flowWindowOpenArgs(title: string): { width: number; height: number; opt
 }
 
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
-let flowWindowOpenedThisActivation = false;
+const FLOW_WINDOW_STATE_KEY = '__powerBudgetFlowWindowVersion';
+
+/**
+ * EDA 可能在每次菜单点击时重新执行入口脚本，模块级变量不可靠；
+ * 用 globalThis 记录上次成功打开窗口的扩展版本，版本变化（扩展更新）时才清理旧窗口。
+ */
+function flowWindowNeedsFreshOpen(): boolean {
+	try {
+		return (globalThis as any)[FLOW_WINDOW_STATE_KEY] !== extensionConfig.version;
+	}
+	catch {
+		return true;
+	}
+}
+
+function markFlowWindowOpened(): void {
+	try {
+		(globalThis as any)[FLOW_WINDOW_STATE_KEY] = extensionConfig.version;
+	}
+	catch {
+		// 无法写入全局标记时仍允许打开
+	}
+}
 
 /**
  * 打开流程图窗口。
  * EDA 4.1.128 的 sys_IFrame.isIFrameAlreadyExist 不可靠（窗口真实存在时也会返回 false），
  * 且扩展更新后旧版本遗留的同 ID 窗口会残留为隐藏窗口，导致 openIFrame 返回 true 但界面无反应。
- * 因此本扩展实例第一次打开前先清理残留窗口，打开后再显式 show 并恢复展开尺寸。
+ * 因此版本变化后的首次打开先清理残留窗口，打开后再显式 show 并恢复展开尺寸。
  */
 async function showFlowWindow(): Promise<void> {
 	ensureBridge();
@@ -71,7 +94,7 @@ async function showFlowWindow(): Promise<void> {
 		FLOW_WINDOW_ID,
 		args.options,
 	);
-	if (!flowWindowOpenedThisActivation) {
+	if (flowWindowNeedsFreshOpen()) {
 		try { await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID); } catch {}
 		await new Promise(resolve => setTimeout(resolve, 400));
 	}
@@ -83,10 +106,9 @@ async function showFlowWindow(): Promise<void> {
 	}
 	if (!opened)
 		throw new Error('无法打开电源预算流程图编辑器');
-	flowWindowOpenedThisActivation = true;
+	markFlowWindowOpened();
 	try { await eda.sys_IFrame.showIFrame(FLOW_WINDOW_ID); } catch {}
-	if (isFlowWindowCollapsed())
-		await expandFlowWindow();
+	await expandFlowWindow();
 }
 
 export async function openFlowEditor(): Promise<void> {
