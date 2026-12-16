@@ -397,10 +397,10 @@
 		const nodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)');
 		const groups = [
 			{ type: 'positive', title: '正极节点' },
+			{ type: 'negative', title: '负极节点' },
 			{ type: 'convert', title: '变换节点' },
 			{ type: 'process', title: '处理节点' },
 			{ type: 'ground', title: '地网络' },
-			{ type: 'negative', title: '负极节点' },
 		];
 		const selectedNode = selectedNodeId
 			? diagram.querySelector(`.flow-node[data-node-id="${selectedNodeId}"]`)

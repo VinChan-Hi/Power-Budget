@@ -628,6 +628,7 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 /* 收起按钮位于节点面板右侧，与流程图节点用分隔线隔开 */
 .tab-separator { align-self: center; height: 22px; margin: 0 8px; }
 .tab-row > #pb-collapse { align-self: center; flex: 0 0 auto; }
+.tab-row > #pb-bind-toggle { align-self: center; flex: 0 0 auto; margin-right: 2px; }
 
 .circuit-actions { display: flex; gap: 6px; }
 

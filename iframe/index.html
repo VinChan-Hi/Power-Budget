@@ -15,6 +15,7 @@
 						<button class="icon-button" id="scroll-left" aria-label="向左浏览流程图" title="向左浏览">‹</button>
 						<button class="icon-button" id="scroll-right" aria-label="向右浏览流程图" title="向右浏览">›</button>
 					</div>
+					<button class="ai-button" id="pb-bind-toggle" type="button" title="点击联动当前工程">联动</button>
 					<div class="node-palette" aria-label="添加节点">
 						<button class="palette-button" data-place="positive" title="添加正极 (Q)"><span class="node-symbol positive">+</span>正极</button>
 						<button class="palette-button" data-place="convert" title="添加变换 (W)"><span class="node-symbol convert">◇</span>变换</button>
@@ -37,7 +38,6 @@
 						<button class="tool-button" id="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做">›</button>
 					</div>
 					<div class="toolbar-separator"></div>
-					<button class="ai-button" id="toggle-ai">AI</button>
 					<div class="tools-menu-anchor">
 						<button class="ai-button" id="file-menu-button" aria-haspopup="true" aria-expanded="false">文件</button>
 						<div class="tools-menu" id="file-menu" hidden>
@@ -47,7 +47,7 @@
 							<button id="file-import" type="button">导入流程图工程</button>
 						</div>
 					</div>
-					<button class="ai-button" id="pb-bind-toggle" type="button" title="点击联动当前工程">联动</button>
+					<button class="ai-button" id="toggle-ai">AI</button>
 					<input type="file" id="file-import-input" accept=".json,application/json" hidden />
 					<div class="toolbar-spacer"></div>
 					<div class="layer-tools" aria-label="图层">
@@ -189,7 +189,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.8</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.9</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
