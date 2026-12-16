@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.4.14
+
+- 界面字体统一替换为思源黑体 CN（Source Han Sans CN）：Normal 用于常规字重，Bold 用于粗体，覆盖检查器、AI 面板、日志、流程图文字与工具栏。
+- 字体文件放入 `font/`：`SourceHanSansCN-Normal.otf`、`SourceHanSansCN-Bold.otf`（来自官方 adobe-fonts/source-han-sans 2.005R）。
+
 ## 0.4.13
 
 - 顶部节点按钮重新分组：正极/负极｜变换/处理｜地网络，分组之间加入窄竖线分隔。
