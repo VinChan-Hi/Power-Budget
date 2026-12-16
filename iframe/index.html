@@ -16,6 +16,7 @@
 						<button class="icon-button" id="scroll-right" aria-label="向右浏览流程图" title="向右浏览">›</button>
 					</div>
 					<button class="ai-button" id="pb-bind-toggle" type="button" title="点击联动当前工程">联动</button>
+					<button class="ai-button" id="pb-cancel-bind" type="button" title="取消绑定" hidden>取消</button>
 					<div class="node-palette" aria-label="添加节点">
 						<button class="palette-button" data-place="positive" title="添加正极 (Q)"><span class="node-symbol positive">+</span>正极</button>
 						<button class="palette-button" data-place="negative" title="添加负极 (R)"><span class="node-symbol negative">−</span>负极</button>
@@ -50,10 +51,11 @@
 							<button id="flow-manager-open" type="button">流程图管理…</button>
 						</div>
 					</div>
-					<button class="ai-button" id="toggle-ai">AI</button>
 					<button class="ai-button" id="export-pdf-button" type="button" title="导出当前流程图与已绑定原理图为 PDF">PDF</button>
 					<input type="file" id="file-import-input" accept=".json,application/json" hidden />
 					<div class="toolbar-spacer"></div>
+					<button class="ai-button" id="toggle-ai">AI</button>
+					<div class="toolbar-separator"></div>
 					<div class="layer-tools" aria-label="图层">
 						<button class="connection-mode-button active" id="connect-one-way" aria-label="单向连线" aria-pressed="true" title="单向连线（` 切换方向）">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h16M15 7l5 5-5 5" /></svg>
@@ -193,7 +195,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.20</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.21</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -208,6 +210,7 @@
 					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="询问电源设计相关问题…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送">↑</button></div></form>
 				</aside>
 			</main>
+			<div class="pb-pick-hint" id="pb-pick-hint" hidden>点击节点绑定原理图，点击取消退出绑定</div>
 			<div class="toast" id="toast" role="status" aria-live="polite"></div>
 			<div class="modal-backdrop" id="modal" hidden>
 				<div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">

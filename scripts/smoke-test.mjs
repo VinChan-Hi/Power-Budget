@@ -482,6 +482,28 @@ if (!iframeHtml.includes('id="tab-context-menu"'))
 	failures.push('缺少 Tab 右键菜单');
 if (!iframeHtml.includes('id="pb-bind-toggle"'))
 	failures.push('缺少联动 / 断联切换按钮');
+if (!iframeHtml.includes('id="pb-cancel-bind"') || !iframeHtml.includes('id="pb-pick-hint"'))
+	failures.push('缺少绑定取消按钮或底部绑定提示');
+if (!iframeEditor.includes('function pbCancelPickCircuit') || !iframeEditor.includes('function pbSyncPickState'))
+	failures.push('缺少绑定取消/提示状态逻辑');
+const aiToolIndex = iframeHtml.indexOf('id="toggle-ai"');
+const pdfToolIndex = iframeHtml.indexOf('id="export-pdf-button"');
+const spacerToolIndex = iframeHtml.indexOf('class="toolbar-spacer"');
+const arrowToolIndex = iframeHtml.indexOf('id="connect-one-way"');
+if (!(pdfToolIndex > iframeHtml.indexOf('id="file-menu-button"') && pdfToolIndex < spacerToolIndex && spacerToolIndex < aiToolIndex && aiToolIndex < arrowToolIndex))
+	failures.push('工具栏 AI / PDF 按钮位置不符合预期');
+const baseWindowTitle = '电源树驱动的硬件开发';
+const guideWindowTitle = `${baseWindowTitle}（选中原理图后点击绑定）`;
+if (!iframeEditor.includes(baseWindowTitle) || !iframeEditor.includes(guideWindowTitle) || !iframeEditor.includes('function pbSyncWindowTitle'))
+	failures.push('窗口标题未按展开/收起状态切换');
+const baseWindowTitleEscaped = [...baseWindowTitle].map((char) => {
+	const codePoint = char.codePointAt(0);
+	return codePoint > 127 ? `\\u${codePoint.toString(16).toUpperCase().padStart(4, '0')}` : char;
+}).join('');
+if (!code.includes(baseWindowTitleEscaped))
+	failures.push('宿主窗口基础标题缺失');
+if (!iframeCss.includes('#pb-cancel-bind { border-color: #d9536a') || !iframeCss.includes('.pb-pick-hint'))
+	failures.push('缺少取消按钮红色样式或底部绑定提示样式');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

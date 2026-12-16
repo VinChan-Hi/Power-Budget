@@ -4194,6 +4194,22 @@
 	}
 
 	let pbCollapsedNodeTitle = null;
+	const PB_WINDOW_TITLE = '电源树驱动的硬件开发';
+	const PB_WINDOW_TITLE_GUIDE = '电源树驱动的硬件开发（选中原理图后点击绑定）';
+	let pbWindowTitleSynced = null;
+
+	function pbSyncWindowTitle() {
+		const title = document.body.classList.contains('pb-collapsed') ? PB_WINDOW_TITLE_GUIDE : PB_WINDOW_TITLE;
+		if (title === pbWindowTitleSynced)
+			return;
+		pbWindowTitleSynced = title;
+		pbRequest('setWindowTitle', { title }).then((applied) => {
+			if (applied === false)
+				pbWindowTitleSynced = null;
+		}).catch(() => {
+			pbWindowTitleSynced = null;
+		});
+	}
 
 	function pbCollapsedText() {
 		const doc = activeDocument ? pbDocumentLabel(activeDocument) : '流程图';
@@ -4262,6 +4278,39 @@
 
 	let pbPickCircuit = null;
 
+	function pbSyncPickState() {
+		const picking = Boolean(pbPickCircuit);
+		document.body.classList.toggle('pb-picking', picking);
+		const cancel = document.querySelector('#pb-cancel-bind');
+		if (cancel)
+			cancel.hidden = !picking;
+		const hint = document.querySelector('#pb-pick-hint');
+		if (hint)
+			hint.hidden = !picking;
+	}
+
+	async function pbCancelPickCircuit() {
+		if (!pbPickCircuit)
+			return;
+		try {
+			await pbRequest('takePendingBind');
+		}
+		catch {
+			// 清理待绑定队列失败时仍取消本地状态
+		}
+		pbPickCircuit = null;
+		pbPrepareCollapsed(null);
+		pbSyncPickState();
+		try {
+			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight, rect: pbCurrentRect() });
+			window.setTimeout(pbSyncCollapsedState, 80);
+			window.setTimeout(pbSyncCollapsedState, 300);
+		}
+		catch (error) {
+			notify(`取消失败：${error.message}`);
+		}
+	}
+
 	async function pbEnterPickCircuit(selection) {
 		if (!selection?.count)
 			return false;
@@ -4276,8 +4325,7 @@
 				// 展开失败时仍保留待绑定状态，用户可手动点「展开」
 			}
 		}
-		document.body.classList.add('pb-picking');
-		notify('已捕获电路：选择目标流程图并点击节点完成绑定');
+		pbSyncPickState();
 		pbLog(`待绑定电路：${pbCircuitSummary(selection)}；选择目标流程图并点击节点完成绑定`);
 		if (inspectorMode !== 'tree') {
 			inspectorMode = 'tree';
@@ -5408,6 +5456,7 @@
 		else
 			pbBindProject();
 	});
+	document.querySelector('#pb-cancel-bind')?.addEventListener('click', pbCancelPickCircuit);
 	document.querySelector('#tab-context-rename')?.addEventListener('click', () => {
 		const doc = contextTabDocument;
 		hideTabContextMenu();
@@ -5469,7 +5518,7 @@
 				pbSetBinding(node, { ...pbBindingOf(node), circuit: pbPickCircuit });
 				const summary = pbCircuitSummary(pbPickCircuit);
 				pbPickCircuit = null;
-				document.body.classList.remove('pb-picking');
+				pbSyncPickState();
 				pbRenderBindingFields();
 				notify('电路已绑定到节点');
 				pbLog(`已绑定电路到节点：${summary}`);
@@ -5503,6 +5552,7 @@
 			if (title)
 				title.textContent = pbCollapsedText();
 		}
+		pbSyncWindowTitle();
 	}
 	window.addEventListener('resize', pbSyncCollapsedState);
 	pbSyncCollapsedState();
@@ -5544,7 +5594,7 @@
 	});
 	pbRenderBindingFields();
 	pbUpdateBindButton();
-	pbRequest('setWindowTitle', { title: '电源树驱动的硬件开发' }).catch(() => {});
+	pbSyncWindowTitle();
 	pbRefreshContext().then(async (connected) => {
 		if (!connected)
 			return;
