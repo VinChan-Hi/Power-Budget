@@ -1429,8 +1429,6 @@
 	document.querySelector('#connect-two-way').addEventListener('click', () => setConnectionMode('two-way'));
 
 	diagram.addEventListener('click', (event) => {
-		const dragged = pbNodeDragMoved;
-		pbNodeDragMoved = false;
 		const node = event.target.closest('.flow-node');
 		let wire = event.target.closest('.wire:not(.connection-preview)');
 		if (placementType)
@@ -1460,11 +1458,6 @@
 		else if (activeTool === 'select') {
 			updateSelection(node);
 			notify(`已选中「${node.dataset.title || '流程节点'}」`);
-			const circuit = pbBindingOf(node)?.circuit;
-			if (!dragged && circuit?.primitiveIds?.length) {
-				const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
-				pbJumpToCircuit(circuit, nodeTitle);
-			}
 		}
 	});
 
@@ -1490,11 +1483,9 @@
 	let dragOrigin = null;
 	let resizeTarget = null;
 	let resizeOrigin = null;
-	let pbNodeDragMoved = false;
 	diagram.addEventListener('pointerdown', (event) => {
 		if (event.button !== 0 || activeTool !== 'select' || placementType)
 			return;
-		pbNodeDragMoved = false;
 		const resizeHandle = event.target.closest('.network-resize-handle');
 		if (resizeHandle) {
 			const control = resizeHandle.closest('.network-resize-control');
@@ -1554,7 +1545,6 @@
 				if (!resizeOrigin.moved) {
 					snapshot();
 					resizeOrigin.moved = true;
-					pbNodeDragMoved = true;
 				}
 				resizeGroundNode(resizeTarget, width, height);
 				updateConnectedWires(resizeTarget);
@@ -1568,7 +1558,6 @@
 		const dy = point.y - dragOrigin.pointerY;
 		if (!dragOrigin.moved && Math.abs(dx) + Math.abs(dy) > 3) {
 			dragOrigin.moved = true;
-			pbNodeDragMoved = true;
 			snapshot();
 		}
 		if (dragOrigin.moved) {
@@ -5475,6 +5464,19 @@
 				pbLog(`已绑定电路到节点：${summary}`);
 			}
 		}
+	});
+
+	diagram.addEventListener('dblclick', (event) => {
+		const node = event.target.closest?.('.flow-node:not(.placement-preview)');
+		if (!node)
+			return;
+		const circuit = pbBindingOf(node).circuit;
+		if (!circuit?.primitiveIds?.length)
+			return;
+		event.preventDefault();
+		event.stopPropagation();
+		const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
+		pbJumpToCircuit(circuit, nodeTitle);
 	});
 
 	window.setInterval(() => pbPollPendingBind(), 400);

@@ -488,6 +488,8 @@ if (!iframeEditor.includes('tab-dirty'))
 	failures.push('缺少未保存修改星标');
 if (!iframeEditor.includes('event.code !== \'KeyS\''))
 	failures.push('缺少 Ctrl+S 保存监听');
+if (!iframeEditor.includes("diagram.addEventListener('dblclick'") || iframeEditor.includes('pbNodeDragMoved'))
+	failures.push('节点跳转应为双击触发，且单击不应带跳转防误触状态');
 if (!iframeEditor.includes("pbRequest('saveImportedFlow'"))
 	failures.push('导入流程图绑定时未调用工程副本保存');
 if (!iframeHtml.includes('class="ground-layer"') || !iframeHtml.includes('class="flow-layer"'))
