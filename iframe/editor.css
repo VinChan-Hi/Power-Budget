@@ -263,8 +263,8 @@ button { color: inherit; }
 .suggestion-list button { width: 100%; padding: 7px 9px; border: 1px solid var(--border-soft); border-radius: 5px; background: var(--card-bg); color: #66748a; text-align: left; cursor: pointer; font-size: 10px; }
 .suggestion-list button:hover { border-color: #d6a64f; color: #856019; }
 .chat-compose { margin: 10px 12px 13px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--card-bg); }
-.chat-compose textarea { width: 100%; border: 0; outline: 0; color: #3c495d; resize: none; font-size: 11px; }
-.chat-compose textarea::placeholder { color: #a4adba; }
+.chat-compose textarea { width: 100%; border: 0; outline: 0; background: #fffaf0; color: #111111; caret-color: #111111; color-scheme: light; resize: none; font-size: 11px; }
+.chat-compose textarea::placeholder { color: #9b9488; }
 .chat-compose > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #a2acb8; font-size: 9px; }
 .send-button { display: grid; place-items: center; width: 27px; height: 27px; border: 0; border-radius: 6px; background: #b58124; color: #fff; cursor: pointer; font-size: 17px; }
 .send-button:disabled { opacity: .45; cursor: not-allowed; }
