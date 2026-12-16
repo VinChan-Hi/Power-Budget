@@ -197,7 +197,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.2</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.3</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -208,7 +208,17 @@
 							<button class="icon-button" id="close-ai" aria-label="关闭 AI 面板">×</button>
 						</div>
 					</div>
-					<div class="ai-context"><span class="context-spark">✦</span><div><strong>当前上下文</strong><span>当前流程图</span></div><button class="icon-button">⌄</button></div>
+					<div class="ai-context">
+						<span class="context-spark">✦</span>
+						<div class="ai-context-copy">
+							<strong>当前上下文</strong>
+							<select id="ai-context-select" class="ai-context-select" aria-label="切换预算助手上下文" title="选择要发送给预算助手的上下文">
+								<option value="flow">当前流程图</option>
+								<option value="selection">当前选中节点</option>
+								<option value="schematic">当前原理图</option>
+							</select>
+						</div>
+					</div>
 					<div class="ai-config-banner" id="ai-config-banner" hidden>
 						<div class="ai-config-banner-copy">
 							<strong>使用预算助手前请先配置</strong>
@@ -217,7 +227,17 @@
 						<button id="ai-config-banner-button" type="button">去配置</button>
 					</div>
 					<div class="chat-messages" id="chat-messages">
-						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>预算助手</b><p>你好！我是预算助手。我可以结合当前流程图的节点、电源规格和连线，帮你分析电源树、检查整机功耗预算，并给出设计建议。</p><p class="ai-capability-note">当前版本先提供对话和分析；原理图修改、PCB 与嘉立创 SKILL 工具将在后续版本接入。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
+						<div class="assistant-message">
+							<div class="assistant-message-head">
+								<span class="assistant-avatar"><img src="../images/logo.png" alt="" draggable="false" /></span>
+								<b>预算助手</b>
+							</div>
+							<div class="assistant-message-body">
+								<p class="ai-message-text">你好！我是预算助手。我可以结合当前上下文中的节点、电源规格和连线，帮你分析电源树、检查整机功耗预算，并给出设计建议。</p>
+								<p class="ai-capability-note">当前版本先提供对话和分析；原理图修改、PCB 与嘉立创 SKILL 工具将在后续版本接入。</p>
+								<div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div>
+							</div>
+						</div>
 					</div>
 					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送" disabled>↑</button></div></form>
 				</aside>

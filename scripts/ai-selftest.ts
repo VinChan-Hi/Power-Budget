@@ -55,7 +55,7 @@ assert(req.method === 'POST', 'request should use POST');
 assert(req.options.headers.Authorization === 'Bearer sk-test', 'authorization header should use stored key');
 const body = JSON.parse(req.data);
 assert(body.model === 'model-b', 'model should be sent');
-assert(body.messages[0].role === 'system' && body.messages[0].content.includes('流程图上下文'), 'system context should be included');
+assert(body.messages[0].role === 'system' && body.messages[0].content.includes('当前上下文'), 'system context should be included');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
 
 responder = async () => ({

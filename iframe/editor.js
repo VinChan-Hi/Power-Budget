@@ -54,10 +54,12 @@
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
 	const AI_HISTORY_LIMIT = 24;
+	const AI_CONTEXT_LABELS = { flow: '当前流程图', selection: '当前选中节点', schematic: '当前原理图' };
 	let pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
 	let pbAiConversation = [];
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
+	let pbAiContextType = 'flow';
 	let toastTimer;
 	let textPromptResolver = null;
 	let textPromptWithDescription = false;
@@ -2329,7 +2331,66 @@
 		}
 	}
 
-	function pbCollectAiContext() {
+	function pbAiProjectContext() {
+		if (!pbContext)
+			return null;
+		return {
+			projectId: pbContext.projectId,
+			projectName: pbContext.projectName,
+			schematicUuid: pbContext.schematicUuid,
+			schematicName: pbContext.schematicName,
+			pageUuid: pbContext.pageUuid,
+			pageName: pbContext.pageName,
+		};
+	}
+
+	function pbAiCircuitOnCurrentPage(circuit) {
+		if (!circuit || !pbContext)
+			return false;
+		if (pbContext.pageUuid && circuit.pageUuid)
+			return circuit.pageUuid === pbContext.pageUuid;
+		if (pbContext.schematicUuid && circuit.schematicUuid && circuit.schematicUuid !== pbContext.schematicUuid)
+			return false;
+		return Boolean(circuit.pageName && circuit.pageName === pbContext.pageName);
+	}
+
+	function pbAiNodeEntry(node, model) {
+		const entry = {
+			id: node.id,
+			role: node.role,
+			title: node.title,
+			description: node.description || '',
+			status: node.status,
+			position: { x: node.x, y: node.y, width: node.width, height: node.height },
+			power: node.power,
+		};
+		if (node.binding && typeof node.binding === 'object' && Object.keys(node.binding).length)
+			entry.binding = node.binding;
+		if (model) {
+			try {
+				const spec = model.specs.get(node.id);
+				const calc = {
+					inputs: [...(model.inputs.get(node.id) || [])],
+					outputs: [...(model.outputs.get(node.id) || [])],
+					voltage: [pbPowerEffectiveVoltage(model, node.id, false), pbPowerEffectiveVoltage(model, node.id, true)],
+					current: [pbPowerEffectiveCurrent(model, node.id, false), pbPowerEffectiveCurrent(model, node.id, true)],
+					power: [pbPowerEffectivePower(model, node.id, false), pbPowerEffectivePower(model, node.id, true)],
+					efficiency: [pbPowerEffectiveEfficiency(model, node.id, false), pbPowerEffectiveEfficiency(model, node.id, true)],
+					delivered: pbPowerDeliveredTotal(model, node.id),
+					required: pbPowerRequiredInputTotal(model, node.id),
+				};
+				if (spec?.conductionResistanceEnabled)
+					calc.conduction = pbPowerConductionMetrics(model, node.id, spec);
+				entry.calc = calc;
+			}
+			catch {
+				// 参数不完整时保留原始电源规格即可
+			}
+		}
+		return entry;
+	}
+
+	function pbCollectAiFlowData() {
 		const graph = pbGraph();
 		let model = null;
 		try {
@@ -2338,41 +2399,7 @@
 		catch {
 			model = null;
 		}
-		const nodes = (graph.nodes || []).map((node) => {
-			const entry = {
-				id: node.id,
-				role: node.role,
-				title: node.title,
-				description: node.description || '',
-				status: node.status,
-				position: { x: node.x, y: node.y, width: node.width, height: node.height },
-				power: node.power,
-			};
-			if (node.binding && typeof node.binding === 'object' && Object.keys(node.binding).length)
-				entry.binding = node.binding;
-			if (model) {
-				try {
-					const spec = model.specs.get(node.id);
-					const calc = {
-						inputs: [...(model.inputs.get(node.id) || [])],
-						outputs: [...(model.outputs.get(node.id) || [])],
-						voltage: [pbPowerEffectiveVoltage(model, node.id, false), pbPowerEffectiveVoltage(model, node.id, true)],
-						current: [pbPowerEffectiveCurrent(model, node.id, false), pbPowerEffectiveCurrent(model, node.id, true)],
-						power: [pbPowerEffectivePower(model, node.id, false), pbPowerEffectivePower(model, node.id, true)],
-						efficiency: [pbPowerEffectiveEfficiency(model, node.id, false), pbPowerEffectiveEfficiency(model, node.id, true)],
-						delivered: pbPowerDeliveredTotal(model, node.id),
-						required: pbPowerRequiredInputTotal(model, node.id),
-					};
-					if (spec?.conductionResistanceEnabled)
-						calc.conduction = pbPowerConductionMetrics(model, node.id, spec);
-					entry.calc = calc;
-				}
-				catch {
-					// 参数不完整时保留原始电源规格即可
-				}
-			}
-			return entry;
-		});
+		const nodes = (graph.nodes || []).map(node => pbAiNodeEntry(node, model));
 		const budget = [];
 		if (model) {
 			for (const node of nodes) {
@@ -2398,20 +2425,115 @@
 			direction: edge.direction,
 			...(edge.signal ? { signal: edge.signal } : {}),
 		}));
+		return { nodes, edges, budget };
+	}
+
+	function pbAiContextBase(data, contextType) {
 		return {
+			contextType,
+			contextLabel: AI_CONTEXT_LABELS[contextType] || AI_CONTEXT_LABELS.flow,
 			flowchartTitle: activeDocument?.title || '未命名',
-			project: pbContext ? {
-				projectId: pbContext.projectId,
-				projectName: pbContext.projectName,
-				schematicName: pbContext.schematicName,
-				pageName: pbContext.pageName,
-			} : null,
+			project: pbAiProjectContext(),
+			selectedNodeIds: [...selectedNodeIds],
+			flowchartNodeCount: data.nodes.length,
+			flowchartEdgeCount: data.edges.length,
+		};
+	}
+
+	function pbAiFlowContext(data) {
+		return {
+			...pbAiContextBase(data, 'flow'),
+			nodeCount: data.nodes.length,
+			edgeCount: data.edges.length,
+			budget: data.budget,
+			nodes: data.nodes,
+			edges: data.edges,
+		};
+	}
+
+	function pbAiSelectionContext(data) {
+		const nodeById = new Map(data.nodes.map(node => [node.id, node]));
+		const selectedIds = [...selectedNodeIds].filter(id => nodeById.has(id));
+		const selectedSet = new Set(selectedIds);
+		const nodes = data.nodes.filter(node => selectedSet.has(node.id));
+		const edges = data.edges.filter(edge => selectedSet.has(edge.from) || selectedSet.has(edge.to));
+		const connectedNodes = [];
+		const connectedIds = new Set();
+		for (const edge of edges) {
+			for (const nodeId of [edge.from, edge.to]) {
+				if (selectedSet.has(nodeId) || connectedIds.has(nodeId))
+					continue;
+				const neighbor = nodeById.get(nodeId);
+				if (neighbor) {
+					connectedIds.add(nodeId);
+					connectedNodes.push({ id: neighbor.id, role: neighbor.role, title: neighbor.title });
+				}
+			}
+		}
+		const result = {
+			...pbAiContextBase(data, 'selection'),
+			selectedNodeIds: selectedIds,
 			nodeCount: nodes.length,
 			edgeCount: edges.length,
-			budget,
+			budget: data.budget.filter(item => selectedSet.has(item.sourceId)),
 			nodes,
+			connectedNodes,
 			edges,
 		};
+		if (!selectedIds.length)
+			result.note = '当前没有选中节点；请先在画布中选中节点，或切换为其他上下文。';
+		return result;
+	}
+
+	async function pbAiSchematicContext(data) {
+		let statusError = '';
+		try {
+			const status = await pbRequest('status');
+			if (status?.context) {
+				pbContext = status.context;
+				pbRevision = Number(status.revision) || 0;
+			}
+		}
+		catch (error) {
+			statusError = String(error?.message || error);
+		}
+		let selection = null;
+		let selectionError = '';
+		try {
+			selection = await pbRequest('captureSelection');
+		}
+		catch (error) {
+			selectionError = String(error?.message || error);
+		}
+		const boundNodes = data.nodes.filter(node => node.binding && pbAiCircuitOnCurrentPage(node.binding.circuit));
+		const boundIds = new Set(boundNodes.map(node => node.id));
+		const boundEdges = data.edges.filter(edge => boundIds.has(edge.from) && boundIds.has(edge.to));
+		const result = {
+			...pbAiContextBase(data, 'schematic'),
+			project: pbAiProjectContext(),
+			nodeCount: boundNodes.length,
+			edgeCount: boundEdges.length,
+			budget: data.budget.filter(item => boundIds.has(item.sourceId)),
+			nodes: boundNodes,
+			edges: boundEdges,
+			selection,
+		};
+		if (statusError)
+			result.statusError = statusError;
+		if (selectionError)
+			result.selectionError = selectionError;
+		if (!boundNodes.length)
+			result.note = '当前原理图页中没有绑定到流程图的节点。';
+		return result;
+	}
+
+	async function pbCollectAiContext(contextType = 'flow') {
+		const data = pbCollectAiFlowData();
+		if (contextType === 'selection')
+			return pbAiSelectionContext(data);
+		if (contextType === 'schematic')
+			return await pbAiSchematicContext(data);
+		return pbAiFlowContext(data);
 	}
 
 	function pbAiScrollToBottom() {
@@ -2437,17 +2559,25 @@
 			return null;
 		const row = document.createElement('div');
 		row.className = `assistant-message${pending ? ' ai-pending' : ''}${error ? ' ai-error' : ''}`;
+		const head = document.createElement('div');
+		head.className = 'assistant-message-head';
 		const avatar = document.createElement('span');
 		avatar.className = 'assistant-avatar';
-		avatar.textContent = '✦';
-		const body = document.createElement('div');
+		const avatarImage = document.createElement('img');
+		avatarImage.src = '../images/logo.png';
+		avatarImage.alt = '';
+		avatarImage.draggable = false;
+		avatar.append(avatarImage);
 		const label = document.createElement('b');
 		label.textContent = '预算助手';
+		head.append(avatar, label);
+		const body = document.createElement('div');
+		body.className = 'assistant-message-body';
 		const textElement = document.createElement('p');
 		textElement.className = 'ai-message-text';
 		textElement.textContent = text;
-		body.append(label, textElement);
-		row.append(avatar, body);
+		body.append(textElement);
+		row.append(head, body);
 		container.append(row);
 		pbAiScrollToBottom();
 		return { row, textElement };
@@ -2466,17 +2596,23 @@
 		const input = document.querySelector('#chat-input');
 		if (input)
 			input.value = '';
+		const selectedContext = document.querySelector('#ai-context-select')?.value || pbAiContextType;
+		const contextType = Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, selectedContext) ? selectedContext : 'flow';
+		pbAiContextType = contextType;
 		pbAiAppendUserMessage(message);
 		pbAiConversation.push({ role: 'user', content: message });
 		pbAiConversation = pbAiConversation.slice(-AI_HISTORY_LIMIT);
-		const pending = pbAiAppendAssistantMessage('正在请求模型…', { pending: true });
+		const pending = pbAiAppendAssistantMessage('正在准备上下文…', { pending: true });
 		let context = null;
 		try {
-			context = pbCollectAiContext();
+			context = await pbCollectAiContext(contextType);
 		}
-		catch {
+		catch (error) {
 			context = null;
+			pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
 		}
+		if (pending)
+			pending.textElement.textContent = '正在请求模型…';
 		try {
 			const result = await pbRequest('aiChat', {
 				messages: pbAiConversation.slice(),
@@ -2530,6 +2666,11 @@
 	document.querySelector('#ai-config-close')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-cancel')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
+	document.querySelector('#ai-context-select')?.addEventListener('change', (event) => {
+		const value = String(event.target?.value || '');
+		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, value))
+			pbAiContextType = value;
+	});
 
 	document.querySelectorAll('.form-field input:not([disabled]), .form-field textarea, .form-field select').forEach((field) => {
 		field.addEventListener('change', () => {

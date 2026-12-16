@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#121c28"/><stop offset=".55" stop-color="#0a111a"/><stop offset="1" stop-color="#05080d"/>
+  </linearGradient>
+  <linearGradient id="nodeFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3f4a59"/><stop offset=".55" stop-color="#2b3441"/><stop offset="1" stop-color="#1b222b"/>
+  </linearGradient>
+  <linearGradient id="outlinePos" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd37e"/><stop offset="1" stop-color="#ff9e2e"/></linearGradient>
+  <linearGradient id="outlineNeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8be7ff"/><stop offset="1" stop-color="#2d9bff"/></linearGradient>
+  <linearGradient id="line" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fe0ff"/><stop offset=".5" stop-color="#3fa4ff"/><stop offset="1" stop-color="#1d70ff"/></linearGradient>
+  <radialGradient id="halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#2c8fff" stop-opacity=".26"/><stop offset=".62" stop-color="#1b5ec7" stop-opacity=".08"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient>
+  <pattern id="dots" width="62" height="62" patternUnits="userSpaceOnUse"><circle cx="31" cy="31" r="3.2" fill="#1c2c3d"/></pattern>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="10" result="b"/><feColorMatrix in="b" type="matrix" values="0 0 0 0 .16  0 0 0 0 .55  0 0 0 0 1  0 0 0 .85 0" result="c"/><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <clipPath id="tileClip"><rect x="44" y="44" width="936" height="936" rx="210"/></clipPath>
+</defs>
+<rect x="44" y="44" width="936" height="936" rx="210" fill="url(#bg)"/>
+<g clip-path="url(#tileClip)"><rect x="44" y="44" width="936" height="936" fill="url(#dots)"/><circle cx="512" cy="512" r="490" fill="url(#halo)"/></g>
+<rect x="44" y="44" width="936" height="936" rx="210" fill="none" stroke="#223244" stroke-width="6"/>
+<g transform="translate(512 512) rotate(-45)">
+  <g>
+            <rect x="-235" y="-334" width="470" height="196" rx="50" fill="url(#nodeFill)" stroke="url(#outlinePos)" stroke-width="14"/>
+            <rect x="-220" y="-319" width="440" height="166" rx="38" fill="none" stroke="#0b1118" stroke-opacity=".32" stroke-width="4"/>
+            <rect x="-162" y="-274" width="76" height="76" rx="10" fill="#f7f9fc"/><rect x="-38" y="-274" width="76" height="76" rx="10" fill="#f7f9fc"/><rect x="86" y="-274" width="76" height="76" rx="10" fill="#f7f9fc"/>
+        </g>
+  <g>
+            <rect x="-235" y="138" width="470" height="196" rx="50" fill="url(#nodeFill)" stroke="url(#outlineNeg)" stroke-width="14"/>
+            <rect x="-220" y="153" width="440" height="166" rx="38" fill="none" stroke="#0b1118" stroke-opacity=".32" stroke-width="4"/>
+            <rect x="-162" y="198" width="76" height="76" rx="10" fill="#f7f9fc"/><rect x="-38" y="198" width="76" height="76" rx="10" fill="#f7f9fc"/><rect x="86" y="198" width="76" height="76" rx="10" fill="#f7f9fc"/>
+        </g>
+  <g filter="url(#glow)">
+    <path d="M190 -138 V -30 H -190 V 138" fill="none" stroke="url(#line)" stroke-width="32" stroke-linejoin="round"/>
+    <path d="M190 -138 L 154 -70 L 226 -70 Z" fill="#49a9ff"/>
+    <path d="M-190 138 L -226 70 L -154 70 Z" fill="#2f8fff"/>
+  </g>
+</g>
+</svg>
