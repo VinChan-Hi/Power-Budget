@@ -52,6 +52,7 @@ button { color: inherit; }
 .node-palette { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 auto; min-width: 0; padding-right: 4px; }
 .palette-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 1px solid #454545; border-radius: 5px; background: #2d2d30; color: #c8c8c8; cursor: pointer; white-space: nowrap; font-size: 11px; transition: background .15s, border-color .15s; }
 .palette-button:hover, .palette-button.active { border-color: var(--accent); background: #3a3225; color: #fff5df; }
+.palette-separator { flex: 0 0 auto; width: 1px; height: 18px; margin: 0 1px; background: #454545; }
 .node-symbol { display: inline-grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 700; }
 .node-symbol.positive { color: #e9b957; }
 .node-symbol.convert { color: #81a8ff; }
