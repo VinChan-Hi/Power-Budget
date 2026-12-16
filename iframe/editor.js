@@ -913,10 +913,10 @@
 
 	function nodeDefinition(type) {
 		const definitions = {
-			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/>` },
+			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/><g class="node-port-icon" data-port="positive"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 14 11 V 19 M 10 15 H 18"/></g>` },
 			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 67.5, titleY: 27, shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
 			process: { title: '处理环节', cls: 'process-node', w: 135, h: 60, titleX: 67.5, titleY: 35, shape: `<rect class="node-shape" width="135" height="60"/>` },
-			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/>` },
+			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/><g class="node-port-icon" data-port="negative"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 10 15 H 18"/></g>` },
 			ground: { title: '地网络', cls: 'ground-node', w: 165, h: 90, titleX: 15, titleY: 22, shape: `<rect class="network-box" width="165" height="90" rx="10"/><text class="network-label" x="15" y="22">地网络</text>` },
 		};
 		return definitions[type] || definitions.process;
@@ -1257,21 +1257,48 @@
 		return status === 'complete' ? 'complete' : status === 'failed' ? 'failed' : 'pending';
 	}
 
+	function pbEnsureNodePortIcon(node) {
+		const role = node?.dataset.node;
+		if (role !== 'positive' && role !== 'negative')
+			return;
+		node.querySelectorAll('.node-icon, .icon-mark, .return-icon, .return-mark').forEach(element => element.remove());
+		node.querySelectorAll('.node-port-icon').forEach(element => element.remove());
+		const namespace = 'http://www.w3.org/2000/svg';
+		const icon = document.createElementNS(namespace, 'g');
+		icon.setAttribute('class', `node-port-icon node-port-${role}`);
+		icon.setAttribute('data-port', role);
+		const circle = document.createElementNS(namespace, 'circle');
+		circle.setAttribute('class', 'node-port-circle');
+		circle.setAttribute('cx', '14');
+		circle.setAttribute('cy', '15');
+		circle.setAttribute('r', '6.5');
+		const mark = document.createElementNS(namespace, 'path');
+		mark.setAttribute('class', 'node-port-mark');
+		mark.setAttribute('d', role === 'positive' ? 'M 14 11 V 19 M 10 15 H 18' : 'M 10 15 H 18');
+		icon.append(circle, mark);
+		node.append(icon);
+	}
+
 	function pbSyncStatusBadge(node) {
 		if (!node || node.classList.contains('placement-preview'))
 			return;
 		const role = node.dataset.node;
-		// 正极/负极不再显示左侧图标，状态点占据该位置
-		if (role === 'positive' || role === 'negative')
+		const needsBinding = role === 'positive' || role === 'negative';
+		// 清掉旧版本遗留的左侧图标
+		if (needsBinding)
 			node.querySelectorAll('.node-icon, .icon-mark, .return-icon, .return-mark').forEach(element => element.remove());
 
-		const needsBinding = role === 'positive' || role === 'negative';
 		const bound = pbIsCircuitBound(node);
 		let badge = node.querySelector('.status-badge');
 		if (!bound) {
 			badge?.remove();
+			if (needsBinding)
+				pbEnsureNodePortIcon(node);
 			return;
 		}
+		// 绑定原理图后隐藏「+⚪ / -⚪」，左侧显示状态点
+		if (needsBinding)
+			node.querySelectorAll('.node-port-icon').forEach(element => element.remove());
 
 		const definition = nodeDefinition(role);
 		const width = Number(node.dataset.width) || definition.w;
