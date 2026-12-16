@@ -1429,6 +1429,8 @@
 	document.querySelector('#connect-two-way').addEventListener('click', () => setConnectionMode('two-way'));
 
 	diagram.addEventListener('click', (event) => {
+		const dragged = pbNodeDragMoved;
+		pbNodeDragMoved = false;
 		const node = event.target.closest('.flow-node');
 		let wire = event.target.closest('.wire:not(.connection-preview)');
 		if (placementType)
@@ -1458,6 +1460,11 @@
 		else if (activeTool === 'select') {
 			updateSelection(node);
 			notify(`已选中「${node.dataset.title || '流程节点'}」`);
+			const circuit = pbBindingOf(node)?.circuit;
+			if (!dragged && circuit?.primitiveIds?.length) {
+				const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
+				pbJumpToCircuit(circuit, nodeTitle);
+			}
 		}
 	});
 
@@ -1483,9 +1490,11 @@
 	let dragOrigin = null;
 	let resizeTarget = null;
 	let resizeOrigin = null;
+	let pbNodeDragMoved = false;
 	diagram.addEventListener('pointerdown', (event) => {
 		if (event.button !== 0 || activeTool !== 'select' || placementType)
 			return;
+		pbNodeDragMoved = false;
 		const resizeHandle = event.target.closest('.network-resize-handle');
 		if (resizeHandle) {
 			const control = resizeHandle.closest('.network-resize-control');
@@ -1545,6 +1554,7 @@
 				if (!resizeOrigin.moved) {
 					snapshot();
 					resizeOrigin.moved = true;
+					pbNodeDragMoved = true;
 				}
 				resizeGroundNode(resizeTarget, width, height);
 				updateConnectedWires(resizeTarget);
@@ -1558,6 +1568,7 @@
 		const dy = point.y - dragOrigin.pointerY;
 		if (!dragOrigin.moved && Math.abs(dx) + Math.abs(dy) > 3) {
 			dragOrigin.moved = true;
+			pbNodeDragMoved = true;
 			snapshot();
 		}
 		if (dragOrigin.moved) {
@@ -4607,72 +4618,39 @@
 
 	/* ---------- PDF 导出：当前流程图 + 已绑定原理图 ---------- */
 
-	function pbFlowchartExportCss() {
-		const chunks = [];
-		for (const style of document.querySelectorAll('style')) {
-			if (style.textContent)
-				chunks.push(style.textContent);
-		}
-		if (!chunks.length) {
-			for (const sheet of document.styleSheets) {
-				try {
-					chunks.push([...sheet.cssRules].map(rule => rule.cssText).join('\n'));
-				}
-				catch {
-					// 跨域样式表跳过
-				}
-			}
-		}
-		return chunks.join('\n').replace(/@font-face\s*\{[^}]*\}/g, '');
-	}
-
-	async function pbRenderFlowchartImage() {
-		await document.fonts?.ready;
-		const source = diagram.cloneNode(true);
-		source.querySelectorAll('.placement-preview, .connection-preview, .resize-handles, .network-resize-control, .connection-anchor-preview, #connection-anchor-preview').forEach(element => element.remove());
-		source.querySelectorAll('.selected').forEach(element => element.classList.remove('selected'));
-		source.removeAttribute('class');
-		source.removeAttribute('id');
-		source.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-		source.setAttribute('viewBox', '0 0 1080 700');
-		source.setAttribute('width', '2160');
-		source.setAttribute('height', '1400');
-		const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-		style.textContent = pbFlowchartExportCss();
-		source.insertBefore(style, source.firstChild);
-		const xml = new XMLSerializer().serializeToString(source);
-		const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
-		try {
-			const image = new Image();
-			await new Promise((resolve, reject) => {
-				image.onload = resolve;
-				image.onerror = () => reject(new Error('流程图渲染失败'));
-				image.src = url;
-			});
-			const canvas = document.createElement('canvas');
-			canvas.width = 2160;
-			canvas.height = 1400;
-			const context = canvas.getContext('2d');
-			context.fillStyle = getComputedStyle(diagram).backgroundColor || '#f7f3e8';
-			context.fillRect(0, 0, canvas.width, canvas.height);
-			context.drawImage(image, 0, 0, canvas.width, canvas.height);
-			const blob = await new Promise((resolve, reject) => {
-				canvas.toBlob(value => value ? resolve(value) : reject(new Error('流程图图片生成失败')), 'image/png');
-			});
-			const base64 = await new Promise((resolve, reject) => {
-				const reader = new FileReader();
-				reader.onload = () => {
-					const result = String(reader.result || '');
-					resolve(result.includes(',') ? result.slice(result.indexOf(',') + 1) : result);
-				};
-				reader.onerror = () => reject(reader.error || new Error('读取流程图图片失败'));
-				reader.readAsDataURL(blob);
-			});
-			return { base64, width: canvas.width, height: canvas.height };
-		}
-		finally {
-			URL.revokeObjectURL(url);
-		}
+	function pbCollectFlowVectorData() {
+		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')].map((node) => {
+			const matrix = node.transform.baseVal.consolidate()?.matrix;
+			return {
+				id: node.dataset.nodeId,
+				role: node.dataset.node,
+				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
+				description: pbNodeDescription(node),
+				x: Math.round(matrix?.e || 0),
+				y: Math.round(matrix?.f || 0),
+				width: Number(node.dataset.width) || undefined,
+				height: Number(node.dataset.height) || undefined,
+				status: node.dataset.status || 'pending',
+				bound: pbIsCircuitBound(node),
+			};
+		});
+		const edges = [...diagram.querySelectorAll('.wire[data-connection-id]')].map((wire) => {
+			const layer = pbWireLayer(wire);
+			const points = parseWireVertices(wire);
+			return {
+				from: wire.dataset.from || '',
+				to: wire.dataset.to || '',
+				layer,
+				direction: layer === 'signal' && wire.dataset.direction === 'two-way' ? 'two-way' : 'one-way',
+				points,
+			};
+		}).filter(edge => edge.points.length > 1);
+		return {
+			title: activeDocument.title || '流程图',
+			caption: (diagram.querySelector('.canvas-caption')?.textContent || '').trim(),
+			nodes,
+			edges,
+		};
 	}
 
 	function pbCollectBoundSchematicPages() {
@@ -4711,13 +4689,11 @@
 		}
 		try {
 			const pages = pbCollectBoundSchematicPages();
-			pbLog(`正在生成 PDF：流程图 + ${pages.length} 张已绑定原理图页面…`);
-			const image = await pbRenderFlowchartImage();
+			pbLog(`正在生成矢量 PDF：流程图（电源层/信号层）+ ${pages.length} 张已绑定原理图页面…`);
+			const flow = pbCollectFlowVectorData();
 			const result = await pbRequest('exportPdf', {
 				fileName: `${activeDocument.title || '流程图'}.pdf`,
-				flowImage: image.base64,
-				flowWidth: image.width,
-				flowHeight: image.height,
+				flow,
 				pages,
 			}, 180000);
 			if (!result?.ok) {
@@ -5499,19 +5475,6 @@
 				pbLog(`已绑定电路到节点：${summary}`);
 			}
 		}
-	});
-
-	diagram.addEventListener('dblclick', (event) => {
-		const node = event.target.closest?.('.flow-node:not(.placement-preview)');
-		if (!node)
-			return;
-		const circuit = pbBindingOf(node).circuit;
-		if (!circuit?.primitiveIds?.length)
-			return;
-		event.preventDefault();
-		event.stopPropagation();
-		const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
-		pbJumpToCircuit(circuit, nodeTitle);
 	});
 
 	window.setInterval(() => pbPollPendingBind(), 400);

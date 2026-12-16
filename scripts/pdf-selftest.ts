@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { exportFlowchartPdf } from '../src/flow/pdf';
 
@@ -55,6 +56,11 @@ let savedFileName = '';
 		},
 	},
 	sys_FileSystem: {
+		getExtensionFile: async (uri: string) => {
+			const relative = String(uri || '').replace(/^\/+/, '');
+			const bytes = fs.readFileSync(path.join(process.cwd(), relative));
+			return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+		},
 		saveFile: async (blob: Blob, fileName: string) => {
 			savedBlob = blob;
 			savedFileName = fileName;
@@ -62,10 +68,23 @@ let savedFileName = '';
 	},
 };
 
-const pngBase64 = fs.readFileSync(process.env.PDF_TEST_PNG || '').toString('base64');
 const result = await exportFlowchartPdf({
 	fileName: '测试导出.pdf',
-	flowImage: pngBase64,
+	flow: {
+		title: '测试流程图',
+		caption: 'POWER BUDGET · FLOWCHART',
+		nodes: [
+			{ id: 'n1', role: 'positive', title: '动力电池', x: 80, y: 80, width: 105, height: 30, status: 'complete', bound: true },
+			{ id: 'n2', role: 'process', title: '主控处理', description: 'MCU 控制', x: 300, y: 80, width: 135, height: 60, status: 'pending', bound: true },
+			{ id: 'n3', role: 'convert', title: 'DC-DC', x: 80, y: 200, width: 135, height: 45, status: 'pending', bound: false },
+			{ id: 'n4', role: 'negative', title: '负极回流', x: 300, y: 200, width: 105, height: 30, status: 'failed', bound: false },
+			{ id: 'g1', role: 'ground', title: 'GND', x: 520, y: 380, width: 165, height: 90 },
+		],
+		edges: [
+			{ from: 'n1', to: 'n2', layer: 'power', direction: 'one-way', points: [{ x: 185, y: 95 }, { x: 300, y: 110 }] },
+			{ from: 'n2', to: 'n4', layer: 'signal', direction: 'two-way', points: [{ x: 367.5, y: 140 }, { x: 367.5, y: 200 }] },
+		],
+	},
 	pages: [
 		{ pageUuid: 'page-1' },
 		{ schematicUuid: 'sch-2', schematicName: 'Schematic2', pageName: 'P3' },
@@ -76,6 +95,8 @@ const result = await exportFlowchartPdf({
 if (!savedBlob)
 	throw new Error('saveFile was not called');
 const savedBytes = new Uint8Array(await savedBlob.arrayBuffer());
+if (process.env.PDF_TEST_OUT)
+	fs.writeFileSync(process.env.PDF_TEST_OUT, savedBytes);
 const finalDoc = await PDFDocument.load(savedBytes);
 const output = {
 	result,
