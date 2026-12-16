@@ -4610,6 +4610,7 @@
 	function pbCollectFlowVectorData() {
 		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')].map((node) => {
 			const matrix = node.transform.baseVal.consolidate()?.matrix;
+			const circuit = pbBindingOf(node)?.circuit;
 			return {
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
@@ -4621,6 +4622,16 @@
 				height: Number(node.dataset.height) || undefined,
 				status: node.dataset.status || 'pending',
 				bound: pbIsCircuitBound(node),
+				circuit: circuit && Array.isArray(circuit.primitiveIds) && circuit.primitiveIds.length
+					? {
+							primitiveIds: [...circuit.primitiveIds],
+							bbox: circuit.bbox,
+							pageUuid: circuit.pageUuid,
+							pageName: circuit.pageName,
+							schematicUuid: circuit.schematicUuid,
+							schematicName: circuit.schematicName,
+						}
+					: undefined,
 			};
 		});
 		const edges = [...diagram.querySelectorAll('.wire[data-connection-id]')].map((wire) => {
@@ -4695,7 +4706,7 @@
 				pbLog(`PDF：${warning}`);
 			for (const skipped of result.skipped || [])
 				pbLog(`PDF：已跳过非当前工程的原理图 ${skipped}`);
-			pbLog(`PDF 导出完成：${result.fileName}（流程图 ${result.flowchartPages} 页 + 原理图 ${result.schematicPages} 页）`);
+			pbLog(`PDF 导出完成：${result.fileName}（流程图 ${result.flowchartPages} 页 + 原理图 ${result.schematicPages} 页${result.nodeLinks ? `，节点跳转 ${result.nodeLinks} 个` : ''}）`);
 			notify(`已导出 PDF：${result.fileName}`);
 		}
 		catch (error) {

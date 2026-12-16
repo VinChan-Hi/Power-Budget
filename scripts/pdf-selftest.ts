@@ -29,29 +29,61 @@ const projectInfo = {
 	],
 };
 
-async function makePdf(pages: number): Promise<Uint8Array> {
+async function makePdf(pages: number, width: number, height: number): Promise<Uint8Array> {
 	const doc = await PDFDocument.create();
 	for (let index = 0; index < pages; index++)
-		doc.addPage([300, 200]);
+		doc.addPage([width, height]);
 	return doc.save();
 }
 
 let savedBlob: Blob | undefined;
 let savedFileName = '';
+let currentPage = 'page-1';
+const pageUnits: Record<string, [number, number]> = {
+	'page-1': [1655, 1170],
+	'page-2': [1655, 1170],
+	'page-3': [1170, 825],
+};
+const pagePdfSizes: Record<string, [number, number]> = {
+	'page-1': [1198.08, 850.17],
+	'page-2': [1198.08, 850.17],
+	'page-3': [848.88, 601.77],
+};
 (globalThis as any).eda = {
 	dmt_Project: { getCurrentProjectInfo: async () => projectInfo },
 	dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: 'original-page' }) },
 	dmt_EditorControl: {
 		openDocument: async (uuid: string) => {
 			calls.push(['open', uuid]);
+			currentPage = uuid;
 			return 'tab';
 		},
 		waitForDocumentReady: async () => true,
 	},
+	dmt_Schematic: {
+		getCurrentSchematicPageInfo: async () => {
+			const [width, height] = pageUnits[currentPage] || [1655, 1170];
+			return { name: 'P1', titleBlockData: { Width: { value: width }, Height: { value: height }, Size: { value: 'A4' } } };
+		},
+	},
+	sch_Primitive: {
+		getPrimitivesBBox: async (ids: string[]) => {
+			if (!Array.isArray(ids) || ids.includes('missing'))
+				return undefined;
+			if (currentPage === 'page-1')
+				return { minX: 100, minY: 200, maxX: 300, maxY: 400 };
+			if (currentPage === 'page-2')
+				return { minX: 50, minY: 60, maxX: 250, maxY: 180 };
+			if (currentPage === 'page-3')
+				return { minX: 200, minY: 300, maxX: 500, maxY: 600 };
+			return undefined;
+		},
+	},
 	sch_ManufactureData: {
 		getExportDocumentFile: async (name: string, type: string, params: any, object: string) => {
 			calls.push(['export', name, type, object]);
-			const bytes = await makePdf(2);
+			const [width, height] = pagePdfSizes[currentPage] || [1198.08, 850.17];
+			const bytes = await makePdf(2, width, height);
 			return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
 		},
 	},
@@ -74,11 +106,24 @@ const result = await exportFlowchartPdf({
 		title: '测试流程图',
 		caption: 'POWER BUDGET · FLOWCHART',
 		nodes: [
-			{ id: 'n1', role: 'positive', title: '动力电池', x: 80, y: 80, width: 105, height: 30, status: 'complete', bound: true },
-			{ id: 'n2', role: 'process', title: '主控处理', description: 'MCU 控制', x: 300, y: 80, width: 135, height: 60, status: 'pending', bound: true },
+			{
+				id: 'n1', role: 'positive', title: '动力电池', x: 80, y: 80, width: 105, height: 30, status: 'complete', bound: true,
+				circuit: { primitiveIds: ['n1'], pageUuid: 'page-1', pageName: 'P1', schematicUuid: 'sch-1', schematicName: 'Schematic1' },
+			},
+			{
+				id: 'n2', role: 'process', title: '主控处理', description: 'MCU 控制', x: 300, y: 80, width: 135, height: 60, status: 'pending', bound: true,
+				circuit: { primitiveIds: ['n2'], pageUuid: 'page-2', pageName: 'P2', schematicUuid: 'sch-1', schematicName: 'Schematic1' },
+			},
 			{ id: 'n3', role: 'convert', title: 'DC-DC', x: 80, y: 200, width: 135, height: 45, status: 'pending', bound: false },
 			{ id: 'n4', role: 'negative', title: '负极回流', x: 300, y: 200, width: 105, height: 30, status: 'failed', bound: false },
-			{ id: 'g1', role: 'ground', title: 'GND', x: 520, y: 380, width: 165, height: 90 },
+			{
+				id: 'g1', role: 'ground', title: 'GND', x: 520, y: 380, width: 165, height: 90, bound: true,
+				circuit: { primitiveIds: ['g1'], pageUuid: 'page-3', pageName: 'P3', schematicUuid: 'sch-2', schematicName: 'Schematic2' },
+			},
+			{
+				id: 'n5', role: 'process', title: '无区域节点', x: 600, y: 80, width: 135, height: 60, status: 'pending', bound: true,
+				circuit: { primitiveIds: ['missing'], pageUuid: 'page-1', pageName: 'P1', schematicUuid: 'sch-1', schematicName: 'Schematic1' },
+			},
 		],
 		edges: [
 			{ from: 'n1', to: 'n2', layer: 'power', direction: 'one-way', points: [{ x: 185, y: 95 }, { x: 300, y: 110 }] },
@@ -98,10 +143,14 @@ const savedBytes = new Uint8Array(await savedBlob.arrayBuffer());
 if (process.env.PDF_TEST_OUT)
 	fs.writeFileSync(process.env.PDF_TEST_OUT, savedBytes);
 const finalDoc = await PDFDocument.load(savedBytes);
+const annotCounts = finalDoc.getPages().slice(0, 2).map(page => page.node.Annots()?.size() ?? 0);
+if (result.nodeLinks !== 4 || annotCounts.some(count => count !== 4))
+	throw new Error(`节点跳转链接数量不符合预期：${JSON.stringify({ nodeLinks: result.nodeLinks, annotCounts })}`);
 const output = {
 	result,
 	savedFileName,
 	pageCount: finalDoc.getPageCount(),
+	annotCounts,
 	openCalls: calls.filter(call => call[0] === 'open').map(call => call[1]),
 	exportCalls: calls.filter(call => call[0] === 'export').length,
 	pdfHeader: new TextDecoder().decode(savedBytes.slice(0, 5)),

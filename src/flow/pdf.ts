@@ -22,6 +22,18 @@ export interface BoundPageRef {
 	schematicName?: string;
 }
 
+export interface FlowVectorBoundingBox {
+	minX: number;
+	minY: number;
+	maxX: number;
+	maxY: number;
+}
+
+export interface FlowVectorCircuit extends BoundPageRef {
+	primitiveIds?: string[];
+	bbox?: FlowVectorBoundingBox;
+}
+
 export interface FlowVectorNode {
 	id?: string;
 	role?: string;
@@ -33,6 +45,7 @@ export interface FlowVectorNode {
 	height?: number;
 	status?: string;
 	bound?: boolean;
+	circuit?: FlowVectorCircuit;
 }
 
 export interface FlowVectorEdge {
@@ -77,6 +90,23 @@ interface PageContext {
 	fonts: FlowFonts;
 }
 
+interface FlowPageLayout {
+	page: PDFPage;
+	originX: number;
+	originTop: number;
+	scale: number;
+}
+
+interface FlowNodeLinkTarget {
+	node: FlowVectorNode;
+	nodeIndex: number;
+	page: ResolvedPage;
+	target?: {
+		page: PDFPage;
+		rect?: [number, number, number, number];
+	};
+}
+
 const VIEW_WIDTH = 1080;
 const VIEW_HEIGHT = 700;
 const PAGE_WIDTH = 841.89;
@@ -85,6 +115,10 @@ const MARGIN_X = 24;
 const CONTENT_TOP = PAGE_HEIGHT - 36;
 const CONTENT_BOTTOM = 22;
 const HEADER_BASELINE = PAGE_HEIGHT - 22;
+/** EDA 原理图导出 PDF：1 个 10mil 坐标单位 = 0.72pt；图框距 PDF 页左边/下边 3.24pt */
+const SCHEMATIC_PDF_SCALE = 0.72;
+const SCHEMATIC_PDF_MARGIN = 3.24;
+const SCHEMATIC_PDF_TOP_MARGIN = 4.53;
 
 function hexColor(hex: string) {
 	const value = Number.parseInt(hex.replace('#', ''), 16);
@@ -441,7 +475,7 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge): void {
 		drawArrow(points[0], points[1]);
 }
 
-function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power' | 'signal', fonts: FlowFonts): void {
+function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power' | 'signal', fonts: FlowFonts): FlowPageLayout {
 	const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
 	const contentWidth = PAGE_WIDTH - MARGIN_X * 2;
 	const contentHeight = CONTENT_TOP - CONTENT_BOTTOM;
@@ -501,35 +535,119 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 			drawFlowNode(context, node);
 	}
 	if (flow.caption)
-	drawTextAt(context, flow.caption, 42, 663, 10, 'bold', COLORS.caption);
+		drawTextAt(context, flow.caption, 42, 663, 10, 'bold', COLORS.caption);
+	return { page, originX, originTop, scale };
 }
 
-/** 把节点绑定信息解析成当前工程内的图页，工程外的引用会被跳过 */
-function resolveBoundPages(entries: ProjectSchematicEntry[], refs: BoundPageRef[]): { resolved: ResolvedPage[]; skipped: string[] } {
-	const resolved: ResolvedPage[] = [];
-	const skipped: string[] = [];
-	const seen = new Set<string>();
+function readSchematicPageSize(pageInfo: any): { width: number; height: number } | undefined {
+	const block = pageInfo?.titleBlockData;
+	const width = Number(block?.Width?.value ?? block?.Width);
+	const height = Number(block?.Height?.value ?? block?.Height);
+	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0)
+		return undefined;
+	return { width, height };
+}
 
-	const locate = (ref: BoundPageRef): ResolvedPage | undefined => {
-		if (ref.pageUuid) {
-			for (const entry of entries) {
-				const page = entry.pages.find(item => item.uuid === ref.pageUuid);
-				if (page) {
-					return {
-						pageUuid: page.uuid,
-						pageName: page.name,
-						schematicUuid: entry.uuid,
-						schematicName: entry.name,
-					};
-				}
-			}
-		}
-		const bySchematic = entries.filter(entry => (ref.schematicUuid && entry.uuid === ref.schematicUuid) || (!ref.schematicUuid && ref.schematicName && entry.name === ref.schematicName));
-		const candidates = bySchematic.length ? bySchematic : entries.filter(entry => ref.schematicName && entry.name === ref.schematicName);
-		for (const entry of candidates) {
-			const page = ref.pageName
-				? entry.pages.find(item => item.name === ref.pageName)
-				: (entry.pages.length === 1 ? entry.pages[0] : undefined);
+function isBoundingBox(value: any): value is FlowVectorBoundingBox {
+	if (!value || typeof value !== 'object')
+		return false;
+	const minX = Number(value.minX);
+	const minY = Number(value.minY);
+	const maxX = Number(value.maxX);
+	const maxY = Number(value.maxY);
+	return Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(maxX) && Number.isFinite(maxY)
+		&& maxX > minX && maxY > minY;
+}
+
+/**
+ * 原理图 bbox（10mil 单位，Y 向上）转换为 EDA 导出 PDF 页的坐标（pt，Y 向上）。
+ * 已验证 A4 与 1655×1170 页：换算比例 0.72pt/单位，页边距左/下 3.24pt、上 4.53pt。
+ */
+function bboxToPdfRect(bbox: FlowVectorBoundingBox, pageSize: { width: number; height: number }, page: PDFPage): [number, number, number, number] | undefined {
+	try {
+		if (page.getRotation().angle !== 0)
+			return undefined;
+	}
+	catch {
+		// 无法读取旋转信息时继续
+	}
+	const pageWidth = page.getWidth();
+	const pageHeight = page.getHeight();
+	const frameWidth = pageSize.width * SCHEMATIC_PDF_SCALE;
+	const frameHeight = pageSize.height * SCHEMATIC_PDF_SCALE;
+	const left = (pageWidth - frameWidth) / 2;
+	const topMargin = pageHeight - frameHeight - SCHEMATIC_PDF_MARGIN;
+	if (left < -1 || left > 20 || Math.abs(topMargin - SCHEMATIC_PDF_TOP_MARGIN) > 2)
+		return undefined;
+	const padding = 10;
+	const minX = Math.max(0, bbox.minX - padding);
+	const minY = Math.max(0, bbox.minY - padding);
+	const maxX = Math.min(pageSize.width, bbox.maxX + padding);
+	const maxY = Math.min(pageSize.height, bbox.maxY + padding);
+	if (!(maxX > minX && maxY > minY))
+		return undefined;
+	const x1 = left + minX * SCHEMATIC_PDF_SCALE;
+	const y1 = SCHEMATIC_PDF_MARGIN + minY * SCHEMATIC_PDF_SCALE;
+	const x2 = left + maxX * SCHEMATIC_PDF_SCALE;
+	const y2 = SCHEMATIC_PDF_MARGIN + maxY * SCHEMATIC_PDF_SCALE;
+	if (!(x2 > x1 && y2 > y1))
+		return undefined;
+	return [x1, y1, x2, y2];
+}
+
+function flowNodePdfRect(layout: FlowPageLayout, node: FlowVectorNode): [number, number, number, number] | undefined {
+	const defaults = roleLayout(node.role);
+	const width = numeric(node.width, defaults.width);
+	const height = numeric(node.height, defaults.height);
+	const x = numeric(node.x, 0);
+	const y = numeric(node.y, 0);
+	if (!(width > 0 && height > 0))
+		return undefined;
+	const left = layout.originX + x * layout.scale;
+	const right = layout.originX + (x + width) * layout.scale;
+	const top = layout.originTop - y * layout.scale;
+	const bottom = layout.originTop - (y + height) * layout.scale;
+	const x1 = Math.max(0, left);
+	const x2 = Math.min(layout.page.getWidth(), right);
+	const y1 = Math.max(0, bottom);
+	const y2 = Math.min(layout.page.getHeight(), top);
+	if (!(x2 > x1 && y2 > y1))
+		return undefined;
+	return [x1, y1, x2, y2];
+}
+
+function addNodeLink(
+	pdf: PDFDocument,
+	sourcePage: PDFPage,
+	rect: [number, number, number, number],
+	targetPage: PDFPage,
+	targetRect?: [number, number, number, number],
+): void {
+	const destination = targetRect
+		? [targetPage.ref, 'FitR', targetRect[0], targetRect[1], targetRect[2], targetRect[3]]
+		: [targetPage.ref, 'Fit'];
+	const annotation = pdf.context.obj({
+		Type: 'Annot',
+		Subtype: 'Link',
+		Rect: [rect[0], rect[1], rect[2], rect[3]],
+		Border: [0, 0, 0],
+		H: 'I',
+		P: sourcePage.ref,
+		A: {
+			Type: 'Action',
+			S: 'GoTo',
+			D: destination,
+		},
+	});
+	const ref = pdf.context.register(annotation);
+	sourcePage.node.addAnnot(ref);
+}
+
+/** 把单个绑定引用解析成当前工程内的图页 */
+function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): ResolvedPage | undefined {
+	if (ref.pageUuid) {
+		for (const entry of entries) {
+			const page = entry.pages.find(item => item.uuid === ref.pageUuid);
 			if (page) {
 				return {
 					pageUuid: page.uuid,
@@ -539,13 +657,34 @@ function resolveBoundPages(entries: ProjectSchematicEntry[], refs: BoundPageRef[
 				};
 			}
 		}
-		return undefined;
-	};
+	}
+	const bySchematic = entries.filter(entry => (ref.schematicUuid && entry.uuid === ref.schematicUuid) || (!ref.schematicUuid && ref.schematicName && entry.name === ref.schematicName));
+	const candidates = bySchematic.length ? bySchematic : entries.filter(entry => ref.schematicName && entry.name === ref.schematicName);
+	for (const entry of candidates) {
+		const page = ref.pageName
+			? entry.pages.find(item => item.name === ref.pageName)
+			: (entry.pages.length === 1 ? entry.pages[0] : undefined);
+		if (page) {
+			return {
+				pageUuid: page.uuid,
+				pageName: page.name,
+				schematicUuid: entry.uuid,
+				schematicName: entry.name,
+			};
+		}
+	}
+	return undefined;
+}
 
+/** 把节点绑定信息解析成当前工程内的图页，工程外的引用会被跳过 */
+function resolveBoundPages(entries: ProjectSchematicEntry[], refs: BoundPageRef[]): { resolved: ResolvedPage[]; skipped: string[] } {
+	const resolved: ResolvedPage[] = [];
+	const skipped: string[] = [];
+	const seen = new Set<string>();
 	for (const ref of Array.isArray(refs) ? refs : []) {
 		if (!ref || typeof ref !== 'object')
 			continue;
-		const match = locate(ref);
+		const match = resolveBoundPage(entries, ref);
 		if (!match) {
 			skipped.push(`${ref.schematicName || ref.schematicUuid || '未知原理图'}/${ref.pageName || ref.pageUuid || '未知图页'}`);
 			continue;
@@ -558,11 +697,39 @@ function resolveBoundPages(entries: ProjectSchematicEntry[], refs: BoundPageRef[
 	return { resolved, skipped };
 }
 
-async function exportSchematicPagePdf(page: ResolvedPage): Promise<Uint8Array> {
+async function exportSchematicPagePdf(page: ResolvedPage, nodes: FlowVectorNode[]): Promise<{
+	bytes: Uint8Array;
+	pageSize?: { width: number; height: number };
+	bboxes: Map<FlowVectorNode, FlowVectorBoundingBox>;
+}> {
 	const api = E();
 	const tabId = await api.dmt_EditorControl.openDocument(page.pageUuid);
 	if (tabId)
 		await api.dmt_EditorControl.waitForDocumentReady(tabId);
+	let pageSize: { width: number; height: number } | undefined;
+	const bboxes = new Map<FlowVectorNode, FlowVectorBoundingBox>();
+	if (nodes.length) {
+		try {
+			const pageInfo = await api.dmt_Schematic?.getCurrentSchematicPageInfo?.();
+			pageSize = readSchematicPageSize(pageInfo);
+		}
+		catch {
+			pageSize = undefined;
+		}
+		for (const node of nodes) {
+			const ids = node.circuit?.primitiveIds;
+			if (!Array.isArray(ids) || !ids.length)
+				continue;
+			try {
+				const bbox = await api.sch_Primitive.getPrimitivesBBox(ids);
+				if (isBoundingBox(bbox))
+					bboxes.set(node, bbox);
+			}
+			catch {
+				// 图元缺失或不在当前图页时改用整页跳转
+			}
+		}
+	}
 	const file = await api.sch_ManufactureData.getExportDocumentFile(
 		`${page.schematicName}-${page.pageName}`,
 		'PDF',
@@ -574,7 +741,7 @@ async function exportSchematicPagePdf(page: ResolvedPage): Promise<Uint8Array> {
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	if (bytes.length < 5 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46)
 		throw new Error('返回内容不是有效的 PDF');
-	return bytes;
+	return { bytes, pageSize, bboxes };
 }
 
 export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
@@ -583,6 +750,7 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 	flowchartPages: number;
 	schematicPages: number;
 	totalBoundPages: number;
+	nodeLinks: number;
 	skipped: string[];
 	warnings: string[];
 	bytes?: number;
@@ -590,14 +758,46 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 }> {
 	const api = E();
 	const { entries } = await getProjectSchematicEntries();
-	const { resolved, skipped } = resolveBoundPages(entries, Array.isArray(params.pages) ? params.pages : []);
+	const requested = resolveBoundPages(entries, Array.isArray(params.pages) ? params.pages : []);
+	const resolved: ResolvedPage[] = [...requested.resolved];
+	const skipped = [...requested.skipped];
 	const warnings: string[] = [];
-	const pdf = await PDFDocument.create();
+	const resolvedByPage = new Map<string, ResolvedPage>();
+	for (const page of resolved)
+		resolvedByPage.set(page.pageUuid, page);
 	const flow = params.flow && typeof params.flow === 'object' ? params.flow : undefined;
-	const fonts = await loadFlowFonts();
+	const nodeLinkTargets: FlowNodeLinkTarget[] = [];
 	if (flow) {
-		drawFlowchartPage(pdf, flow, 'power', fonts);
-		drawFlowchartPage(pdf, flow, 'signal', fonts);
+		const nodes = Array.isArray(flow.nodes) ? flow.nodes : [];
+		for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
+			const node = nodes[nodeIndex];
+			const circuit = node?.circuit;
+			if (!circuit || !Array.isArray(circuit.primitiveIds) || !circuit.primitiveIds.length)
+				continue;
+			const page = resolveBoundPage(entries, circuit);
+			if (!page) {
+				warnings.push(`节点「${node.title || '未命名'}」绑定的原理图不在当前工程中，PDF 点击跳转已跳过`);
+				continue;
+			}
+			if (!resolvedByPage.has(page.pageUuid)) {
+				resolvedByPage.set(page.pageUuid, page);
+				resolved.push(page);
+			}
+			nodeLinkTargets.push({ node, nodeIndex, page });
+		}
+	}
+	const nodeTargetsByPage = new Map<string, FlowNodeLinkTarget[]>();
+	for (const target of nodeLinkTargets) {
+		const list = nodeTargetsByPage.get(target.page.pageUuid) || [];
+		list.push(target);
+		nodeTargetsByPage.set(target.page.pageUuid, list);
+	}
+	const pdf = await PDFDocument.create();
+	const fonts = await loadFlowFonts();
+	const flowLayouts: FlowPageLayout[] = [];
+	if (flow) {
+		flowLayouts.push(drawFlowchartPage(pdf, flow, 'power', fonts));
+		flowLayouts.push(drawFlowchartPage(pdf, flow, 'signal', fonts));
 	}
 
 	let previousDocumentUuid: string | undefined;
@@ -613,11 +813,25 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 	try {
 		for (const page of resolved) {
 			try {
-				const bytes = await exportSchematicPagePdf(page);
+				const targets = nodeTargetsByPage.get(page.pageUuid) || [];
+				const { bytes, pageSize, bboxes } = await exportSchematicPagePdf(page, targets.map(target => target.node));
 				const source = await PDFDocument.load(bytes, { ignoreEncryption: true });
 				const copied = await pdf.copyPages(source, source.getPageIndices());
 				copied.forEach(item => pdf.addPage(item));
 				schematicPages += 1;
+				const targetPage = copied[0];
+				if (targetPage) {
+					for (const target of targets) {
+						target.target = { page: targetPage };
+						const storedBbox = target.node.circuit?.bbox;
+						const bbox = bboxes.get(target.node) || (isBoundingBox(storedBbox) ? storedBbox : undefined);
+						if (bbox && pageSize) {
+							const rect = bboxToPdfRect(bbox, pageSize, targetPage);
+							if (rect)
+								target.target.rect = rect;
+						}
+					}
+				}
 			}
 			catch (error) {
 				warnings.push(`原理图 ${page.schematicName}/${page.pageName} 导出失败：${String((error as Error).message || error)}`);
@@ -636,6 +850,25 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 			}
 		}
 	}
+
+	const orderedLinks = [...nodeLinkTargets].sort((a, b) => {
+		const aGround = a.node.role === 'ground' ? 0 : 1;
+		const bGround = b.node.role === 'ground' ? 0 : 1;
+		return aGround - bGround || a.nodeIndex - b.nodeIndex;
+	});
+	const linkedNodeSet = new Set<FlowVectorNode>();
+	for (const layout of flowLayouts) {
+		for (const target of orderedLinks) {
+			if (!target.target)
+				continue;
+			const rect = flowNodePdfRect(layout, target.node);
+			if (!rect)
+				continue;
+			addNodeLink(pdf, layout.page, rect, target.target.page, target.target.rect);
+			linkedNodeSet.add(target.node);
+		}
+	}
+	const nodeLinks = linkedNodeSet.size;
 
 	if (pdf.getPageCount() === 0)
 		throw new Error('没有可导出的内容');
@@ -656,6 +889,7 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 			flowchartPages: flow ? 2 : 0,
 			schematicPages,
 			totalBoundPages: resolved.length,
+			nodeLinks,
 			skipped,
 			warnings,
 		};
@@ -667,6 +901,7 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 		flowchartPages: flow ? 2 : 0,
 		schematicPages,
 		totalBoundPages: resolved.length,
+		nodeLinks,
 		skipped,
 		warnings,
 		bytes: bytes.length,
