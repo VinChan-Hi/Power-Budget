@@ -197,7 +197,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.3</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.4</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -214,9 +214,13 @@
 							<strong>当前上下文</strong>
 							<select id="ai-context-select" class="ai-context-select" aria-label="切换预算助手上下文" title="选择要发送给预算助手的上下文">
 								<option value="flow">当前流程图</option>
-								<option value="selection">当前选中节点</option>
-								<option value="schematic">当前原理图</option>
+								<option value="schematic">原理图上下文</option>
+								<option value="schematicFlow">原理图和当前流程图上下文</option>
 							</select>
+						</div>
+						<div class="ai-context-actions">
+							<button class="ai-context-action" id="ai-new-chat" type="button" title="开始新对话">新对话</button>
+							<button class="ai-context-action" id="ai-history-button" type="button" title="查看历史对话">历史对话</button>
 						</div>
 					</div>
 					<div class="ai-config-banner" id="ai-config-banner" hidden>
@@ -227,7 +231,7 @@
 						<button id="ai-config-banner-button" type="button">去配置</button>
 					</div>
 					<div class="chat-messages" id="chat-messages">
-						<div class="assistant-message">
+						<div class="assistant-message ai-welcome">
 							<div class="assistant-message-head">
 								<span class="assistant-avatar"><img src="../images/logo.png" alt="" draggable="false" /></span>
 								<b>预算助手</b>
@@ -279,6 +283,14 @@
 					<div class="modal-actions"><button class="secondary-button" id="ai-config-cancel" type="button">取消</button><button class="primary-button" type="submit">保存</button></div>
 				</form>
 			</div>
+			<div class="modal-backdrop" id="ai-history-modal" hidden>
+				<div class="settings-modal ai-history-modal" role="dialog" aria-modal="true" aria-labelledby="ai-history-title">
+					<div class="modal-heading"><div><span class="eyebrow">BUDGET ASSISTANT</span><h2 id="ai-history-title">历史对话</h2></div><button class="icon-button" id="close-ai-history" type="button" aria-label="关闭历史对话">×</button></div>
+					<div class="ai-history-note" id="ai-history-note"></div>
+					<div class="ai-history-list" id="ai-history-list"></div>
+					<div class="modal-actions"><button class="secondary-button" id="ai-history-close-footer" type="button">关闭</button></div>
+				</div>
+			</div>
 			<div class="context-menu" id="node-context-menu" role="menu" hidden>
 				<button id="context-rename" role="menuitem">重命名</button>
 				<button id="context-pass" class="status-option status-pass" role="menuitem" data-status="complete">标记为通过</button>
@@ -299,6 +311,7 @@
 			<button type="button" id="pb-bind-selection" title="绑定当前选中的原理图到流程图节点" aria-label="绑定当前选中的原理图到流程图节点">绑定</button>
 			<button type="button" id="pb-expand">展开</button>
 		</div>
+		<script src="./markdown-it.min.js"></script>
 		<script src="./editor.js"></script>
 	</body>
 </html>

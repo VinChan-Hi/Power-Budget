@@ -6,6 +6,9 @@
  */
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
+const AI_HISTORY_KEY = 'powerBudget.aiHistory';
+const AI_HISTORY_MAX_CONVERSATIONS = 30;
+const AI_HISTORY_MAX_MESSAGES = 100;
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const AI_TIMEOUT_MS = 120000;
 
@@ -32,16 +35,31 @@ export interface AiChatParams {
 	context?: unknown;
 }
 
+export interface AiConversationMessage {
+	role: 'user' | 'assistant';
+	content: string;
+}
+
+export interface AiConversationRecord {
+	id: string;
+	title: string;
+	createdAt: string;
+	updatedAt: string;
+	contextType?: string;
+	messages: AiConversationMessage[];
+}
+
 const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行在嘉立创 EDA 专业版的「电源预算」扩展中。
 
 你的任务：
-- 根据用户提供的当前上下文（当前流程图、当前选中节点或当前原理图页/选区信息），帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
+- 根据用户提供的当前上下文（当前流程图、原理图上下文，或原理图和当前流程图的组合），帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
 - 引用节点时优先使用用户能看懂的节点标题（必要时补充节点 ID）；计算时写明假设、公式和单位。
 - 如果上下文缺少参数，请明确说明缺少什么，不要凭空编造数值。
-- 上下文 JSON 的 contextType/contextLabel 表示用户选择的上下文类型；若为 selection，nodes 是当前选中节点；若为 schematic，selection 是当前原理图选区，nodes 是绑定到当前图页的流程图节点。
+- 上下文 JSON 的 contextType/contextLabel 表示上下文类型：flow 的 nodes/edges 是完整流程图；schematic 的 selection 是当前原理图选区、nodes/edges 是绑定到当前图页的流程图节点；schematicFlow 同时包含 flowchart（完整流程图）和 schematic（原理图选区及该页绑定节点）。
+- 可以使用 Markdown（标题、列表、表格、引用、代码块等）组织回答，界面会渲染这些格式。
 
 当前能力边界：
-- 当前版本只提供对话与上下文分析（当前流程图、当前选中节点、当前原理图页/选区信息）。
+- 当前版本只提供对话与上下文分析（当前流程图、原理图上下文、原理图和当前流程图上下文）。
 - 你尚不能直接修改原理图、生成或修改 PCB，也没有可调用嘉立创 CLI/SKILL 的工具。不要声称已经执行了这些操作；用户要求时，请说明这一能力尚未接入，并给出人工操作步骤或建议方案。
 
 请使用中文回答，除非用户使用其他语言。`;
@@ -118,6 +136,75 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 		throw new Error(`保存配置失败：${String((error as any)?.message || error)}`);
 	}
 	return publicConfig(next);
+}
+
+function normalizeConversationList(input: unknown): AiConversationRecord[] {
+	let raw = input;
+	if (typeof raw === 'string') {
+		try {
+			raw = JSON.parse(raw);
+		}
+		catch {
+			return [];
+		}
+	}
+	if (!Array.isArray(raw))
+		return [];
+	const records: AiConversationRecord[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const data = item as any;
+		const id = String(data.id ?? '').trim();
+		if (!id || records.some(record => record.id === id))
+			continue;
+		const messages = normalizeMessages(data.messages).slice(-AI_HISTORY_MAX_MESSAGES);
+		if (!messages.length)
+			continue;
+		const createdAt = typeof data.createdAt === 'string' && !Number.isNaN(Date.parse(data.createdAt))
+			? data.createdAt
+			: new Date().toISOString();
+		const updatedAt = typeof data.updatedAt === 'string' && !Number.isNaN(Date.parse(data.updatedAt))
+			? data.updatedAt
+			: createdAt;
+		const contextType = typeof data.contextType === 'string' ? data.contextType.trim() : '';
+		records.push({
+			id,
+			title: String(data.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || '未命名对话',
+			createdAt,
+			updatedAt,
+			...(contextType ? { contextType } : {}),
+			messages,
+		});
+	}
+	return records;
+}
+
+export function getAiHistory(): AiConversationRecord[] {
+	try {
+		const raw = E()?.sys_Storage?.getExtensionUserConfig?.(AI_HISTORY_KEY);
+		return normalizeConversationList(raw).slice(0, AI_HISTORY_MAX_CONVERSATIONS);
+	}
+	catch {
+		return [];
+	}
+}
+
+export async function saveAiHistory(params: { conversations?: unknown } = {}): Promise<AiConversationRecord[]> {
+	if (!Array.isArray(params.conversations))
+		throw new Error('历史对话数据无效');
+	const records = normalizeConversationList(params.conversations);
+	if (records.length > AI_HISTORY_MAX_CONVERSATIONS)
+		throw new Error(`历史对话最多保存 ${AI_HISTORY_MAX_CONVERSATIONS} 条，请先删除旧对话`);
+	try {
+		const ok = await E().sys_Storage.setExtensionUserConfig(AI_HISTORY_KEY, records);
+		if (ok === false)
+			throw new Error('写入扩展配置失败');
+	}
+	catch (error) {
+		throw new Error(`保存历史对话失败：${String((error as any)?.message || error)}`);
+	}
+	return records;
 }
 
 function chatCompletionsUrl(baseUrl: string): string {

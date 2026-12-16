@@ -1,4 +1,4 @@
-import { chatWithAi, getAiConfig, saveAiConfig } from '../src/flow/ai';
+import { chatWithAi, getAiConfig, getAiHistory, saveAiConfig, saveAiHistory } from '../src/flow/ai';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
@@ -83,4 +83,39 @@ catch (error) {
 }
 assert(unconfigured.includes('使用预算助手前请先配置'), 'unconfigured chat should be rejected with prompt');
 
-console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured }, null, 2));
+const conversation = {
+	id: 'conv-test-1',
+	title: '测试历史对话',
+	createdAt: '2026-12-16T00:00:00.000Z',
+	updatedAt: '2026-12-16T00:00:00.000Z',
+	contextType: 'schematicFlow',
+	messages: [
+		{ role: 'user', content: '检查预算' },
+		{ role: 'assistant', content: '**结论**' },
+	],
+};
+const historySaved = await saveAiHistory({ conversations: [conversation] });
+assert(historySaved.length === 1 && historySaved[0].messages.length === 2, 'history should be saved');
+assert(historySaved[0].contextType === 'schematicFlow', 'history context type should be preserved');
+const historyRead = getAiHistory();
+assert(historyRead.length === 1 && historyRead[0].title === '测试历史对话', 'history should be read back');
+assert(historyRead[0].messages[1].content === '**结论**', 'history message content should be preserved');
+
+const tooMany = Array.from({ length: 31 }, (_, index) => ({
+	id: `conv-limit-${index}`,
+	title: `对话 ${index}`,
+	createdAt: '2026-12-16T00:00:00.000Z',
+	updatedAt: '2026-12-16T00:00:00.000Z',
+	messages: [{ role: 'user', content: 'hello' }],
+}));
+let historyLimitError = '';
+try {
+	await saveAiHistory({ conversations: tooMany });
+}
+catch (error) {
+	historyLimitError = String((error as any).message || error);
+}
+assert(historyLimitError.includes('30'), 'history should reject more than 30 conversations');
+assert(getAiHistory().length === 1, 'failed history save should not overwrite stored history');
+
+console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError }, null, 2));

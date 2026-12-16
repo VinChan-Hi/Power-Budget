@@ -535,23 +535,35 @@ if (!iframeHtml.includes('id="ai-config-button"') || !iframeHtml.includes('id="a
 if (!iframeEditor.includes('function pbLoadAiConfig') || !iframeEditor.includes('function pbSendAiMessage')
 	|| !iframeEditor.includes('function pbCollectAiContext'))
 	failures.push('缺少预算助手对话逻辑');
-if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat'))
+if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat')
+	|| !code.includes('aiGetHistory') || !code.includes('aiSaveHistory'))
 	failures.push('宿主缺少预算助手接口');
 const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 if (aiCodeWithoutComments.includes('globalThis'))
 	failures.push('AI 主线程不应通过 globalThis 访问 EDA API');
-if (!iframeHtml.includes('id="ai-context-select"') || !iframeHtml.includes('value="selection"')
-	|| !iframeHtml.includes('value="schematic"'))
+if (!iframeHtml.includes('id="ai-context-select"') || !iframeHtml.includes('value="schematic"')
+	|| !iframeHtml.includes('value="schematicFlow"') || iframeHtml.includes('value="selection"'))
 	failures.push('缺少预算助手上下文切换选择器');
-if (!iframeEditor.includes('function pbAiSelectionContext') || !iframeEditor.includes('function pbAiSchematicContext')
+if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicFlowContext')
 	|| !iframeEditor.includes('async function pbCollectAiContext') || !iframeEditor.includes('captureSelection'))
 	failures.push('缺少预算助手上下文构建逻辑');
+if (!iframeHtml.includes('id="ai-new-chat"') || !iframeHtml.includes('id="ai-history-button"')
+	|| !iframeHtml.includes('id="ai-history-modal"'))
+	failures.push('缺少新对话 / 历史对话按钮或历史弹窗');
+if (!iframeEditor.includes('function pbAiStartNewConversation') || !iframeEditor.includes('function pbAiRenderAiHistoryList')
+	|| !iframeEditor.includes('aiGetHistory') || !iframeEditor.includes('aiSaveHistory'))
+	failures.push('缺少历史对话读写与渲染逻辑');
 if (!iframeHtml.includes('class="assistant-message-head"') || !iframeHtml.includes('class="assistant-message-body"')
 	|| !iframeHtml.includes('../images/logo.png') || !iframeEditor.includes("avatarImage.src = '../images/logo.png'"))
 	failures.push('缺少预算助手 logo 头像或左侧正文消息结构');
 if (!iframeCss.includes('.assistant-message-body') || !iframeCss.includes('.ai-context-select')
 	|| !iframeCss.includes('flex-direction: column'))
 	failures.push('缺少预算助手上下文或消息布局样式');
+if (!iframeHtml.includes('./markdown-it.min.js') || !iframeEditor.includes('function pbAiSetAssistantContent')
+	|| !iframeCss.includes('.ai-markdown'))
+	failures.push('缺少 Markdown 渲染接入');
+if (!fs.existsSync(path.join(root, 'iframe/markdown-it.min.js')))
+	failures.push('缺少 Markdown 解析库文件');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

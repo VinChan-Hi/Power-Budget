@@ -53,13 +53,22 @@
 	let inspectorMode = 'tree';
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
-	const AI_HISTORY_LIMIT = 24;
-	const AI_CONTEXT_LABELS = { flow: '当前流程图', selection: '当前选中节点', schematic: '当前原理图' };
+	const AI_REQUEST_MESSAGE_LIMIT = 24;
+	const AI_CONVERSATION_LIMIT = 30;
+	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
+	const AI_CONTEXT_LABELS = { flow: '当前流程图', schematic: '原理图上下文', schematicFlow: '原理图和当前流程图上下文' };
 	let pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
 	let pbAiConversation = [];
+	let pbAiHistory = [];
+	let pbAiActiveConversationId = null;
+	let pbAiHistoryDeleteId = null;
+	let pbAiHistoryLimitNotice = false;
+	let pbAiHistoryLoaded = false;
+	let pbAiHistoryLoadPromise = null;
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
 	let pbAiContextType = 'flow';
+	let pbAiMarkdownRenderer = null;
 	let toastTimer;
 	let textPromptResolver = null;
 	let textPromptWithDescription = false;
@@ -2010,6 +2019,7 @@
 			setTool('select');
 			document.querySelector('#modal').hidden = true;
 			document.querySelector('#ai-config-modal').hidden = true;
+			pbAiCloseHistoryModal();
 			if (!wasDrawingConnection)
 				notify('已切换到选择工具');
 		}
@@ -2096,8 +2106,10 @@
 		aiPanel.hidden = !opening;
 		inspector.hidden = opening;
 		document.querySelector('#toggle-ai').classList.toggle('active', opening);
-		if (opening)
+		if (opening) {
 			void pbLoadAiConfig();
+			void pbAiLoadHistory();
+		}
 	});
 	document.querySelector('#close-ai').addEventListener('click', () => {
 		aiPanel.hidden = true;
@@ -2106,6 +2118,7 @@
 		const configModal = document.querySelector('#ai-config-modal');
 		if (configModal)
 			configModal.hidden = true;
+		pbAiCloseHistoryModal();
 	});
 	document.querySelector('#settings').addEventListener('click', () => {
 		document.querySelector('#modal').hidden = false;
@@ -2226,6 +2239,12 @@
 		const input = document.querySelector('#chat-input');
 		if (input)
 			input.placeholder = pbAiConfig.configured ? '询问电源预算相关问题…' : '使用预算助手前请先配置…';
+		document.querySelectorAll('.ai-context-action').forEach((button) => {
+			button.disabled = pbAiBusy;
+		});
+		const contextSelect = document.querySelector('#ai-context-select');
+		if (contextSelect)
+			contextSelect.disabled = pbAiBusy;
 	}
 
 	async function pbOpenAiConfigModal() {
@@ -2451,40 +2470,6 @@
 		};
 	}
 
-	function pbAiSelectionContext(data) {
-		const nodeById = new Map(data.nodes.map(node => [node.id, node]));
-		const selectedIds = [...selectedNodeIds].filter(id => nodeById.has(id));
-		const selectedSet = new Set(selectedIds);
-		const nodes = data.nodes.filter(node => selectedSet.has(node.id));
-		const edges = data.edges.filter(edge => selectedSet.has(edge.from) || selectedSet.has(edge.to));
-		const connectedNodes = [];
-		const connectedIds = new Set();
-		for (const edge of edges) {
-			for (const nodeId of [edge.from, edge.to]) {
-				if (selectedSet.has(nodeId) || connectedIds.has(nodeId))
-					continue;
-				const neighbor = nodeById.get(nodeId);
-				if (neighbor) {
-					connectedIds.add(nodeId);
-					connectedNodes.push({ id: neighbor.id, role: neighbor.role, title: neighbor.title });
-				}
-			}
-		}
-		const result = {
-			...pbAiContextBase(data, 'selection'),
-			selectedNodeIds: selectedIds,
-			nodeCount: nodes.length,
-			edgeCount: edges.length,
-			budget: data.budget.filter(item => selectedSet.has(item.sourceId)),
-			nodes,
-			connectedNodes,
-			edges,
-		};
-		if (!selectedIds.length)
-			result.note = '当前没有选中节点；请先在画布中选中节点，或切换为其他上下文。';
-		return result;
-	}
-
 	async function pbAiSchematicContext(data) {
 		let statusError = '';
 		try {
@@ -2527,13 +2512,426 @@
 		return result;
 	}
 
+	async function pbAiSchematicFlowContext(data) {
+		const schematic = await pbAiSchematicContext(data);
+		const flow = pbAiFlowContext(data);
+		return {
+			contextType: 'schematicFlow',
+			contextLabel: AI_CONTEXT_LABELS.schematicFlow,
+			flowchartTitle: flow.flowchartTitle,
+			project: flow.project,
+			selectedNodeIds: flow.selectedNodeIds,
+			flowchartNodeCount: flow.flowchartNodeCount,
+			flowchartEdgeCount: flow.flowchartEdgeCount,
+			flowchart: {
+				nodeCount: flow.nodeCount,
+				edgeCount: flow.edgeCount,
+				budget: flow.budget,
+				nodes: flow.nodes,
+				edges: flow.edges,
+			},
+			schematic: {
+				selection: schematic.selection,
+				nodeCount: schematic.nodeCount,
+				edgeCount: schematic.edgeCount,
+				budget: schematic.budget,
+				nodes: schematic.nodes,
+				edges: schematic.edges,
+				...(schematic.statusError ? { statusError: schematic.statusError } : {}),
+				...(schematic.selectionError ? { selectionError: schematic.selectionError } : {}),
+				...(schematic.note ? { note: schematic.note } : {}),
+			},
+		};
+	}
+
 	async function pbCollectAiContext(contextType = 'flow') {
 		const data = pbCollectAiFlowData();
-		if (contextType === 'selection')
-			return pbAiSelectionContext(data);
 		if (contextType === 'schematic')
 			return await pbAiSchematicContext(data);
+		if (contextType === 'schematicFlow')
+			return await pbAiSchematicFlowContext(data);
 		return pbAiFlowContext(data);
+	}
+
+	function pbAiGetMarkdownRenderer() {
+		if (pbAiMarkdownRenderer)
+			return pbAiMarkdownRenderer;
+		if (typeof window.markdownit !== 'function')
+			return null;
+		const renderer = window.markdownit({
+			html: false,
+			breaks: true,
+			linkify: true,
+			typographer: false,
+		});
+		renderer.validateLink = url => /^(https?:\/\/|mailto:)/i.test(String(url || '').trim());
+		pbAiMarkdownRenderer = renderer;
+		return renderer;
+	}
+
+	function pbAiSetAssistantContent(textElement, content, { markdown = false } = {}) {
+		if (!textElement)
+			return;
+		const text = String(content ?? '');
+		if (!markdown) {
+			textElement.classList.remove('ai-markdown');
+			textElement.textContent = text;
+			return;
+		}
+		const renderer = pbAiGetMarkdownRenderer();
+		if (!renderer) {
+			textElement.classList.remove('ai-markdown');
+			textElement.textContent = text;
+			return;
+		}
+		try {
+			textElement.innerHTML = renderer.render(text);
+			textElement.classList.add('ai-markdown');
+			textElement.querySelectorAll('a').forEach((link) => {
+				link.setAttribute('target', '_blank');
+				link.setAttribute('rel', 'noopener noreferrer');
+			});
+			textElement.querySelectorAll('table').forEach((table) => {
+				if (table.parentElement?.classList.contains('md-table-wrap'))
+					return;
+				const wrapper = document.createElement('div');
+				wrapper.className = 'md-table-wrap';
+				table.parentNode?.insertBefore(wrapper, table);
+				wrapper.appendChild(table);
+			});
+		}
+		catch {
+			textElement.classList.remove('ai-markdown');
+			textElement.textContent = text;
+		}
+	}
+
+	function pbAiConversationTitle(messages) {
+		const firstUser = (messages || []).find(message => message.role === 'user');
+		const title = firstUser ? String(firstUser.content || '').replace(/\s+/g, ' ').trim() : '';
+		if (!title)
+			return '未命名对话';
+		return title.length > 28 ? `${title.slice(0, 28)}…` : title;
+	}
+
+	function pbAiNewConversationId() {
+		return `conv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+	}
+
+	function pbAiSortHistory() {
+		pbAiHistory.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+	}
+
+	function pbAiWelcomeElement() {
+		return document.querySelector('#chat-messages > .assistant-message.ai-welcome');
+	}
+
+	function pbAiShowWelcome(show) {
+		const welcome = pbAiWelcomeElement();
+		if (welcome)
+			welcome.hidden = !show;
+	}
+
+	function pbAiClearMessageView() {
+		document.querySelectorAll('#chat-messages > .user-message, #chat-messages > .assistant-message:not(.ai-welcome)')
+			.forEach(element => element.remove());
+	}
+
+	function pbAiSetContextType(contextType) {
+		const type = Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, contextType) ? contextType : 'flow';
+		pbAiContextType = type;
+		const select = document.querySelector('#ai-context-select');
+		if (select)
+			select.value = type;
+	}
+
+	function pbAiRenderConversationMessages(messages) {
+		pbAiClearMessageView();
+		pbAiShowWelcome(false);
+		for (const message of messages || []) {
+			if (!message || !message.content)
+				continue;
+			if (message.role === 'user')
+				pbAiAppendUserMessage(message.content);
+			else if (message.role === 'assistant')
+				pbAiAppendAssistantMessage(message.content, { markdown: true });
+		}
+		pbAiScrollToBottom();
+	}
+
+	function pbAiActivateConversation(record) {
+		if (!record)
+			return;
+		pbAiActiveConversationId = record.id;
+		pbAiConversation = (record.messages || [])
+			.map(message => ({ role: message.role, content: message.content }))
+			.slice(-AI_CONVERSATION_MESSAGE_LIMIT);
+		pbAiSetContextType(record.contextType || 'flow');
+		pbAiRenderConversationMessages(pbAiConversation);
+	}
+
+	function pbAiResetConversation() {
+		pbAiActiveConversationId = null;
+		pbAiConversation = [];
+		pbAiClearMessageView();
+		pbAiShowWelcome(true);
+		const container = document.querySelector('#chat-messages');
+		if (container)
+			container.scrollTop = 0;
+	}
+
+	async function pbAiPersistActiveConversation() {
+		if (!pbAiConversation.length)
+			return false;
+		let record = pbAiActiveConversationId
+			? pbAiHistory.find(item => item.id === pbAiActiveConversationId)
+			: null;
+		if (!record && pbAiHistory.length >= AI_CONVERSATION_LIMIT) {
+			pbAiPromptHistoryLimit();
+			return false;
+		}
+		const now = new Date().toISOString();
+		if (!record) {
+			record = {
+				id: pbAiNewConversationId(),
+				title: '',
+				createdAt: now,
+				updatedAt: now,
+				messages: [],
+			};
+			pbAiActiveConversationId = record.id;
+			pbAiHistory.push(record);
+		}
+		record.title = pbAiConversationTitle(pbAiConversation);
+		record.updatedAt = now;
+		record.contextType = pbAiContextType;
+		record.messages = pbAiConversation
+			.slice(-AI_CONVERSATION_MESSAGE_LIMIT)
+			.map(message => ({ role: message.role, content: message.content }));
+		pbAiSortHistory();
+		try {
+			const saved = await pbRequest('aiSaveHistory', { conversations: pbAiHistory });
+			if (Array.isArray(saved)) {
+				pbAiHistory = saved;
+				pbAiSortHistory();
+			}
+			return true;
+		}
+		catch (error) {
+			pbLog(`预算助手历史保存失败：${String(error?.message || error)}`);
+			return false;
+		}
+	}
+
+	function pbAiLoadHistory() {
+		if (pbAiHistoryLoadPromise)
+			return pbAiHistoryLoadPromise;
+		pbAiHistoryLoadPromise = (async () => {
+			try {
+				const saved = await pbRequest('aiGetHistory');
+				pbAiHistory = Array.isArray(saved) ? saved : [];
+			}
+			catch (error) {
+				pbAiHistory = [];
+				pbLog(`预算助手历史读取失败：${String(error?.message || error)}`);
+			}
+			pbAiSortHistory();
+			pbAiHistoryLoaded = true;
+		})();
+		return pbAiHistoryLoadPromise;
+	}
+
+	async function pbAiStartNewConversation() {
+		if (pbAiBusy)
+			return;
+		if (!pbAiHistoryLoaded)
+			await pbAiLoadHistory();
+		if (pbAiBusy)
+			return;
+		if (pbAiHistory.length >= AI_CONVERSATION_LIMIT) {
+			pbAiPromptHistoryLimit();
+			return;
+		}
+		if (!pbAiActiveConversationId && pbAiConversation.length) {
+			const saved = await pbAiPersistActiveConversation();
+			if (!saved)
+				return;
+			if (pbAiHistory.length >= AI_CONVERSATION_LIMIT) {
+				pbAiPromptHistoryLimit();
+				return;
+			}
+		}
+		pbAiResetConversation();
+	}
+
+	function pbAiPromptHistoryLimit() {
+		notify(`历史对话已达 ${AI_CONVERSATION_LIMIT} 条，请先在「历史对话」中删除一些旧对话`);
+		pbAiOpenHistoryModal({ limit: true });
+	}
+
+	function pbAiFormatHistoryTime(value) {
+		const date = value ? new Date(value) : null;
+		if (!date || Number.isNaN(date.getTime()))
+			return '';
+		return date.toLocaleString('zh-CN', {
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit',
+			hour: '2-digit',
+			minute: '2-digit',
+			hour12: false,
+		});
+	}
+
+	function pbAiHistoryActionButton(label, action, id, extraClass = '') {
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = `ai-history-action${extraClass ? ` ${extraClass}` : ''}`;
+		button.dataset.aiHistoryAction = action;
+		button.dataset.aiHistoryId = id;
+		button.textContent = label;
+		return button;
+	}
+
+	function pbAiRenderAiHistoryList() {
+		const modal = document.querySelector('#ai-history-modal');
+		if (!modal)
+			return;
+		const note = modal.querySelector('#ai-history-note');
+		const list = modal.querySelector('#ai-history-list');
+		if (note) {
+			if (pbAiHistory.length >= AI_CONVERSATION_LIMIT)
+				note.textContent = `历史对话已达 ${AI_CONVERSATION_LIMIT} 条，请删除至少 1 条旧对话后再新建对话。`;
+			else if (pbAiHistoryLimitNotice)
+				note.textContent = '已腾出历史对话位置，现在可以关闭窗口并新建对话。';
+			else
+				note.textContent = `最多保存 ${AI_CONVERSATION_LIMIT} 条历史对话，当前 ${pbAiHistory.length} 条；删除后不可恢复。`;
+			note.classList.toggle('warning', pbAiHistory.length >= AI_CONVERSATION_LIMIT);
+		}
+		if (!list)
+			return;
+		list.textContent = '';
+		if (!pbAiHistory.length) {
+			const empty = document.createElement('div');
+			empty.className = 'ai-history-empty';
+			empty.textContent = '暂无历史对话。';
+			list.append(empty);
+			return;
+		}
+		for (const record of pbAiHistory) {
+			const item = document.createElement('div');
+			item.className = `ai-history-item${record.id === pbAiActiveConversationId ? ' active' : ''}`;
+			const main = document.createElement('div');
+			main.className = 'ai-history-item-main';
+			const titleRow = document.createElement('div');
+			titleRow.className = 'ai-history-title-row';
+			const title = document.createElement('strong');
+			title.textContent = record.title || pbAiConversationTitle(record.messages);
+			titleRow.append(title);
+			if (record.id === pbAiActiveConversationId) {
+				const current = document.createElement('span');
+				current.className = 'ai-history-current';
+				current.textContent = '当前';
+				titleRow.append(current);
+			}
+			const meta = document.createElement('span');
+			meta.className = 'ai-history-item-meta';
+			const metaParts = [];
+			const time = pbAiFormatHistoryTime(record.updatedAt || record.createdAt);
+			if (time)
+				metaParts.push(time);
+			metaParts.push(`${record.messages.length} 条消息`);
+			if (record.contextType && AI_CONTEXT_LABELS[record.contextType])
+				metaParts.push(AI_CONTEXT_LABELS[record.contextType]);
+			meta.textContent = metaParts.join(' · ');
+			main.append(titleRow, meta);
+			const actions = document.createElement('div');
+			actions.className = 'ai-history-item-actions';
+			if (pbAiHistoryDeleteId === record.id) {
+				actions.append(
+					pbAiHistoryActionButton('取消', 'cancel-delete', record.id),
+					pbAiHistoryActionButton('确认删除', 'confirm-delete', record.id, 'danger'),
+				);
+			}
+			else {
+				actions.append(
+					pbAiHistoryActionButton('打开', 'open', record.id),
+					pbAiHistoryActionButton('删除', 'ask-delete', record.id),
+				);
+			}
+			item.append(main, actions);
+			list.append(item);
+		}
+	}
+
+	async function pbAiOpenHistoryModal({ limit = false } = {}) {
+		const modal = document.querySelector('#ai-history-modal');
+		if (!modal)
+			return;
+		if (!pbAiHistoryLoaded)
+			await pbAiLoadHistory();
+		pbAiHistoryLimitNotice = Boolean(limit);
+		pbAiHistoryDeleteId = null;
+		pbAiRenderAiHistoryList();
+		modal.hidden = false;
+	}
+
+	function pbAiCloseHistoryModal() {
+		const modal = document.querySelector('#ai-history-modal');
+		if (modal)
+			modal.hidden = true;
+		pbAiHistoryDeleteId = null;
+		pbAiHistoryLimitNotice = false;
+	}
+
+	async function pbAiHandleHistoryAction(action, id) {
+		if (!action || !id)
+			return;
+		if (action === 'open') {
+			const record = pbAiHistory.find(item => item.id === id);
+			if (!record)
+				return;
+			pbAiActivateConversation(record);
+			pbAiCloseHistoryModal();
+			return;
+		}
+		if (action === 'ask-delete') {
+			pbAiHistoryDeleteId = id;
+			pbAiRenderAiHistoryList();
+			return;
+		}
+		if (action === 'cancel-delete') {
+			pbAiHistoryDeleteId = null;
+			pbAiRenderAiHistoryList();
+			return;
+		}
+		if (action === 'confirm-delete') {
+			const next = pbAiHistory.filter(item => item.id !== id);
+			try {
+				const saved = await pbRequest('aiSaveHistory', { conversations: next });
+				pbAiHistory = Array.isArray(saved) ? saved : next;
+			}
+			catch (error) {
+				pbLog(`预算助手历史删除失败：${String(error?.message || error)}`);
+				notify(`删除历史对话失败：${String(error?.message || error)}`);
+				return;
+			}
+			const removedActive = id === pbAiActiveConversationId;
+			if (removedActive) {
+				pbAiActiveConversationId = null;
+				pbAiConversation = [];
+			}
+			pbAiHistoryDeleteId = null;
+			pbAiSortHistory();
+			if (removedActive) {
+				pbAiClearMessageView();
+				pbAiShowWelcome(true);
+				const container = document.querySelector('#chat-messages');
+				if (container)
+					container.scrollTop = 0;
+			}
+			pbAiRenderAiHistoryList();
+		}
 	}
 
 	function pbAiScrollToBottom() {
@@ -2553,7 +2951,7 @@
 		pbAiScrollToBottom();
 	}
 
-	function pbAiAppendAssistantMessage(text, { pending = false, error = false } = {}) {
+	function pbAiAppendAssistantMessage(text, { pending = false, error = false, markdown = false } = {}) {
 		const container = document.querySelector('#chat-messages');
 		if (!container)
 			return null;
@@ -2573,9 +2971,9 @@
 		head.append(avatar, label);
 		const body = document.createElement('div');
 		body.className = 'assistant-message-body';
-		const textElement = document.createElement('p');
+		const textElement = document.createElement('div');
 		textElement.className = 'ai-message-text';
-		textElement.textContent = text;
+		pbAiSetAssistantContent(textElement, text, { markdown });
 		body.append(textElement);
 		row.append(head, body);
 		container.append(row);
@@ -2591,6 +2989,23 @@
 			void pbOpenAiConfigModal();
 			return;
 		}
+		if (!pbAiHistoryLoaded) {
+			pbAiBusy = true;
+			pbAiRenderAiConfigState();
+			try {
+				await pbAiLoadHistory();
+			}
+			finally {
+				pbAiBusy = false;
+				pbAiRenderAiConfigState();
+			}
+			void pbSendAiMessage(message);
+			return;
+		}
+		if (!pbAiActiveConversationId && pbAiHistory.length >= AI_CONVERSATION_LIMIT) {
+			pbAiPromptHistoryLimit();
+			return;
+		}
 		pbAiBusy = true;
 		pbRenderAiConfigState();
 		const input = document.querySelector('#chat-input');
@@ -2601,7 +3016,6 @@
 		pbAiContextType = contextType;
 		pbAiAppendUserMessage(message);
 		pbAiConversation.push({ role: 'user', content: message });
-		pbAiConversation = pbAiConversation.slice(-AI_HISTORY_LIMIT);
 		const pending = pbAiAppendAssistantMessage('正在准备上下文…', { pending: true });
 		let context = null;
 		try {
@@ -2615,26 +3029,31 @@
 			pending.textElement.textContent = '正在请求模型…';
 		try {
 			const result = await pbRequest('aiChat', {
-				messages: pbAiConversation.slice(),
+				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
 			}, 180000);
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
-				pending.textElement.textContent = content;
+				pbAiSetAssistantContent(pending.textElement, content, { markdown: true });
 			}
 			pbAiConversation.push({ role: 'assistant', content });
-			pbAiConversation = pbAiConversation.slice(-AI_HISTORY_LIMIT);
 		}
 		catch (error) {
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
 				pending.row.classList.add('ai-error');
-				pending.textElement.textContent = `请求失败：${String(error?.message || error)}`;
+				pbAiSetAssistantContent(pending.textElement, `请求失败：${String(error?.message || error)}`);
 			}
 			pbLog(`预算助手请求失败：${String(error?.message || error)}`);
 		}
 		finally {
+			try {
+				await pbAiPersistActiveConversation();
+			}
+			catch (error) {
+				pbLog(`预算助手历史保存失败：${String(error?.message || error)}`);
+			}
 			pbAiBusy = false;
 			pbRenderAiConfigState();
 			input?.focus();
@@ -2670,6 +3089,16 @@
 		const value = String(event.target?.value || '');
 		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, value))
 			pbAiContextType = value;
+	});
+	document.querySelector('#ai-new-chat')?.addEventListener('click', () => void pbAiStartNewConversation());
+	document.querySelector('#ai-history-button')?.addEventListener('click', () => void pbAiOpenHistoryModal());
+	document.querySelector('#close-ai-history')?.addEventListener('click', pbAiCloseHistoryModal);
+	document.querySelector('#ai-history-close-footer')?.addEventListener('click', pbAiCloseHistoryModal);
+	document.querySelector('#ai-history-list')?.addEventListener('click', (event) => {
+		const button = event.target.closest?.('button[data-ai-history-action]');
+		if (!button)
+			return;
+		void pbAiHandleHistoryAction(button.dataset.aiHistoryAction, button.dataset.aiHistoryId);
 	});
 
 	document.querySelectorAll('.form-field input:not([disabled]), .form-field textarea, .form-field select').forEach((field) => {
@@ -6390,6 +6819,7 @@
 	pbUpdateBindButton();
 	pbSyncWindowTitle();
 	void pbLoadAiConfig();
+	void pbAiLoadHistory();
 	pbRefreshContext().then(async (connected) => {
 		if (!connected)
 			return;

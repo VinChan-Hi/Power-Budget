@@ -23,7 +23,7 @@ import {
 	takePendingCircuitBinding,
 } from './engine';
 import { exportFlowchartPdf } from './pdf';
-import { chatWithAi, getAiConfig, saveAiConfig } from './ai';
+import { chatWithAi, getAiConfig, getAiHistory, saveAiConfig, saveAiHistory } from './ai';
 import {
 	openFlowchartFolder,
 	openLocalFlowchart,
@@ -364,6 +364,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'aiChat':
 			return chatWithAi(params ?? {});
+
+		case 'aiGetHistory':
+			return getAiHistory();
+
+		case 'aiSaveHistory':
+			return saveAiHistory(params ?? {});
 
 		case 'openSchematic': {
 			const context = await getContext();
