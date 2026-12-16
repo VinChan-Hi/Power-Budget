@@ -443,8 +443,12 @@ if (metaText.includes('bindCircuitToFlowMenu') || metaText.includes('绑定选�
 const bindSelectionButton = iframeHtml.match(/<button[^>]*id="pb-bind-selection"[^>]*>([\s\S]*?)<\/button>/);
 if (!bindSelectionButton || !/绑定/.test(bindSelectionButton[1]) || bindSelectionButton[1].includes('<svg'))
 	failures.push('紧凑栏绑定按钮应为文字“绑定”');
-if (!iframeEditor.includes("button.textContent = pbProjectBound ? '断联' : '联动'"))
+if (!iframeEditor.includes('const bound = Boolean(activeDocument?.projectBound)') || !iframeEditor.includes("button.textContent = bound ? '断联' : '联动'"))
 	failures.push('工程联动按钮未按状态显示联动/断联');
+if (!iframeEditor.includes('pbBoundFlowcharts') || !iframeEditor.includes('startupRemove') || !iframeEditor.includes('张打开失败'))
+	failures.push('缺少按文档联动或启动失败提示实现');
+if (!iframeHtml.includes('id="flow-manager-modal"') || !iframeHtml.includes('id="flow-manager-open"'))
+	failures.push('缺少流程图管理入口或弹窗');
 if (!iframeCss.includes('#pb-expand { font-size: 12px; }'))
 	failures.push('收起栏绑定/展开按钮字号未设为 12px');
 if (!iframeCss.includes('background: #3a3225') || !iframeCss.includes('border: 1px solid var(--accent)'))

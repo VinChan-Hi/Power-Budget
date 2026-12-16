@@ -30,6 +30,7 @@ import {
 	startupAdd,
 	startupBind,
 	startupLoad,
+	startupRemove,
 	startupUnbind,
 } from './startup';
 
@@ -339,6 +340,16 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'startupAdd':
 			return startupAdd(params?.flowchart ?? params);
+
+		case 'startupRemove':
+			return startupRemove(params?.flowchart ?? params);
+
+		case 'showMessage':
+			(eda as any).sys_Dialog.showInformationMessage(
+				String(params?.message ?? ''),
+				String(params?.title ?? '电源预算'),
+			);
+			return true;
 
 		case 'openSchematic': {
 			const context = await getContext();

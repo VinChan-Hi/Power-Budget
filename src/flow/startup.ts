@@ -397,8 +397,6 @@ export async function startupAdd(flowchart: StartupFlowchart): Promise<{ ok: boo
 	const context = await getContext();
 	const config = loadStartupConfig();
 	const project = config.projects[context.projectId];
-	if (project?.unbound)
-		return { ok: true, bound: false };
 	const list = Array.isArray(project?.flowcharts) ? project.flowcharts : [];
 	const existing = list.find(item => item.path === flowchart.path);
 	if (existing) {
@@ -420,4 +418,23 @@ export async function startupAdd(flowchart: StartupFlowchart): Promise<{ ok: boo
 	};
 	persistStartupConfig(config);
 	return { ok: true, bound: true, flowcharts: list };
+}
+
+/** 只解绑当前工程中的某一张流程图（按路径）；其它流程图保持绑定 */
+export async function startupRemove(flowchart: StartupFlowchart | string): Promise<{ ok: boolean; removed: boolean; projectId: string; flowcharts: StartupFlowchart[] }> {
+	const context = await getContext();
+	const path = typeof flowchart === 'string' ? flowchart : String(flowchart?.path || '');
+	const config = loadStartupConfig();
+	const project = config.projects[context.projectId];
+	const list = Array.isArray(project?.flowcharts) ? project.flowcharts : [];
+	const remaining = path ? list.filter(item => item.path !== path) : list;
+	const removed = remaining.length !== list.length;
+	config.projects[context.projectId] = {
+		projectName: context.projectName,
+		flowcharts: remaining,
+		unbound: remaining.length === 0,
+		updatedAt: new Date().toISOString(),
+	};
+	persistStartupConfig(config);
+	return { ok: true, removed, projectId: context.projectId, flowcharts: remaining };
 }

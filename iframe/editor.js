@@ -25,7 +25,7 @@
 	const definitions = diagram.querySelector('defs').outerHTML;
 	const history = [];
 	const redoHistory = [];
-	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false }];
+	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false, projectBound: false }];
 	const defaultViewBox = { x: 0, y: 0, width: 1080, height: 700 };
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
@@ -313,12 +313,13 @@
 		updateSelection(null);
 		applyLayer();
 		setViewBox({ ...defaultViewBox });
+		pbUpdateBindButton();
 	}
 
 	function createDocument() {
 		saveScene();
 		const title = `流程图${nextDocumentId - 1}`;
-		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false };
+		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: true, imported: false, projectBound: false };
 		documents.push(documentState);
 		activeDocument = documentState;
 		replaceScene(documentState.scene);
@@ -328,6 +329,7 @@
 		updateSelection(null);
 		applyLayer();
 		setViewBox({ ...defaultViewBox });
+		pbUpdateBindButton();
 		notify(`已新建「${title}」`);
 	}
 
@@ -350,6 +352,7 @@
 			setViewBox({ ...defaultViewBox });
 		}
 		renderTabs();
+		pbUpdateBindButton();
 		notify(`已关闭「${documentState.title}」`);
 	}
 
@@ -1836,7 +1839,7 @@
 	let pbEdaView = 'log';
 	let pbLastReportedRect = '';
 	let pbProjectBound = false;
-	let pbAutoBind = false;
+	let pbBoundFlowcharts = [];
 	let pbStartupLoaded = false;
 	let contextTabDocument = null;
 
@@ -4546,10 +4549,25 @@
 				if (!graph || !Array.isArray(graph.nodes))
 					throw new Error('不是有效的流程图工程文件');
 				const result = await pbRequest('applyFlow', { graph, mode: 'replace' });
+				const previousPath = activeDocument.filePath;
+				const wasBound = Boolean(activeDocument.projectBound);
 				pbApplyGraph(graph, payload.document);
 				// 导入的内容来自外部，不再指向原来的本地路径；绑定时由“另存为/工程副本”落盘
 				activeDocument.filePath = null;
 				activeDocument.imported = true;
+				activeDocument.projectBound = false;
+				pbMarkDirty(activeDocument);
+				if (wasBound && previousPath) {
+					try {
+						await pbRequest('startupRemove', { flowchart: { path: previousPath } });
+						pbRemoveBoundFlowchart(previousPath);
+					}
+					catch {
+						// 解绑失败不阻断导入
+					}
+				}
+				pbUpdateBindButton();
+				pbRenderFlowManager();
 				pbRevision = Number(result.revision) || 0;
 				pbLog(`已导入流程图工程：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线（含 ${(graph.edges || []).filter(edge => edge.geometry?.d).length} 条还原布线）`);
 				notify('流程图工程已导入');
@@ -4574,7 +4592,7 @@
 		return name.replace(/\.powerbudget\.json$/i, '').replace(/\.json$/i, '') || '流程图';
 	}
 
-	function pbOpenFlowPayload(payload, path, fallbackTitle) {
+	function pbOpenFlowPayload(payload, path, fallbackTitle, bound = false) {
 		const graph = payload?.graph ?? payload;
 		if (!graph || !Array.isArray(graph.nodes))
 			throw new Error('不是有效的流程图工程文件');
@@ -4587,13 +4605,14 @@
 			activeDocument = doc;
 			doc.title = title;
 			doc.filePath = path || null;
+			doc.projectBound = Boolean(bound);
 			doc.scene = emptyScene();
 			replaceScene(doc.scene);
 			resetHistory();
 			setEmptyCanvas(true);
 		}
 		else {
-			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false };
+			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false, projectBound: Boolean(bound) };
 			documents.push(doc);
 			activateDocument(doc);
 		}
@@ -4603,9 +4622,11 @@
 		doc.filePath = path || null;
 		doc.dirty = false;
 		doc.imported = false;
+		doc.projectBound = Boolean(bound);
 		setEmptyCanvas(doc.empty);
 		saveScene();
 		renderTabs();
+		pbUpdateBindButton();
 		return doc;
 	}
 
@@ -4619,7 +4640,7 @@
 			payload.document = payload.document || {};
 			payload.document.title = record.title;
 		}
-		return pbOpenFlowPayload(payload, record.path, record.title);
+		return pbOpenFlowPayload(payload, record.path, record.title, true);
 	}
 
 	async function pbOpenLocalFlows(kind) {
@@ -4638,32 +4659,27 @@
 					if (!graph || !Array.isArray(graph.nodes))
 						throw new Error('不是有效的流程图工程文件');
 					const existing = documents.find(doc => doc.filePath && doc.filePath === file.path);
+					const boundEntry = pbBoundFlowcharts.find(item => item.path === file.path);
 					if (existing) {
 						activateDocument(existing);
 					}
 					else {
-						pbOpenFlowPayload(payload, file.path, file.title);
+						pbOpenFlowPayload(payload, file.path, file.title, Boolean(boundEntry));
+					}
+					if (boundEntry) {
+						const openedDoc = existing || activeDocument;
+						openedDoc.projectBound = true;
+						boundEntry.title = openedDoc.title || boundEntry.title;
+						delete boundEntry.error;
 					}
 					opened++;
-					if (pbAutoBind) {
-						const title = existing ? existing.title : activeDocument.title;
-						try {
-							const addResult = await pbRequest('startupAdd', { flowchart: { path: file.path, title } });
-							if (addResult?.bound) {
-								pbProjectBound = true;
-								pbUpdateBindButton();
-							}
-						}
-						catch {
-							// 绑定更新失败不阻断打开
-						}
-					}
 				}
 				catch (error) {
 					pbLog(`打开失败：${file?.path || ''} ${error.message}`);
 				}
 			}
 			if (opened) {
+				pbUpdateBindButton();
 				notify(`已打开 ${opened} 张本地流程图`);
 				pbLog(`已打开 ${opened} 张本地流程图`);
 			}
@@ -4677,6 +4693,7 @@
 	async function pbSaveDocument(doc = activeDocument, saveAs = false) {
 		if (!doc)
 			return false;
+		const previousPath = doc.filePath;
 		const previous = activeDocument;
 		if (doc !== activeDocument)
 			activateDocument(doc);
@@ -4708,13 +4725,17 @@
 		}
 		doc.filePath = result.path;
 		pbClearDirty(doc);
-		if (pbAutoBind) {
+		if (doc.projectBound) {
 			try {
-				const addResult = await pbRequest('startupAdd', { flowchart: { path: result.path, title: doc.title } });
-				if (addResult?.bound) {
-					pbProjectBound = true;
-					pbUpdateBindButton();
+				if (previousPath && previousPath !== result.path) {
+					await pbRequest('startupRemove', { flowchart: { path: previousPath } });
+					pbRemoveBoundFlowchart(previousPath);
 				}
+				const addResult = await pbRequest('startupAdd', { flowchart: { path: result.path, title: doc.title } });
+				if (addResult?.ok)
+					pbUpsertBoundFlowchart({ path: result.path, title: doc.title });
+				pbUpdateBindButton();
+				pbRenderFlowManager();
 			}
 			catch {
 				// 绑定更新失败不阻断保存
@@ -4731,93 +4752,175 @@
 		const button = document.querySelector('#pb-bind-toggle');
 		if (!button)
 			return;
-		button.textContent = pbProjectBound ? '断联' : '联动';
-		button.classList.toggle('active', pbProjectBound);
-		button.title = pbProjectBound ? '当前工程已联动，点击断开' : '点击将当前打开的流程图联动到当前工程';
-		button.setAttribute('aria-pressed', String(pbProjectBound));
+		const bound = Boolean(activeDocument?.projectBound);
+		button.textContent = bound ? '断联' : '联动';
+		button.classList.toggle('active', bound);
+		button.title = bound ? '当前流程图已联动到工程，点击解绑' : '点击将当前流程图联动到当前工程';
+		button.setAttribute('aria-pressed', String(bound));
 	}
 
-	async function pbBindProject() {
-		const original = activeDocument;
-		const flowcharts = [];
-		const managedCopies = [];
-		for (const doc of [...documents]) {
-			let filePath = doc.filePath || '';
-			if (!filePath) {
-				if (doc.imported) {
-					// 从别处导入的流程图：直接保存一份工程副本，不弹目录选择
-					if (doc !== activeDocument)
-						activateDocument(doc);
-					else
-						saveScene();
-					const result = await pbRequest('saveImportedFlow', {
-						title: doc.title,
-						content: JSON.stringify(pbBuildFlowPayload()),
-					});
-					if (result?.ok && result.path) {
-						doc.filePath = result.path;
-						pbClearDirty(doc);
-						managedCopies.push(result.path);
-						pbLog(`已为导入的流程图保存工程副本：${result.path}`);
-					}
-					else {
-						pbLog(`保存工程副本失败：${result?.error || '未知错误'}`);
-						// 兜底：退回另存为
-						const saved = await pbSaveDocument(doc, true);
-						if (!saved)
-							continue;
-					}
-					filePath = doc.filePath || '';
-				}
-				else {
-					// 新流程图：显示另存为，保存后再绑定
-					const saved = await pbSaveDocument(doc, true);
-					if (!saved)
-						continue;
-					filePath = doc.filePath || '';
-				}
-			}
-			if (filePath)
-				flowcharts.push({ path: filePath, title: doc.title });
+	function pbUpsertBoundFlowchart(entry) {
+		if (!entry?.path)
+			return;
+		const existing = pbBoundFlowcharts.find(item => item.path === entry.path);
+		if (existing) {
+			if (entry.title)
+				existing.title = entry.title;
+			if (entry.error !== undefined)
+				existing.error = entry.error;
+			else
+				delete existing.error;
 		}
-		if (documents.includes(original) && activeDocument !== original)
-			activateDocument(original);
-		if (!flowcharts.length) {
-			notify('没有可绑定的流程图');
+		else {
+			pbBoundFlowcharts.push({ path: entry.path, title: entry.title || pbFlowTitleFromPath(entry.path), error: entry.error });
+		}
+		pbProjectBound = pbBoundFlowcharts.length > 0;
+	}
+
+	function pbRemoveBoundFlowchart(path) {
+		pbBoundFlowcharts = pbBoundFlowcharts.filter(item => item.path !== path);
+		pbProjectBound = pbBoundFlowcharts.length > 0;
+	}
+
+	function pbFlowManagerStatus(entry) {
+		const doc = documents.find(item => item.filePath && item.filePath === entry.path);
+		if (doc)
+			return { status: 'open', label: '已打开', doc };
+		if (entry.error)
+			return { status: 'failed', label: `打开失败：${entry.error}`, doc: null };
+		return { status: 'closed', label: '未打开', doc: null };
+	}
+
+	function pbRenderFlowManager() {
+		const list = document.querySelector('#flow-manager-list');
+		const summary = document.querySelector('#flow-manager-summary');
+		if (!list || !summary)
+			return;
+		const entries = pbBoundFlowcharts.map(entry => ({ entry, ...pbFlowManagerStatus(entry) }));
+		const opened = entries.filter(item => item.status === 'open').length;
+		const failed = entries.filter(item => item.status === 'failed').length;
+		summary.textContent = entries.length
+			? `当前工程已绑定 ${entries.length} 张流程图：已打开 ${opened} 张，打开失败 ${failed} 张`
+			: '当前工程还没有绑定流程图';
+		list.replaceChildren();
+		if (!entries.length) {
+			const empty = document.createElement('div');
+			empty.className = 'flow-manager-empty';
+			empty.textContent = '点击顶部「联动」按钮，可将当前流程图绑定到当前工程';
+			list.append(empty);
 			return;
 		}
-		try {
-			const result = await pbRequest('startupBind', { flowcharts });
-			if (result?.ok) {
-				pbProjectBound = true;
-				pbAutoBind = true;
-				pbUpdateBindButton();
-				const extra = managedCopies.length ? '（导入的流程图已自动保存工程副本）' : '';
-				notify(`已绑定 ${flowcharts.length} 张流程图到当前工程${extra}`);
-				pbLog(`已绑定 ${flowcharts.length} 张流程图到当前工程${extra}`);
-			}
-		}
-		catch (error) {
-			notify(`绑定失败：${error.message}`);
-			pbLog(`绑定失败：${error.message}`);
+		for (const item of entries) {
+			const row = document.createElement('div');
+			row.className = 'flow-manager-item';
+			const info = document.createElement('div');
+			info.className = 'flow-manager-info';
+			const title = document.createElement('strong');
+			title.textContent = item.entry.title || pbFlowTitleFromPath(item.entry.path);
+			const path = document.createElement('span');
+			path.className = 'flow-manager-path';
+			path.textContent = item.entry.path;
+			path.title = item.entry.path;
+			const status = document.createElement('span');
+			status.className = `flow-manager-status is-${item.status}`;
+			status.textContent = item.label;
+			info.append(title, path, status);
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'flow-manager-unbind';
+			button.textContent = '解绑';
+			button.addEventListener('click', () => pbUnbindFlowchartPath(item.entry.path));
+			row.append(info, button);
+			list.append(row);
 		}
 	}
 
-	async function pbUnbindProject() {
+	function pbOpenFlowManager() {
+		pbRenderFlowManager();
+		const modal = document.querySelector('#flow-manager-modal');
+		if (modal)
+			modal.hidden = false;
+	}
+
+	async function pbUnbindFlowchartPath(path) {
+		if (!path)
+			return;
 		try {
-			const result = await pbRequest('startupUnbind');
-			if (result?.ok) {
-				pbProjectBound = false;
-				pbAutoBind = false;
-				pbUpdateBindButton();
-				notify('已解绑当前工程');
-				pbLog('已解绑当前工程');
-			}
+			const result = await pbRequest('startupRemove', { flowchart: { path } });
+			if (!result?.ok)
+				return;
+			pbRemoveBoundFlowchart(path);
+			const doc = documents.find(item => item.filePath === path);
+			if (doc)
+				doc.projectBound = false;
+			pbUpdateBindButton();
+			pbRenderFlowManager();
+			notify('已解绑流程图');
+			pbLog(`已解绑流程图：${pbFlowTitleFromPath(path)}`);
 		}
 		catch (error) {
 			notify(`解绑失败：${error.message}`);
 			pbLog(`解绑失败：${error.message}`);
 		}
+	}
+
+	async function pbBindProject() {
+		const doc = activeDocument;
+		if (!doc)
+			return;
+		if (!doc.filePath) {
+			if (doc.imported) {
+				saveScene();
+				const result = await pbRequest('saveImportedFlow', {
+					title: doc.title,
+					content: JSON.stringify(pbBuildFlowPayload()),
+				}).catch((error) => {
+					pbLog(`保存工程副本失败：${error.message}`);
+					return undefined;
+				});
+				if (result?.ok && result.path) {
+					doc.filePath = result.path;
+					pbClearDirty(doc);
+					pbLog(`已为导入的流程图保存工程副本：${result.path}`);
+				}
+				else {
+					pbLog(`保存工程副本失败：${result?.error || '未知错误'}`);
+					const saved = await pbSaveDocument(doc, true);
+					if (!saved)
+						return;
+				}
+			}
+			else {
+				const saved = await pbSaveDocument(doc, true);
+				if (!saved)
+					return;
+			}
+		}
+		const filePath = doc.filePath || '';
+		if (!filePath)
+			return;
+		try {
+			const result = await pbRequest('startupAdd', { flowchart: { path: filePath, title: doc.title } });
+			if (result?.ok) {
+				doc.projectBound = true;
+				pbUpsertBoundFlowchart({ path: filePath, title: doc.title });
+				pbUpdateBindButton();
+				pbRenderFlowManager();
+				notify('已联动当前流程图到工程');
+				pbLog(`已联动当前流程图到工程：${doc.title}`);
+			}
+		}
+		catch (error) {
+			notify(`联动失败：${error.message}`);
+			pbLog(`联动失败：${error.message}`);
+		}
+	}
+
+	async function pbUnbindProject() {
+		const doc = activeDocument;
+		if (!doc?.filePath)
+			return;
+		await pbUnbindFlowchartPath(doc.filePath);
 	}
 
 	async function pbStartupLoad() {
@@ -4826,29 +4929,60 @@
 		pbStartupLoaded = true;
 		try {
 			const result = await pbRequest('startupLoad');
-			pbProjectBound = !result?.error && Boolean(result?.bound);
-			pbAutoBind = !result?.error && result?.autoBind !== false;
-			pbUpdateBindButton();
 			const files = result?.flowcharts || [];
+			pbBoundFlowcharts = files.map((file) => {
+				const entry = { path: file?.path || '', title: file?.title || pbFlowTitleFromPath(file?.path) };
+				if (file?.error)
+					entry.error = String(file.error);
+				return entry;
+			});
+			pbProjectBound = pbBoundFlowcharts.length > 0;
+			pbUpdateBindButton();
 			if (!files.length) {
 				if (result?.bound)
 					pbLog('当前工程已绑定，但没有可打开的流程图');
+				pbRenderFlowManager();
 				return;
 			}
 			let opened = 0;
+			let failed = 0;
 			for (const file of files) {
+				const entry = pbBoundFlowcharts.find(item => item.path === file?.path);
 				try {
 					pbOpenFlowRecord(file);
 					opened++;
+					if (entry) {
+						entry.title = activeDocument.title || entry.title;
+						delete entry.error;
+					}
 				}
 				catch (error) {
-					pbLog(`自动打开失败：${file?.path || ''} ${error.message}`);
+					failed++;
+					const message = String(error?.message || error);
+					if (entry)
+						entry.error = message;
+					pbLog(`自动打开失败：${file?.path || ''} ${message}`);
 				}
 			}
-			if (opened) {
-				notify(`已自动打开 ${opened} 张流程图`);
-				pbLog(`已自动打开 ${opened} 张绑定流程图`);
+			pbProjectBound = pbBoundFlowcharts.length > 0;
+			for (const entry of pbBoundFlowcharts) {
+				const doc = documents.find(item => item.filePath && item.filePath === entry.path);
+				if (doc)
+					doc.projectBound = true;
 			}
+			pbUpdateBindButton();
+			pbRenderFlowManager();
+			pbLog(`工程绑定 ${files.length} 张流程图，打开成功 ${opened} 张，失败 ${failed} 张`);
+			if (failed > 0) {
+				const message = `工程绑定${files.length}张流程图，${failed}张打开失败`;
+				notify(message);
+				pbRequest('showMessage', {
+					title: '电源预算 · 流程图管理',
+					message: `${message}\n可在 文件 → 流程图管理 中查看并解绑失败的流程图。`,
+				}).catch(() => {});
+			}
+			else if (opened)
+				notify(`已自动打开 ${opened} 张流程图`);
 		}
 		catch (error) {
 			pbLog(`读取工程绑定失败：${error.message}`);
@@ -4886,12 +5020,13 @@
 		documentState.title = title;
 		pbMarkDirty(documentState);
 		renderTabs();
-		if (pbAutoBind && documentState.filePath) {
+		if (documentState.projectBound && documentState.filePath) {
 			try {
 				const addResult = await pbRequest('startupAdd', { flowchart: { path: documentState.filePath, title } });
-				if (addResult?.bound) {
-					pbProjectBound = true;
+				if (addResult?.ok) {
+					pbUpsertBoundFlowchart({ path: documentState.filePath, title });
 					pbUpdateBindButton();
+					pbRenderFlowManager();
 				}
 			}
 			catch {
@@ -5072,8 +5207,18 @@
 		fileMenu.hidden = true;
 		pbSaveDocument(activeDocument, true);
 	});
+	document.querySelector('#flow-manager-open')?.addEventListener('click', () => {
+		fileMenu.hidden = true;
+		fileMenuButton?.setAttribute('aria-expanded', 'false');
+		pbOpenFlowManager();
+	});
+	document.querySelector('#close-flow-manager')?.addEventListener('click', () => {
+		const modal = document.querySelector('#flow-manager-modal');
+		if (modal)
+			modal.hidden = true;
+	});
 	document.querySelector('#pb-bind-toggle')?.addEventListener('click', () => {
-		if (pbProjectBound)
+		if (activeDocument?.projectBound)
 			pbUnbindProject();
 		else
 			pbBindProject();
@@ -5219,7 +5364,7 @@
 		if (!connected)
 			return;
 		await pbStartupLoad();
-		if (pbAutoBind)
+		if (pbProjectBound)
 			pbCheckUpdates(true);
 	});
 
