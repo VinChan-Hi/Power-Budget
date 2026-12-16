@@ -197,19 +197,29 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.4.25</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
 					<div class="panel-heading">
-						<div><span class="eyebrow">POWER BUDGET AI</span><h2>电源设计助手</h2></div>
-						<button class="icon-button" id="close-ai" aria-label="关闭 AI 面板">×</button>
+						<div><span class="eyebrow">POWER BUDGET AI</span><h2>预算助手</h2></div>
+						<div class="ai-heading-actions">
+							<button class="ai-config-button" id="ai-config-button" type="button" title="配置预算助手的 OpenAI 接口">配置</button>
+							<button class="icon-button" id="close-ai" aria-label="关闭 AI 面板">×</button>
+						</div>
 					</div>
 					<div class="ai-context"><span class="context-spark">✦</span><div><strong>当前上下文</strong><span>当前流程图</span></div><button class="icon-button">⌄</button></div>
-					<div class="chat-messages" id="chat-messages">
-						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>电源设计助手</b><p>你好！我可以根据流程图中的节点与电源规格，帮你检查电源预算、分析连接关系，或整理原理图设计建议。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
+					<div class="ai-config-banner" id="ai-config-banner" hidden>
+						<div class="ai-config-banner-copy">
+							<strong>使用预算助手前请先配置</strong>
+							<span>点击「配置」填写 API 地址、API Key 和模型。</span>
+						</div>
+						<button id="ai-config-banner-button" type="button">去配置</button>
 					</div>
-					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="询问电源设计相关问题…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送">↑</button></div></form>
+					<div class="chat-messages" id="chat-messages">
+						<div class="assistant-message"><span class="assistant-avatar">✦</span><div><b>预算助手</b><p>你好！我是预算助手。我可以结合当前流程图的节点、电源规格和连线，帮你分析电源树、检查整机功耗预算，并给出设计建议。</p><p class="ai-capability-note">当前版本先提供对话和分析；原理图修改、PCB 与嘉立创 SKILL 工具将在后续版本接入。</p><div class="suggestion-list"><button>检查整机功耗预算</button><button>分析 3.3V 电源树</button><button>生成节点设计摘要</button></div></div></div>
+					</div>
+					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送" disabled>↑</button></div></form>
 				</aside>
 			</main>
 			<div class="pb-pick-hint" id="pb-pick-hint" hidden>点击节点绑定原理图，点击取消退出绑定</div>
@@ -237,6 +247,17 @@
 					<div class="flow-manager-summary" id="flow-manager-summary"></div>
 					<div class="flow-manager-list" id="flow-manager-list"></div>
 				</div>
+			</div>
+			<div class="modal-backdrop" id="ai-config-modal" hidden>
+				<form class="settings-modal ai-config-modal" id="ai-config-form" role="dialog" aria-modal="true" aria-labelledby="ai-config-title">
+					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET AI</span><h2 id="ai-config-title">预算助手配置</h2></div><button class="icon-button" id="ai-config-close" type="button" aria-label="关闭配置">×</button></div>
+					<label class="form-field"><span>API 地址（Base URL）</span><input id="ai-config-base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" /></label>
+					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
+					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="例如 gpt-4o-mini" /></label>
+					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
+					<div class="ai-config-error" id="ai-config-error" hidden></div>
+					<div class="modal-actions"><button class="secondary-button" id="ai-config-cancel" type="button">取消</button><button class="primary-button" type="submit">保存</button></div>
+				</form>
 			</div>
 			<div class="context-menu" id="node-context-menu" role="menu" hidden>
 				<button id="context-rename" role="menuitem">重命名</button>

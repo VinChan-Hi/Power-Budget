@@ -53,6 +53,11 @@
 	let inspectorMode = 'tree';
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
+	const AI_HISTORY_LIMIT = 24;
+	let pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
+	let pbAiConversation = [];
+	let pbAiBusy = false;
+	let pbAiConfigSaving = false;
 	let toastTimer;
 	let textPromptResolver = null;
 	let textPromptWithDescription = false;
@@ -2002,6 +2007,7 @@
 			const wasDrawingConnection = Boolean(connectionDraft);
 			setTool('select');
 			document.querySelector('#modal').hidden = true;
+			document.querySelector('#ai-config-modal').hidden = true;
 			if (!wasDrawingConnection)
 				notify('已切换到选择工具');
 		}
@@ -2088,11 +2094,16 @@
 		aiPanel.hidden = !opening;
 		inspector.hidden = opening;
 		document.querySelector('#toggle-ai').classList.toggle('active', opening);
+		if (opening)
+			void pbLoadAiConfig();
 	});
 	document.querySelector('#close-ai').addEventListener('click', () => {
 		aiPanel.hidden = true;
 		inspector.hidden = false;
 		document.querySelector('#toggle-ai').classList.remove('active');
+		const configModal = document.querySelector('#ai-config-modal');
+		if (configModal)
+			configModal.hidden = true;
 	});
 	document.querySelector('#settings').addEventListener('click', () => {
 		document.querySelector('#modal').hidden = false;
@@ -2187,27 +2198,338 @@
 		deleteConnection(selected);
 	});
 
+	function pbLoadAiConfig() {
+		return pbRequest('aiGetConfig').then((config) => {
+			pbAiConfig = {
+				baseUrl: String(config?.baseUrl || 'https://api.openai.com/v1'),
+				model: String(config?.model || ''),
+				hasApiKey: Boolean(config?.hasApiKey),
+				configured: Boolean(config?.configured),
+			};
+			pbRenderAiConfigState();
+		}).catch((error) => {
+			pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
+			pbRenderAiConfigState();
+			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
+		});
+	}
+
+	function pbRenderAiConfigState() {
+		const banner = document.querySelector('#ai-config-banner');
+		if (banner)
+			banner.hidden = pbAiConfig.configured;
+		const send = document.querySelector('#chat-form .send-button');
+		if (send)
+			send.disabled = !pbAiConfig.configured || pbAiBusy;
+		const input = document.querySelector('#chat-input');
+		if (input)
+			input.placeholder = pbAiConfig.configured ? '询问电源预算相关问题…' : '使用预算助手前请先配置…';
+	}
+
+	async function pbOpenAiConfigModal() {
+		await pbLoadAiConfig();
+		const modal = document.querySelector('#ai-config-modal');
+		if (!modal)
+			return;
+		const baseUrl = document.querySelector('#ai-config-base-url');
+		const apiKey = document.querySelector('#ai-config-api-key');
+		const model = document.querySelector('#ai-config-model');
+		const error = document.querySelector('#ai-config-error');
+		if (baseUrl)
+			baseUrl.value = pbAiConfig.baseUrl || 'https://api.openai.com/v1';
+		if (model)
+			model.value = pbAiConfig.model || '';
+		if (apiKey) {
+			apiKey.value = '';
+			apiKey.placeholder = pbAiConfig.hasApiKey ? '已保存，留空保持不变' : 'sk-...';
+		}
+		if (error) {
+			error.hidden = true;
+			error.textContent = '';
+		}
+		modal.hidden = false;
+		window.setTimeout(() => {
+			(pbAiConfig.hasApiKey ? model : apiKey)?.focus();
+		}, 0);
+	}
+
+	function pbCloseAiConfigModal() {
+		const modal = document.querySelector('#ai-config-modal');
+		if (modal)
+			modal.hidden = true;
+		const error = document.querySelector('#ai-config-error');
+		if (error) {
+			error.hidden = true;
+			error.textContent = '';
+		}
+	}
+
+	function pbAiConfigError(message) {
+		const error = document.querySelector('#ai-config-error');
+		if (!error)
+			return;
+		error.textContent = String(message || '');
+		error.hidden = !message;
+	}
+
+	async function pbHandleAiConfigSave(event) {
+		event?.preventDefault?.();
+		if (pbAiConfigSaving)
+			return;
+		const baseInput = document.querySelector('#ai-config-base-url');
+		const keyInput = document.querySelector('#ai-config-api-key');
+		const modelInput = document.querySelector('#ai-config-model');
+		const baseUrl = baseInput?.value.trim() || '';
+		const apiKey = keyInput?.value.trim() || '';
+		const model = modelInput?.value.trim() || '';
+		pbAiConfigError('');
+		if (!model) {
+			pbAiConfigError('请填写模型名称');
+			modelInput?.focus();
+			return;
+		}
+		if (!apiKey && !pbAiConfig.hasApiKey) {
+			pbAiConfigError('请填写 API Key');
+			keyInput?.focus();
+			return;
+		}
+		if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+			pbAiConfigError('API 地址需要以 http:// 或 https:// 开头');
+			baseInput?.focus();
+			return;
+		}
+		pbAiConfigSaving = true;
+		const submit = document.querySelector('#ai-config-form button[type="submit"]');
+		if (submit) {
+			submit.disabled = true;
+			submit.textContent = '保存中…';
+		}
+		try {
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model });
+			pbAiConfig = {
+				baseUrl: String(saved?.baseUrl || baseUrl || 'https://api.openai.com/v1'),
+				model: String(saved?.model || model),
+				hasApiKey: Boolean(saved?.hasApiKey),
+				configured: Boolean(saved?.configured),
+			};
+			pbRenderAiConfigState();
+			pbCloseAiConfigModal();
+			notify('预算助手配置已保存');
+			document.querySelector('#chat-input')?.focus();
+		}
+		catch (error) {
+			pbAiConfigError(String(error?.message || error));
+		}
+		finally {
+			pbAiConfigSaving = false;
+			if (submit) {
+				submit.disabled = false;
+				submit.textContent = '保存';
+			}
+		}
+	}
+
+	function pbCollectAiContext() {
+		const graph = pbGraph();
+		let model = null;
+		try {
+			model = pbBuildPowerModel();
+		}
+		catch {
+			model = null;
+		}
+		const nodes = (graph.nodes || []).map((node) => {
+			const entry = {
+				id: node.id,
+				role: node.role,
+				title: node.title,
+				description: node.description || '',
+				status: node.status,
+				position: { x: node.x, y: node.y, width: node.width, height: node.height },
+				power: node.power,
+			};
+			if (node.binding && typeof node.binding === 'object' && Object.keys(node.binding).length)
+				entry.binding = node.binding;
+			if (model) {
+				try {
+					const spec = model.specs.get(node.id);
+					const calc = {
+						inputs: [...(model.inputs.get(node.id) || [])],
+						outputs: [...(model.outputs.get(node.id) || [])],
+						voltage: [pbPowerEffectiveVoltage(model, node.id, false), pbPowerEffectiveVoltage(model, node.id, true)],
+						current: [pbPowerEffectiveCurrent(model, node.id, false), pbPowerEffectiveCurrent(model, node.id, true)],
+						power: [pbPowerEffectivePower(model, node.id, false), pbPowerEffectivePower(model, node.id, true)],
+						efficiency: [pbPowerEffectiveEfficiency(model, node.id, false), pbPowerEffectiveEfficiency(model, node.id, true)],
+						delivered: pbPowerDeliveredTotal(model, node.id),
+						required: pbPowerRequiredInputTotal(model, node.id),
+					};
+					if (spec?.conductionResistanceEnabled)
+						calc.conduction = pbPowerConductionMetrics(model, node.id, spec);
+					entry.calc = calc;
+				}
+				catch {
+					// 参数不完整时保留原始电源规格即可
+				}
+			}
+			return entry;
+		});
+		const budget = [];
+		if (model) {
+			for (const node of nodes) {
+				if (node.role !== 'positive')
+					continue;
+				try {
+					budget.push({
+						sourceId: node.id,
+						sourceTitle: node.title,
+						messages: pbPowerPositiveBalance(model, node.id).map(item => item.text),
+					});
+				}
+				catch {
+					// 单个源计算失败不影响其余上下文
+				}
+			}
+		}
+		const edges = (graph.edges || []).map(edge => ({
+			id: edge.id,
+			from: edge.from,
+			to: edge.to,
+			layer: edge.layer,
+			direction: edge.direction,
+			...(edge.signal ? { signal: edge.signal } : {}),
+		}));
+		return {
+			flowchartTitle: activeDocument?.title || '未命名',
+			project: pbContext ? {
+				projectId: pbContext.projectId,
+				projectName: pbContext.projectName,
+				schematicName: pbContext.schematicName,
+				pageName: pbContext.pageName,
+			} : null,
+			nodeCount: nodes.length,
+			edgeCount: edges.length,
+			budget,
+			nodes,
+			edges,
+		};
+	}
+
+	function pbAiScrollToBottom() {
+		const container = document.querySelector('#chat-messages');
+		if (container)
+			container.scrollTop = container.scrollHeight;
+	}
+
+	function pbAiAppendUserMessage(text) {
+		const container = document.querySelector('#chat-messages');
+		if (!container)
+			return;
+		const message = document.createElement('div');
+		message.className = 'user-message';
+		message.textContent = text;
+		container.append(message);
+		pbAiScrollToBottom();
+	}
+
+	function pbAiAppendAssistantMessage(text, { pending = false, error = false } = {}) {
+		const container = document.querySelector('#chat-messages');
+		if (!container)
+			return null;
+		const row = document.createElement('div');
+		row.className = `assistant-message${pending ? ' ai-pending' : ''}${error ? ' ai-error' : ''}`;
+		const avatar = document.createElement('span');
+		avatar.className = 'assistant-avatar';
+		avatar.textContent = '✦';
+		const body = document.createElement('div');
+		const label = document.createElement('b');
+		label.textContent = '预算助手';
+		const textElement = document.createElement('p');
+		textElement.className = 'ai-message-text';
+		textElement.textContent = text;
+		body.append(label, textElement);
+		row.append(avatar, body);
+		container.append(row);
+		pbAiScrollToBottom();
+		return { row, textElement };
+	}
+
+	async function pbSendAiMessage(message) {
+		if (!message || pbAiBusy)
+			return;
+		if (!pbAiConfig.configured) {
+			pbAiAppendAssistantMessage('使用预算助手前请先配置。点击右上角「配置」填写 API 地址、API Key 和模型。', { error: true });
+			void pbOpenAiConfigModal();
+			return;
+		}
+		pbAiBusy = true;
+		pbRenderAiConfigState();
+		const input = document.querySelector('#chat-input');
+		if (input)
+			input.value = '';
+		pbAiAppendUserMessage(message);
+		pbAiConversation.push({ role: 'user', content: message });
+		pbAiConversation = pbAiConversation.slice(-AI_HISTORY_LIMIT);
+		const pending = pbAiAppendAssistantMessage('正在请求模型…', { pending: true });
+		let context = null;
+		try {
+			context = pbCollectAiContext();
+		}
+		catch {
+			context = null;
+		}
+		try {
+			const result = await pbRequest('aiChat', {
+				messages: pbAiConversation.slice(),
+				context,
+			}, 180000);
+			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
+			if (pending) {
+				pending.row.classList.remove('ai-pending');
+				pending.textElement.textContent = content;
+			}
+			pbAiConversation.push({ role: 'assistant', content });
+			pbAiConversation = pbAiConversation.slice(-AI_HISTORY_LIMIT);
+		}
+		catch (error) {
+			if (pending) {
+				pending.row.classList.remove('ai-pending');
+				pending.row.classList.add('ai-error');
+				pending.textElement.textContent = `请求失败：${String(error?.message || error)}`;
+			}
+			pbLog(`预算助手请求失败：${String(error?.message || error)}`);
+		}
+		finally {
+			pbAiBusy = false;
+			pbRenderAiConfigState();
+			input?.focus();
+			pbAiScrollToBottom();
+		}
+	}
+
 	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {
-		document.querySelector('#chat-input').value = button.textContent;
-		document.querySelector('#chat-input').focus();
+		const input = document.querySelector('#chat-input');
+		input.value = button.textContent;
+		input.focus();
 	}));
 	document.querySelector('#chat-form').addEventListener('submit', (event) => {
 		event.preventDefault();
 		const input = document.querySelector('#chat-input');
 		const message = input.value.trim();
-		if (!message)
+		if (!message || pbAiBusy)
 			return;
-		const userMessage = document.createElement('div');
-		userMessage.className = 'user-message';
-		userMessage.textContent = message;
-		document.querySelector('#chat-messages').append(userMessage);
-		const reply = document.createElement('div');
-		reply.className = 'assistant-message';
-		reply.innerHTML = '<span class="assistant-avatar">✦</span><div><b>电源设计助手</b><p>对话服务将在后续版本接入。当前可以先结合右侧节点参数和画布中的电源路径进行设计梳理。</p></div>';
-		document.querySelector('#chat-messages').append(reply);
-		input.value = '';
-		document.querySelector('#chat-messages').scrollTop = document.querySelector('#chat-messages').scrollHeight;
+		void pbSendAiMessage(message);
 	});
+	document.querySelector('#chat-input').addEventListener('keydown', (event) => {
+		if (event.key !== 'Enter' || event.shiftKey || event.isComposing)
+			return;
+		event.preventDefault();
+		document.querySelector('#chat-form').requestSubmit();
+	});
+	document.querySelector('#ai-config-button')?.addEventListener('click', () => void pbOpenAiConfigModal());
+	document.querySelector('#ai-config-banner-button')?.addEventListener('click', () => void pbOpenAiConfigModal());
+	document.querySelector('#ai-config-close')?.addEventListener('click', pbCloseAiConfigModal);
+	document.querySelector('#ai-config-cancel')?.addEventListener('click', pbCloseAiConfigModal);
+	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
 
 	document.querySelectorAll('.form-field input:not([disabled]), .form-field textarea, .form-field select').forEach((field) => {
 		field.addEventListener('change', () => {
@@ -5926,6 +6248,7 @@
 	pbRenderBindingFields();
 	pbUpdateBindButton();
 	pbSyncWindowTitle();
+	void pbLoadAiConfig();
 	pbRefreshContext().then(async (connected) => {
 		if (!connected)
 			return;

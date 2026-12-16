@@ -529,6 +529,13 @@ if (!iframeEditor.includes('function pbWireWaypoints') || !iframeEditor.includes
 	|| !iframeEditor.includes('function pbRenderWireHandles') || !iframeEditor.includes('wireWaypointDrag')
 	|| !iframeEditor.includes('wireBaselines'))
 	failures.push('缺少连线跟随或折点拖动逻辑');
+if (!iframeHtml.includes('id="ai-config-button"') || !iframeHtml.includes('id="ai-config-banner"') || !iframeHtml.includes('id="ai-config-modal"'))
+	failures.push('缺少预算助手配置入口或配置弹窗');
+if (!iframeEditor.includes('function pbLoadAiConfig') || !iframeEditor.includes('function pbSendAiMessage')
+	|| !iframeEditor.includes('function pbCollectAiContext'))
+	failures.push('缺少预算助手对话逻辑');
+if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat'))
+	failures.push('宿主缺少预算助手接口');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

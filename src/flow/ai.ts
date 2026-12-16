@@ -1,0 +1,264 @@
+/**
+ * 预算助手主线程能力：OpenAI 兼容 Chat Completions 接口与本地配置。
+ *
+ * API Key 只保存在扩展用户配置中，不返回给 iframe；所有模型请求在本文件内发起。
+ * EDA 扩展上下文禁用了全局 fetch，这里必须使用 sys_ClientUrl.request。
+ */
+
+const AI_CONFIG_KEY = 'powerBudget.ai';
+const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+const AI_TIMEOUT_MS = 120000;
+
+interface StoredAiConfig {
+	baseUrl?: string;
+	apiKey?: string;
+	model?: string;
+}
+
+export interface AiPublicConfig {
+	baseUrl: string;
+	model: string;
+	hasApiKey: boolean;
+	configured: boolean;
+}
+
+export interface AiChatMessage {
+	role: 'user' | 'assistant';
+	content: string;
+}
+
+export interface AiChatParams {
+	messages?: Array<{ role?: string; content?: unknown }>;
+	context?: unknown;
+}
+
+const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行在嘉立创 EDA 专业版的「电源预算」扩展中。
+
+你的任务：
+- 根据用户提供的当前流程图上下文，帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
+- 引用节点时优先使用用户能看懂的节点标题（必要时补充节点 ID）；计算时写明假设、公式和单位。
+- 如果上下文缺少参数，请明确说明缺少什么，不要凭空编造数值。
+
+当前能力边界：
+- 当前版本只提供对话与当前流程图上下文分析。
+- 你尚不能直接修改原理图、生成或修改 PCB，也没有可调用嘉立创 CLI/SKILL 的工具。不要声称已经执行了这些操作；用户要求时，请说明这一能力尚未接入，并给出人工操作步骤或建议方案。
+
+请使用中文回答，除非用户使用其他语言。`;
+
+function E(): any {
+	return (globalThis as any).eda;
+}
+
+function readStoredConfig(): StoredAiConfig {
+	try {
+		const raw = E()?.sys_Storage?.getExtensionUserConfig?.(AI_CONFIG_KEY);
+		if (raw && typeof raw === 'object')
+			return raw as StoredAiConfig;
+		if (typeof raw === 'string') {
+			const parsed = JSON.parse(raw);
+			return parsed && typeof parsed === 'object' ? parsed as StoredAiConfig : {};
+		}
+	}
+	catch {
+		// 读取配置失败时按未配置处理
+	}
+	return {};
+}
+
+function normalizeBaseUrl(value: unknown): string {
+	const base = String(value ?? '').trim() || DEFAULT_BASE_URL;
+	if (!/^https?:\/\//i.test(base))
+		throw new Error('API 地址需要以 http:// 或 https:// 开头');
+	if (/\s/.test(base))
+		throw new Error('API 地址不能包含空白字符');
+	return base.replace(/\/+$/, '');
+}
+
+function publicConfig(stored: StoredAiConfig): AiPublicConfig {
+	let baseUrl = DEFAULT_BASE_URL;
+	try {
+		baseUrl = normalizeBaseUrl(stored.baseUrl);
+	}
+	catch {
+		baseUrl = DEFAULT_BASE_URL;
+	}
+	const model = String(stored.model || '').trim();
+	const hasApiKey = Boolean(String(stored.apiKey || '').trim());
+	return {
+		baseUrl,
+		model,
+		hasApiKey,
+		configured: Boolean(model && hasApiKey),
+	};
+}
+
+export function getAiConfig(): AiPublicConfig {
+	return publicConfig(readStoredConfig());
+}
+
+export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown } = {}): Promise<AiPublicConfig> {
+	const existing = readStoredConfig();
+	const baseUrl = normalizeBaseUrl(params.baseUrl ?? existing.baseUrl);
+	const model = String(params.model ?? existing.model ?? '').trim();
+	if (!model)
+		throw new Error('请填写模型名称');
+	const providedKey = String(params.apiKey ?? '').trim().replace(/^Bearer\s+/i, '');
+	const apiKey = providedKey || String(existing.apiKey || '').trim();
+	if (!apiKey)
+		throw new Error('请填写 API Key');
+	if (/[\r\n]/.test(apiKey) || /[\r\n]/.test(model))
+		throw new Error('配置内容不能包含换行');
+	const next: StoredAiConfig = { baseUrl, model, apiKey };
+	try {
+		const ok = await E().sys_Storage.setExtensionUserConfig(AI_CONFIG_KEY, next);
+		if (ok === false)
+			throw new Error('写入扩展配置失败');
+	}
+	catch (error) {
+		throw new Error(`保存配置失败：${String((error as any)?.message || error)}`);
+	}
+	return publicConfig(next);
+}
+
+function chatCompletionsUrl(baseUrl: string): string {
+	const base = baseUrl.trim().replace(/\/+$/, '');
+	if (/\/chat\/completions(?:[?#]|$)/i.test(base))
+		return base;
+	const queryIndex = base.search(/[?#]/);
+	const path = (queryIndex >= 0 ? base.slice(0, queryIndex) : base).replace(/\/+$/, '');
+	const suffix = queryIndex >= 0 ? base.slice(queryIndex) : '';
+	return `${path}/chat/completions${suffix}`;
+}
+
+function normalizeMessages(input: unknown): AiChatMessage[] {
+	if (!Array.isArray(input))
+		return [];
+	const messages: AiChatMessage[] = [];
+	for (const item of input) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const role = (item as any).role;
+		const content = (item as any).content;
+		if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim())
+			continue;
+		messages.push({ role, content });
+	}
+	return messages;
+}
+
+function extractErrorMessage(text: string, fallback: string): string {
+	if (!text)
+		return fallback;
+	try {
+		const data = JSON.parse(text);
+		const message = data?.error?.message ?? data?.message ?? data?.error;
+		if (typeof message === 'string' && message.trim())
+			return message.trim();
+	}
+	catch {
+		// 非 JSON 错误响应
+	}
+	return text.slice(0, 500) || fallback;
+}
+
+function extractContent(data: any): string {
+	const choice = data?.choices?.[0];
+	const content = choice?.message?.content ?? choice?.text;
+	if (typeof content === 'string')
+		return content.trim();
+	if (Array.isArray(content)) {
+		return content
+			.map(part => typeof part === 'string' ? part : String(part?.text ?? part?.content ?? ''))
+			.join('')
+			.trim();
+	}
+	return '';
+}
+
+export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: string; model: string; usage?: unknown }> {
+	const stored = readStoredConfig();
+	const config = publicConfig(stored);
+	if (!config.configured)
+		throw new Error('使用预算助手前请先配置 API');
+	const messages = normalizeMessages(params.messages);
+	if (!messages.length)
+		throw new Error('请输入要发送的内容');
+	const clientUrl = E()?.sys_ClientUrl;
+	if (!clientUrl || typeof clientUrl.request !== 'function')
+		throw new Error('当前 EDA 版本不支持网络请求');
+
+	let contextText = '';
+	if (params.context !== undefined) {
+		try {
+			contextText = JSON.stringify(params.context);
+		}
+		catch {
+			contextText = '';
+		}
+	}
+	const systemContent = [AI_SYSTEM_PROMPT, contextText ? `## 当前流程图上下文（JSON）\n${contextText}` : '']
+		.filter(Boolean)
+		.join('\n\n');
+	const requestBody = {
+		model: config.model,
+		messages: [{ role: 'system', content: systemContent }, ...messages],
+	};
+	const endpoint = chatCompletionsUrl(config.baseUrl);
+	const apiKey = String(stored.apiKey || '').trim();
+
+	let timer: any;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error('请求超时（120 秒）')), AI_TIMEOUT_MS);
+	});
+	let response: any;
+	try {
+		response = await Promise.race([
+			clientUrl.request(endpoint, 'POST', JSON.stringify(requestBody), {
+				headers: {
+					'Content-Type': 'application/json',
+					'Accept': 'application/json',
+					'Authorization': `Bearer ${apiKey}`,
+				},
+			}),
+			timeout,
+		]);
+	}
+	catch (error) {
+		const message = String((error as any)?.message || error);
+		throw new Error(`AI 请求失败：${message}。请检查 API 地址、网络及扩展的外部交互权限；目标 API 需要允许跨域（CORS）。`);
+	}
+	finally {
+		clearTimeout(timer);
+	}
+
+	let text = '';
+	try {
+		text = await response.text();
+	}
+	catch (error) {
+		throw new Error(`读取 AI 响应失败：${String((error as any)?.message || error)}`);
+	}
+	let data: any = null;
+	try {
+		data = text ? JSON.parse(text) : null;
+	}
+	catch {
+		data = null;
+	}
+	const status = Number(response?.status) || undefined;
+	const ok = response?.ok === true || (response?.ok === undefined && status !== undefined && status >= 200 && status < 300);
+	if (!ok || (data && !Array.isArray(data.choices) && data.error)) {
+		const detail = extractErrorMessage(text, status ? `HTTP ${status}` : '未知错误');
+		throw new Error(`AI 接口返回错误${status ? `（${status}）` : ''}：${detail}`);
+	}
+	if (!data)
+		throw new Error('AI 接口返回了非 JSON 内容，请检查 API 地址是否正确');
+	const content = extractContent(data);
+	if (!content)
+		throw new Error('AI 接口没有返回文本内容');
+	return {
+		content,
+		model: typeof data.model === 'string' && data.model ? data.model : config.model,
+		usage: data.usage,
+	};
+}
