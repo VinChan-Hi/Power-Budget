@@ -1,6 +1,7 @@
 (() => {
 	const app = document.querySelector('#app');
 	const diagram = document.querySelector('#diagram');
+	const selectionMarquee = document.querySelector('#selection-marquee');
 	const viewport = document.querySelector('#canvas-viewport');
 	const tabsElement = document.querySelector('#tabs');
 	const visibilityButton = document.querySelector('#toggle-muted');
@@ -47,6 +48,7 @@
 	let connectionDraft = null;
 	let contextNode = null;
 	let selectedNodeId = null;
+	const selectedNodeIds = new Set();
 	let selectedConnectionId = null;
 	let inspectorMode = 'tree';
 	let panOrigin = null;
@@ -394,20 +396,32 @@
 		cancelConnection(false);
 	}
 
-	function updateSelection(node, openProperties = true) {
+	function pbApplyNodeSelection(nodes, { openProperties = true, dispatch = true } = {}) {
+		const selected = Array.isArray(nodes) ? nodes.filter(Boolean) : [];
 		diagram.querySelectorAll('.flow-node.selected').forEach(item => item.classList.remove('selected'));
 		diagram.querySelectorAll('.wire.selected').forEach(item => item.classList.remove('selected'));
-		selectedNodeId = node?.dataset.nodeId || null;
-		selectedConnectionId = null;
-		if (node)
+		selectedNodeIds.clear();
+		for (const node of selected) {
+			const nodeId = node.dataset?.nodeId;
+			if (nodeId)
+				selectedNodeIds.add(nodeId);
 			node.classList.add('selected');
-		inspectorMode = node && openProperties ? 'properties' : 'tree';
+		}
+		selectedNodeId = selected[0]?.dataset.nodeId || null;
+		selectedConnectionId = null;
+		inspectorMode = selected.length === 1 && openProperties ? 'properties' : 'tree';
 		renderInspector();
-		window.dispatchEvent(new CustomEvent('pb:selection', { detail: node?.dataset.nodeId || null }));
+		if (dispatch)
+			window.dispatchEvent(new CustomEvent('pb:selection', { detail: selectedNodeId }));
+	}
+
+	function updateSelection(node, openProperties = true) {
+		pbApplyNodeSelection(node ? [node] : [], { openProperties, dispatch: true });
 	}
 
 	function updateConnectionSelection(wire) {
 		diagram.querySelectorAll('.flow-node.selected, .wire.selected').forEach(item => item.classList.remove('selected'));
+		selectedNodeIds.clear();
 		selectedNodeId = null;
 		selectedConnectionId = wire?.dataset.connectionId || null;
 		if (wire)
@@ -485,7 +499,7 @@
 				item.className = 'tree-item';
 				item.type = 'button';
 				item.setAttribute('role', 'treeitem');
-				item.setAttribute('aria-pressed', String(node.dataset.nodeId === selectedNodeId));
+				item.setAttribute('aria-pressed', String(selectedNodeIds.has(node.dataset.nodeId)));
 				item.dataset.nodeId = node.dataset.nodeId;
 				const chevron = document.createElement('span');
 				chevron.className = 'tree-chevron';
@@ -1026,6 +1040,20 @@
 		};
 	}
 
+	/** 多选整体移动：所有节点使用同一偏移，保证相对位置不变且都不越出画布 */
+	function pbClampGroupDelta(group, dx, dy) {
+		const deltaX = snap(dx);
+		const deltaY = snap(dy);
+		const left = Math.min(...group.map(item => item.rect.x));
+		const top = Math.min(...group.map(item => item.rect.y));
+		const right = Math.max(...group.map(item => item.rect.x + item.rect.width));
+		const bottom = Math.max(...group.map(item => item.rect.y + item.rect.height));
+		return {
+			dx: Math.max(FLOW_MARGIN_X - left, Math.min(FLOW_CANVAS_WIDTH - FLOW_MARGIN_X - right, deltaX)),
+			dy: Math.max(FLOW_MARGIN_TOP - top, Math.min(FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP - bottom, deltaY)),
+		};
+	}
+
 	function resizeGroundNode(node, width, height) {
 		const box = node.querySelector('.network-box');
 		box.setAttribute('width', String(width));
@@ -1449,6 +1477,10 @@
 	document.querySelector('#connect-two-way').addEventListener('click', () => setConnectionMode('two-way'));
 
 	diagram.addEventListener('click', (event) => {
+		if (suppressCanvasClick) {
+			suppressCanvasClick = false;
+			return;
+		}
 		const node = event.target.closest('.flow-node');
 		let wire = event.target.closest('.wire:not(.connection-preview)');
 		if (placementType)
@@ -1503,8 +1535,19 @@
 	let dragOrigin = null;
 	let resizeTarget = null;
 	let resizeOrigin = null;
+	let marqueeOrigin = null;
+	let suppressCanvasClick = false;
+
+	function pbHideMarquee() {
+		if (selectionMarquee)
+			selectionMarquee.hidden = true;
+	}
+
 	diagram.addEventListener('pointerdown', (event) => {
-		if (event.button !== 0 || activeTool !== 'select' || placementType)
+		if (event.button !== 0)
+			return;
+		suppressCanvasClick = false;
+		if (activeTool !== 'select' || placementType)
 			return;
 		const resizeHandle = event.target.closest('.network-resize-handle');
 		if (resizeHandle) {
@@ -1525,15 +1568,65 @@
 			return;
 		}
 		const node = event.target.closest('.flow-node');
-		if (!node)
+		if (!node) {
+			if (event.target.closest('.wire, .network-resize-control'))
+				return;
+			marqueeOrigin = {
+				pointerId: event.pointerId,
+				startPoint: toSvgPoint(event),
+				startClientX: event.clientX,
+				startClientY: event.clientY,
+				moved: false,
+			};
+			diagram.setPointerCapture?.(event.pointerId);
 			return;
+		}
 		dragTarget = node;
 		const point = toSvgPoint(event);
 		const matrix = node.transform.baseVal.consolidate()?.matrix;
-		dragOrigin = { pointerX: point.x, pointerY: point.y, x: matrix?.e || 0, y: matrix?.f || 0, moved: false };
+		let group = null;
+		if (selectedNodeIds.size > 1 && selectedNodeIds.has(node.dataset.nodeId)) {
+			const items = [...selectedNodeIds]
+				.map(id => pbNode(id))
+				.filter(item => item)
+				.map((item) => {
+					const itemMatrix = item.transform.baseVal.consolidate()?.matrix;
+					const rect = pbNodeRect(item);
+					return rect ? { node: item, x: itemMatrix?.e || 0, y: itemMatrix?.f || 0, rect } : null;
+				})
+				.filter(item => item);
+			if (items.length > 1)
+				group = items;
+		}
+		dragOrigin = {
+			pointerX: point.x,
+			pointerY: point.y,
+			x: matrix?.e || 0,
+			y: matrix?.f || 0,
+			moved: false,
+			group,
+		};
 		node.setPointerCapture?.(event.pointerId);
 	});
 	diagram.addEventListener('pointermove', (event) => {
+		if (marqueeOrigin) {
+			const dx = event.clientX - marqueeOrigin.startClientX;
+			const dy = event.clientY - marqueeOrigin.startClientY;
+			if (!marqueeOrigin.moved && Math.abs(dx) + Math.abs(dy) > 3)
+				marqueeOrigin.moved = true;
+			if (marqueeOrigin.moved && selectionMarquee) {
+				event.preventDefault();
+				const bounds = viewport.getBoundingClientRect();
+				const left = Math.min(marqueeOrigin.startClientX, event.clientX) - bounds.left;
+				const top = Math.min(marqueeOrigin.startClientY, event.clientY) - bounds.top;
+				selectionMarquee.style.left = `${left}px`;
+				selectionMarquee.style.top = `${top}px`;
+				selectionMarquee.style.width = `${Math.abs(dx)}px`;
+				selectionMarquee.style.height = `${Math.abs(dy)}px`;
+				selectionMarquee.hidden = false;
+			}
+			return;
+		}
 		const point = toSvgPoint(event);
 		if (placementPreview)
 			updatePlacementPreview(point);
@@ -1580,28 +1673,84 @@
 			dragOrigin.moved = true;
 			snapshot();
 		}
-		if (dragOrigin.moved) {
-			const position = clampNodePosition(dragTarget, dragOrigin.x + dx, dragOrigin.y + dy);
-			dragTarget.setAttribute('transform', `translate(${position.x} ${position.y})`);
-			if (dragTarget.dataset.node === 'ground')
-				syncGroundResizeHandle(dragTarget);
-			updateConnectedWires(dragTarget);
+		if (!dragOrigin.moved)
+			return;
+		if (dragOrigin.group) {
+			const limited = pbClampGroupDelta(dragOrigin.group, dx, dy);
+			for (const item of dragOrigin.group) {
+				item.node.setAttribute('transform', `translate(${item.x + limited.dx} ${item.y + limited.dy})`);
+				if (item.node.dataset.node === 'ground')
+					syncGroundResizeHandle(item.node);
+			}
+			for (const item of dragOrigin.group)
+				updateConnectedWires(item.node);
 			pbRenderNodeLocation();
+			return;
 		}
+		const position = clampNodePosition(dragTarget, dragOrigin.x + dx, dragOrigin.y + dy);
+		dragTarget.setAttribute('transform', `translate(${position.x} ${position.y})`);
+		if (dragTarget.dataset.node === 'ground')
+			syncGroundResizeHandle(dragTarget);
+		updateConnectedWires(dragTarget);
+		pbRenderNodeLocation();
 	});
 	diagram.addEventListener('pointerleave', () => {
 		hideConnectionAnchor();
 		if (placementPreview)
 			placementPreview.style.visibility = 'hidden';
 	});
-	diagram.addEventListener('pointerup', () => {
+	diagram.addEventListener('pointerup', (event) => {
+		if (marqueeOrigin) {
+			const marquee = marqueeOrigin;
+			marqueeOrigin = null;
+			pbHideMarquee();
+			if (marquee.moved) {
+				const end = toSvgPoint(event);
+				const rect = {
+					x: Math.min(marquee.startPoint.x, end.x),
+					y: Math.min(marquee.startPoint.y, end.y),
+					width: Math.abs(end.x - marquee.startPoint.x),
+					height: Math.abs(end.y - marquee.startPoint.y),
+				};
+				const selected = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')]
+					.filter((node) => {
+						const nodeRect = pbNodeRect(node);
+						if (!nodeRect)
+							return false;
+						// 地网络容器需要完整框入，避免框选内部节点时把大容器一并带走
+						if (node.dataset.node === 'ground') {
+							return nodeRect.x >= rect.x && nodeRect.y >= rect.y
+								&& nodeRect.x + nodeRect.width <= rect.x + rect.width
+								&& nodeRect.y + nodeRect.height <= rect.y + rect.height;
+						}
+						return pbRectsOverlap(nodeRect, rect);
+					});
+				pbApplyNodeSelection(selected, { openProperties: false, dispatch: false });
+				suppressCanvasClick = true;
+			}
+		}
 		if (resizeTarget && resizeOrigin?.moved)
 			saveScene();
 		resizeTarget = null;
 		resizeOrigin = null;
 		if (dragTarget && dragOrigin?.moved) {
 			saveScene();
+			if (dragOrigin.group)
+				suppressCanvasClick = true;
 		}
+		dragTarget = null;
+		dragOrigin = null;
+		pbRenderNodeLocation();
+	});
+	diagram.addEventListener('pointercancel', () => {
+		if (marqueeOrigin) {
+			marqueeOrigin = null;
+			pbHideMarquee();
+		}
+		if (dragTarget && dragOrigin?.moved)
+			saveScene();
+		resizeTarget = null;
+		resizeOrigin = null;
 		dragTarget = null;
 		dragOrigin = null;
 		pbRenderNodeLocation();

@@ -517,6 +517,12 @@ if (!iframeHtml.includes('viewBox="0 0 1920 1244"') || !iframeHtml.includes('wid
 if (!iframeEditor.includes('FLOW_CANVAS_WIDTH = 1920') || !iframeEditor.includes('FLOW_CANVAS_HEIGHT = 1244')
 	|| !iframeEditor.includes('function pbNormalizeViewBox'))
 	failures.push('画布边界或旧视图迁移逻辑缺失');
+if (!iframeHtml.includes('id="selection-marquee"') || !iframeCss.includes('.selection-marquee'))
+	failures.push('缺少框选选框元素或样式');
+if (!iframeEditor.includes('selectedNodeIds') || !iframeEditor.includes('function pbApplyNodeSelection')
+	|| !iframeEditor.includes('function pbClampGroupDelta') || !iframeEditor.includes('marqueeOrigin')
+	|| !iframeEditor.includes('suppressCanvasClick'))
+	failures.push('缺少框选或多选整体拖动逻辑');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))
