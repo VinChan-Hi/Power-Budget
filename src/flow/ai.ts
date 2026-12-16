@@ -45,9 +45,8 @@ const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行
 
 请使用中文回答，除非用户使用其他语言。`;
 
-function E(): any {
-	return (globalThis as any).eda;
-}
+// 扩展主线程通过模块作用域注入 eda，不能改成 globalThis.eda（那里是 undefined）
+const E = () => eda as any;
 
 function readStoredConfig(): StoredAiConfig {
 	try {

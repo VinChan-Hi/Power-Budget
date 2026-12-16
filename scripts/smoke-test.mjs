@@ -18,6 +18,7 @@ const code = fs.readFileSync(path.join(root, 'dist/index.js'), 'utf8');
 const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8');
 const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8');
 const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
+const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
 const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
 if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
@@ -536,6 +537,9 @@ if (!iframeEditor.includes('function pbLoadAiConfig') || !iframeEditor.includes(
 	failures.push('缺少预算助手对话逻辑');
 if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat'))
 	failures.push('宿主缺少预算助手接口');
+const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+if (aiCodeWithoutComments.includes('globalThis'))
+	failures.push('AI 主线程不应通过 globalThis 访问 EDA API');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.5.2
+
+- 修复预算助手读取 EDA API 时使用 `globalThis.eda` 导致保存配置报 `Cannot read properties of undefined (reading 'sys_Storage')` 的问题；改用与其他主线程模块一致的 `eda` 作用域变量。
+- 已使用 `https://api.deepseek.com`、模型 `deepseek-flash` 在 EDA 实际运行环境中验证配置保存与对话成功。
+
 ## 0.5.1
 
 - 预算助手底部聊天输入框改为奶白色背景、深色输入文字，占位提示保持灰色。
