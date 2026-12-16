@@ -140,6 +140,12 @@ button { color: inherit; }
 .connection-anchor-preview circle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; filter: url(#node-shadow); }
 .wire { fill: none; stroke: #59616b; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
 .wire.selected { stroke: var(--selection); stroke-width: 3.2; }
+.wire-edit-handles { pointer-events: none; }
+.wire-edit-handle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; pointer-events: all; cursor: grab; }
+.wire-edit-handle:hover { fill: #d9f4f6; }
+.wire-edit-handle:active { cursor: grabbing; }
+.wire-edit-handle-midpoint { fill: #e6f9fa; stroke-dasharray: 2 2; }
+#connection-edit-hint { margin: 2px 2px 10px; }
 .connection-preview { opacity: .8; stroke-dasharray: 6 4; pointer-events: none; }
 .placement-preview { opacity: .4; pointer-events: none; }
 .signal-wire { stroke-width: 2.2; }

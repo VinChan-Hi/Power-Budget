@@ -191,10 +191,24 @@
 		activeDocument.scene = serializedScene();
 	}
 
+	function pbDetachWireHandles() {
+		const handles = diagram.querySelector('.wire-edit-handles');
+		if (!handles || handles.parentNode !== diagram)
+			return null;
+		handles.remove();
+		return handles;
+	}
+
+	function pbAttachWireHandles(handles) {
+		if (handles)
+			diagram.append(handles);
+	}
+
 	function serializedScene() {
 		const previewIsAttached = placementPreview?.parentNode === diagram;
 		const anchorPreview = diagram.querySelector('#connection-anchor-preview');
 		const anchorWasVisible = anchorPreview?.getAttribute('visibility') === 'visible';
+		const wireHandles = pbDetachWireHandles();
 		if (previewIsAttached)
 			placementPreview.remove();
 		if (anchorWasVisible)
@@ -204,6 +218,7 @@
 			diagram.append(placementPreview);
 		if (anchorWasVisible)
 			anchorPreview.setAttribute('visibility', 'visible');
+		pbAttachWireHandles(wireHandles);
 		return scene;
 	}
 
@@ -411,6 +426,7 @@
 		selectedConnectionId = null;
 		inspectorMode = selected.length === 1 && openProperties ? 'properties' : 'tree';
 		renderInspector();
+		pbRenderWireHandles();
 		if (dispatch)
 			window.dispatchEvent(new CustomEvent('pb:selection', { detail: selectedNodeId }));
 	}
@@ -428,6 +444,48 @@
 			wire.classList.add('selected');
 		inspectorMode = wire ? 'connection' : 'tree';
 		renderInspector();
+		pbRenderWireHandles();
+	}
+
+	function pbRenderWireHandles() {
+		diagram.querySelector('.wire-edit-handles')?.remove();
+		if (!selectedConnectionId)
+			return;
+		const wire = diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`);
+		if (!wire)
+			return;
+		const layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+		layer.setAttribute('class', 'wire-edit-handles');
+		const addHandle = (point, index) => {
+			const handle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+			handle.setAttribute('class', `wire-edit-handle${index < 0 ? ' wire-edit-handle-midpoint' : ''}`);
+			handle.setAttribute('cx', String(point.x));
+			handle.setAttribute('cy', String(point.y));
+			handle.setAttribute('r', '6');
+			handle.dataset.wireId = wire.dataset.connectionId;
+			handle.dataset.waypointIndex = String(index);
+			const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+			title.textContent = index < 0 ? '拖动添加连线折点' : '拖动调整连线折点';
+			handle.append(title);
+			layer.append(handle);
+		};
+		const waypoints = pbWireWaypoints(wire);
+		if (waypoints.length) {
+			waypoints.forEach((point, index) => addHandle(point, index));
+		}
+		else {
+			try {
+				const length = wire.getTotalLength();
+				if (length > 0) {
+					const midpoint = wire.getPointAtLength(length / 2);
+					addHandle({ x: midpoint.x, y: midpoint.y }, -1);
+				}
+			}
+			catch {
+				// 连线还未完成布局时忽略
+			}
+		}
+		diagram.append(layer);
 	}
 
 	function renderInspector() {
@@ -1204,19 +1262,38 @@
 		};
 	}
 
+	function pbWireWaypoints(wire) {
+		try {
+			const parsed = JSON.parse(wire?.dataset?.waypoints || '[]');
+			if (!Array.isArray(parsed))
+				return [];
+			return parsed
+				.filter(point => point && Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.y)))
+				.map(point => ({ ...point, x: Number(point.x), y: Number(point.y) }));
+		}
+		catch {
+			return [];
+		}
+	}
+
+	function pbRefreshWirePath(wire) {
+		if (!wire)
+			return;
+		const fromNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.from}"]`);
+		const toNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.to}"]`);
+		if (!fromNode || !toNode)
+			return;
+		const start = storedWireEndpoint(wire, 'from', fromNode);
+		const end = storedWireEndpoint(wire, 'to', toNode);
+		wire.setAttribute('d', connectionPathData(start, pbWireWaypoints(wire), end));
+	}
+
 	function updateConnectedWires(node) {
 		const nodeId = node.dataset.nodeId;
 		diagram.querySelectorAll('.wire[data-connection-id]').forEach((wire) => {
 			if (wire.dataset.from !== nodeId && wire.dataset.to !== nodeId)
 				return;
-			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.from}"]`);
-			const toNode = diagram.querySelector(`.flow-node[data-node-id="${wire.dataset.to}"]`);
-			if (!fromNode || !toNode)
-				return;
-			const start = storedWireEndpoint(wire, 'from', fromNode);
-			const end = storedWireEndpoint(wire, 'to', toNode);
-			const waypoints = JSON.parse(wire.dataset.waypoints || '[]');
-			wire.setAttribute('d', connectionPathData(start, waypoints, end));
+			pbRefreshWirePath(wire);
 		});
 	}
 
@@ -1442,6 +1519,7 @@
 			notify('没有可撤销的操作');
 			return;
 		}
+		pbDetachWireHandles();
 		redoHistory.push(diagram.innerHTML);
 		replaceScene(history.pop());
 		syncDocumentState();
@@ -1456,6 +1534,7 @@
 			notify('没有可重做的操作');
 			return;
 		}
+		pbDetachWireHandles();
 		history.push(diagram.innerHTML);
 		replaceScene(redoHistory.pop());
 		syncDocumentState();
@@ -1536,6 +1615,7 @@
 	let resizeTarget = null;
 	let resizeOrigin = null;
 	let marqueeOrigin = null;
+	let wireWaypointDrag = null;
 	let suppressCanvasClick = false;
 
 	function pbHideMarquee() {
@@ -1549,6 +1629,33 @@
 		suppressCanvasClick = false;
 		if (activeTool !== 'select' || placementType)
 			return;
+		const wireHandle = event.target.closest('.wire-edit-handle');
+		if (wireHandle) {
+			const wire = diagram.querySelector(`.wire[data-connection-id="${wireHandle.dataset.wireId}"]`);
+			if (!wire)
+				return;
+			const waypoints = pbWireWaypoints(wire);
+			const waypointIndex = Number(wireHandle.dataset.waypointIndex);
+			const insert = !Number.isInteger(waypointIndex) || waypointIndex < 0 || waypointIndex >= waypoints.length;
+			const base = insert
+				? { x: Number(wireHandle.getAttribute('cx')) || 0, y: Number(wireHandle.getAttribute('cy')) || 0 }
+				: { ...waypoints[waypointIndex] };
+			const point = toSvgPoint(event);
+			wireWaypointDrag = {
+				wire,
+				waypoints,
+				index: insert ? -1 : waypointIndex,
+				insert,
+				base,
+				pointerX: point.x,
+				pointerY: point.y,
+				moved: false,
+			};
+			suppressCanvasClick = true;
+			event.preventDefault();
+			diagram.setPointerCapture?.(event.pointerId);
+			return;
+		}
 		const resizeHandle = event.target.closest('.network-resize-handle');
 		if (resizeHandle) {
 			const control = resizeHandle.closest('.network-resize-control');
@@ -1598,6 +1705,13 @@
 			if (items.length > 1)
 				group = items;
 		}
+		let wireBaselines = [];
+		if (group) {
+			const groupIds = new Set(group.map(item => item.node.dataset.nodeId));
+			wireBaselines = [...diagram.querySelectorAll('.wire[data-connection-id]')]
+				.filter(wire => groupIds.has(wire.dataset.from) && groupIds.has(wire.dataset.to))
+				.map(wire => ({ wire, waypoints: pbWireWaypoints(wire) }));
+		}
 		dragOrigin = {
 			pointerX: point.x,
 			pointerY: point.y,
@@ -1605,6 +1719,7 @@
 			y: matrix?.f || 0,
 			moved: false,
 			group,
+			wireBaselines,
 		};
 		node.setPointerCapture?.(event.pointerId);
 	});
@@ -1625,6 +1740,32 @@
 				selectionMarquee.style.height = `${Math.abs(dy)}px`;
 				selectionMarquee.hidden = false;
 			}
+			return;
+		}
+		if (wireWaypointDrag) {
+			const drag = wireWaypointDrag;
+			const point = toSvgPoint(event);
+			const dx = point.x - drag.pointerX;
+			const dy = point.y - drag.pointerY;
+			if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+				drag.moved = true;
+				snapshot();
+				if (drag.insert) {
+					drag.waypoints.push({ ...drag.base });
+					drag.index = drag.waypoints.length - 1;
+					drag.insert = false;
+				}
+			}
+			if (!drag.moved)
+				return;
+			const waypoints = drag.waypoints.map(waypoint => ({ ...waypoint }));
+			waypoints[drag.index] = {
+				x: Math.max(FLOW_MARGIN_X, Math.min(FLOW_CANVAS_WIDTH - FLOW_MARGIN_X, snap(drag.base.x + dx, 7.5))),
+				y: Math.max(FLOW_MARGIN_TOP, Math.min(FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP, snap(drag.base.y + dy, 7.5))),
+			};
+			drag.wire.dataset.waypoints = JSON.stringify(waypoints);
+			pbRefreshWirePath(drag.wire);
+			pbRenderWireHandles();
 			return;
 		}
 		const point = toSvgPoint(event);
@@ -1662,6 +1803,7 @@
 				resizeGroundNode(resizeTarget, width, height);
 				updateConnectedWires(resizeTarget);
 				pbRenderNodeLocation();
+				pbRenderWireHandles();
 			}
 			return;
 		}
@@ -1682,9 +1824,17 @@
 				if (item.node.dataset.node === 'ground')
 					syncGroundResizeHandle(item.node);
 			}
+			for (const baseline of dragOrigin.wireBaselines || []) {
+				baseline.wire.dataset.waypoints = JSON.stringify(baseline.waypoints.map(point => ({
+					...point,
+					x: point.x + limited.dx,
+					y: point.y + limited.dy,
+				})));
+			}
 			for (const item of dragOrigin.group)
 				updateConnectedWires(item.node);
 			pbRenderNodeLocation();
+			pbRenderWireHandles();
 			return;
 		}
 		const position = clampNodePosition(dragTarget, dragOrigin.x + dx, dragOrigin.y + dy);
@@ -1693,6 +1843,7 @@
 			syncGroundResizeHandle(dragTarget);
 		updateConnectedWires(dragTarget);
 		pbRenderNodeLocation();
+		pbRenderWireHandles();
 	});
 	diagram.addEventListener('pointerleave', () => {
 		hideConnectionAnchor();
@@ -1729,6 +1880,11 @@
 				suppressCanvasClick = true;
 			}
 		}
+		if (wireWaypointDrag) {
+			if (wireWaypointDrag.moved)
+				saveScene();
+			wireWaypointDrag = null;
+		}
 		if (resizeTarget && resizeOrigin?.moved)
 			saveScene();
 		resizeTarget = null;
@@ -1746,6 +1902,11 @@
 		if (marqueeOrigin) {
 			marqueeOrigin = null;
 			pbHideMarquee();
+		}
+		if (wireWaypointDrag) {
+			if (wireWaypointDrag.moved)
+				saveScene();
+			wireWaypointDrag = null;
 		}
 		if (dragTarget && dragOrigin?.moved)
 			saveScene();

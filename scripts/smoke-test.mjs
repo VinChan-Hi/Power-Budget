@@ -523,6 +523,12 @@ if (!iframeEditor.includes('selectedNodeIds') || !iframeEditor.includes('functio
 	|| !iframeEditor.includes('function pbClampGroupDelta') || !iframeEditor.includes('marqueeOrigin')
 	|| !iframeEditor.includes('suppressCanvasClick'))
 	failures.push('缺少框选或多选整体拖动逻辑');
+if (!iframeHtml.includes('id="connection-edit-hint"') || !iframeCss.includes('.wire-edit-handle'))
+	failures.push('缺少连线折点控制点或检查器提示');
+if (!iframeEditor.includes('function pbWireWaypoints') || !iframeEditor.includes('function pbRefreshWirePath')
+	|| !iframeEditor.includes('function pbRenderWireHandles') || !iframeEditor.includes('wireWaypointDrag')
+	|| !iframeEditor.includes('wireBaselines'))
+	failures.push('缺少连线跟随或折点拖动逻辑');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))
