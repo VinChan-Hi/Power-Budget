@@ -23,10 +23,17 @@
 	const inspectorProperties = document.querySelector('#inspector-properties');
 	const treeItems = document.querySelector('#tree-items');
 	const definitions = diagram.querySelector('defs').outerHTML;
+	/** 流程图逻辑画布：由旧版 1080×700 等比放大到 1920×1244（高度取整）；已有节点/连线坐标不迁移 */
+	const FLOW_CANVAS_WIDTH = 1920;
+	const FLOW_CANVAS_HEIGHT = 1244;
+	const FLOW_MARGIN_X = 16;
+	const FLOW_MARGIN_TOP = 12;
+	const LEGACY_CANVAS_WIDTH = 1080;
+	const LEGACY_CANVAS_HEIGHT = 700;
 	const history = [];
 	const redoHistory = [];
 	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false, projectBound: false }];
-	const defaultViewBox = { x: 0, y: 0, width: 1080, height: 700 };
+	const defaultViewBox = { x: 0, y: 0, width: FLOW_CANVAS_WIDTH, height: FLOW_CANVAS_HEIGHT };
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
 	let nextFlowNodeId = 1;
@@ -148,6 +155,19 @@
 	function setViewBox(box) {
 		currentViewBox = box;
 		diagram.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
+	}
+
+	/** 旧版文件里「整幅旧画布」的视图自动适配到新画布；其他手动缩放视图保持不变 */
+	function pbNormalizeViewBox(viewBox) {
+		const x = Number(viewBox.x);
+		const y = Number(viewBox.y);
+		const width = Number(viewBox.width);
+		const height = Number(viewBox.height);
+		if (![x, y, width, height].every(Number.isFinite))
+			return null;
+		if (Math.abs(width - LEGACY_CANVAS_WIDTH) < 0.1 && Math.abs(height - LEGACY_CANVAS_HEIGHT) < 0.1)
+			return { ...defaultViewBox };
+		return { x, y, width, height };
 	}
 
 	function fitCanvas() {
@@ -359,11 +379,11 @@
 	function emptyScene() {
 		return `
 			${definitions}
-			<rect class="paper" x="16" y="12" width="1048" height="676" rx="4" />
-			<rect class="paper-grid" x="16" y="12" width="1048" height="676" rx="4" fill="url(#grid)" />
+			<rect class="paper" x="${FLOW_MARGIN_X}" y="${FLOW_MARGIN_TOP}" width="${FLOW_CANVAS_WIDTH - FLOW_MARGIN_X * 2}" height="${FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP * 2}" rx="4" />
+			<rect class="paper-grid" x="${FLOW_MARGIN_X}" y="${FLOW_MARGIN_TOP}" width="${FLOW_CANVAS_WIDTH - FLOW_MARGIN_X * 2}" height="${FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP * 2}" rx="4" fill="url(#grid)" />
 			<g class="connections power-layer"></g><g class="connections signal-layer"></g>
 			<g class="ground-layer"></g><g class="flow-layer"></g>
-			<text class="canvas-caption" x="42" y="663">POWER BUDGET · FLOWCHART</text>
+			<text class="canvas-caption" x="42" y="${FLOW_CANVAS_HEIGHT - 37}">POWER BUDGET · FLOWCHART</text>
 			<g class="resize-handles"></g>
 			<g class="connection-anchor-preview" id="connection-anchor-preview" visibility="hidden" pointer-events="none"><circle r="4.5" /></g>`;
 	}
@@ -996,10 +1016,10 @@
 
 	function clampNodePosition(node, x, y, width, height) {
 		const bounds = width && height ? { x: 0, y: 0, width, height } : node.getBBox();
-		const minX = 16 - bounds.x;
-		const minY = 12 - bounds.y;
-		const maxX = 1064 - bounds.x - bounds.width;
-		const maxY = 688 - bounds.y - bounds.height;
+		const minX = FLOW_MARGIN_X - bounds.x;
+		const minY = FLOW_MARGIN_TOP - bounds.y;
+		const maxX = FLOW_CANVAS_WIDTH - FLOW_MARGIN_X - bounds.x - bounds.width;
+		const maxY = FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP - bounds.y - bounds.height;
 		return {
 			x: Math.max(minX, Math.min(maxX, snap(x))),
 			y: Math.max(minY, Math.min(maxY, snap(y))),
@@ -1537,8 +1557,8 @@
 		}
 		if (resizeTarget && resizeOrigin) {
 			const matrix = resizeTarget.transform.baseVal.consolidate()?.matrix;
-			const maxWidth = 1064 - (matrix?.e || 0);
-			const maxHeight = 688 - (matrix?.f || 0);
+			const maxWidth = FLOW_CANVAS_WIDTH - FLOW_MARGIN_X - (matrix?.e || 0);
+			const maxHeight = FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP - (matrix?.f || 0);
 			const width = Math.max(165, Math.min(maxWidth, snap(resizeOrigin.width + point.x - resizeOrigin.pointerX)));
 			const height = Math.max(90, Math.min(maxHeight, snap(resizeOrigin.height + point.y - resizeOrigin.pointerY)));
 			if (width !== resizeOrigin.width || height !== resizeOrigin.height) {
@@ -3987,8 +4007,9 @@
 
 		if (documentInfo) {
 			const viewBox = documentInfo.viewBox;
-			if (viewBox && [viewBox.x, viewBox.y, viewBox.width, viewBox.height].every(value => Number.isFinite(Number(value))))
-				setViewBox({ x: Number(viewBox.x), y: Number(viewBox.y), width: Number(viewBox.width), height: Number(viewBox.height) });
+			const normalizedViewBox = viewBox ? pbNormalizeViewBox(viewBox) : null;
+			if (normalizedViewBox)
+				setViewBox(normalizedViewBox);
 			const gridSetting = document.querySelector('#grid-setting');
 			if (gridSetting && typeof documentInfo.grid === 'boolean') {
 				gridSetting.checked = documentInfo.grid;

@@ -107,8 +107,8 @@ interface FlowNodeLinkTarget {
 	};
 }
 
-const VIEW_WIDTH = 1080;
-const VIEW_HEIGHT = 700;
+const VIEW_WIDTH = 1920;
+const VIEW_HEIGHT = 1244;
 const PAGE_WIDTH = 841.89;
 const PAGE_HEIGHT = 595.28;
 const MARGIN_X = 24;
@@ -487,6 +487,9 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 	const context: PageContext = { page, originX, originTop, scale, fonts };
 	const px = (x: number) => originX + x * scale;
 	const py = (y: number) => originTop - y * scale;
+	const paperRight = VIEW_WIDTH - 16;
+	const paperBottom = VIEW_HEIGHT - 12;
+	const paperPath = `M 20 12 H ${paperRight - 4} Q ${paperRight} 12 ${paperRight} 16 V ${paperBottom - 4} Q ${paperRight} ${paperBottom} ${paperRight - 4} ${paperBottom} H 20 Q 16 ${paperBottom} 16 ${paperBottom - 4} V 16 Q 16 12 20 12 Z`;
 
 	const title = fitText(flow.title || '流程图', contentWidth * 0.6, 12, fonts, 'bold');
 	drawOutlineAt(page, fonts, title, MARGIN_X, HEADER_BASELINE, 12, 'bold', COLORS.title);
@@ -506,7 +509,7 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 		height: flowHeight,
 		color: COLORS.paperOuter,
 	});
-	page.drawSvgPath('M 20 12 H 1060 Q 1064 12 1064 16 V 684 Q 1064 688 1060 688 H 20 Q 16 688 16 684 V 16 Q 16 12 20 12 Z', {
+	page.drawSvgPath(paperPath, {
 		x: originX,
 		y: originTop,
 		scale,
@@ -515,10 +518,10 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 		borderWidth: 4,
 		borderOpacity: 0.4,
 	});
-	for (let x = 30; x <= 1050; x += 15)
-		page.drawLine({ start: { x: px(x), y: py(12) }, end: { x: px(x), y: py(688) }, thickness: scale, color: COLORS.grid });
-	for (let y = 15; y <= 675; y += 15)
-		page.drawLine({ start: { x: px(16), y: py(y) }, end: { x: px(1064), y: py(y) }, thickness: scale, color: COLORS.grid });
+	for (let x = 30; x <= VIEW_WIDTH - 30; x += 15)
+		page.drawLine({ start: { x: px(x), y: py(12) }, end: { x: px(x), y: py(VIEW_HEIGHT - 12) }, thickness: scale, color: COLORS.grid });
+	for (let y = 15; y <= VIEW_HEIGHT - 25; y += 15)
+		page.drawLine({ start: { x: px(16), y: py(y) }, end: { x: px(VIEW_WIDTH - 16), y: py(y) }, thickness: scale, color: COLORS.grid });
 
 	const nodes = Array.isArray(flow.nodes) ? flow.nodes : [];
 	const edges = Array.isArray(flow.edges) ? flow.edges : [];
@@ -535,7 +538,7 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 			drawFlowNode(context, node);
 	}
 	if (flow.caption)
-		drawTextAt(context, flow.caption, 42, 663, 10, 'bold', COLORS.caption);
+		drawTextAt(context, flow.caption, 42, VIEW_HEIGHT - 37, 10, 'bold', COLORS.caption);
 	return { page, originX, originTop, scale };
 }
 

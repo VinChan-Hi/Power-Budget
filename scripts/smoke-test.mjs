@@ -511,6 +511,12 @@ const shortcutBlock = iframeEditor.slice(iframeEditor.indexOf("case 'q':"), ifra
 const shortcutOrder = [...shortcutBlock.matchAll(/setTool\('place', '([^']+)'\)/g)].map(match => match[1]);
 if (shortcutOrder.join(',') !== 'positive,negative,convert,process,ground')
 	failures.push('节点快捷键映射未按 Q 正极 / W 负极 / E 变换 / R 处理 / T 地网络顺序');
+if (!iframeHtml.includes('viewBox="0 0 1920 1244"') || !iframeHtml.includes('width="1888" height="1220"')
+	|| !iframeHtml.includes('x="42" y="1207"'))
+	failures.push('画布尺寸未扩展到 1920×1244');
+if (!iframeEditor.includes('FLOW_CANVAS_WIDTH = 1920') || !iframeEditor.includes('FLOW_CANVAS_HEIGHT = 1244')
+	|| !iframeEditor.includes('function pbNormalizeViewBox'))
+	failures.push('画布边界或旧视图迁移逻辑缺失');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))
