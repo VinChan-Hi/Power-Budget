@@ -56,7 +56,7 @@
 	const AI_REQUEST_MESSAGE_LIMIT = 24;
 	const AI_CONVERSATION_LIMIT = 30;
 	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
-	const AI_CONTEXT_LABELS = { flow: '当前流程图', schematic: '原理图上下文', schematicFlow: '原理图和当前流程图上下文' };
+	const AI_CONTEXT_LABELS = { flow: '流程图', schematic: '原理图', schematicFlow: '原理图和流程图' };
 	let pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
 	let pbAiConversation = [];
 	let pbAiHistory = [];

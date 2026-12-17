@@ -548,6 +548,12 @@ if (aiCodeWithoutComments.includes('globalThis'))
 if (!iframeHtml.includes('id="ai-context-select"') || !iframeHtml.includes('value="schematic"')
 	|| !iframeHtml.includes('value="schematicFlow"') || iframeHtml.includes('value="selection"'))
 	failures.push('缺少预算助手上下文切换选择器');
+if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上下文：')
+	|| !iframeHtml.includes('>流程图</option>') || !iframeHtml.includes('>原理图</option>')
+	|| !iframeHtml.includes('>原理图和流程图</option>') || !iframeHtml.includes('>历史</button>')
+	|| iframeHtml.includes('context-spark') || iframeCss.includes('context-spark')
+	|| iframeHtml.includes('ai-heading-actions') || iframeCss.includes('ai-heading-actions'))
+	failures.push('AI 面板顶部或上下文栏未按要求精简');
 if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicFlowContext')
 	|| !iframeEditor.includes('async function pbCollectAiContext') || !iframeEditor.includes('captureSelection'))
 	failures.push('缺少预算助手上下文构建逻辑');
