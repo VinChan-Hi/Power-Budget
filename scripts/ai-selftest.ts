@@ -1,8 +1,10 @@
-import { chatWithAi, getAiConfig, getAiHistory, saveAiConfig, saveAiHistory } from '../src/flow/ai';
+import { chatWithAi, getAiConfig, getAiHistory, getAiUserProfile, saveAiConfig, saveAiHistory } from '../src/flow/ai';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
 let responder: () => Promise<any> = async () => ({ ok: true, status: 200, text: async () => '{}' });
+let environmentUser: any = { nickname: '测试昵称', username: 'test-username' };
+let environmentOffline = false;
 
 (globalThis as any).eda = {
 	sys_Storage: {
@@ -17,6 +19,10 @@ let responder: () => Promise<any> = async () => ({ ok: true, status: 200, text: 
 			requests.push({ url, method, data, options });
 			return responder();
 		},
+	},
+	sys_Environment: {
+		getUserInfo: () => environmentUser,
+		isOfflineMode: () => environmentOffline,
 	},
 };
 
@@ -38,6 +44,17 @@ assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'api key sho
 const updated = await saveAiConfig({ baseUrl: 'https://example.test/v1', apiKey: '', model: 'model-b' });
 assert(updated.model === 'model-b' && updated.hasApiKey, 'blank key should preserve the stored key');
 assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'stored key should remain');
+
+assert(getAiUserProfile().displayName === '测试昵称', 'profile should prefer the nickname');
+environmentUser = { nickname: '   ', username: 'login-user' };
+assert(getAiUserProfile().displayName === 'login-user', 'profile should fall back to username when nickname is empty');
+environmentUser = {};
+assert(getAiUserProfile().displayName === '用户', 'profile should fall back to 用户 when name is unavailable');
+environmentOffline = true;
+environmentUser = { nickname: '离线昵称', username: 'offline-user' };
+const offlineProfile = getAiUserProfile();
+assert(offlineProfile.displayName === '用户' && offlineProfile.offline, 'offline mode should always display 用户');
+environmentOffline = false;
 
 requests.length = 0;
 responder = async () => ({

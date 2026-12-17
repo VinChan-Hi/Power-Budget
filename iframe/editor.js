@@ -69,6 +69,7 @@
 	let pbAiOpening = false;
 	let pbAiEditingIndex = null;
 	let pbAiEditDraft = '';
+	let pbAiUserDisplayName = '用户';
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
 	let pbAiContextType = 'flow';
@@ -2118,7 +2119,10 @@
 		pbAiOpening = true;
 		try {
 			void pbLoadAiConfig();
-			await pbAiRefreshProjectHistory({ openLatest: true });
+			await Promise.all([
+				pbAiLoadUserProfile(),
+				pbAiRefreshProjectHistory({ openLatest: true }),
+			]);
 		}
 		finally {
 			pbAiOpening = false;
@@ -2672,14 +2676,42 @@
 		});
 	}
 
+	function pbAiCurrentUserDisplayName() {
+		return pbAiUserDisplayName || '用户';
+	}
+
+	function pbAiRefreshUserLabels() {
+		const name = pbAiCurrentUserDisplayName();
+		document.querySelectorAll('#chat-messages .user-message-name').forEach((element) => {
+			element.textContent = name;
+		});
+	}
+
+	async function pbAiLoadUserProfile() {
+		try {
+			const profile = await pbRequest('aiGetUserProfile');
+			const name = String(profile?.displayName ?? '').replace(/\s+/g, ' ').trim();
+			pbAiUserDisplayName = name || '用户';
+		}
+		catch {
+			pbAiUserDisplayName = '用户';
+		}
+		pbAiRefreshUserLabels();
+		return pbAiUserDisplayName;
+	}
+
+	function pbAiMarkdownLabel(value) {
+		return String(value ?? '').replace(/[\\`*_~\[\]<>]/g, '\\$&');
+	}
+
 	function pbAiConversationToMarkdown() {
 		const parts = [];
 		for (const message of pbAiConversation) {
 			const content = String(message?.content || '');
 			if (!content.trim())
 				continue;
-			const label = message.role === 'user' ? '用户' : '预算助手';
-			parts.push(`**${label}**\n\n${content}`);
+			const label = message.role === 'user' ? pbAiCurrentUserDisplayName() : '预算助手';
+			parts.push(`**${pbAiMarkdownLabel(label)}**\n\n${content}`);
 		}
 		return parts.join('\n\n');
 	}
@@ -3208,6 +3240,9 @@
 		message.className = 'user-message';
 		if (Number.isInteger(index))
 			message.dataset.aiMessageIndex = String(index);
+		const name = document.createElement('div');
+		name.className = 'user-message-name';
+		name.textContent = pbAiCurrentUserDisplayName();
 		const bubble = document.createElement('div');
 		bubble.className = 'user-message-bubble';
 		bubble.textContent = text;
@@ -3220,7 +3255,7 @@
 		edit.disabled = pbAiBusy;
 		if (Number.isInteger(index))
 			edit.dataset.aiMessageIndex = String(index);
-		message.append(bubble, edit);
+		message.append(name, bubble, edit);
 		container.append(message);
 		pbAiScrollToBottom();
 	}

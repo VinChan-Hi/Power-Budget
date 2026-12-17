@@ -26,6 +26,11 @@ export interface AiPublicConfig {
 	configured: boolean;
 }
 
+export interface AiUserProfile {
+	displayName: string;
+	offline: boolean;
+}
+
 export interface AiChatMessage {
 	role: 'user' | 'assistant';
 	content: string;
@@ -113,6 +118,31 @@ function publicConfig(stored: StoredAiConfig): AiPublicConfig {
 
 export function getAiConfig(): AiPublicConfig {
 	return publicConfig(readStoredConfig());
+}
+
+export function getAiUserProfile(): AiUserProfile {
+	const environment = E()?.sys_Environment;
+	let offline = false;
+	try {
+		offline = Boolean(environment?.isOfflineMode?.());
+	}
+	catch {
+		offline = false;
+	}
+	if (offline)
+		return { displayName: '用户', offline: true };
+	let info: any = null;
+	try {
+		info = environment?.getUserInfo?.();
+	}
+	catch {
+		info = null;
+	}
+	const clean = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
+	return {
+		displayName: clean(info?.nickname) || clean(info?.username) || '用户',
+		offline: false,
+	};
 }
 
 export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown } = {}): Promise<AiPublicConfig> {

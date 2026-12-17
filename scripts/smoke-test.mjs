@@ -540,7 +540,7 @@ if (!iframeEditor.includes('function pbLoadAiConfig') || !iframeEditor.includes(
 	|| !iframeEditor.includes('function pbCollectAiContext'))
 	failures.push('缺少预算助手对话逻辑');
 if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat')
-	|| !code.includes('aiGetHistory') || !code.includes('aiSaveHistory'))
+	|| !code.includes('aiGetHistory') || !code.includes('aiSaveHistory') || !code.includes('aiGetUserProfile'))
 	failures.push('宿主缺少预算助手接口');
 const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 if (aiCodeWithoutComments.includes('globalThis'))
@@ -565,10 +565,15 @@ if (!iframeHtml.includes('id="ai-regenerate-button"') || !iframeHtml.includes('i
 	|| !iframeHtml.includes('id="ai-edit-hint"') || !iframeHtml.includes('id="ai-edit-cancel"')
 	|| !iframeEditor.includes('function pbAiRegenerateLastReply') || !iframeEditor.includes('function pbAiCopyConversationMarkdown')
 	|| !iframeEditor.includes('function pbAiBeginEditMessage') || !iframeEditor.includes('navigator.clipboard')
-	|| !iframeEditor.includes('execCommand'))
+	|| !iframeEditor.includes('execCommand') || !iframeEditor.includes('function pbAiLoadUserProfile')
+	|| !iframeEditor.includes('function pbAiCurrentUserDisplayName') || !iframeEditor.includes('user-message-name'))
 	failures.push('缺少重新生成 / 复制对话 / 修改输入功能');
 if (!iframeCss.includes('.ai-chat-actions') || !iframeCss.includes('.user-message-edit') || !iframeCss.includes('.user-message-bubble'))
 	failures.push('缺少会话操作按钮或用户消息编辑按钮样式');
+if (!iframeCss.includes('.user-message-name') || !aiSource.includes('getAiUserProfile')
+	|| !aiSource.includes('getUserInfo') || !aiSource.includes('isOfflineMode')
+	|| !iframeEditor.includes('aiGetUserProfile'))
+	failures.push('缺少用户昵称显示或离线回退逻辑');
 if (!iframeHtml.includes('class="assistant-message-head"') || !iframeHtml.includes('class="assistant-message-body"')
 	|| !iframeHtml.includes('../images/logo.png') || !iframeEditor.includes("avatarImage.src = '../images/logo.png'"))
 	failures.push('缺少预算助手 logo 头像或左侧正文消息结构');
