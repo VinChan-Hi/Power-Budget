@@ -8,6 +8,8 @@
 
 Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读写流程图 JSON 即可。
 
+> 6.0.0 起，电源树的角色语义、处理节点负载/滤波/PMIC 模式、地网络容器和 Agent 绘图协议见 [`docs/power-tree-modeling.md`](./power-tree-modeling.md)。`powerBudgetApplyFlow` 仍接收下面定义的标准 `FlowGraph`（不含内置 Agent 专用的 `groundGroups`/`layout` 提案字段）。
+
 ## 数据格式
 
 ```jsonc
@@ -17,6 +19,7 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
       "id": "bat",              // 必填且唯一；省略会生成 flow-<n>
       "role": "positive",       // positive | convert | process | ground | negative
       "title": "24V 电池",       // 显示名
+      "description": "DC 24 V / 5 A", // 可选：节点第二行说明（器件型号或功能备注）
       "x": 60,                  // 0-1040，流程图坐标（px）
       "y": 80,                  // 0-680
       "width": 105,             // 可选，默认由 role 决定
@@ -69,7 +72,7 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 - `role` 必须是五种之一；`positive` / `negative` / `ground` 不需要器件，生成时只放网络符号。
 - `convert` / `process` 只有 `binding.name` + `binding.libraryUuid` 同时存在才会放置器件，否则跳过。
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
-- 坐标超出范围会被夹到 0-1040 / 0-680；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。
+- 6.0.0 起坐标限制到当前画布（逻辑尺寸 1920×1244，并给节点宽高留边）；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。`description` 会随 `powerBudgetApplyFlow` 保留。
 - 0.4.2 起，编辑器面板只读显示节点名称、类型与自动识别的所在地网络（`位于：...`）；位号、器件、输入/输出网络、参考地输入框已移除。`binding` 字段仍保留并参与导出、生成与回读，Agent 可直接写入；`位于` 由节点与地网络容器的位置实时计算，不写入数据。
 - 0.4.3 起，`powerBudgetCaptureSelection` 读取当前激活的原理图图页并带上 `schematicUuid` / `pageUuid`；0.5.15 起一张流程图只绑定当前工程内的一个板子（Board），`binding.circuit` 只能指向该板子下的原理图/图页，旧数据缺少 UUID 时也只在所属板子内按「原理图名 + 图页名」回退。
 
@@ -155,18 +158,18 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
       "binding": { "name": "STM32F103C8T6", "libraryUuid": "<lib>", "vin": "VOUT_3V3", "gndNet": "GND" } },
     { "id": "buck33", "role": "convert", "title": "降压至 3.3V", "x": 560, "y": 260,
       "binding": { "name": "AMS1117-3.3", "libraryUuid": "<lib>", "vin": "VOUT_5V", "vout": "VOUT_3V3", "gndNet": "GND" } },
-    { "id": "gnd", "role": "ground", "title": "GND · 3.3V 参考地", "x": 560, "y": 420, "binding": { "gndNet": "GND" } },
     { "id": "ret", "role": "negative", "title": "负极回流", "x": 860, "y": 560, "binding": { "gndNet": "GND" } }
   ],
   "edges": [
     { "from": "bat", "to": "buck5" },
     { "from": "buck5", "to": "buck33" },
     { "from": "buck33", "to": "mcu" },
-    { "from": "mcu", "to": "gnd" },
-    { "from": "gnd", "to": "ret" }
+    { "from": "mcu", "to": "ret" }
   ]
 }
 ```
+
+地网络是可选的背景容器：没有多种参考地时可以省略；需要区分 PGND/GND 等时，放置 `role: "ground"` 的背景节点，用矩形几何包含成员节点（不是用连线）。不要把节点连到 ground 节点，也不要为 groundGroups 再手写实际 ground 节点。
 
 `<lib>` 先通过 `powerBudgetSearchDevices` 查出来：
 

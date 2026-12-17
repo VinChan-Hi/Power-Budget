@@ -1,0 +1,293 @@
+{
+  "format": "power-budget-flow",
+  "version": 2,
+  "exportedAt": "2026-12-17T14:30:00.000Z",
+  "project": {
+    "projectId": "sample-01-5v-motor-mcu",
+    "schematicName": "示例原理图",
+    "pageName": "P1"
+  },
+  "document": {
+    "title": "5V 电机与单片机供电（示例）",
+    "viewBox": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1244
+    },
+    "activeLayer": "power",
+    "grid": true,
+    "snap": true
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "gnd",
+        "role": "ground",
+        "title": "GND · 3.3V 参考地",
+        "x": 1125,
+        "y": 435,
+        "width": 225,
+        "height": 345,
+        "status": "pending"
+      },
+      {
+        "id": "pgnd",
+        "role": "ground",
+        "title": "PGND · 功率地",
+        "x": 570,
+        "y": 615,
+        "width": 225,
+        "height": 165,
+        "status": "pending"
+      },
+      {
+        "id": "vin5",
+        "role": "positive",
+        "title": "5V输入电源",
+        "x": 1185,
+        "y": 300,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 5,
+          "outputCurrent": 3,
+          "outputRipple": 1,
+          "ratedPower": 12,
+          "maxPower": 15
+        }
+      },
+      {
+        "id": "ldo33",
+        "role": "convert",
+        "title": "3.3V降压",
+        "description": "AMS-1117",
+        "x": 1170,
+        "y": 480,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 3.3,
+          "outputCurrent": 0.8,
+          "outputEfficiency": 66,
+          "outputRipple": 1,
+          "ratedPower": 2.0,
+          "maxPower": 2.64
+        }
+      },
+      {
+        "id": "mcu",
+        "role": "process",
+        "title": "单片机电路",
+        "description": "STM32",
+        "x": 1170,
+        "y": 660,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 0.4,
+          "maxPower": 0.6
+        }
+      },
+      {
+        "id": "motor",
+        "role": "process",
+        "title": "电机驱动",
+        "description": "DRV8833",
+        "x": 615,
+        "y": 660,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 4,
+          "maxPower": 6
+        }
+      },
+      {
+        "id": "neg",
+        "role": "negative",
+        "title": "负极回流",
+        "x": 1185,
+        "y": 900,
+        "width": 105,
+        "height": 30,
+        "status": "pending"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-src-ldo",
+        "from": "vin5",
+        "to": "ldo33",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1237.5 330 V 345 V 465 V 480",
+          "from": {
+            "x": 1237.5,
+            "y": 330
+          },
+          "to": {
+            "x": 1237.5,
+            "y": 480
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-src-motor",
+        "from": "vin5",
+        "to": "motor",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1185 315 H 1170 H 682.5 V 645 V 660",
+          "from": {
+            "x": 1185,
+            "y": 315
+          },
+          "to": {
+            "x": 682.5,
+            "y": 660
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 15
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": -1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 682.5,
+              "y": 315
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-ldo-mcu",
+        "from": "ldo33",
+        "to": "mcu",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1237.5 525 V 540 V 645 V 660",
+          "from": {
+            "x": 1237.5,
+            "y": 525
+          },
+          "to": {
+            "x": 1237.5,
+            "y": 660
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-motor-neg",
+        "from": "motor",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 720 720 V 735 V 915 H 1170 H 1185",
+          "from": {
+            "x": 720,
+            "y": 720
+          },
+          "to": {
+            "x": 1185,
+            "y": 915
+          },
+          "fromLocal": {
+            "x": 105,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 15
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 720,
+              "y": 915
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-mcu-neg",
+        "from": "mcu",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1275 720 V 735 V 885 V 900",
+          "from": {
+            "x": 1275,
+            "y": 720
+          },
+          "to": {
+            "x": 1275,
+            "y": 900
+          },
+          "fromLocal": {
+            "x": 105,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 90,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      }
+    ]
+  }
+}

@@ -305,6 +305,21 @@ button { color: inherit; }
 .assistant-message-regenerate { padding: 0 2px; border: 0; background: transparent; color: #9a8a6a; cursor: pointer; font-family: inherit; font-size: 9px; line-height: 1.25; }
 .assistant-message-regenerate:hover { color: #856019; text-decoration: underline; }
 .assistant-message-regenerate:disabled { opacity: .45; cursor: not-allowed; }
+.ai-flow-proposal { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; padding: 9px 10px; border: 1px solid #dcc596; border-radius: 8px; background: #fff9ec; color: #5c4a2b; font-size: 10px; line-height: 1.55; }
+.ai-flow-proposal-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ai-flow-proposal-tag { flex: 0 0 auto; padding: 1px 5px; border-radius: 999px; background: #b58124; color: #fff; font-size: 9px; line-height: 1.45; }
+.ai-flow-proposal-head strong { overflow: hidden; color: #51401f; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ai-flow-proposal-summary { margin: 0; color: #765e34; font-size: 10px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-flow-proposal-meta { color: #9a7b3d; font-size: 9px; line-height: 1.5; }
+.ai-flow-proposal-warnings { margin: 1px 0 0; padding: 6px 8px; border-left: 3px solid #d6a64f; border-radius: 3px; background: #fff4dc; color: #8b631b; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-flow-proposal-warnings.error { border-left-color: #c75c68; background: #fdf0f1; color: #a9444f; }
+.ai-flow-proposal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.ai-flow-proposal-apply { height: 27px; padding: 0 10px; border: 1px solid #b58124; border-radius: 6px; background: #b58124; color: #ffffff; cursor: pointer; font-family: inherit; font-size: 10px; font-weight: 600; }
+.ai-flow-proposal-apply:hover { background: #9f6d1b; border-color: #9f6d1b; }
+.ai-flow-proposal-apply:disabled { opacity: .45; cursor: not-allowed; }
+.ai-flow-proposal-hint { flex: 1 1 auto; color: #9a8a6a; font-size: 9px; line-height: 1.45; }
+.ai-flow-proposal-error { border-color: #e3a4a4; background: #fff4f4; color: #a9444f; }
+.ai-flow-proposal-error .ai-flow-proposal-error-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-compose { margin: 8px 12px 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--card-bg); }
 .chat-compose textarea { width: 100%; border: 0; outline: 0; background: #fffaf0; color: #111111; caret-color: #111111; color-scheme: light; resize: none; font-size: 11px; }
 .chat-compose textarea::placeholder { color: #9b9488; }

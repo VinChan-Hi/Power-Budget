@@ -1,0 +1,184 @@
+{
+  "format": "power-budget-flow",
+  "version": 2,
+  "exportedAt": "2026-12-17T14:30:00.000Z",
+  "project": {
+    "projectId": "sample-02-5v-to-3v3",
+    "schematicName": "示例原理图",
+    "pageName": "P1"
+  },
+  "document": {
+    "title": "5V 转 3.3V 单片机供电（示例）",
+    "viewBox": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1244
+    },
+    "activeLayer": "power",
+    "grid": true,
+    "snap": true
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "vin5",
+        "role": "positive",
+        "title": "5V输入电源",
+        "x": 915,
+        "y": 330,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 5,
+          "outputCurrent": 1,
+          "outputRipple": 1,
+          "ratedPower": 5,
+          "maxPower": 5
+        }
+      },
+      {
+        "id": "ldo33",
+        "role": "convert",
+        "title": "3.3V降压",
+        "description": "AMS-1117",
+        "x": 900,
+        "y": 510,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 3.3,
+          "outputCurrent": 0.8,
+          "outputEfficiency": 66,
+          "outputRipple": 1,
+          "ratedPower": 2.0,
+          "maxPower": 2.64
+        }
+      },
+      {
+        "id": "mcu",
+        "role": "process",
+        "title": "单片机电路",
+        "description": "STM32",
+        "x": 900,
+        "y": 690,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 0.5,
+          "maxPower": 0.8
+        }
+      },
+      {
+        "id": "neg",
+        "role": "negative",
+        "title": "负极回流",
+        "x": 915,
+        "y": 885,
+        "width": 105,
+        "height": 30,
+        "status": "pending"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-src-ldo",
+        "from": "vin5",
+        "to": "ldo33",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 360 V 375 V 495 V 510",
+          "from": {
+            "x": 967.5,
+            "y": 360
+          },
+          "to": {
+            "x": 967.5,
+            "y": 510
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-ldo-mcu",
+        "from": "ldo33",
+        "to": "mcu",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 555 V 570 V 675 V 690",
+          "from": {
+            "x": 967.5,
+            "y": 555
+          },
+          "to": {
+            "x": 967.5,
+            "y": 690
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-mcu-neg",
+        "from": "mcu",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 750 V 765 V 870 V 885",
+          "from": {
+            "x": 967.5,
+            "y": 750
+          },
+          "to": {
+            "x": 967.5,
+            "y": 885
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 52.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      }
+    ]
+  }
+}

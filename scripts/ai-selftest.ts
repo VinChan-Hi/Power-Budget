@@ -76,6 +76,28 @@ const body = JSON.parse(req.data);
 assert(body.model === 'model-b', 'model should be sent');
 assert(body.messages[0].role === 'system' && body.messages[0].content.includes('当前上下文'), 'system context should be included');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
+assert(!body.messages[0].content.includes('power-budget-flow-proposal'), 'normal chat should not include the agent drawing prompt');
+
+requests.length = 0;
+await chatWithAi({
+	messages: [{ role: 'user', content: '帮我画一张 STM32 电源树' }],
+	context: { contextType: 'agentFlow', nodes: [] },
+	mode: 'agent',
+});
+assert(requests.length === 1, 'agent mode should make one chat request');
+const agentSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(agentSystem.includes('Agent 绘图模式') && agentSystem.includes('powerbudget-flow'), 'agent mode should include the drawing protocol');
+assert(agentSystem.includes('groundGroups') && agentSystem.includes('processLoad'), 'agent prompt should include power-tree modeling rules');
+assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');
+assert(JSON.stringify(JSON.parse(requests[0].data).messages).includes('帮我画一张 STM32 电源树'), 'agent user message should be sent');
+
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'agentFlow', nodes: [] } });
+assert(JSON.parse(requests[0].data).messages[0].content.includes('Agent 绘图模式'), 'agentFlow context should activate agent drawing without an explicit mode');
+
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context, mode: 'assistant' });
+assert(!JSON.parse(requests[0].data).messages[0].content.includes('power-budget-flow-proposal'), 'assistant mode should stay analysis-only');
 
 responder = async () => ({
 	ok: false,

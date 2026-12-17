@@ -1,0 +1,511 @@
+{
+  "format": "power-budget-flow",
+  "version": 2,
+  "exportedAt": "2026-12-17T14:30:00.000Z",
+  "project": {
+    "projectId": "sample-04-pmic-multi-rail",
+    "schematicName": "示例原理图",
+    "pageName": "P1"
+  },
+  "document": {
+    "title": "PMIC 多路供电（示例）",
+    "viewBox": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1244
+    },
+    "activeLayer": "power",
+    "grid": true,
+    "snap": true
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "vin5",
+        "role": "positive",
+        "title": "5V输入电源",
+        "x": 915,
+        "y": 240,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 5,
+          "outputCurrent": 2.5,
+          "outputRipple": 1,
+          "ratedPower": 10,
+          "maxPower": 12.5
+        }
+      },
+      {
+        "id": "pmic",
+        "role": "process",
+        "title": "PMIC",
+        "description": "给MPU供电",
+        "x": 900,
+        "y": 390,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": true,
+          "processOutputPower": 6,
+          "ratedPower": 0.4,
+          "maxPower": 0.6
+        }
+      },
+      {
+        "id": "rail18",
+        "role": "convert",
+        "title": "1.8V",
+        "description": "降压 · 1.0A",
+        "x": 315,
+        "y": 570,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 1.8,
+          "outputCurrent": 1.0,
+          "outputEfficiency": 90,
+          "outputRipple": 1,
+          "ratedPower": 1.8,
+          "maxPower": 1.8
+        }
+      },
+      {
+        "id": "rail12",
+        "role": "convert",
+        "title": "1.2V",
+        "description": "降压 · 2.0A",
+        "x": 900,
+        "y": 570,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 1.2,
+          "outputCurrent": 2.0,
+          "outputEfficiency": 88,
+          "outputRipple": 1,
+          "ratedPower": 2.4,
+          "maxPower": 2.4
+        }
+      },
+      {
+        "id": "rail06",
+        "role": "convert",
+        "title": "0.6V",
+        "description": "降压 · 2.0A",
+        "x": 1485,
+        "y": 570,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 0.6,
+          "outputCurrent": 2.0,
+          "outputEfficiency": 85,
+          "outputRipple": 1,
+          "ratedPower": 1.2,
+          "maxPower": 1.2
+        }
+      },
+      {
+        "id": "ddr",
+        "role": "process",
+        "title": "DDR 内存",
+        "description": "负载 · 1.8V（示例）",
+        "x": 315,
+        "y": 735,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 0.8,
+          "maxPower": 1.0
+        }
+      },
+      {
+        "id": "core",
+        "role": "process",
+        "title": "MPU 内核",
+        "description": "负载 · 1.2V（示例）",
+        "x": 900,
+        "y": 735,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 1.5,
+          "maxPower": 1.8
+        }
+      },
+      {
+        "id": "npu",
+        "role": "process",
+        "title": "NPU 加速核",
+        "description": "负载 · 0.6V（示例）",
+        "x": 1485,
+        "y": 735,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 0.6,
+          "maxPower": 0.8
+        }
+      },
+      {
+        "id": "neg",
+        "role": "negative",
+        "title": "负极回流",
+        "x": 915,
+        "y": 960,
+        "width": 105,
+        "height": 30,
+        "status": "pending"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-vin-pmic",
+        "from": "vin5",
+        "to": "pmic",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 270 V 285 V 375 V 390",
+          "from": {
+            "x": 967.5,
+            "y": 270
+          },
+          "to": {
+            "x": 967.5,
+            "y": 390
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-pmic-18",
+        "from": "pmic",
+        "to": "rail18",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 900 420 H 885 H 382.5 V 555 V 570",
+          "from": {
+            "x": 900,
+            "y": 420
+          },
+          "to": {
+            "x": 382.5,
+            "y": 570
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": -1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 382.5,
+              "y": 420
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-pmic-12",
+        "from": "pmic",
+        "to": "rail12",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 450 V 465 V 555 V 570",
+          "from": {
+            "x": 967.5,
+            "y": 450
+          },
+          "to": {
+            "x": 967.5,
+            "y": 570
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-pmic-06",
+        "from": "pmic",
+        "to": "rail06",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1035 420 H 1050 H 1552.5 V 555 V 570",
+          "from": {
+            "x": 1035,
+            "y": 420
+          },
+          "to": {
+            "x": 1552.5,
+            "y": 570
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1552.5,
+              "y": 420
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-18-ddr",
+        "from": "rail18",
+        "to": "ddr",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 382.5 615 V 630 V 720 V 735",
+          "from": {
+            "x": 382.5,
+            "y": 615
+          },
+          "to": {
+            "x": 382.5,
+            "y": 735
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-12-core",
+        "from": "rail12",
+        "to": "core",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 615 V 630 V 720 V 735",
+          "from": {
+            "x": 967.5,
+            "y": 615
+          },
+          "to": {
+            "x": 967.5,
+            "y": 735
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-06-npu",
+        "from": "rail06",
+        "to": "npu",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1552.5 615 V 630 V 720 V 735",
+          "from": {
+            "x": 1552.5,
+            "y": 615
+          },
+          "to": {
+            "x": 1552.5,
+            "y": 735
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-ddr-neg",
+        "from": "ddr",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 382.5 795 V 810 V 975 H 900 H 915",
+          "from": {
+            "x": 382.5,
+            "y": 795
+          },
+          "to": {
+            "x": 915,
+            "y": 975
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 15
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 382.5,
+              "y": 975
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-core-neg",
+        "from": "core",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 967.5 795 V 810 V 945 V 960",
+          "from": {
+            "x": 967.5,
+            "y": 795
+          },
+          "to": {
+            "x": 967.5,
+            "y": 960
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 52.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-npu-neg",
+        "from": "npu",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1552.5 795 V 810 V 975 H 1035 H 1020",
+          "from": {
+            "x": 1552.5,
+            "y": 795
+          },
+          "to": {
+            "x": 1020,
+            "y": 975
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 105,
+            "y": 15
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 1552.5,
+              "y": 975
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

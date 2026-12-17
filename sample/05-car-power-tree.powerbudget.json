@@ -1,0 +1,958 @@
+{
+  "format": "power-budget-flow",
+  "version": 2,
+  "exportedAt": "2026-12-17T14:30:00.000Z",
+  "project": {
+    "projectId": "sample-05-car-power-tree",
+    "schematicName": "示例原理图",
+    "pageName": "P1"
+  },
+  "document": {
+    "title": "小车电源树（示例）",
+    "viewBox": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1244
+    },
+    "activeLayer": "power",
+    "grid": true,
+    "snap": true
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "node-1",
+        "role": "ground",
+        "title": "DGND · 5 V 参考地",
+        "x": 495,
+        "y": 540,
+        "width": 165,
+        "height": 180,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-2",
+        "role": "ground",
+        "title": "PGND · 功率地",
+        "x": 735,
+        "y": 690,
+        "width": 165,
+        "height": 105,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-3",
+        "role": "ground",
+        "title": "GND · 3.3 V 参考地",
+        "x": 990,
+        "y": 525,
+        "width": 165,
+        "height": 180,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-4",
+        "role": "ground",
+        "title": "CHASSIS · 机壳地",
+        "x": 1200,
+        "y": 600,
+        "width": 165,
+        "height": 105,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-5",
+        "role": "positive",
+        "title": "动力电池",
+        "x": 1080,
+        "y": 315,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputConstant": false,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "outputVoltage": 6.8,
+          "outputCurrent": 5,
+          "outputVoltageMax": 8.4,
+          "outputCurrentMax": 5,
+          "outputRippleMax": 1,
+          "outputEfficiencyMax": 100,
+          "ratedPower": 35,
+          "maxPower": 42,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-6",
+        "role": "convert",
+        "title": "防反接保护",
+        "description": "理想二极管",
+        "x": 1065,
+        "y": 390,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputConstant": false,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": true,
+          "conductionResistanceOhms": 0.02,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "outputVoltage": 6,
+          "outputCurrent": 4,
+          "outputVoltageMax": 8.4,
+          "outputCurrentMax": 5,
+          "outputRippleMax": 1,
+          "outputEfficiencyMax": 100,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-7",
+        "role": "process",
+        "title": "输入滤波",
+        "description": "共模电感 · TVS",
+        "x": 810,
+        "y": 390,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-8",
+        "role": "convert",
+        "title": "降压至 5 V",
+        "description": "7.4 V → 5 V · 3 A",
+        "x": 510,
+        "y": 555,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputConstant": false,
+          "outputRipple": 1,
+          "outputEfficiency": 81,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "outputVoltage": 5,
+          "outputCurrent": 5,
+          "outputVoltageMax": 5,
+          "outputCurrentMax": 5,
+          "outputRippleMax": 1,
+          "outputEfficiencyMax": 93,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-9",
+        "role": "process",
+        "title": "上位机",
+        "description": "工控机 · 5 V / 3 A",
+        "x": 510,
+        "y": 615,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "ratedPower": 5,
+          "maxPower": 15,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-10",
+        "role": "process",
+        "title": "电机驱动",
+        "description": "DRV8833",
+        "x": 750,
+        "y": 705,
+        "width": 135,
+        "height": 60,
+        "status": "complete",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "processOutputPower": 5,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "ratedPower": 6,
+          "maxPower": 14,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-11",
+        "role": "convert",
+        "title": "降压至 3.3 V",
+        "description": "5 V → 3.3 V",
+        "x": 1005,
+        "y": 540,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputConstant": false,
+          "outputRipple": 1,
+          "outputEfficiency": 60,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "outputVoltage": 3.28,
+          "outputCurrent": 0.5,
+          "outputVoltageMax": 3.32,
+          "outputCurrentMax": 0.5,
+          "outputRippleMax": 1,
+          "outputEfficiencyMax": 70,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-12",
+        "role": "process",
+        "title": "主控单片机",
+        "description": "STM32 · 3.3 V（2.8V-3.6V）",
+        "x": 1005,
+        "y": 615,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "ratedPower": 0.1,
+          "maxPower": 0.2,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-13",
+        "role": "process",
+        "title": "浪涌保护",
+        "description": "TVS 钳位",
+        "x": 1215,
+        "y": 615,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      },
+      {
+        "id": "node-14",
+        "role": "negative",
+        "title": "负极回流",
+        "x": 1215,
+        "y": 855,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputConstant": true,
+          "outputRipple": 1,
+          "outputEfficiency": 100,
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "processOutputPower": 0,
+          "filterRipple": 1,
+          "lossPower": 0,
+          "conductionResistanceEnabled": false,
+          "conductionResistanceOhms": 0,
+          "conductionResistanceMilliOhms": true,
+          "manualLossPowerMode": false,
+          "groundResistances": {}
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "connection-14",
+        "from": "node-12",
+        "to": "node-10",
+        "layer": "signal",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1005 645 H 990 H 945 V 735 H 900 H 885",
+          "from": {
+            "x": 1005,
+            "y": 645
+          },
+          "to": {
+            "x": 885,
+            "y": 735
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": -1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 945,
+              "y": 645
+            },
+            {
+              "x": 945,
+              "y": 735
+            }
+          ]
+        },
+        "signal": {
+          "control": "pwm",
+          "level": 3.3
+        }
+      },
+      {
+        "id": "connection-15",
+        "from": "node-9",
+        "to": "node-12",
+        "layer": "signal",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 645 645 H 660 H 682.5 V 697.5 V 847.5 H 862.5 H 1050 V 690 V 675",
+          "from": {
+            "x": 645,
+            "y": 645
+          },
+          "to": {
+            "x": 1050,
+            "y": 675
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 45,
+            "y": 60
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 682.5,
+              "y": 645
+            },
+            {
+              "x": 682.5,
+              "y": 697.5
+            },
+            {
+              "x": 682.5,
+              "y": 847.5
+            },
+            {
+              "x": 862.5,
+              "y": 847.5
+            },
+            {
+              "x": 1050,
+              "y": 847.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-1",
+        "from": "node-5",
+        "to": "node-6",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1132.5 345 V 360 V 375 V 390",
+          "from": {
+            "x": 1132.5,
+            "y": 345
+          },
+          "to": {
+            "x": 1132.5,
+            "y": 390
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "connection-2",
+        "from": "node-6",
+        "to": "node-7",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1065 412.5 H 1050 H 975 V 420 H 960 H 945",
+          "from": {
+            "x": 1065,
+            "y": 412.5
+          },
+          "to": {
+            "x": 945,
+            "y": 420
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 22.5
+          },
+          "toLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": -1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 975,
+              "y": 412.5
+            },
+            {
+              "x": 975,
+              "y": 420
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-3",
+        "from": "node-7",
+        "to": "node-8",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 877.5 450 V 465 V 495 H 577.5 V 540 V 555",
+          "from": {
+            "x": 877.5,
+            "y": 450
+          },
+          "to": {
+            "x": 577.5,
+            "y": 555
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 877.5,
+              "y": 495
+            },
+            {
+              "x": 577.5,
+              "y": 495
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-4",
+        "from": "node-7",
+        "to": "node-10",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 877.5 450 V 465 V 495 H 817.5 V 690 V 705",
+          "from": {
+            "x": 877.5,
+            "y": 450
+          },
+          "to": {
+            "x": 817.5,
+            "y": 705
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 877.5,
+              "y": 495
+            },
+            {
+              "x": 817.5,
+              "y": 495
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-5",
+        "from": "node-7",
+        "to": "node-13",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 877.5 450 V 465 V 495 H 1282.5 V 600 V 615",
+          "from": {
+            "x": 877.5,
+            "y": 450
+          },
+          "to": {
+            "x": 1282.5,
+            "y": 615
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 877.5,
+              "y": 495
+            },
+            {
+              "x": 1282.5,
+              "y": 495
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-7",
+        "from": "node-8",
+        "to": "node-9",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 577.5 600 V 615 V 600 V 615",
+          "from": {
+            "x": 577.5,
+            "y": 600
+          },
+          "to": {
+            "x": 577.5,
+            "y": 615
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "connection-8",
+        "from": "node-11",
+        "to": "node-12",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1072.5 585 V 600 V 600 V 615",
+          "from": {
+            "x": 1072.5,
+            "y": 585
+          },
+          "to": {
+            "x": 1072.5,
+            "y": 615
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "connection-9",
+        "from": "node-9",
+        "to": "node-14",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 577.5 675 V 690 V 810 H 1230 V 840 V 855",
+          "from": {
+            "x": 577.5,
+            "y": 675
+          },
+          "to": {
+            "x": 1230,
+            "y": 855
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 15,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 577.5,
+              "y": 810
+            },
+            {
+              "x": 1230,
+              "y": 810
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-10",
+        "from": "node-10",
+        "to": "node-14",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 817.5 765 V 780 V 825 H 1250 V 840 V 855",
+          "from": {
+            "x": 817.5,
+            "y": 765
+          },
+          "to": {
+            "x": 1250,
+            "y": 855
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 35,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 817.5,
+              "y": 825
+            },
+            {
+              "x": 1250,
+              "y": 825
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-11",
+        "from": "node-12",
+        "to": "node-14",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1072.5 675 V 690 V 835 H 1285 V 840 V 855",
+          "from": {
+            "x": 1072.5,
+            "y": 675
+          },
+          "to": {
+            "x": 1285,
+            "y": 855
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 70,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1072.5,
+              "y": 835
+            },
+            {
+              "x": 1285,
+              "y": 835
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-12",
+        "from": "node-13",
+        "to": "node-14",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1282.5 675 V 690 V 840 H 1305 V 840 V 855",
+          "from": {
+            "x": 1282.5,
+            "y": 675
+          },
+          "to": {
+            "x": 1305,
+            "y": 855
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 90,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1282.5,
+              "y": 840
+            },
+            {
+              "x": 1305,
+              "y": 840
+            }
+          ]
+        }
+      },
+      {
+        "id": "connection-16",
+        "from": "node-8",
+        "to": "node-11",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 644.1217498779297 576.1826286315918 H 659.1217498779297 V 562.5 H 990 H 1005",
+          "from": {
+            "x": 644.1217498779297,
+            "y": 576.1826286315918
+          },
+          "to": {
+            "x": 1005,
+            "y": 562.5
+          },
+          "fromLocal": {
+            "x": 134.1217498779297,
+            "y": 21.182628631591797
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 22.5
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      }
+    ]
+  }
+}

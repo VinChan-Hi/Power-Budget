@@ -551,7 +551,8 @@ const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(
 if (aiCodeWithoutComments.includes('globalThis'))
 	failures.push('AI 主线程不应通过 globalThis 访问 EDA API');
 if (!iframeHtml.includes('id="ai-context-select"') || !iframeHtml.includes('value="schematic"')
-	|| !iframeHtml.includes('value="schematicFlow"') || iframeHtml.includes('value="selection"'))
+	|| !iframeHtml.includes('value="schematicFlow"') || !iframeHtml.includes('value="agentFlow"')
+	|| !iframeHtml.includes('>Agent 绘图</option>') || iframeHtml.includes('value="selection"'))
 	failures.push('缺少预算助手上下文切换选择器');
 if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上下文：')
 	|| !iframeHtml.includes('>流程图</option>') || !iframeHtml.includes('>原理图</option>')
@@ -562,6 +563,16 @@ if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上
 if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicFlowContext')
 	|| !iframeEditor.includes('async function pbCollectAiContext') || !iframeEditor.includes('captureSelection'))
 	failures.push('缺少预算助手上下文构建逻辑');
+if (!iframeEditor.includes('function pbAiFlowProposalFromContent') || !iframeEditor.includes('function pbAgentResolveFlowProposal')
+	|| !iframeEditor.includes('function pbAgentAutoLayout') || !iframeEditor.includes('function pbAgentAutoRouteEdges')
+	|| !iframeEditor.includes('function pbAiAppendFlowProposal') || !iframeEditor.includes('function pbAiApplyFlowProposal')
+	|| !iframeEditor.includes('powerbudget-flow') || !iframeEditor.includes('preserveHistory')
+	|| !iframeEditor.includes('function pbAiAgentFlowContext'))
+	failures.push('缺少 Agent 绘图方案解析、校验或应用逻辑');
+if (!iframeCss.includes('.ai-flow-proposal-apply') || !iframeCss.includes('.ai-flow-proposal-warnings')
+	|| !aiSource.includes('AI_AGENT_DRAWING_PROMPT') || !code.includes('AI_AGENT_DRAWING_PROMPT')
+	|| !code.includes('power-budget-flow-proposal') || !code.includes('groundGroups'))
+	failures.push('缺少 Agent 绘图提示、样式或宿主接入');
 if (!iframeHtml.includes('id="ai-new-chat"') || !iframeHtml.includes('id="ai-history-button"')
 	|| !iframeHtml.includes('id="ai-history-modal"'))
 	failures.push('缺少新对话 / 历史对话按钮或历史弹窗');
@@ -883,6 +894,12 @@ if (!syncedSignal || syncedSignal.layer !== 'signal' || syncedSignal.direction !
 	failures.push('从原理图回读时未保留信号连线属性');
 if (!syncedFlow.edges.some(edge => edge.layer === 'power' && edge.from === 'sync-1' && edge.to === 'sync-2'))
 	failures.push('从原理图回读时未保留同端点的电源连线');
+
+const sampleDir = path.join(root, 'sample');
+const sampleFiles = fs.existsSync(sampleDir) ? fs.readdirSync(sampleDir).filter(name => name.endsWith('.powerbudget.json')) : [];
+if (sampleFiles.length < 5 || !fs.existsSync(path.join(sampleDir, 'README.md'))
+	|| !fs.existsSync(path.join(root, 'docs/power-tree-modeling.md')))
+	failures.push('缺少 6.0 电源树示例或建模文档');
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');

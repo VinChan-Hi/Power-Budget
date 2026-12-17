@@ -58,7 +58,7 @@
 	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
-	const AI_CONTEXT_LABELS = { flow: '流程图', schematic: '原理图', schematicFlow: '原理图和流程图' };
+	const AI_CONTEXT_LABELS = { flow: '流程图', schematic: '原理图', schematicFlow: '原理图和流程图', agentFlow: 'Agent 绘图' };
 	let pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false };
 	let pbAiConversation = [];
 	let pbAiHistory = [];
@@ -2375,6 +2375,18 @@
 		});
 	}
 
+	function pbAiUpdateInputPlaceholder() {
+		const input = document.querySelector('#chat-input');
+		if (!input)
+			return;
+		if (!pbAiConfig.configured)
+			input.placeholder = '使用预算助手前请先配置…';
+		else if (pbAiContextType === 'agentFlow')
+			input.placeholder = '描述要绘制的电源树，例如：5V输入经3.3V LDO给STM32供电…';
+		else
+			input.placeholder = '询问电源预算相关问题…';
+	}
+
 	function pbRenderAiConfigState() {
 		const banner = document.querySelector('#ai-config-banner');
 		if (banner)
@@ -2382,9 +2394,7 @@
 		const send = document.querySelector('#chat-form .send-button');
 		if (send)
 			send.disabled = !pbAiConfig.configured || pbAiBusy;
-		const input = document.querySelector('#chat-input');
-		if (input)
-			input.placeholder = pbAiConfig.configured ? '询问电源预算相关问题…' : '使用预算助手前请先配置…';
+		pbAiUpdateInputPlaceholder();
 		document.querySelectorAll('.ai-context-action').forEach((button) => {
 			button.disabled = pbAiBusy;
 		});
@@ -2686,12 +2696,25 @@
 		};
 	}
 
+	function pbAiAgentFlowContext(data) {
+		const flow = pbAiFlowContext(data);
+		return {
+			...flow,
+			contextType: 'agentFlow',
+			contextLabel: AI_CONTEXT_LABELS.agentFlow,
+			agentMode: true,
+			applyMode: 'replace',
+		};
+	}
+
 	async function pbCollectAiContext(contextType = 'flow') {
 		const data = pbCollectAiFlowData();
 		if (contextType === 'schematic')
 			return await pbAiSchematicContext(data);
 		if (contextType === 'schematicFlow')
 			return await pbAiSchematicFlowContext(data);
+		if (contextType === 'agentFlow')
+			return pbAiAgentFlowContext(data);
 		return pbAiFlowContext(data);
 	}
 
@@ -2748,6 +2771,573 @@
 		}
 	}
 
+	/* ---------- Agent 绘图：解析 powerbudget-flow 方案并应用到画布 ---------- */
+
+	const PB_AGENT_FLOW_PROPOSAL_FORMAT = 'power-budget-flow-proposal';
+	const PB_AGENT_ROLE_INFO = {
+		positive: { title: '电源输入', width: 105, height: 30 },
+		convert: { title: '电压变换', width: 135, height: 45 },
+		process: { title: '处理环节', width: 135, height: 60 },
+		negative: { title: '负极回流', width: 105, height: 30 },
+		ground: { title: '地网络', width: 165, height: 90 },
+	};
+
+	function pbAiFlowProposalFromContent(content) {
+		const text = String(content ?? '');
+		const fence = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
+		let match;
+		while ((match = fence.exec(text))) {
+			const language = String(match[1] || '').trim().toLowerCase();
+			const marked = language === 'powerbudget-flow' || language === 'power-budget-flow';
+			if (!marked && language !== 'json' && language !== '')
+				continue;
+			let proposal;
+			try {
+				proposal = JSON.parse(String(match[2] || '').trim());
+			}
+			catch (error) {
+				if (!marked)
+					continue;
+				const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+				return { displayText, proposal: null, parseError: `Agent 绘图方案 JSON 解析失败：${String(error?.message || error)}` };
+			}
+			if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal))
+				continue;
+			const formatOk = proposal.format === PB_AGENT_FLOW_PROPOSAL_FORMAT;
+			if (!marked && !formatOk)
+				continue;
+			const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+			return { displayText, proposal, parseError: '' };
+		}
+		return { displayText: text.trim(), proposal: null, parseError: '' };
+	}
+
+	function pbAiAssistantDisplayContent(content) {
+		const extracted = pbAiFlowProposalFromContent(content);
+		return extracted.displayText || '已生成流程图方案，请在下方确认是否应用。';
+	}
+
+	function pbAgentFiniteNumber(value) {
+		if (value === '' || value === null || value === undefined)
+			return undefined;
+		const number = Number(value);
+		return Number.isFinite(number) ? number : undefined;
+	}
+
+	function pbAgentDefaultNode(role) {
+		return PB_AGENT_ROLE_INFO[role] || PB_AGENT_ROLE_INFO.process;
+	}
+
+	function pbAgentAutoLayout(nodes, powerEdges, warnings) {
+		const flowNodes = nodes.filter(node => node.role !== 'ground');
+		if (!flowNodes.length)
+			return;
+		const byId = new Map(flowNodes.map(node => [node.id, node]));
+		const level = new Map(flowNodes.map(node => [node.id, 0]));
+		const indegree = new Map(flowNodes.map(node => [node.id, 0]));
+		const outgoing = new Map(flowNodes.map(node => [node.id, []]));
+		for (const edge of powerEdges) {
+			if (!byId.has(edge.from) || !byId.has(edge.to) || edge.from === edge.to)
+				continue;
+			outgoing.get(edge.from).push(edge.to);
+			indegree.set(edge.to, indegree.get(edge.to) + 1);
+		}
+		const queue = flowNodes.filter(node => indegree.get(node.id) === 0).map(node => node.id);
+		let visited = 0;
+		for (let cursor = 0; cursor < queue.length; cursor++) {
+			const from = queue[cursor];
+			visited++;
+			for (const to of outgoing.get(from)) {
+				level.set(to, Math.max(level.get(to), level.get(from) + 1));
+				indegree.set(to, indegree.get(to) - 1);
+				if (indegree.get(to) === 0)
+					queue.push(to);
+			}
+		}
+		if (visited < flowNodes.length) {
+			warnings.push('检测到功率层回路，自动布局已忽略回边。');
+			for (const node of flowNodes) {
+				if (indegree.get(node.id) > 0)
+					level.set(node.id, 0);
+			}
+		}
+		const negatives = flowNodes.filter(node => node.role === 'negative');
+		const nonNegativeMax = Math.max(0, ...flowNodes.filter(node => node.role !== 'negative').map(node => level.get(node.id) || 0));
+		for (const node of negatives)
+			level.set(node.id, nonNegativeMax + 1);
+		const maxLevel = Math.max(0, ...flowNodes.map(node => level.get(node.id) || 0));
+		const byLevel = new Map();
+		for (const node of flowNodes) {
+			const value = level.get(node.id) || 0;
+			if (!byLevel.has(value))
+				byLevel.set(value, []);
+			byLevel.get(value).push(node);
+		}
+		const originalOrder = new Map(flowNodes.map((node, index) => [node.id, index]));
+		const centerX = new Map();
+		const top = 90;
+		const bottom = 1120;
+		const step = maxLevel > 0 ? Math.min(165, (bottom - top) / maxLevel) : 0;
+		for (let index = 0; index <= maxLevel; index++) {
+			const row = byLevel.get(index) || [];
+			if (!row.length)
+				continue;
+			if (index > 0) {
+				const incoming = new Map();
+				for (const edge of powerEdges) {
+					if (centerX.has(edge.from) && byId.has(edge.to))
+						incoming.set(edge.to, [...(incoming.get(edge.to) || []), centerX.get(edge.from)]);
+				}
+				row.sort((left, right) => {
+					const lx = incoming.get(left.id);
+					const rx = incoming.get(right.id);
+					const lv = lx && lx.length ? lx.reduce((sum, value) => sum + value, 0) / lx.length : Number.POSITIVE_INFINITY;
+					const rv = rx && rx.length ? rx.reduce((sum, value) => sum + value, 0) / rx.length : Number.POSITIVE_INFINITY;
+					if (lv !== rv)
+						return lv - rv;
+					return (originalOrder.get(left.id) || 0) - (originalOrder.get(right.id) || 0);
+				});
+			}
+			const count = row.length;
+			const gap = count > 1 ? Math.min(240, 1680 / (count - 1)) : 0;
+			const start = 960 - (count - 1) * gap / 2;
+			for (let cursor = 0; cursor < count; cursor++) {
+				const node = row[cursor];
+				const x = Math.max(0, Math.min(FLOW_CANVAS_WIDTH - 105, start + cursor * gap));
+				centerX.set(node.id, x);
+				node.x = Math.round(x - (node.width || 105) / 2);
+				node.y = Math.round((top + index * step) / 15) * 15;
+			}
+		}
+	}
+
+	function pbAgentGroundGroupRect(members) {
+		const minX = Math.min(...members.map(node => node.x));
+		const minY = Math.min(...members.map(node => node.y));
+		const maxX = Math.max(...members.map(node => node.x + (node.width || 105)));
+		const maxY = Math.max(...members.map(node => node.y + (node.height || 60)));
+		let x = Math.floor((minX - 30) / 15) * 15;
+		let y = Math.floor((minY - 30) / 15) * 15;
+		let right = Math.ceil((maxX + 30) / 15) * 15;
+		let bottom = Math.ceil((maxY + 50) / 15) * 15;
+		x = Math.max(0, x);
+		y = Math.max(0, y);
+		right = Math.min(FLOW_CANVAS_WIDTH, right);
+		bottom = Math.min(FLOW_CANVAS_HEIGHT, bottom);
+		return {
+			x,
+			y,
+			width: Math.max(165, right - x),
+			height: Math.max(90, bottom - y),
+		};
+	}
+
+	function pbAgentAutoRouteEdges(nodes, edges) {
+		const byId = new Map(nodes.map(node => [node.id, node]));
+		const center = node => ({ x: node.x + (node.width || 105) / 2, y: node.y + (node.height || 60) / 2 });
+		for (const edge of edges) {
+			const from = byId.get(edge.from);
+			const to = byId.get(edge.to);
+			if (!from || !to || from.role === 'ground' || to.role === 'ground')
+				continue;
+			const fromCenter = center(from);
+			const toCenter = center(to);
+			let start;
+			let end;
+			let waypoints = [];
+			const targetBelow = to.y >= from.y + (from.height || 60);
+			const targetAbove = from.y >= to.y + (to.height || 60);
+			if (targetBelow || targetAbove) {
+				// 主方向上下：从底边中点到顶边中点（或反向），折点放在层间空隙。
+				const fromBottom = targetBelow;
+				start = { x: from.x + (from.width || 105) / 2, y: from.y + (fromBottom ? (from.height || 60) : 0) };
+				end = { x: to.x + (to.width || 105) / 2, y: to.y + (fromBottom ? 0 : (to.height || 60)) };
+				if (Math.abs(end.x - start.x) >= 1) {
+					const midY = Math.round((start.y + end.y) / 2);
+					waypoints = [{ x: start.x, y: midY }, { x: end.x, y: midY }];
+				}
+			}
+			else {
+				const fromRight = toCenter.x >= fromCenter.x;
+				start = { x: from.x + (fromRight ? (from.width || 105) : 0), y: from.y + (from.height || 60) / 2 };
+				end = { x: to.x + (fromRight ? 0 : (to.width || 105)), y: to.y + (to.height || 60) / 2 };
+				if (Math.abs(end.y - start.y) >= 1) {
+					const midX = Math.round((start.x + end.x) / 2);
+					waypoints = [{ x: midX, y: start.y }, { x: midX, y: end.y }];
+				}
+			}
+			edge.geometry = {
+				from: { x: Math.round(start.x * 10) / 10, y: Math.round(start.y * 10) / 10 },
+				to: { x: Math.round(end.x * 10) / 10, y: Math.round(end.y * 10) / 10 },
+				waypoints: waypoints.map(point => ({ x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 })),
+				d: pbPathFromPoints([start, ...waypoints, end]),
+			};
+		}
+	}
+
+	function pbAgentModelingWarnings(nodes, edges) {
+		const warnings = [];
+		const byId = new Map(nodes.map(node => [node.id, node]));
+		const powerOut = new Map(nodes.map(node => [node.id, []]));
+		for (const edge of edges) {
+			if (edge.layer !== 'power')
+				continue;
+			const target = byId.get(edge.to);
+			if (!powerOut.has(edge.from) || !target)
+				continue;
+			powerOut.get(edge.from).push(target);
+		}
+		if (!nodes.some(node => node.role === 'positive'))
+			warnings.push('没有正极电源入口节点。');
+		if (!nodes.some(node => node.role === 'negative'))
+			warnings.push('没有负极回流节点。');
+		for (const node of nodes) {
+			const spec = node.power || {};
+			const outputs = powerOut.get(node.id) || [];
+			if (node.role === 'positive' && !outputs.length)
+				warnings.push(`正极电源「${node.title}」没有供电输出。`);
+			if (node.role === 'positive' && spec.outputVoltage === undefined)
+				warnings.push(`正极电源「${node.title}」尚未填写 outputVoltage。`);
+			if (node.role === 'process') {
+				const load = spec.processLoad !== false;
+				const output = Boolean(spec.processOutputEnabled);
+				const downstream = outputs.filter(target => target.role !== 'negative');
+				if (load && !output && downstream.length)
+					warnings.push(`处理节点「${node.title}」是纯负载模式，却继续向后级供电；滤波请设 processLoad:false，PMIC 请启用 processOutputEnabled。`);
+				if (load && !output && !outputs.some(target => target.role === 'negative'))
+					warnings.push(`纯负载节点「${node.title}」没有连到负极回流。`);
+				if (load && output && !(Number(spec.processOutputPower) > 0))
+					warnings.push(`处理节点「${node.title}」启用了输出功率，但 processOutputPower 未填写或为 0。`);
+				if (load && output && !downstream.length)
+					warnings.push(`启用了输出功率的处理节点「${node.title}」没有向后级供电。`);
+				if (!load && output)
+					warnings.push(`处理节点「${node.title}」是滤波模式，不应启用 processOutputEnabled。`);
+				if (spec.outputVoltage !== undefined)
+					warnings.push(`处理节点「${node.title}」不改变电压，无需设置 outputVoltage（会继承上级）。`);
+			}
+			if (node.role === 'negative' && outputs.length)
+				warnings.push(`负极回流节点「${node.title}」不应继续向后级供电。`);
+		}
+		return warnings;
+	}
+
+	function pbAgentResolveFlowProposal(proposal) {
+		const errors = [];
+		const warnings = [];
+		const fail = message => ({ ok: false, errors: [...errors, message], warnings, graph: null, title: '' });
+		if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal))
+			return fail('绘图方案不是对象。');
+		if (proposal.format !== undefined && proposal.format !== PB_AGENT_FLOW_PROPOSAL_FORMAT)
+			return fail(`绘图方案 format 必须是 ${PB_AGENT_FLOW_PROPOSAL_FORMAT}。`);
+		if (proposal.mode !== undefined && proposal.mode !== 'replace')
+			return fail('Agent 绘图方案必须是完整的最终图；不支持 merge/增量补丁。');
+		const graphInput = proposal.graph;
+		if (!graphInput || !Array.isArray(graphInput.nodes) || !graphInput.nodes.length)
+			return fail('绘图方案缺少 graph.nodes，或没有任何节点。');
+		if (!Array.isArray(graphInput.edges))
+			return fail('绘图方案缺少 graph.edges 数组（没有连线时请填空数组）。');
+		if (graphInput.nodes.length > 240)
+			return fail('绘图方案节点超过 240 个，无法应用。');
+		const existing = pbGraph();
+		const existingById = new Map((existing.nodes || []).map(node => [node.id, node]));
+		const rawGroups = proposal.groundGroups;
+		if (rawGroups !== undefined && !Array.isArray(rawGroups))
+			return fail('groundGroups 必须是数组。');
+		const nodes = [];
+		const inputIds = new Set();
+		for (let index = 0; index < graphInput.nodes.length; index++) {
+			const raw = graphInput.nodes[index];
+			if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+				return fail(`graph.nodes[${index}] 不是对象。`);
+			const id = String(raw.id ?? '').trim();
+			if (!id)
+				return fail(`graph.nodes[${index}] 缺少 id。`);
+			if (inputIds.has(id))
+				return fail(`节点 id 重复：${id}`);
+			inputIds.add(id);
+			const role = String(raw.role ?? '').trim();
+			if (!Object.prototype.hasOwnProperty.call(PB_AGENT_ROLE_INFO, role))
+				return fail(`节点 ${id} 的 role 非法：${role || '(空)'}`);
+			if (role === 'ground' && Array.isArray(rawGroups) && rawGroups.length)
+				return fail('不能同时用 role=ground 节点和 groundGroups 表达地网络。');
+			const existingNode = existingById.get(id);
+			const sameExisting = existingNode && existingNode.role === role ? existingNode : null;
+			const defaults = pbAgentDefaultNode(role);
+			let title = raw.title !== undefined ? String(raw.title).trim() : (sameExisting ? String(sameExisting.title || '').trim() : '');
+			title = title.slice(0, 120) || defaults.title;
+			let description = raw.description !== undefined
+				? String(raw.description || '').trim()
+				: (sameExisting ? String(sameExisting.description || '').trim() : '');
+			description = description.slice(0, 200);
+			const rawWidth = pbAgentFiniteNumber(raw.width);
+			const rawHeight = pbAgentFiniteNumber(raw.height);
+			const width = Math.max(15, Math.min(900, rawWidth !== undefined ? rawWidth : (sameExisting?.width || defaults.width)));
+			const height = Math.max(15, Math.min(900, rawHeight !== undefined ? rawHeight : (sameExisting?.height || defaults.height)));
+			const x = pbAgentFiniteNumber(raw.x);
+			const y = pbAgentFiniteNumber(raw.y);
+			const statusValue = raw.status !== undefined ? String(raw.status).trim() : '';
+			const status = ['pending', 'complete', 'failed'].includes(statusValue)
+				? statusValue
+				: (sameExisting?.status || 'pending');
+			let power;
+			if (raw.power !== undefined && raw.power !== null) {
+				if (typeof raw.power !== 'object' || Array.isArray(raw.power))
+					return fail(`节点 ${id} 的 power 必须是对象。`);
+				power = pbPowerNormalize(raw.power);
+			}
+			else if (sameExisting?.power) {
+				power = JSON.parse(JSON.stringify(sameExisting.power));
+			}
+			let binding;
+			if (raw.binding !== undefined && raw.binding !== null) {
+				if (typeof raw.binding !== 'object' || Array.isArray(raw.binding))
+					return fail(`节点 ${id} 的 binding 必须是对象。`);
+				binding = JSON.parse(JSON.stringify(raw.binding));
+			}
+			else if (sameExisting?.binding) {
+				binding = JSON.parse(JSON.stringify(sameExisting.binding));
+			}
+			const keepSvg = Boolean(sameExisting && sameExisting.svg
+				&& sameExisting.title === title
+				&& (sameExisting.description || '') === description
+				&& Number(sameExisting.width) === Number(width)
+				&& Number(sameExisting.height) === Number(height));
+			const node = { id, role, title, description, x, y, width, height, status };
+			if (power && Object.keys(power).length)
+				node.power = power;
+			if (binding && Object.keys(binding).length)
+				node.binding = binding;
+			if (keepSvg)
+				node.svg = sameExisting.svg;
+			nodes.push(node);
+		}
+		const nodeById = new Map(nodes.map(node => [node.id, node]));
+		const edges = [];
+		const edgeKeys = new Set();
+		for (let index = 0; index < graphInput.edges.length; index++) {
+			const raw = graphInput.edges[index];
+			if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+				return fail(`graph.edges[${index}] 不是对象。`);
+			const from = String(raw.from ?? '').trim();
+			const to = String(raw.to ?? '').trim();
+			if (!nodeById.has(from) || !nodeById.has(to))
+				return fail(`连线 ${from || '(空)'} → ${to || '(空)'} 引用了不存在的节点。`);
+			if (nodeById.get(from).role === 'ground' || nodeById.get(to).role === 'ground')
+				return fail('地网络是背景容器，不能作为 power/signal 连线的端点；请改用 groundGroups。');
+			if (raw.layer !== undefined && raw.layer !== 'power' && raw.layer !== 'signal')
+				return fail(`连线 ${from} → ${to} 的 layer 非法：${raw.layer}`);
+			const layer = raw.layer === 'signal' ? 'signal' : 'power';
+			const direction = layer === 'signal' && raw.direction === 'two-way' ? 'two-way' : 'one-way';
+			if (layer === 'power' && raw.direction === 'two-way')
+				warnings.push(`电源层连线 ${from} → ${to} 已归一为单向。`);
+			const key = `${layer}:${from}->${to}`;
+			if (edgeKeys.has(key))
+				return fail(`连线重复：${layer} ${from} → ${to}`);
+			edgeKeys.add(key);
+			const edge = { from, to, layer, direction };
+			if (layer === 'signal' && raw.signal !== undefined && raw.signal !== null) {
+				if (typeof raw.signal !== 'object' || Array.isArray(raw.signal))
+					return fail(`连线 ${from} → ${to} 的 signal 必须是对象。`);
+				const signal = pbSignalNormalize(raw.signal);
+				if (Object.keys(signal).length)
+					edge.signal = signal;
+			}
+			edges.push(edge);
+		}
+		const layoutAuto = proposal.layout === 'auto' || graphInput.layout === 'auto'
+			|| nodes.some(node => node.role !== 'ground' && (node.x === undefined || node.y === undefined));
+		if (layoutAuto) {
+			const powerEdges = edges.filter(edge => edge.layer === 'power');
+			pbAgentAutoLayout(nodes, powerEdges, warnings);
+		}
+		for (const node of nodes) {
+			if (node.role === 'ground' && (node.x === undefined || node.y === undefined))
+				return fail(`地网络容器 ${node.id} 缺少位置；请使用 groundGroups 让扩展自动生成，或提供 x/y。`);
+			if (node.x === undefined || node.y === undefined)
+				return fail(`节点 ${node.id} 缺少位置。`);
+			if (!Number.isFinite(node.x) || !Number.isFinite(node.y))
+				return fail(`节点 ${node.id} 的坐标无效。`);
+			if (node.x < 0 || node.y < 0 || node.x + node.width > FLOW_CANVAS_WIDTH || node.y + node.height > FLOW_CANVAS_HEIGHT)
+				warnings.push(`节点「${node.title}」超出画布范围，已在应用时裁切。`);
+			node.x = Math.max(0, Math.min(Math.max(0, FLOW_CANVAS_WIDTH - node.width), Math.round(node.x)));
+			node.y = Math.max(0, Math.min(Math.max(0, FLOW_CANVAS_HEIGHT - node.height), Math.round(node.y)));
+		}
+		if (Array.isArray(rawGroups) && rawGroups.length) {
+			const groupIds = new Set();
+			for (let index = 0; index < rawGroups.length; index++) {
+				const group = rawGroups[index];
+				if (!group || typeof group !== 'object' || Array.isArray(group))
+					return fail(`groundGroups[${index}] 不是对象。`);
+				const id = String(group.id ?? '').trim() || `ground-${index + 1}`;
+				if (groupIds.has(id) || nodeById.has(id))
+					return fail(`地网络容器 id 重复：${id}`);
+				groupIds.add(id);
+				const title = String(group.title ?? group.name ?? id).trim().slice(0, 120) || '地网络';
+				const membersRaw = Array.isArray(group.nodes) ? group.nodes : (Array.isArray(group.members) ? group.members : []);
+				if (!membersRaw.length)
+					return fail(`地网络容器 ${id} 没有成员节点。`);
+				const members = [];
+				for (const memberRaw of membersRaw) {
+					const memberId = String(memberRaw ?? '').trim();
+					const member = nodeById.get(memberId);
+					if (!member)
+						return fail(`地网络容器 ${id} 引用了不存在的节点 ${memberId || '(空)'}。`);
+					if (member.role === 'ground')
+						return fail(`地网络容器 ${id} 不能包含另一个地网络节点。`);
+					if (!members.includes(member))
+						members.push(member);
+				}
+				const rect = pbAgentGroundGroupRect(members);
+				nodes.push({ id, role: 'ground', title, description: String(group.description || '').trim().slice(0, 200), ...rect, status: 'pending' });
+			}
+		}
+		pbAgentAutoRouteEdges(nodes, edges);
+		warnings.push(...pbAgentModelingWarnings(nodes, edges));
+		const uniqueWarnings = [...new Set(warnings)];
+		if (errors.length)
+			return { ok: false, errors, warnings: uniqueWarnings, graph: null, title: '' };
+		return {
+			ok: true,
+			errors: [],
+			warnings: uniqueWarnings,
+			graph: { nodes, edges },
+			title: String(proposal.title ?? '').trim().slice(0, 120),
+		};
+	}
+
+	function pbAiFlowProposalCounts(proposal) {
+		const rawNodes = Array.isArray(proposal?.graph?.nodes) ? proposal.graph.nodes : [];
+		const rawEdges = Array.isArray(proposal?.graph?.edges) ? proposal.graph.edges : [];
+		const groups = Array.isArray(proposal?.groundGroups) ? proposal.groundGroups : [];
+		return { nodes: rawNodes.length, edges: rawEdges.length, groups: groups.length };
+	}
+
+	function pbAiAppendFlowProposal(body, content) {
+		if (!body)
+			return;
+		body.querySelector('.ai-flow-proposal')?.remove();
+		const extracted = pbAiFlowProposalFromContent(content);
+		if (!extracted.parseError && !extracted.proposal)
+			return;
+		const card = document.createElement('div');
+		card.className = 'ai-flow-proposal';
+		if (extracted.parseError) {
+			card.classList.add('ai-flow-proposal-error');
+			const message = document.createElement('div');
+			message.className = 'ai-flow-proposal-error-text';
+			message.textContent = extracted.parseError;
+			card.append(message);
+			body.append(card);
+			return;
+		}
+		const proposal = extracted.proposal;
+		const title = String(proposal.title ?? '').trim() || '流程图方案';
+		const summary = String(proposal.summary ?? '').trim();
+		const counts = pbAiFlowProposalCounts(proposal);
+		const head = document.createElement('div');
+		head.className = 'ai-flow-proposal-head';
+		const tag = document.createElement('span');
+		tag.className = 'ai-flow-proposal-tag';
+		tag.textContent = 'Agent 绘图';
+		const strong = document.createElement('strong');
+		strong.textContent = title;
+		head.append(tag, strong);
+		card.append(head);
+		if (summary) {
+			const text = document.createElement('p');
+			text.className = 'ai-flow-proposal-summary';
+			text.textContent = summary;
+			card.append(text);
+		}
+		const meta = document.createElement('div');
+		meta.className = 'ai-flow-proposal-meta';
+		meta.textContent = `${counts.nodes} 个节点 · ${counts.edges} 条连线${counts.groups ? ` · ${counts.groups} 个地网络容器` : ''} · 替换当前流程图`;
+		card.append(meta);
+		const warnings = document.createElement('div');
+		warnings.className = 'ai-flow-proposal-warnings';
+		warnings.hidden = true;
+		card.append(warnings);
+		const actions = document.createElement('div');
+		actions.className = 'ai-flow-proposal-actions';
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'ai-flow-proposal-apply';
+		button.textContent = '应用到当前流程图';
+		button.title = '校验方案后替换当前画布，非空画布会再次确认';
+		const hint = document.createElement('span');
+		hint.className = 'ai-flow-proposal-hint';
+		hint.textContent = '非空画布会先确认，可用 Ctrl+Z 撤销';
+		button.addEventListener('click', () => { void pbAiApplyFlowProposal(button, warnings, proposal); });
+		actions.append(button, hint);
+		card.append(actions);
+		body.append(card);
+		if (pbAiBusy)
+			button.disabled = true;
+	}
+
+	async function pbAiApplyFlowProposal(button, warningsElement, proposal) {
+		if (pbAiBusy) {
+			notify('请等待当前对话回复完成后再应用绘图方案。');
+			return;
+		}
+		const resolved = pbAgentResolveFlowProposal(proposal);
+		if (!resolved.ok) {
+			if (warningsElement) {
+				warningsElement.hidden = false;
+				warningsElement.classList.add('error');
+				warningsElement.textContent = resolved.errors.join('\n');
+			}
+			notify('这个 Agent 绘图方案还不能应用，请查看方案卡片中的错误。');
+			return;
+		}
+		if (warningsElement) {
+			warningsElement.classList.toggle('error', false);
+			warningsElement.hidden = !resolved.warnings.length;
+			warningsElement.textContent = resolved.warnings.slice(0, 4).join('\n')
+				+ (resolved.warnings.length > 4 ? `\n还有 ${resolved.warnings.length - 4} 条提示` : '');
+		}
+		const currentNodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
+		const currentEdges = diagram.querySelectorAll('.wire[data-connection-id]').length;
+		if (currentNodes > 0) {
+			const confirmed = await pbConfirmAction(
+				`Agent 生成的「${resolved.title || '流程图'}」将替换当前画布内容。\n\n当前：${currentNodes} 个节点、${currentEdges} 条连线\n应用后：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线\n\n应用后可用 Ctrl+Z 撤销。`,
+				'电源预算 · Agent 绘图',
+				'替换并应用',
+				'取消',
+			);
+			if (!confirmed)
+				return;
+		}
+		try {
+			const previousTitle = activeDocument.title;
+			pbApplyGraph(resolved.graph, resolved.title ? { title: resolved.title } : undefined, { preserveHistory: true });
+			fitCanvas();
+			button.textContent = '重新应用';
+			button.title = '再次用这个方案替换当前画布';
+			if (resolved.title && resolved.title !== previousTitle && activeDocument.projectBound && activeDocument.filePath) {
+				try {
+					const addResult = await pbRequest('startupAdd', { flowchart: { path: activeDocument.filePath, title: resolved.title } });
+					if (addResult?.ok) {
+						pbUpsertBoundFlowchart({ path: activeDocument.filePath, title: resolved.title });
+						pbUpdateBindButton();
+						pbRenderFlowManager();
+					}
+				}
+				catch {
+					// 工程联动标题同步失败不影响已应用的流程图
+				}
+			}
+			notify(`已应用 Agent 绘图：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
+			pbLog(`已应用 Agent 绘图「${resolved.title || activeDocument.title}」：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
+			if (resolved.warnings.length)
+				pbLog(`Agent 绘图建模提示：${resolved.warnings.slice(0, 6).join('；')}`);
+		}
+		catch (error) {
+			notify(`应用 Agent 绘图失败：${String(error?.message || error)}`);
+			pbLog(`应用 Agent 绘图失败：${String(error?.message || error)}`);
+		}
+	}
+
 	function pbAiConversationTitle(messages) {
 		const firstUser = (messages || []).find(message => message.role === 'user');
 		const title = firstUser ? String(firstUser.content || '').replace(/\s+/g, ' ').trim() : '';
@@ -2794,6 +3384,9 @@
 		document.querySelectorAll('#chat-messages .assistant-message-regenerate').forEach((button) => {
 			button.disabled = pbAiBusy || pbAiEditingIndex !== null || !pbAiConfig.configured;
 		});
+		document.querySelectorAll('#chat-messages .ai-flow-proposal-apply').forEach((button) => {
+			button.disabled = pbAiBusy;
+		});
 	}
 
 	function pbAiCurrentUserDisplayName() {
@@ -2827,7 +3420,8 @@
 	function pbAiConversationToMarkdown() {
 		const parts = [];
 		for (const message of pbAiConversation) {
-			const content = String(message?.content || '');
+			const rawContent = String(message?.content || '');
+			const content = message?.role === 'assistant' ? pbAiAssistantDisplayContent(rawContent) : rawContent;
 			if (!content.trim())
 				continue;
 			const label = message.role === 'user' ? pbAiCurrentUserDisplayName() : '预算助手';
@@ -2950,6 +3544,7 @@
 		const select = document.querySelector('#ai-context-select');
 		if (select)
 			select.value = type;
+		pbAiUpdateInputPlaceholder();
 	}
 
 	function pbAiRenderConversationMessages(messages) {
@@ -3405,12 +4000,14 @@
 		body.className = 'assistant-message-body';
 		const textElement = document.createElement('div');
 		textElement.className = 'ai-message-text';
-		pbAiSetAssistantContent(textElement, text, { markdown });
+		pbAiSetAssistantContent(textElement, markdown ? pbAiAssistantDisplayContent(text) : text, { markdown });
 		body.append(textElement);
+		if (markdown && !pending && !error)
+			pbAiAppendFlowProposal(body, text);
 		row.append(head, body);
 		container.append(row);
 		pbAiScrollToBottom();
-		return { row, textElement };
+		return { row, textElement, body };
 	}
 
 	function pbAiAppendAssistantRegenerate(row, index) {
@@ -3474,13 +4071,15 @@
 			const result = await pbRequest('aiChat', {
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
+				mode: contextType === 'agentFlow' ? 'agent' : 'assistant',
 			}, 180000);
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
 			const assistantIndex = pbAiConversation.length;
 			pbAiConversation.push({ role: 'assistant', content });
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
-				pbAiSetAssistantContent(pending.textElement, content, { markdown: true });
+				pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
+				pbAiAppendFlowProposal(pending.body, content);
 				pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
 			}
 		}
@@ -3589,6 +4188,9 @@
 
 	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {
 		const input = document.querySelector('#chat-input');
+		const suggestedContext = button.dataset.aiContext;
+		if (suggestedContext && Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, suggestedContext))
+			pbAiSetContextType(suggestedContext);
 		input.value = button.textContent;
 		input.focus();
 	}));
@@ -3615,6 +4217,7 @@
 		const value = String(event.target?.value || '');
 		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, value))
 			pbAiContextType = value;
+		pbAiUpdateInputPlaceholder();
 	});
 	document.querySelector('#ai-new-chat')?.addEventListener('click', () => void pbAiStartNewConversation());
 	document.querySelector('#ai-history-button')?.addEventListener('click', () => void pbAiOpenHistoryModal());
@@ -5636,7 +6239,7 @@
 		return { start, end, d: `M ${start.x} ${start.y} H ${midX} V ${end.y} H ${end.x}` };
 	}
 
-	function pbApplyGraph(graph, documentInfo) {
+	function pbApplyGraph(graph, documentInfo, options = {}) {
 		if (!graph || !Array.isArray(graph.nodes))
 			return;
 		snapshot();
@@ -5791,7 +6394,8 @@
 		setEmptyCanvas(activeDocument.empty);
 		pbSyncAllStatusBadges();
 		saveScene();
-		resetHistory();
+		if (!options?.preserveHistory)
+			resetHistory();
 		updateSelection(null);
 		applyLayer();
 		pbScheduleBindingValidation(120);
@@ -8114,6 +8718,10 @@
 				const wire = id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null;
 				return wire ? pbSignalAutoInfo(wire) : null;
 			},
+		},
+		agent: {
+			parse: pbAiFlowProposalFromContent,
+			resolve: pbAgentResolveFlowProposal,
 		},
 	};
 

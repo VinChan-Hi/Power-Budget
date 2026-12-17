@@ -1,0 +1,701 @@
+{
+  "format": "power-budget-flow",
+  "version": 2,
+  "exportedAt": "2026-12-17T14:30:00.000Z",
+  "project": {
+    "projectId": "sample-03-2400w-acdc",
+    "schematicName": "示例原理图",
+    "pageName": "P1"
+  },
+  "document": {
+    "title": "2400W ACDC 电源树（示例）",
+    "viewBox": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1244
+    },
+    "activeLayer": "power",
+    "grid": true,
+    "snap": true
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "chassis",
+        "role": "ground",
+        "title": "CHASSIS · 机壳地",
+        "x": 930,
+        "y": 225,
+        "width": 600,
+        "height": 165,
+        "status": "pending"
+      },
+      {
+        "id": "gnd",
+        "role": "ground",
+        "title": "GND · 一次侧参考地",
+        "x": 570,
+        "y": 420,
+        "width": 645,
+        "height": 330,
+        "status": "pending"
+      },
+      {
+        "id": "dgnd",
+        "role": "ground",
+        "title": "DGND · 数字地",
+        "x": 1245,
+        "y": 600,
+        "width": 270,
+        "height": 330,
+        "status": "pending"
+      },
+      {
+        "id": "pgnd",
+        "role": "ground",
+        "title": "PGND · 功率地",
+        "x": 270,
+        "y": 810,
+        "width": 555,
+        "height": 135,
+        "status": "pending"
+      },
+      {
+        "id": "ac220",
+        "role": "positive",
+        "title": "220V AC",
+        "x": 1050,
+        "y": 135,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 220,
+          "outputCurrent": 16,
+          "ratedPower": 3000,
+          "maxPower": 3300
+        }
+      },
+      {
+        "id": "emi",
+        "role": "process",
+        "title": "EMI滤波",
+        "description": "共模/差模滤波",
+        "x": 1035,
+        "y": 255,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "filterRipple": 2
+        }
+      },
+      {
+        "id": "tvs",
+        "role": "process",
+        "title": "TVS保护",
+        "description": "浪涌钳位",
+        "x": 1350,
+        "y": 255,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false
+        }
+      },
+      {
+        "id": "rect",
+        "role": "convert",
+        "title": "整流",
+        "description": "桥式整流 · 310V 母线",
+        "x": 1035,
+        "y": 450,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 310,
+          "outputCurrent": 10,
+          "outputEfficiency": 98,
+          "outputRipple": 2
+        }
+      },
+      {
+        "id": "llc",
+        "role": "convert",
+        "title": "隔离式DC-DC",
+        "description": "LLC拓扑",
+        "x": 750,
+        "y": 630,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 12,
+          "outputCurrent": 220,
+          "outputEfficiency": 94,
+          "outputRipple": 1,
+          "ratedPower": 2600,
+          "maxPower": 2640
+        }
+      },
+      {
+        "id": "flyback",
+        "role": "convert",
+        "title": "反激降压",
+        "description": "AC-DC",
+        "x": 1320,
+        "y": 630,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 3.3,
+          "outputCurrent": 0.4,
+          "outputEfficiency": 78,
+          "outputRipple": 1,
+          "ratedPower": 1.2,
+          "maxPower": 1.32
+        }
+      },
+      {
+        "id": "out12",
+        "role": "process",
+        "title": "输出12V",
+        "description": "最高200A · 2400W",
+        "x": 330,
+        "y": 840,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 2400,
+          "maxPower": 2400
+        }
+      },
+      {
+        "id": "outfilter",
+        "role": "process",
+        "title": "输出滤波电路",
+        "description": "LC 输出滤波",
+        "x": 660,
+        "y": 840,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "filterRipple": 1
+        }
+      },
+      {
+        "id": "mcu",
+        "role": "process",
+        "title": "单片机控制",
+        "description": "STM32G4",
+        "x": 1320,
+        "y": 840,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 0.5,
+          "maxPower": 0.8
+        }
+      },
+      {
+        "id": "neg",
+        "role": "negative",
+        "title": "负极回流",
+        "x": 1050,
+        "y": 1080,
+        "width": 105,
+        "height": 30,
+        "status": "pending"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-ac-emi",
+        "from": "ac220",
+        "to": "emi",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1102.5 165 V 180 V 240 V 255",
+          "from": {
+            "x": 1102.5,
+            "y": 165
+          },
+          "to": {
+            "x": 1102.5,
+            "y": 255
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-emi-tvs",
+        "from": "emi",
+        "to": "tvs",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1170 285 H 1185 H 1335 H 1350",
+          "from": {
+            "x": 1170,
+            "y": 285
+          },
+          "to": {
+            "x": 1350,
+            "y": 285
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-emi-rect",
+        "from": "emi",
+        "to": "rect",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1102.5 315 V 330 V 435 V 450",
+          "from": {
+            "x": 1102.5,
+            "y": 315
+          },
+          "to": {
+            "x": 1102.5,
+            "y": 450
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-rect-llc",
+        "from": "rect",
+        "to": "llc",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1035 472.5 H 1020 H 817.5 V 615 V 630",
+          "from": {
+            "x": 1035,
+            "y": 472.5
+          },
+          "to": {
+            "x": 817.5,
+            "y": 630
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 22.5
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": -1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 817.5,
+              "y": 472.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-rect-flyback",
+        "from": "rect",
+        "to": "flyback",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1170 472.5 H 1185 H 1387.5 V 615 V 630",
+          "from": {
+            "x": 1170,
+            "y": 472.5
+          },
+          "to": {
+            "x": 1387.5,
+            "y": 630
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 22.5
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1387.5,
+              "y": 472.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-llc-outfilter",
+        "from": "llc",
+        "to": "outfilter",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 750 652.5 H 735 H 727.5 V 825 V 840",
+          "from": {
+            "x": 750,
+            "y": 652.5
+          },
+          "to": {
+            "x": 727.5,
+            "y": 840
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 22.5
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": -1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 727.5,
+              "y": 652.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-outfilter-out12",
+        "from": "outfilter",
+        "to": "out12",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 660 870 H 645 H 480 H 465",
+          "from": {
+            "x": 660,
+            "y": 870
+          },
+          "to": {
+            "x": 465,
+            "y": 870
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": -1,
+          "toOutward": 1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-out12-neg",
+        "from": "out12",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 397.5 900 V 915 V 1020 H 1102.5 V 1065 V 1080",
+          "from": {
+            "x": 397.5,
+            "y": 900
+          },
+          "to": {
+            "x": 1102.5,
+            "y": 1080
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 52.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 397.5,
+              "y": 1020
+            },
+            {
+              "x": 1102.5,
+              "y": 1020
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-flyback-mcu",
+        "from": "flyback",
+        "to": "mcu",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1387.5 675 V 690 V 825 V 840",
+          "from": {
+            "x": 1387.5,
+            "y": 675
+          },
+          "to": {
+            "x": 1387.5,
+            "y": 840
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-mcu-neg",
+        "from": "mcu",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1387.5 900 V 915 V 1095 H 1170 H 1155",
+          "from": {
+            "x": 1387.5,
+            "y": 900
+          },
+          "to": {
+            "x": 1155,
+            "y": 1095
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 105,
+            "y": 15
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 1387.5,
+              "y": 1095
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-tvs-neg",
+        "from": "tvs",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1485 285 H 1500 H 1605 V 1125 H 1140 V 1110",
+          "from": {
+            "x": 1485,
+            "y": 285
+          },
+          "to": {
+            "x": 1140,
+            "y": 1110
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 90,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 1605,
+              "y": 285
+            },
+            {
+              "x": 1605,
+              "y": 1125
+            }
+          ]
+        }
+      },
+      {
+        "id": "s-mcu-llc",
+        "from": "mcu",
+        "to": "llc",
+        "layer": "signal",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1320 870 H 1305 H 915 V 652.5 H 900 H 885",
+          "from": {
+            "x": 1320,
+            "y": 870
+          },
+          "to": {
+            "x": 885,
+            "y": 652.5
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 135,
+            "y": 22.5
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": -1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 915,
+              "y": 870
+            },
+            {
+              "x": 915,
+              "y": 652.5
+            }
+          ]
+        },
+        "signal": {
+          "control": "pwm",
+          "level": 3.3
+        }
+      },
+      {
+        "id": "s-out12-mcu",
+        "from": "out12",
+        "to": "mcu",
+        "layer": "signal",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 435 900 V 915 V 960 H 1575 V 870 H 1470 H 1455",
+          "from": {
+            "x": 435,
+            "y": 900
+          },
+          "to": {
+            "x": 1455,
+            "y": 870
+          },
+          "fromLocal": {
+            "x": 105,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 435,
+              "y": 960
+            },
+            {
+              "x": 1575,
+              "y": 960
+            },
+            {
+              "x": 1575,
+              "y": 870
+            }
+          ]
+        },
+        "signal": {
+          "acquisition": "adc",
+          "level": 3.3
+        }
+      }
+    ]
+  }
+}

@@ -85,6 +85,8 @@ export interface FlowNode {
 	id: string;
 	role: FlowRole;
 	title: string;
+	/** 节点第二行说明（器件型号或功能备注） */
+	description?: string;
 	x: number;
 	y: number;
 	width?: number;

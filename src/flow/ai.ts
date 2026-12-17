@@ -4,6 +4,7 @@
  * API Key 只保存在扩展用户配置中，不返回给 iframe；所有模型请求在本文件内发起。
  * EDA 扩展上下文禁用了全局 fetch，这里必须使用 sys_ClientUrl.request。
  */
+import { AI_AGENT_DRAWING_PROMPT } from './agent-prompt';
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
 // 历史按 EDA 工程 UUID 分键保存；旧版 powerBudget.aiHistory 未记录工程归属，本版本不再读取，避免跨工程串历史。
@@ -40,6 +41,8 @@ export interface AiChatMessage {
 export interface AiChatParams {
 	messages?: Array<{ role?: string; content?: unknown }>;
 	context?: unknown;
+	/** agent 为 Agent 绘图模式；其余为普通分析对话 */
+	mode?: string;
 }
 
 export interface AiConversationMessage {
@@ -59,14 +62,14 @@ export interface AiConversationRecord {
 const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行在嘉立创 EDA 专业版的「电源预算」扩展中。
 
 你的任务：
-- 根据用户提供的上下文（流程图、原理图，或原理图和流程图的组合），帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
+- 根据用户提供的上下文（流程图、原理图、原理图和流程图的组合，或 Agent 绘图上下文），帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
 - 引用节点时优先使用用户能看懂的节点标题（必要时补充节点 ID）；计算时写明假设、公式和单位。
 - 如果上下文缺少参数，请明确说明缺少什么，不要凭空编造数值。
-- 上下文 JSON 的 contextType/contextLabel 表示上下文类型：flow 的 nodes/edges 是完整流程图；schematic 的 selection 是当前原理图选区、nodes/edges 是绑定到当前图页的流程图节点；schematicFlow 同时包含 flowchart（完整流程图）和 schematic（原理图选区及该页绑定节点）。
+- 上下文 JSON 的 contextType/contextLabel 表示上下文类型：flow 的 nodes/edges 是完整流程图；schematic 的 selection 是当前原理图选区、nodes/edges 是绑定到当前图页的流程图节点；schematicFlow 同时包含 flowchart（完整流程图）和 schematic（原理图选区及该页绑定节点）；agentFlow 是「Agent 绘图」上下文，包含完整流程图，并在系统附加指令中给出绘图建模规范与 powerbudget-flow 输出协议。
 - 可以使用 Markdown（标题、列表、表格、引用、代码块等）组织回答，界面会渲染这些格式。
 
 当前能力边界：
-- 当前版本只提供对话与上下文分析（流程图、原理图、原理图和流程图）。
+- 普通对话提供上下文分析；当 host 附加了「Agent 绘图模式」指令时，你可以输出供扩展校验和用户确认的 powerbudget-flow 流程图方案，应用后修改的是扩展内的流程图，不是直接写文件或原理图。
 - 你尚不能直接修改原理图、生成或修改 PCB，也没有可调用嘉立创 CLI/SKILL 的工具。不要声称已经执行了这些操作；用户要求时，请说明这一能力尚未接入，并给出人工操作步骤或建议方案。
 
 请使用中文回答，除非用户使用其他语言。`;
@@ -323,9 +326,13 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 			contextText = '';
 		}
 	}
-	const systemContent = [AI_SYSTEM_PROMPT, contextText ? `## 当前上下文（JSON）\n${contextText}` : '']
-		.filter(Boolean)
-		.join('\n\n');
+	const agentMode = params.mode === 'agent' || Boolean((params.context as any)?.contextType === 'agentFlow');
+	const systemParts = [AI_SYSTEM_PROMPT];
+	if (agentMode)
+		systemParts.push(AI_AGENT_DRAWING_PROMPT);
+	if (contextText)
+		systemParts.push(`## 当前上下文（JSON）\n${contextText}`);
+	const systemContent = systemParts.join('\n\n');
 	const requestBody = {
 		model: config.model,
 		messages: [{ role: 'system', content: systemContent }, ...messages],
