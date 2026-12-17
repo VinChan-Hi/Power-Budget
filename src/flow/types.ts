@@ -50,6 +50,8 @@ export interface FlowCircuitBinding {
 	schematicName?: string;
 	/** 所属板子（Board）名称；独立原理图为空 */
 	boardName?: string;
+	/** 用户已确认可接受的缺失位号；确认后这些缺件不再自动标记为不通过 */
+	acceptedMissingDesignators?: string[];
 	/** 所属图页 UUID（新数据包含；旧数据可能只有名称） */
 	pageUuid?: string;
 	pageName?: string;

@@ -1332,8 +1332,17 @@
 		updateSelection(node);
 		contextNode = node;
 		const currentStatus = node.dataset.status || 'pending';
+		const currentIssue = node.dataset.bindingIssue || '';
+		const lockedStatus = currentIssue === 'missing' || currentIssue === 'foreign';
 		nodeContextMenu.querySelectorAll('[data-status]').forEach((button) => {
 			button.classList.toggle('active', button.dataset.status === currentStatus);
+			button.disabled = lockedStatus && button.dataset.status !== 'failed';
+			if (button.disabled)
+				button.title = currentIssue === 'missing'
+					? '该节点元件已消失，只能解绑或重新绑定原理图'
+					: '该节点绑定在其他板子，只能解绑或重新绑定原理图';
+			else
+				button.removeAttribute('title');
 		});
 		const unbindButton = document.querySelector('#context-unbind-circuit');
 		if (unbindButton)
@@ -1481,7 +1490,7 @@
 		badge.setAttribute('cx', String(cx));
 		badge.setAttribute('cy', String(cy));
 		const issue = node.dataset.bindingIssue || '';
-		badge.setAttribute('class', `status-badge ${pbStatusClass(node.dataset.status || 'pending')}${issue ? ' binding-invalid' : ''}`);
+		badge.setAttribute('class', `status-badge ${pbStatusClass(node.dataset.status || 'pending')}`);
 		let badgeTitle = badge.querySelector('title');
 		if (issue) {
 			if (!badgeTitle) {
@@ -1502,12 +1511,49 @@
 	function pbSetNodeStatus(node, status) {
 		if (!node)
 			return;
+		const issue = node.dataset.bindingIssue || '';
+		if ((issue === 'missing' || issue === 'foreign') && status !== 'failed') {
+			notify(issue === 'missing'
+				? '该节点元件已消失，只能解绑或重新绑定原理图。'
+				: '该节点绑定在其他板子，只能解绑或重新绑定原理图。');
+			return;
+		}
+		const binding = pbBindingOf(node);
+		const nextBinding = { ...binding };
+		let bindingChanged = false;
+		if ((status === 'pending' || status === 'complete') && issue === 'changed' && binding.circuit) {
+			const missing = String(node.dataset.bindingIssueMissing || '')
+				.split(',')
+				.map(value => value.trim())
+				.filter(Boolean);
+			nextBinding.circuit = { ...binding.circuit, acceptedMissingDesignators: missing };
+			bindingChanged = true;
+		}
+		else if (status === 'failed' && binding.circuit && Array.isArray(binding.circuit.acceptedMissingDesignators)) {
+			const accepted = binding.circuit.acceptedMissingDesignators.slice();
+			const nextCircuit = { ...binding.circuit };
+			delete nextCircuit.acceptedMissingDesignators;
+			nextBinding.circuit = nextCircuit;
+			bindingChanged = true;
+			node.dataset.bindingIssue = 'changed';
+			node.dataset.bindingIssueMissing = accepted.join(',');
+		}
 		snapshot();
+		if (bindingChanged) {
+			node.dataset.binding = JSON.stringify(nextBinding);
+			if (status === 'pending' || status === 'complete') {
+				delete node.dataset.bindingIssue;
+				delete node.dataset.bindingIssueMissing;
+			}
+		}
 		node.dataset.status = status;
 		pbSyncStatusBadge(node);
 		saveScene();
-		if (typeof pbMarkDirty === 'function')
-			pbMarkDirty();
+		pbMarkDirty();
+		if (bindingChanged) {
+			pbRenderBindingFields();
+			pbScheduleBindingValidation(80);
+		}
 	}
 
 	function deleteNode(node) {
@@ -6926,18 +6972,63 @@
 		return found.length === 1 ? found[0] : null;
 	}
 
+	function pbCircuitChangedAccepted(circuit, result) {
+		if (!circuit || !result || result.status !== 'changed')
+			return false;
+		const accepted = Array.isArray(circuit.acceptedMissingDesignators)
+			? circuit.acceptedMissingDesignators.map(value => String(value))
+			: [];
+		const missing = Array.isArray(result.missingDesignators)
+			? result.missingDesignators.map(value => String(value))
+			: [];
+		return missing.length > 0 && missing.every(value => accepted.includes(value));
+	}
+
+	/**
+	 * 把校验结果反映到节点状态：元件异常统一复用“标记不通过”的红色状态点。
+	 * 已确认的部分缺件按通过处理；全部消失/跨板异常则保持不通过并锁定手动状态。
+	 */
+	function pbApplyNodeBindingValidation(node, result) {
+		if (!node || !result)
+			return false;
+		const circuit = pbBindingOf(node).circuit;
+		if (result.status === 'ok' || pbCircuitChangedAccepted(circuit, result)) {
+			pbSetNodeBindingIssue(node, '', null);
+			return false;
+		}
+		let statusChanged = false;
+		if (node.dataset.status !== 'failed') {
+			node.dataset.status = 'failed';
+			statusChanged = true;
+		}
+		pbSetNodeBindingIssue(node, result.status, result);
+		return statusChanged;
+	}
+
 	function pbApplyBindingValidationResults(doc, response) {
 		const results = new Map();
 		for (const result of Array.isArray(response?.results) ? response.results : [])
 			results.set(String(result.nodeId || ''), result);
 		const issueSummary = [];
+		let anyStatusChanged = false;
 		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => {
 			const circuit = pbBindingOf(node).circuit;
 			const result = circuit ? results.get(String(node.dataset.nodeId || '')) : null;
-			pbSetNodeBindingIssue(node, result?.status || '', result);
-			if (result && result.status !== 'ok')
-				issueSummary.push({ nodeId: node.dataset.nodeId || '', status: result.status });
+			if (result) {
+				const accepted = pbCircuitChangedAccepted(circuit, result);
+				if (pbApplyNodeBindingValidation(node, result))
+					anyStatusChanged = true;
+				if (result.status !== 'ok' && !accepted)
+					issueSummary.push({ nodeId: node.dataset.nodeId || '', status: result.status });
+			}
+			else {
+				pbSetNodeBindingIssue(node, '', null);
+			}
 		});
+		if (anyStatusChanged) {
+			saveScene();
+			pbMarkDirty(doc);
+		}
 		const signature = issueSummary
 			.map(issue => `${issue.nodeId}:${issue.status}`)
 			.sort()
@@ -7050,10 +7141,14 @@
 		const result = response.results[0];
 		if (!result)
 			return 'ok';
-		pbSetNodeBindingIssue(node, result.status, result);
+		const accepted = pbCircuitChangedAccepted(pbBindingOf(node).circuit, result);
+		if (pbApplyNodeBindingValidation(node, result)) {
+			saveScene();
+			pbMarkDirty();
+		}
 		if (pbSelectedId)
 			pbRenderBindingFields();
-		return result.status;
+		return accepted ? 'ok' : result.status;
 	}
 
 	async function pbConfirmAction(message, title, confirmText = '确定', cancelText = '取消') {

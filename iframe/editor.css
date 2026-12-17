@@ -162,7 +162,6 @@ button { color: inherit; }
 .status-badge { fill: #45be8a; stroke: var(--card-bg); stroke-width: 2; }
 .status-badge.pending { fill: #e2ad4b; }
 .status-badge.failed { fill: #e05a5a; }
-.status-badge.binding-invalid { fill: #d94f4f; stroke: #fff1f1; stroke-width: 2.2; }
 .return-icon { fill: #fff0f2; stroke: #d8818d; stroke-width: 1.3; }
 .return-mark { fill: none; stroke: #cc6474; stroke-width: 1.2; }
 .ground-mark { fill: none; stroke: #8877c6; stroke-width: 1.7; stroke-linecap: round; }
@@ -380,6 +379,7 @@ button { color: inherit; }
 .context-menu .status-pending { color: #a97a1a; }
 .context-menu .status-fail { color: #c75c68; }
 .context-menu .status-option.active { background: #fff4dc; }
+.context-menu .status-option:disabled { opacity: .4; cursor: not-allowed; }
 .context-menu .status-pass:hover { background: #ecf8f0; color: #2a7f4f; }
 .context-menu .status-pending:hover { background: #fff6e0; color: #946a16; }
 .context-menu .status-fail:hover { background: #fdf0f1; color: #b04a55; }

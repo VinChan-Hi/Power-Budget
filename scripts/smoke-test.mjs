@@ -655,9 +655,10 @@ if (!iframeEditor.includes('function pbValidateCurrentDocumentBindings') || !ifr
 	|| !iframeEditor.includes('function pbEnsureBoardForCircuit') || !iframeEditor.includes('function pbClearAllCircuitBindings')
 	|| !iframeEditor.includes('该流程图绑定了其他板子，是否解绑？') || !iframeEditor.includes('该节点元件已消失！是否解绑？')
 	|| !iframeEditor.includes('该节点发生变化，请确认！') || !iframeEditor.includes('validateCircuitBindings')
-	|| !iframeCss.includes('.status-badge.binding-invalid')
+	|| !iframeEditor.includes('function pbCircuitChangedAccepted') || !iframeEditor.includes('acceptedMissingDesignators')
+	|| !iframeCss.includes('.status-option:disabled')
 	|| !code.includes('validateCircuitBindings') || !code.includes('showConfirmationMessage'))
-	failures.push('缺少板子级绑定校验、失效红灯或解绑确认实现');
+	failures.push('缺少板子级绑定校验、缺件自动不通过或解绑确认实现');
 if (!iframeEditor.includes('pbBoundFlowcharts') || !iframeEditor.includes('startupRemove') || !iframeEditor.includes('张打开失败'))
 	failures.push('缺少按文档联动或启动失败提示实现');
 if (!iframeHtml.includes('id="flow-manager-modal"') || !iframeHtml.includes('id="flow-manager-open"'))
