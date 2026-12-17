@@ -87,12 +87,18 @@ const pagePdfSizes: Record<string, [number, number]> = {
 			return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
 		},
 	},
-	sys_FileSystem: {
-		getExtensionFile: async (uri: string) => {
-			const relative = String(uri || '').replace(/^\/+/, '');
-			const bytes = fs.readFileSync(path.join(process.cwd(), relative));
-			return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+	sys_ClientUrl: {
+		request: async (uri: string) => {
+			const fileName = decodeURIComponent(String(uri || '').split('/').pop() || '');
+			if (fileName === 'SourceHanSansCN-Normal.otf' || fileName === 'SourceHanSansCN-Bold.otf') {
+				const bytes = fs.readFileSync(path.join(process.cwd(), 'font', fileName));
+				return { status: 200, ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+			}
+			throw new Error('Failed to fetch');
 		},
+	},
+	sys_FileSystem: {
+		getDocumentsPath: async () => 'C:/Users/pb-test/Documents',
 		saveFile: async (blob: Blob, fileName: string) => {
 			savedBlob = blob;
 			savedFileName = fileName;

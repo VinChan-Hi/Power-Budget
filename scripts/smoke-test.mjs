@@ -21,6 +21,8 @@ const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
 const markdownBundle = fs.readFileSync(path.join(root, 'iframe/markdown-it.min.js'), 'utf8');
 const buildUtils = fs.readFileSync(path.join(root, 'build/utils.ts'), 'utf8');
+const pdfSource = fs.readFileSync(path.join(root, 'src/flow/pdf.ts'), 'utf8');
+const ignoreRules = fs.readFileSync(path.join(root, '.edaignore'), 'utf8');
 const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
 if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
@@ -570,6 +572,23 @@ if (!markdownBundle.includes('window.markdownit'))
 	failures.push('Markdown 解析库未显式挂载 window.markdownit');
 if (!buildUtils.includes('iframe/markdown-it.min.js') || !buildUtils.includes('markdownJs'))
 	failures.push('打包时未内联 Markdown 解析库');
+if (iframeCss.includes('../font/'))
+	failures.push('界面字体仍引用打包的 font/ 文件');
+const requiredSystemFonts = [
+	'SourceHanSansCN-Normal',
+	'SourceHanSansCN-Bold',
+	'HarmonyOS_Sans_SC_Regular',
+	'HarmonyOS_Sans_SC_Bold',
+	'Microsoft YaHei',
+	'微软雅黑',
+	'sans-serif',
+];
+if (!requiredSystemFonts.every(name => iframeCss.includes(name)))
+	failures.push('界面字体的系统回退声明不完整');
+if (!ignoreRules.split(/\r?\n/).includes('/font/'))
+	failures.push('font/ 目录未从扩展包排除');
+if (!pdfSource.includes('sys_ClientUrl') || !pdfSource.includes('getDocumentsPath') || pdfSource.includes('getExtensionFile'))
+	failures.push('PDF 字体加载未切换为系统字体');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

@@ -5,6 +5,7 @@
 /build/
 /config/
 /coverage/
+/font/
 /node_modules/
 /src/
 /scripts/

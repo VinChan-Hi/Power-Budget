@@ -2,7 +2,7 @@
  * 电源预算 / PDF 导出
  *
  * 流程图由 iframe 提供结构化的节点/连线数据，宿主主线程用 pdf-lib 矢量绘制，
- * 并按电源层、信号层各生成一页；文字用 fontkit 取思源黑体字形并绘制为矢量轮廓，
+ * 并按电源层、信号层各生成一页；文字用 fontkit 取系统字体字形并绘制为矢量轮廓，
  * 避免 pdf-lib 对 CID-keyed CFF 字体的编码问题。
  * 节点绑定过的原理图图页通过 EDA 的 sch_ManufactureData.getExportDocumentFile
  * 逐页导出为原生 PDF 后合并。
@@ -81,6 +81,25 @@ interface FlowFonts {
 	bold: any;
 	cache: Map<string, { path: string; width: number }>;
 }
+
+interface PdfFontGroup {
+	label: string;
+	normal: string[];
+	bold: string[];
+}
+
+const PDF_FONT_GROUPS: PdfFontGroup[] = [
+	{ label: '思源黑体', normal: ['SourceHanSansCN-Normal.otf'], bold: ['SourceHanSansCN-Bold.otf'] },
+	{ label: 'HarmonyOS Sans SC', normal: ['HarmonyOS_Sans_SC_Regular.ttf', 'HarmonyOS_Sans_SC.ttf'], bold: ['HarmonyOS_Sans_SC_Bold.ttf'] },
+	{ label: '微软雅黑', normal: ['msyh.ttc', 'msyh.ttf'], bold: ['msyhbd.ttc', 'msyhbd.ttf'] },
+	{ label: '等线', normal: ['Deng.ttf'], bold: ['Dengb.ttf'] },
+	{ label: '宋体/黑体', normal: ['simsun.ttc'], bold: ['simhei.ttf'] },
+	{ label: '苹方', normal: ['PingFang.ttc'], bold: ['PingFang.ttc'] },
+	{ label: 'Hiragino Sans GB', normal: ['Hiragino Sans GB.ttc'], bold: ['Hiragino Sans GB.ttc'] },
+	{ label: '华文黑体', normal: ['STHeiti Light.ttc'], bold: ['STHeiti Medium.ttc'] },
+	{ label: 'Noto Sans CJK', normal: ['NotoSansCJK-Regular.ttc'], bold: ['NotoSansCJK-Bold.ttc'] },
+	{ label: 'Noto Sans SC', normal: ['NotoSansSC-Regular.otf'], bold: ['NotoSansSC-Bold.otf'] },
+];
 
 interface PageContext {
 	page: PDFPage;
@@ -259,37 +278,130 @@ function drawOutlineAt(
 	return outlined.width;
 }
 
-async function loadFlowFonts(): Promise<FlowFonts> {
-	const fileSystem = E().sys_FileSystem;
-	const readFont = async (path: string): Promise<Uint8Array> => {
-		let file: any;
-		try {
-			file = await fileSystem.getExtensionFile(path);
-		}
-		catch {
-			file = undefined;
-		}
-		if (!file) {
+function normalizeLocalPath(value: string): string {
+	return String(value || '').replace(/\\/g, '/').replace(/\/+/g, '/');
+}
+
+async function getPdfFontDirectories(): Promise<string[]> {
+	const directories = new Set<string>();
+	const add = (directory: string) => {
+		const normalized = normalizeLocalPath(directory).replace(/\/+$/, '');
+		if (normalized)
+			directories.add(normalized);
+	};
+	let documents = '';
+	try {
+		documents = normalizeLocalPath(String(await E().sys_FileSystem.getDocumentsPath() || ''));
+	}
+	catch {
+		documents = '';
+	}
+	const windowsProfile = documents.match(/^([A-Za-z]:\/Users\/[^/]+)/i);
+	const macHome = documents.match(/^(\/Users\/[^/]+)/);
+	const linuxHome = documents.match(/^(\/home\/[^/]+)/);
+	if (windowsProfile)
+		add(`${windowsProfile[1]}/AppData/Local/Microsoft/Windows/Fonts`);
+	if (macHome)
+		add(`${macHome[1]}/Library/Fonts`);
+	if (linuxHome) {
+		add(`${linuxHome[1]}/.local/share/fonts`);
+		add(`${linuxHome[1]}/.fonts`);
+	}
+	for (const directory of [
+		'C:/Windows/Fonts',
+		'/Library/Fonts',
+		'/System/Library/Fonts',
+		'/System/Library/Fonts/Supplemental',
+		'/usr/share/fonts',
+		'/usr/local/share/fonts',
+		'/usr/share/fonts/opentype/noto',
+		'/usr/share/fonts/truetype/noto',
+		'/usr/share/fonts/noto-cjk',
+		'/usr/share/fonts/google-noto-cjk',
+	])
+		add(directory);
+	return [...directories];
+}
+
+function toFontFileUrl(filePath: string): string {
+	const encoded = encodeURI(normalizeLocalPath(filePath));
+	return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
+}
+
+function selectPdfFontFace(font: any, weight: 'normal' | 'bold'): any {
+	if (!font)
+		return undefined;
+	if (!Array.isArray(font.fonts))
+		return font;
+	const faces = font.fonts.filter((face: any) => face && typeof face.layout === 'function');
+	if (!faces.length)
+		return undefined;
+	// TTC（如苹方、Noto CJK）可能包含多地区字面，优先选择简体中文字面。
+	const simplifiedFaces = faces.filter((face: any) => /(?:^|[\s_-])(?:sc|cn|gb)(?:$|[\s_-])|sc(?=[-\s]|$)|cn(?=[-\s]|$)/i
+		.test(`${face.familyName || ''} ${face.fullName || ''} ${face.postscriptName || ''}`));
+	const candidates = simplifiedFaces.length ? simplifiedFaces : faces;
+	const styles = weight === 'bold'
+		? ['bold', 'semibold', 'demibold', 'heavy', 'black']
+		: ['regular', 'normal', 'book', 'roman', 'medium', 'light'];
+	for (const style of styles) {
+		const stylePattern = new RegExp(`(?:^|[^a-z])${style}(?:[^a-z]|$)`, 'i');
+		const matched = candidates.find((face: any) => stylePattern.test(`${face.subfamilyName || ''} ${face.fullName || ''} ${face.postscriptName || ''}`));
+		if (matched)
+			return matched;
+	}
+	return candidates[0];
+}
+
+async function fetchPdfFontFile(filePath: string): Promise<Uint8Array | undefined> {
+	try {
+		const response = await E().sys_ClientUrl.request(toFontFileUrl(filePath), 'GET');
+		if (!response || (typeof response.status === 'number' && (response.status < 200 || response.status >= 300)))
+			return undefined;
+		const buffer = await response.arrayBuffer();
+		if (!buffer || buffer.byteLength < 1024)
+			return undefined;
+		return new Uint8Array(buffer);
+	}
+	catch {
+		return undefined;
+	}
+}
+
+async function loadPdfFontFromFiles(fileNames: string[], directories: string[], weight: 'normal' | 'bold'): Promise<any> {
+	for (const directory of directories) {
+		for (const fileName of fileNames) {
+			const bytes = await fetchPdfFontFile(`${directory}/${fileName}`);
+			if (!bytes)
+				continue;
 			try {
-				file = await fileSystem.getExtensionFile(`/${path}`);
+				const font = selectPdfFontFace((fontkit as any).create(bytes), weight);
+				if (font && typeof font.layout === 'function' && font.unitsPerEm)
+					return font;
 			}
 			catch {
-				file = undefined;
+				// 字体文件损坏或格式不受支持时继续尝试下一个候选。
 			}
 		}
-		if (!file)
-			throw new Error(`无法读取扩展字体文件：${path}`);
-		return new Uint8Array(await file.arrayBuffer());
-	};
-	const [normalBytes, boldBytes] = await Promise.all([
-		readFont('font/SourceHanSansCN-Normal.otf'),
-		readFont('font/SourceHanSansCN-Bold.otf'),
-	]);
-	return {
-		normal: (fontkit as any).create(normalBytes),
-		bold: (fontkit as any).create(boldBytes),
-		cache: new Map(),
-	};
+	}
+	return undefined;
+}
+
+async function loadFlowFonts(): Promise<FlowFonts> {
+	const directories = await getPdfFontDirectories();
+	for (const group of PDF_FONT_GROUPS) {
+		const [normal, bold] = await Promise.all([
+			loadPdfFontFromFiles(group.normal, directories, 'normal'),
+			loadPdfFontFromFiles(group.bold, directories, 'bold'),
+		]);
+		if (normal && bold) {
+			return {
+				normal,
+				bold,
+				cache: new Map(),
+			};
+		}
+	}
+	throw new Error('未找到可用于 PDF 导出的系统字体。请安装思源黑体 CN、HarmonyOS Sans SC 或 Microsoft YaHei，并确认已开启扩展外部交互权限。');
 }
 
 function sanitizeFileName(name: string): string {
