@@ -3,7 +3,7 @@
   "version": 2,
   "exportedAt": "2026-12-17T14:30:00.000Z",
   "project": {
-    "projectId": "sample-04-pmic-multi-rail",
+    "projectId": "sample-04",
     "schematicName": "示例原理图",
     "pageName": "P1"
   },

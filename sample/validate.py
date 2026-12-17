@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Validate Power Budget 6.0 sample .powerbudget.json files.
+"""Validate Power Budget 0.6.1 sample .powerbudget.json files.
 
 Usage:
     python validate.py            # checks all *.powerbudget.json next to this file
@@ -36,28 +36,34 @@ BOOL_KEYS = {
 
 # Expected ground-container membership (ground node id -> member node ids) for each sample.
 EXPECTED_GROUNDS = {
-    "01-5v-motor-mcu.powerbudget.json": {"gnd": ["ldo33", "mcu"], "pgnd": ["motor"]},
-    "02-stm32-5v-to-3v3.powerbudget.json": {},
-    "03-2400w-acdc.powerbudget.json": {
+    "01-5V电机与单片机.powerbudget.json": {"gnd": ["ldo33", "mcu"], "pgnd": ["motor"]},
+    "02-STM32-5V转3.3V.powerbudget.json": {},
+    "03-2400W-ACDC电源树.powerbudget.json": {
         "chassis": ["emi", "tvs"],
         "gnd": ["rect", "llc"],
         "pgnd": ["out12", "outfilter"],
         "dgnd": ["flyback", "mcu"],
     },
-    "04-pmic-multi-rail.powerbudget.json": {},
-    "05-car-power-tree.powerbudget.json": {
+    "04-PMIC多路供电.powerbudget.json": {},
+    "05-小车电源树.powerbudget.json": {
         "node-1": ["node-8", "node-9"],
         "node-2": ["node-10"],
         "node-3": ["node-11", "node-12"],
         "node-4": ["node-13"],
     },
+    "06-具身智能48V多路降压.powerbudget.json": {
+        "pgnd": ["buck12", "arm", "joint"],
+        "dgnd": ["conv4812", "ups", "filter12", "conv1233", "brain", "mcu"],
+        "gnd": ["conv485", "camera", "lidar"],
+    },
 }
 EXPECTED_NODE_COUNTS = {
-    "01-5v-motor-mcu.powerbudget.json": 7,
-    "02-stm32-5v-to-3v3.powerbudget.json": 4,
-    "03-2400w-acdc.powerbudget.json": 14,
-    "04-pmic-multi-rail.powerbudget.json": 9,
-    "05-car-power-tree.powerbudget.json": 14,
+    "01-5V电机与单片机.powerbudget.json": 7,
+    "02-STM32-5V转3.3V.powerbudget.json": 4,
+    "03-2400W-ACDC电源树.powerbudget.json": 14,
+    "04-PMIC多路供电.powerbudget.json": 9,
+    "05-小车电源树.powerbudget.json": 14,
+    "06-具身智能48V多路降压.powerbudget.json": 18,
 }
 
 
@@ -382,7 +388,7 @@ def validate_file(path):
             err(f"{eid}: fromOutward/toOutward 必须是 ±1")
             continue
 
-        legacy = (name == "05-car-power-tree.powerbudget.json")
+        legacy = (name == "05-小车电源树.powerbudget.json")
         tol = 1.5 if legacy else 0.01
         enforce_grid = not legacy
 

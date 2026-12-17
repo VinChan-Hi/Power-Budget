@@ -16,8 +16,17 @@ if (!fs.existsSync(dir)) {
 	process.exit(1);
 }
 const files = fs.readdirSync(dir).filter(name => name.endsWith('.powerbudget.json')).sort();
-if (files.length < 5)
-	failures.push(`expected at least 5 sample files, got ${files.length}`);
+const expectedFiles = [
+	'01-5V电机与单片机.powerbudget.json',
+	'02-STM32-5V转3.3V.powerbudget.json',
+	'03-2400W-ACDC电源树.powerbudget.json',
+	'04-PMIC多路供电.powerbudget.json',
+	'05-小车电源树.powerbudget.json',
+	'06-具身智能48V多路降压.powerbudget.json',
+];
+if (files.length !== expectedFiles.length || expectedFiles.some(name => !files.includes(name)))
+	failures.push(`expected the six Chinese-named sample files, got ${files.join(', ')}`);
+const graphs = new Map();
 
 for (const file of files) {
 	const label = `sample/${file}`;
@@ -35,6 +44,7 @@ for (const file of files) {
 		failures.push(`${label}: portable sample must not include a project boardBinding`);
 	const nodes = payload.graph?.nodes;
 	const edges = payload.graph?.edges;
+	graphs.set(file, payload.graph);
 	if (!Array.isArray(nodes) || !nodes.length || !Array.isArray(edges))
 		failures.push(`${label}: graph nodes/edges missing`);
 	if (!Array.isArray(nodes))
@@ -98,6 +108,19 @@ for (const file of files) {
 	}
 	console.log(`${file}: ${nodes.length} nodes, ${edges.length} edges, ${groundNodes.length} ground containers`);
 }
+
+function hasSignal(graph, from, to) {
+	const edge = graph?.edges?.find(item => item.layer === 'signal' && item.from === from && item.to === to);
+	return edge?.signal?.control === 'pwm' && edge?.signal?.acquisition === 'pwm-capture' && edge?.signal?.level === 3.3;
+}
+if (!hasSignal(graphs.get(expectedFiles[0]), 'mcu', 'motor'))
+	failures.push('sample 01 must include PWM control and PWM input-capture on mcu -> motor');
+if (!hasSignal(graphs.get(expectedFiles[4]), 'node-12', 'node-10'))
+	failures.push('sample 05 must include PWM control and PWM input-capture on node-12 -> node-10');
+const embodied = graphs.get(expectedFiles[5]);
+if (embodied?.nodes?.filter(node => node.role === 'ground').length !== 3
+	|| !embodied?.edges?.some(edge => edge.layer === 'signal' && /^s-brain-mcu$/.test(edge.id || '')))
+	failures.push('sample 06 must include three ground containers and a brain <-> MCU signal');
 
 if (failures.length) {
 	console.error(`SAMPLE SELFTEST FAILED (${failures.length})`);

@@ -1,0 +1,1001 @@
+{
+  "format": "power-budget-flow",
+  "version": 2,
+  "exportedAt": "2026-12-17T14:30:00.000Z",
+  "project": {
+    "projectId": "sample-06",
+    "schematicName": "示例原理图",
+    "pageName": "P1"
+  },
+  "document": {
+    "title": "具身智能 48V 多路降压（示例）",
+    "viewBox": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1244
+    },
+    "activeLayer": "power",
+    "grid": true,
+    "snap": true
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "pgnd",
+        "role": "ground",
+        "title": "PGND · 功率地",
+        "x": 150,
+        "y": 375,
+        "width": 480,
+        "height": 285,
+        "status": "pending"
+      },
+      {
+        "id": "dgnd",
+        "role": "ground",
+        "title": "DGND · 数字地",
+        "x": 840,
+        "y": 390,
+        "width": 510,
+        "height": 465,
+        "status": "pending"
+      },
+      {
+        "id": "gnd",
+        "role": "ground",
+        "title": "GND · 5V 参考地",
+        "x": 1380,
+        "y": 375,
+        "width": 450,
+        "height": 285,
+        "status": "pending"
+      },
+      {
+        "id": "main48",
+        "role": "positive",
+        "title": "主电源48V",
+        "x": 900,
+        "y": 135,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 48,
+          "outputCurrent": 30,
+          "ratedPower": 1200,
+          "maxPower": 1440
+        }
+      },
+      {
+        "id": "filter48",
+        "role": "process",
+        "title": "滤波",
+        "description": "输入滤波 · 48V 母线",
+        "x": 885,
+        "y": 255,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "filterRipple": 2
+        }
+      },
+      {
+        "id": "buck12",
+        "role": "convert",
+        "title": "12V",
+        "description": "Buck",
+        "x": 180,
+        "y": 405,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 12,
+          "outputCurrent": 12,
+          "outputEfficiency": 92,
+          "outputRipple": 1,
+          "ratedPower": 120,
+          "maxPower": 144
+        }
+      },
+      {
+        "id": "arm",
+        "role": "process",
+        "title": "舵机机械臂",
+        "description": "12V",
+        "x": 180,
+        "y": 555,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 60,
+          "maxPower": 100
+        }
+      },
+      {
+        "id": "joint",
+        "role": "process",
+        "title": "关节电机",
+        "description": "36V-48V",
+        "x": 450,
+        "y": 405,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 300,
+          "maxPower": 450
+        }
+      },
+      {
+        "id": "conv4812",
+        "role": "convert",
+        "title": "48V->12V",
+        "description": "主 12V 母线",
+        "x": 885,
+        "y": 420,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 12,
+          "outputCurrent": 20,
+          "outputEfficiency": 94,
+          "outputRipple": 1,
+          "ratedPower": 220,
+          "maxPower": 240
+        }
+      },
+      {
+        "id": "ups",
+        "role": "positive",
+        "title": "UPS电源",
+        "x": 1095,
+        "y": 420,
+        "width": 105,
+        "height": 30,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 12,
+          "outputCurrent": 10,
+          "ratedPower": 100,
+          "maxPower": 120
+        }
+      },
+      {
+        "id": "filter12",
+        "role": "process",
+        "title": "滤波电路",
+        "description": "12V 母线滤波",
+        "x": 885,
+        "y": 585,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": false,
+          "processOutputEnabled": false,
+          "filterRipple": 1
+        }
+      },
+      {
+        "id": "brain",
+        "role": "process",
+        "title": "具身智能大脑",
+        "description": "12V供电",
+        "x": 885,
+        "y": 750,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 40,
+          "maxPower": 60
+        }
+      },
+      {
+        "id": "conv1233",
+        "role": "convert",
+        "title": "12V->3.3V",
+        "description": "MCU 供电",
+        "x": 1185,
+        "y": 600,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 3.3,
+          "outputCurrent": 1.0,
+          "outputEfficiency": 88,
+          "outputRipple": 1,
+          "ratedPower": 3.0,
+          "maxPower": 3.3
+        }
+      },
+      {
+        "id": "mcu",
+        "role": "process",
+        "title": "单片机运动控制",
+        "description": "STM32H7",
+        "x": 1185,
+        "y": 750,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 0.8,
+          "maxPower": 1.2
+        }
+      },
+      {
+        "id": "conv485",
+        "role": "convert",
+        "title": "48V->5V",
+        "description": "5V 传感器母线",
+        "x": 1455,
+        "y": 405,
+        "width": 135,
+        "height": 45,
+        "status": "pending",
+        "power": {
+          "outputVoltage": 5,
+          "outputCurrent": 6,
+          "outputEfficiency": 90,
+          "outputRipple": 1,
+          "ratedPower": 26,
+          "maxPower": 30
+        }
+      },
+      {
+        "id": "camera",
+        "role": "process",
+        "title": "深度相机",
+        "description": "5V 传感器",
+        "x": 1455,
+        "y": 555,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 8,
+          "maxPower": 10
+        }
+      },
+      {
+        "id": "lidar",
+        "role": "process",
+        "title": "激光雷达",
+        "description": "5V 传感器",
+        "x": 1650,
+        "y": 555,
+        "width": 135,
+        "height": 60,
+        "status": "pending",
+        "power": {
+          "processLoad": true,
+          "processOutputEnabled": false,
+          "ratedPower": 8,
+          "maxPower": 10
+        }
+      },
+      {
+        "id": "neg",
+        "role": "negative",
+        "title": "负极回流",
+        "x": 915,
+        "y": 1035,
+        "width": 105,
+        "height": 30,
+        "status": "pending"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-main-filter",
+        "from": "main48",
+        "to": "filter48",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 952.5 165 V 180 V 240 V 255",
+          "from": {
+            "x": 952.5,
+            "y": 165
+          },
+          "to": {
+            "x": 952.5,
+            "y": 255
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-filter-buck",
+        "from": "filter48",
+        "to": "buck12",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 885 285 H 870 H 247.5 V 390 V 405",
+          "from": {
+            "x": 885,
+            "y": 285
+          },
+          "to": {
+            "x": 247.5,
+            "y": 405
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": -1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 247.5,
+              "y": 285
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-filter-joint",
+        "from": "filter48",
+        "to": "joint",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 900 315 V 330 V 345 H 517.5 V 390 V 405",
+          "from": {
+            "x": 900,
+            "y": 315
+          },
+          "to": {
+            "x": 517.5,
+            "y": 405
+          },
+          "fromLocal": {
+            "x": 15,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 900,
+              "y": 345
+            },
+            {
+              "x": 517.5,
+              "y": 345
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-filter-conv4812",
+        "from": "filter48",
+        "to": "conv4812",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 952.5 315 V 330 V 405 V 420",
+          "from": {
+            "x": 952.5,
+            "y": 315
+          },
+          "to": {
+            "x": 952.5,
+            "y": 420
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-filter-conv485",
+        "from": "filter48",
+        "to": "conv485",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1020 285 H 1035 H 1522.5 V 390 V 405",
+          "from": {
+            "x": 1020,
+            "y": 285
+          },
+          "to": {
+            "x": 1522.5,
+            "y": 405
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1522.5,
+              "y": 285
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-buck-arm",
+        "from": "buck12",
+        "to": "arm",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 247.5 450 V 465 V 540 V 555",
+          "from": {
+            "x": 247.5,
+            "y": 450
+          },
+          "to": {
+            "x": 247.5,
+            "y": 555
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-conv4812-filter12",
+        "from": "conv4812",
+        "to": "filter12",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 952.5 465 V 480 V 570 V 585",
+          "from": {
+            "x": 952.5,
+            "y": 465
+          },
+          "to": {
+            "x": 952.5,
+            "y": 585
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-ups-filter12",
+        "from": "ups",
+        "to": "filter12",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1147.5 450 V 465 V 525 H 990 V 570 V 585",
+          "from": {
+            "x": 1147.5,
+            "y": 450
+          },
+          "to": {
+            "x": 990,
+            "y": 585
+          },
+          "fromLocal": {
+            "x": 52.5,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 105,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1147.5,
+              "y": 525
+            },
+            {
+              "x": 990,
+              "y": 525
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-filter12-brain",
+        "from": "filter12",
+        "to": "brain",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 952.5 645 V 660 V 735 V 750",
+          "from": {
+            "x": 952.5,
+            "y": 645
+          },
+          "to": {
+            "x": 952.5,
+            "y": 750
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-filter12-conv1233",
+        "from": "filter12",
+        "to": "conv1233",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1020 615 H 1035 H 1170 V 622.5 H 1185",
+          "from": {
+            "x": 1020,
+            "y": 615
+          },
+          "to": {
+            "x": 1185,
+            "y": 622.5
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 22.5
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1170,
+              "y": 615
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-conv1233-mcu",
+        "from": "conv1233",
+        "to": "mcu",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1252.5 645 V 660 V 735 V 750",
+          "from": {
+            "x": 1252.5,
+            "y": 645
+          },
+          "to": {
+            "x": 1252.5,
+            "y": 750
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-conv485-camera",
+        "from": "conv485",
+        "to": "camera",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1522.5 450 V 465 V 540 V 555",
+          "from": {
+            "x": 1522.5,
+            "y": 450
+          },
+          "to": {
+            "x": 1522.5,
+            "y": 555
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 45
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-conv485-lidar",
+        "from": "conv485",
+        "to": "lidar",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1590 427.5 H 1605 H 1717.5 V 540 V 555",
+          "from": {
+            "x": 1590,
+            "y": 427.5
+          },
+          "to": {
+            "x": 1717.5,
+            "y": 555
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 22.5
+          },
+          "toLocal": {
+            "x": 67.5,
+            "y": 0
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 1717.5,
+              "y": 427.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-arm-neg",
+        "from": "arm",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 285 615 V 630 V 1050 H 900 H 915",
+          "from": {
+            "x": 285,
+            "y": 615
+          },
+          "to": {
+            "x": 915,
+            "y": 1050
+          },
+          "fromLocal": {
+            "x": 105,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 15
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 285,
+              "y": 1050
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-joint-neg",
+        "from": "joint",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 517.5 465 V 480 V 1005 H 945 V 1020 V 1035",
+          "from": {
+            "x": 517.5,
+            "y": 465
+          },
+          "to": {
+            "x": 945,
+            "y": 1035
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 30,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": [
+            {
+              "x": 517.5,
+              "y": 1005
+            },
+            {
+              "x": 945,
+              "y": 1005
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-brain-neg",
+        "from": "brain",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 990 810 V 825 V 1020 V 1035",
+          "from": {
+            "x": 990,
+            "y": 810
+          },
+          "to": {
+            "x": 990,
+            "y": 1035
+          },
+          "fromLocal": {
+            "x": 105,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 75,
+            "y": 0
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      },
+      {
+        "id": "e-mcu-neg",
+        "from": "mcu",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1252.5 810 V 825 V 1042.5 H 1035 H 1020",
+          "from": {
+            "x": 1252.5,
+            "y": 810
+          },
+          "to": {
+            "x": 1020,
+            "y": 1042.5
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 105,
+            "y": 7.5
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 1252.5,
+              "y": 1042.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-camera-neg",
+        "from": "camera",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1522.5 615 V 630 V 1057.5 H 1035 H 1020",
+          "from": {
+            "x": 1522.5,
+            "y": 615
+          },
+          "to": {
+            "x": 1020,
+            "y": 1057.5
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 105,
+            "y": 22.5
+          },
+          "fromAxis": "vertical",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 1522.5,
+              "y": 1057.5
+            }
+          ]
+        }
+      },
+      {
+        "id": "e-lidar-neg",
+        "from": "lidar",
+        "to": "neg",
+        "layer": "power",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1717.5 615 V 630 V 1110 H 1005 V 1080 V 1065",
+          "from": {
+            "x": 1717.5,
+            "y": 615
+          },
+          "to": {
+            "x": 1005,
+            "y": 1065
+          },
+          "fromLocal": {
+            "x": 67.5,
+            "y": 60
+          },
+          "toLocal": {
+            "x": 90,
+            "y": 30
+          },
+          "fromAxis": "vertical",
+          "toAxis": "vertical",
+          "fromOutward": 1,
+          "toOutward": 1,
+          "waypoints": [
+            {
+              "x": 1717.5,
+              "y": 1110
+            },
+            {
+              "x": 1005,
+              "y": 1110
+            }
+          ]
+        }
+      },
+      {
+        "id": "s-brain-mcu",
+        "from": "brain",
+        "to": "mcu",
+        "layer": "signal",
+        "direction": "two-way",
+        "geometry": {
+          "d": "M 1020 780 H 1035 H 1170 H 1185",
+          "from": {
+            "x": 1020,
+            "y": 780
+          },
+          "to": {
+            "x": 1185,
+            "y": 780
+          },
+          "fromLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": 1,
+          "toOutward": -1,
+          "waypoints": []
+        }
+      }
+    ]
+  }
+}

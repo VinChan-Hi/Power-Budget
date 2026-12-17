@@ -52,6 +52,10 @@
 						</div>
 					</div>
 					<button class="ai-button" id="export-pdf-button" type="button" title="导出当前流程图与已绑定原理图为 PDF">PDF</button>
+					<div class="tools-menu-anchor">
+						<button class="ai-button" id="sample-menu-button" type="button" aria-haspopup="true" aria-expanded="false" title="查看内置电源树案例">案例</button>
+						<div class="tools-menu sample-menu" id="sample-menu" role="menu" aria-label="内置电源树案例" hidden></div>
+					</div>
 					<input type="file" id="file-import-input" accept=".json,application/json" hidden />
 					<div class="toolbar-spacer"></div>
 					<button class="ai-button" id="toggle-ai">AI</button>
@@ -197,7 +201,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">6.0.0</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.6.1</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

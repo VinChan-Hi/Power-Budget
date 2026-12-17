@@ -8457,10 +8457,103 @@
 		treeCollapseButton.textContent = collapsed ? '展开' : '收起';
 	});
 
+	let pbFlowSamplesCache = null;
+	let pbFlowSamplesLoading = null;
+
+	async function pbLoadFlowSamples() {
+		if (Array.isArray(pbFlowSamplesCache))
+			return pbFlowSamplesCache;
+		if (pbFlowSamplesLoading)
+			return pbFlowSamplesLoading;
+		pbFlowSamplesLoading = pbRequest('getFlowSamples')
+			.then((samples) => {
+				pbFlowSamplesCache = Array.isArray(samples) ? samples : [];
+				return pbFlowSamplesCache;
+			})
+			.catch((error) => {
+				pbLog(`读取内置案例失败：${String(error?.message || error)}`);
+				notify('读取内置案例失败');
+				return [];
+			})
+			.finally(() => {
+				pbFlowSamplesLoading = null;
+			});
+		return pbFlowSamplesLoading;
+	}
+
+	function pbRenderSampleMenu(samples) {
+		const menu = document.querySelector('#sample-menu');
+		if (!menu)
+			return;
+		menu.replaceChildren();
+		if (!samples.length) {
+			const empty = document.createElement('div');
+			empty.className = 'sample-menu-empty';
+			empty.textContent = '没有可用的内置案例';
+			menu.append(empty);
+			return;
+		}
+		samples.forEach((sample, index) => {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.setAttribute('role', 'menuitem');
+			button.dataset.sampleId = String(sample.id || '');
+			button.title = String(sample.filename || sample.title || '');
+			const number = document.createElement('span');
+			number.className = 'sample-menu-index';
+			number.textContent = String(index + 1).padStart(2, '0');
+			const title = document.createElement('span');
+			title.className = 'sample-menu-title';
+			title.textContent = String(sample.title || sample.filename || `案例 ${index + 1}`);
+			button.append(number, title);
+			button.addEventListener('click', () => {
+				menu.hidden = true;
+				document.querySelector('#sample-menu-button')?.setAttribute('aria-expanded', 'false');
+				pbOpenFlowSample(sample);
+			});
+			menu.append(button);
+		});
+	}
+
+	function pbOpenFlowSample(sample) {
+		const payload = sample?.payload;
+		if (!payload || !payload.graph || !Array.isArray(payload.graph.nodes)) {
+			notify('内置案例内容无效，无法打开');
+			pbLog(`内置案例「${sample?.title || sample?.id || ''}」内容无效`);
+			return;
+		}
+		try {
+			createDocument();
+			const title = String(payload.document?.title || sample.title || '案例').trim() || '案例';
+			activeDocument.title = title;
+			activeDocument.imported = false;
+			pbApplyGraph(payload.graph, payload.document);
+			activeDocument.filePath = null;
+			activeDocument.projectBound = false;
+			activeDocument.boardBinding = null;
+			activeDocument.dirty = true;
+			activeDocument.empty = false;
+			renderTabs();
+			pbRenderFlowManager();
+			pbUpdateBindButton();
+			pbLog(`已打开内置案例「${title}」：${payload.graph.nodes.length} 个节点、${payload.graph.edges?.length || 0} 条连线`);
+			notify(`已打开案例「${title}」。这是未保存副本，按 Ctrl+S 可另存到您选择的位置。`);
+		}
+		catch (error) {
+			pbLog(`打开内置案例失败：${String(error?.message || error)}`);
+			notify(`打开内置案例失败：${String(error?.message || error)}`);
+		}
+	}
+
 	const fileMenu = document.querySelector('#file-menu');
 	const fileMenuButton = document.querySelector('#file-menu-button');
 	fileMenuButton?.addEventListener('click', (event) => {
 		event.stopPropagation();
+		const sampleMenu = document.querySelector('#sample-menu');
+		if (sampleMenu) {
+			sampleMenu.hidden = true;
+			document.querySelector('#sample-menu-button')?.setAttribute('aria-expanded', 'false');
+		}
 		fileMenu.hidden = !fileMenu.hidden;
 		fileMenuButton.setAttribute('aria-expanded', String(!fileMenu.hidden));
 	});
@@ -8468,6 +8561,44 @@
 		if (fileMenu && !event.target.closest('#file-menu-button')) {
 			fileMenu.hidden = true;
 			fileMenuButton?.setAttribute('aria-expanded', 'false');
+		}
+	});
+	const sampleMenu = document.querySelector('#sample-menu');
+	const sampleMenuButton = document.querySelector('#sample-menu-button');
+	sampleMenuButton?.addEventListener('click', async () => {
+		if (!sampleMenu)
+			return;
+		if (!sampleMenu.hidden) {
+			sampleMenu.hidden = true;
+			sampleMenuButton.setAttribute('aria-expanded', 'false');
+			return;
+		}
+		fileMenu.hidden = true;
+		fileMenuButton?.setAttribute('aria-expanded', 'false');
+		toolsMenu.hidden = true;
+		sampleMenu.hidden = false;
+		sampleMenuButton.setAttribute('aria-expanded', 'true');
+		if (!Array.isArray(pbFlowSamplesCache)) {
+			sampleMenu.replaceChildren();
+			const loading = document.createElement('div');
+			loading.className = 'sample-menu-empty';
+			loading.textContent = '正在读取案例…';
+			sampleMenu.append(loading);
+		}
+		const samples = await pbLoadFlowSamples();
+		if (!sampleMenu.hidden)
+			pbRenderSampleMenu(samples);
+	});
+	document.addEventListener('click', (event) => {
+		if (sampleMenu && !event.target.closest('#sample-menu-button') && !event.target.closest('#sample-menu')) {
+			sampleMenu.hidden = true;
+			sampleMenuButton?.setAttribute('aria-expanded', 'false');
+		}
+	});
+	document.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape' && sampleMenu && !sampleMenu.hidden) {
+			sampleMenu.hidden = true;
+			sampleMenuButton?.setAttribute('aria-expanded', 'false');
 		}
 	});
 	document.querySelector('#file-export')?.addEventListener('click', () => {

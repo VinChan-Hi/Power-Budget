@@ -25,6 +25,7 @@ import {
 } from './engine';
 import { exportFlowchartPdf } from './pdf';
 import { chatWithAi, getAiConfig, getAiHistory, getAiUserProfile, saveAiConfig, saveAiHistory } from './ai';
+import { listFlowSamples } from './samples';
 import {
 	openFlowchartFolder,
 	openLocalFlowchart,
@@ -410,6 +411,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'aiSaveHistory':
 			return saveAiHistory(params ?? {});
+
+		case 'getFlowSamples':
+			return listFlowSamples();
 
 		case 'openSchematic': {
 			const context = await getContext();

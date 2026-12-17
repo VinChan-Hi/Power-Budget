@@ -3,7 +3,7 @@
   "version": 2,
   "exportedAt": "2026-12-17T14:30:00.000Z",
   "project": {
-    "projectId": "sample-05-car-power-tree",
+    "projectId": "sample-05",
     "schematicName": "示例原理图",
     "pageName": "P1"
   },
@@ -454,7 +454,8 @@
         },
         "signal": {
           "control": "pwm",
-          "level": 3.3
+          "level": 3.3,
+          "acquisition": "pwm-capture"
         }
       },
       {

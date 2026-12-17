@@ -3,7 +3,7 @@
   "version": 2,
   "exportedAt": "2026-12-17T14:30:00.000Z",
   "project": {
-    "projectId": "sample-01-5v-motor-mcu",
+    "projectId": "sample-01",
     "schematicName": "示例原理图",
     "pageName": "P1"
   },
@@ -286,6 +286,42 @@
           "fromOutward": 1,
           "toOutward": -1,
           "waypoints": []
+        }
+      },
+      {
+        "id": "s-mcu-motor",
+        "from": "mcu",
+        "to": "motor",
+        "layer": "signal",
+        "direction": "one-way",
+        "geometry": {
+          "d": "M 1170 690 H 1155 H 765 H 750",
+          "from": {
+            "x": 1170,
+            "y": 690
+          },
+          "to": {
+            "x": 750,
+            "y": 690
+          },
+          "fromLocal": {
+            "x": 0,
+            "y": 30
+          },
+          "toLocal": {
+            "x": 135,
+            "y": 30
+          },
+          "fromAxis": "horizontal",
+          "toAxis": "horizontal",
+          "fromOutward": -1,
+          "toOutward": 1,
+          "waypoints": []
+        },
+        "signal": {
+          "control": "pwm",
+          "acquisition": "pwm-capture",
+          "level": 3.3
         }
       }
     ]

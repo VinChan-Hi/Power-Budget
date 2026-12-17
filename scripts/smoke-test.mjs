@@ -897,9 +897,24 @@ if (!syncedFlow.edges.some(edge => edge.layer === 'power' && edge.from === 'sync
 
 const sampleDir = path.join(root, 'sample');
 const sampleFiles = fs.existsSync(sampleDir) ? fs.readdirSync(sampleDir).filter(name => name.endsWith('.powerbudget.json')) : [];
-if (sampleFiles.length < 5 || !fs.existsSync(path.join(sampleDir, 'README.md'))
+if (sampleFiles.length < 6 || !fs.existsSync(path.join(sampleDir, 'README.md'))
 	|| !fs.existsSync(path.join(root, 'docs/power-tree-modeling.md')))
-	failures.push('缺少 6.0 电源树示例或建模文档');
+	failures.push('缺少 0.6 电源树示例或建模文档');
+const expectedSampleFiles = [
+	'01-5V电机与单片机.powerbudget.json',
+	'02-STM32-5V转3.3V.powerbudget.json',
+	'03-2400W-ACDC电源树.powerbudget.json',
+	'04-PMIC多路供电.powerbudget.json',
+	'05-小车电源树.powerbudget.json',
+	'06-具身智能48V多路降压.powerbudget.json',
+];
+if (expectedSampleFiles.some(name => !sampleFiles.includes(name)))
+	failures.push('电源树示例缺少中文命名的文件');
+const samples = await context.powerBudgetHost.invoke('getFlowSamples');
+if (!Array.isArray(samples) || samples.length !== 6
+	|| !expectedSampleFiles.every(name => samples.some(sample => sample.filename === name))
+	|| samples.some(sample => !sample.title || !Array.isArray(sample.payload?.graph?.nodes) || !sample.payload.graph.nodes.length))
+	failures.push('宿主 getFlowSamples 未返回 6 个中文命名的内置案例');
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');

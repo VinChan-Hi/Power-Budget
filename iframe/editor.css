@@ -108,6 +108,11 @@ button { color: inherit; }
 .tools-menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 9px; border: 0; border-radius: 4px; background: transparent; color: #d4d4d4; text-align: left; cursor: pointer; font-size: 11px; }
 .tools-menu button:hover { background: #3a3d41; color: #fff; }
 .tools-menu kbd { color: #999; font: inherit; }
+.sample-menu { right: auto; left: 0; width: min(310px, calc(100vw - 28px)); max-height: min(430px, calc(100vh - 70px)); overflow-y: auto; }
+.sample-menu button { align-items: flex-start; justify-content: flex-start; gap: 8px; line-height: 1.5; white-space: normal; }
+.sample-menu-index { flex: 0 0 auto; color: #d6a64f; font-size: 10px; font-variant-numeric: tabular-nums; }
+.sample-menu-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sample-menu-empty { padding: 10px; color: #b7bec8; font-size: 11px; line-height: 1.5; }
 
 .workspace { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .canvas-wrap { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: 0 0 0 11px; background: #252526; }
