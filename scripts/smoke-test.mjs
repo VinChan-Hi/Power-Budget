@@ -19,6 +19,8 @@ const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8')
 const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8');
 const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
+const markdownBundle = fs.readFileSync(path.join(root, 'iframe/markdown-it.min.js'), 'utf8');
+const buildUtils = fs.readFileSync(path.join(root, 'build/utils.ts'), 'utf8');
 const metaBytes = fs.readFileSync(path.join(root, 'extension.json'));
 if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
@@ -564,6 +566,10 @@ if (!iframeHtml.includes('./markdown-it.min.js') || !iframeEditor.includes('func
 	failures.push('缺少 Markdown 渲染接入');
 if (!fs.existsSync(path.join(root, 'iframe/markdown-it.min.js')))
 	failures.push('缺少 Markdown 解析库文件');
+if (!markdownBundle.includes('window.markdownit'))
+	failures.push('Markdown 解析库未显式挂载 window.markdownit');
+if (!buildUtils.includes('iframe/markdown-it.min.js') || !buildUtils.includes('markdownJs'))
+	failures.push('打包时未内联 Markdown 解析库');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

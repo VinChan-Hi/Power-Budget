@@ -176,7 +176,7 @@
 
 当前上下文栏右侧有 **新对话** 和 **历史对话** 两个按钮。对话完成后会自动保存到扩展用户配置 `powerBudget.aiHistory`（扩展级共享，不区分工程），最多保留 30 条历史对话；达到上限后点击「新对话」会打开历史对话并要求先删除至少 1 条旧对话。历史对话可以重新打开继续聊天，删除时需要二次确认；每条对话最多保存最近 100 条消息，而每次实际发给模型的消息仍为最近 24 条。
 
-API Key 保存在扩展用户配置 `powerBudget.ai` 中，不会写入流程图文件，也不会在配置读取时回传给页面。AI 回复使用 `images/logo.png` 作为头像，头像与名称位于正文上方，并按 Markdown 渲染标题、粗体、列表、表格、引用和代码块等。回复中的原始 HTML 不执行，链接仅允许 `http/https/mailto` 并在新窗口打开；Markdown 解析使用 `markdown-it`（MIT，许可证见 `iframe/markdown-it.LICENSE.txt`）。
+API Key 保存在扩展用户配置 `powerBudget.ai` 中，不会写入流程图文件，也不会在配置读取时回传给页面。AI 回复使用 `images/logo.png` 作为头像，头像与名称位于正文上方，并按 Markdown 渲染标题、粗体、列表、表格、引用和代码块等。回复中的原始 HTML 不执行，链接仅允许 `http/https/mailto` 并在新窗口打开；Markdown 解析使用 `markdown-it`（MIT，许可证见 `iframe/markdown-it.LICENSE.txt`），打包后的 iframe 会内联该解析库。
 
 网络请求通过 EDA 的 `SYS_ClientUrl` 发出：需要开启扩展的外部交互权限，并且目标 API 需要允许跨域（CORS）。如果直连超时或跨域失败，请填写可访问的 OpenAI 兼容代理地址。当前版本只提供对话与分析能力；直接修改原理图、生成 PCB 和调用嘉立创 CLI/SKILL 的工具尚未接入，后续需要增加工具调用桥接与确认机制。扩展沙箱不能直接启动本地进程，因此 CLI/SKILL 类能力还需要额外的本地桥接服务或由外部 Agent 执行。
 
@@ -215,7 +215,7 @@ lceda-pro invoke --session <id> --ext-uuid 3a40c3b345894009847cca15e975a2e6 --fn
 
 ## 开发
 
-扩展版本按 `0.5.x` 命名，日常修订递增最后一位。构建成功后，扩展包位于 `build/dist/power-budget_v0.5.4.eext`。
+扩展版本按 `0.5.x` 命名，日常修订递增最后一位。构建成功后，扩展包位于 `build/dist/power-budget_v0.5.5.eext`。
 
 本机 Node.js 位于 WSL（v20.20.2，满足 SDK 要求的 ≥ 20.17.0）：
 
