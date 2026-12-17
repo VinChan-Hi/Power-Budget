@@ -753,6 +753,14 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 	color: #201a0c;
 }
 
+#pb-collapse:active,
+#pb-expand:active {
+	border-color: #a97924;
+	background: #b7862f;
+	color: #211a0e;
+	box-shadow: inset 0 1px 2px #00000045;
+}
+
 #pb-bind-selection:hover {
 	border-color: #f2cf88;
 	background: #4a3d2a;

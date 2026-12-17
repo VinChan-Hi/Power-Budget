@@ -86,7 +86,7 @@ function markFlowWindowOpened(): void {
  */
 async function showFlowWindow(): Promise<void> {
 	ensureBridge();
-	const args = flowWindowOpenArgs('电源树驱动的硬件开发');
+	const args = flowWindowOpenArgs('电源预算 | 电源树驱动的硬件开发');
 	const open = (): Promise<boolean> => eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
 		args.width,
@@ -140,7 +140,7 @@ export async function syncFromSchematicMenu(): Promise<void> {
 	if (graph.meta?.projectId)
 		await saveGraph(graph.meta.projectId, graph);
 	eda.sys_Dialog.showInformationMessage(
-		`已从原理图读回 ${graph.nodes.length} 个节点、${graph.edges.length} 条连线。\n打开「流程图编辑器」即可查看与继续编辑。`,
+		`已从原理图读回 ${graph.nodes.length} 个节点、${graph.edges.length} 条连线。\n点击「启动电源预算」即可查看与继续编辑。`,
 		'电源预算 · 原理图 → 流程图',
 	);
 }
@@ -152,7 +152,7 @@ export async function generateSchematicMenu(): Promise<void> {
 	const graph = await readStoredGraph(context.projectId);
 	if (!graph || !graph.nodes.length) {
 		eda.sys_Dialog.showInformationMessage(
-			'还没有可生成的流程图。请先打开「流程图编辑器」，为节点绑定器件后点击「生成到原理图」。',
+			'还没有可生成的流程图。请先点击「启动电源预算」，为节点绑定器件后点击「生成到原理图」。',
 			'电源预算 · 流程图 → 原理图',
 		);
 		return;
@@ -249,7 +249,7 @@ export async function powerBudgetGenerate(graph?: FlowGraph): Promise<GenerateRe
 	const context = await getContext();
 	const target = graph ?? await readStoredGraph(context.projectId);
 	if (!target || !Array.isArray(target.nodes) || !target.nodes.length)
-		throw new Error('没有可生成的流程图：请先在流程图编辑器中保存，或通过参数传入流程图 JSON');
+		throw new Error('没有可生成的流程图：请先在「启动电源预算」中保存，或通过参数传入流程图 JSON');
 	return generateFromFlow(target, context);
 }
 

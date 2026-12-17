@@ -314,7 +314,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return true;
 
 		case 'setWindowTitle':
-			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { title: String(params?.title || '电源树驱动的硬件开发') });
+			return (eda as any).sys_IFrame.modifyIFrame(FLOW_WINDOW_ID, { title: String(params?.title || '电源预算 | 电源树驱动的硬件开发') });
 
 		case 'expandWindow':
 			return expandFlowWindow();

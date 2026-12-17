@@ -497,16 +497,16 @@ const spacerToolIndex = iframeHtml.indexOf('class="toolbar-spacer"');
 const arrowToolIndex = iframeHtml.indexOf('id="connect-one-way"');
 if (!(pdfToolIndex > iframeHtml.indexOf('id="file-menu-button"') && pdfToolIndex < spacerToolIndex && spacerToolIndex < aiToolIndex && aiToolIndex < arrowToolIndex))
 	failures.push('工具栏 AI / PDF 按钮位置不符合预期');
-const baseWindowTitle = '电源树驱动的硬件开发';
-const guideWindowTitle = `${baseWindowTitle}（选中原理图后点击绑定）`;
-if (!iframeEditor.includes(baseWindowTitle) || !iframeEditor.includes(guideWindowTitle) || !iframeEditor.includes('function pbSyncWindowTitle'))
-	failures.push('窗口标题未按展开/收起状态切换');
-const baseWindowTitleEscaped = [...baseWindowTitle].map((char) => {
+const windowTitle = '电源预算 | 电源树驱动的硬件开发';
+if (!iframeEditor.includes(windowTitle) || iframeEditor.includes('PB_WINDOW_TITLE_GUIDE')
+	|| iframeEditor.includes('（选中原理图后点击绑定）') || !iframeEditor.includes('function pbSyncWindowTitle'))
+	failures.push('窗口标题未统一或收起后仍会切换');
+const windowTitleEscaped = [...windowTitle].map((char) => {
 	const codePoint = char.codePointAt(0);
 	return codePoint > 127 ? `\\u${codePoint.toString(16).toUpperCase().padStart(4, '0')}` : char;
 }).join('');
-if (!code.includes(baseWindowTitleEscaped))
-	failures.push('宿主窗口基础标题缺失');
+if (!code.includes(windowTitleEscaped))
+	failures.push('宿主窗口标题缺失或未更新');
 if (!iframeCss.includes('#pb-cancel-bind { border-color: #d9536a') || !iframeCss.includes('.pb-pick-hint'))
 	failures.push('缺少取消按钮红色样式或底部绑定提示样式');
 if (!iframeHtml.includes('title="添加负极 (W)"') || !iframeHtml.includes('title="添加变换 (E)"')
@@ -655,12 +655,14 @@ if (!iframeHtml.includes('id="flow-manager-modal"') || !iframeHtml.includes('id=
 	failures.push('缺少流程图管理入口或弹窗');
 if (!iframeCss.includes('#pb-expand { font-size: 12px; }'))
 	failures.push('收起栏绑定/展开按钮字号未设为 12px');
+if (!iframeCss.includes('#pb-collapse:active') || !iframeCss.includes('#pb-expand:active'))
+	failures.push('展开/收起按钮缺少按下变暗反馈');
 if (!iframeCss.includes('background: #3a3225') || !iframeCss.includes('border: 1px solid var(--accent)'))
 	failures.push('收起栏绑定按钮未采用深底琥珀边框样式');
 const metaJson = JSON.parse(metaText);
 const headerMenuEntries = Object.values(metaJson.headerMenus || {}).flat();
-if (!headerMenuEntries.length || headerMenuEntries.some(item => !Array.isArray(item.menuItems) || item.menuItems.length !== 1 || item.menuItems[0].registerFn !== 'openFlowEditor'))
-	failures.push('顶部菜单应通过「流程图编辑器」子项打开');
+if (!headerMenuEntries.length || headerMenuEntries.some(item => !Array.isArray(item.menuItems) || item.menuItems.length !== 1 || item.menuItems[0].registerFn !== 'openFlowEditor' || item.menuItems[0].title !== '启动电源预算'))
+	failures.push('顶部菜单应通过「启动电源预算」子项打开');
 if (headerMenuEntries.some(item => (item.menuItems || []).some(sub => sub.registerFn === 'about')))
 	failures.push('顶部菜单仍包含关于入口');
 if (!iframeHtml.includes('id="about-button"') || !iframeEditor.includes("pbRequest('about')"))
