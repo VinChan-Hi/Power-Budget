@@ -1329,7 +1329,8 @@
 
 	function openNodeContextMenu(node, event) {
 		event.preventDefault();
-		updateSelection(node);
+		if (!selectedNodeIds.has(node.dataset.nodeId))
+			updateSelection(node);
 		contextNode = node;
 		const currentStatus = node.dataset.status || 'pending';
 		const currentIssue = node.dataset.bindingIssue || '';
@@ -1347,6 +1348,9 @@
 		const unbindButton = document.querySelector('#context-unbind-circuit');
 		if (unbindButton)
 			unbindButton.hidden = !pbIsCircuitBound(node);
+		const deleteButton = document.querySelector('#context-delete');
+		if (deleteButton)
+			deleteButton.textContent = selectedNodeIds.size > 1 ? `删除选中节点（${selectedNodeIds.size}）` : '删除节点';
 		nodeContextMenu.hidden = false;
 		const menuBounds = nodeContextMenu.getBoundingClientRect();
 		nodeContextMenu.style.left = `${Math.min(event.clientX, window.innerWidth - menuBounds.width - 8)}px`;
@@ -1560,17 +1564,36 @@
 		}
 	}
 
-	function deleteNode(node) {
-		const nodeId = node.dataset.nodeId;
+	function pbDeleteSelection() {
+		const nodes = [...selectedNodeIds]
+			.map(nodeId => pbNode(nodeId))
+			.filter(node => node && node.isConnected);
+		const selectedConnection = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!nodes.length && !selectedConnection)
+			return false;
+		const hadConnection = Boolean(selectedConnection);
 		snapshot();
-		diagram.querySelector(`.network-resize-control[data-resize-id="${nodeId}"]`)?.remove();
-		diagram.querySelectorAll('.wire[data-from], .wire[data-to]').forEach((wire) => {
-			if (wire.dataset.from === nodeId || wire.dataset.to === nodeId)
-				wire.remove();
-		});
-		node.remove();
+		if (nodes.length) {
+			const nodeIds = new Set(nodes.map(node => node.dataset.nodeId));
+			for (const nodeId of nodeIds)
+				diagram.querySelector(`.network-resize-control[data-resize-id="${nodeId}"]`)?.remove();
+			diagram.querySelectorAll('.wire[data-from], .wire[data-to]').forEach((wire) => {
+				if (nodeIds.has(wire.dataset.from) || nodeIds.has(wire.dataset.to))
+					wire.remove();
+			});
+			for (const node of nodes)
+				node.remove();
+		}
+		if (selectedConnection?.isConnected)
+			selectedConnection.remove();
 		updateSelection(null);
 		syncDocumentState();
+		notify(nodes.length
+			? `已删除 ${nodes.length} 个节点${hadConnection ? '及连线' : ''}`
+			: '已删除连线');
+		return true;
 	}
 
 	function applyLayer() {
@@ -2151,19 +2174,9 @@
 			event.preventDefault();
 			createDocument();
 		}
-		else if (event.key === 'Delete' || event.key === 'Backspace') {
-			const selectedConnection = selectedConnectionId
-				? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
-				: null;
-			const selected = diagram.querySelector('.flow-node.selected');
-			if (selectedConnection && !event.target.closest('input, textarea, select')) {
+		else if (event.key === 'Delete') {
+			if (pbDeleteSelection())
 				event.preventDefault();
-				deleteConnection(selectedConnection);
-			}
-			else if (selected && !event.target.closest('input, textarea, select')) {
-				event.preventDefault();
-				deleteNode(selected);
-			}
 		}
 	});
 
@@ -2274,11 +2287,10 @@
 		notify('已解绑节点原理图');
 	});
 	document.querySelector('#context-delete').addEventListener('click', () => {
-		if (contextNode) {
-			const node = contextNode;
-			hideContextMenu();
-			deleteNode(node);
-		}
+		if (!contextNode)
+			return;
+		hideContextMenu();
+		pbDeleteSelection();
 	});
 	document.querySelector('#inspector-back').addEventListener('click', () => {
 		const selected = selectedNodeId

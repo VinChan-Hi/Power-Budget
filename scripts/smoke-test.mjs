@@ -530,6 +530,9 @@ if (!iframeEditor.includes('selectedNodeIds') || !iframeEditor.includes('functio
 	|| !iframeEditor.includes('function pbClampGroupDelta') || !iframeEditor.includes('marqueeOrigin')
 	|| !iframeEditor.includes('suppressCanvasClick'))
 	failures.push('缺少框选或多选整体拖动逻辑');
+if (!iframeEditor.includes('function pbDeleteSelection') || !iframeEditor.includes("event.key === 'Delete'")
+	|| iframeEditor.includes("event.key === 'Backspace'") || !iframeEditor.includes('删除选中节点（${selectedNodeIds.size}）'))
+	failures.push('缺少 Delete 快捷键或框选多节点批量删除逻辑');
 if (!iframeHtml.includes('id="connection-edit-hint"') || !iframeCss.includes('.wire-edit-handle'))
 	failures.push('缺少连线折点控制点或检查器提示');
 if (!iframeEditor.includes('function pbWireWaypoints') || !iframeEditor.includes('function pbRefreshWirePath')
