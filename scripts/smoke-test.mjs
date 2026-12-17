@@ -561,6 +561,14 @@ if (!aiSource.includes('powerBudget.aiHistory.') || !iframeEditor.includes("aiGe
 	|| !iframeEditor.includes("aiSaveHistory', { projectId") || !iframeEditor.includes('pbAiPollProject')
 	|| !iframeEditor.includes('pbAiRefreshProjectHistory({ openLatest: true })'))
 	failures.push('历史对话未按 EDA 工程隔离或缺少最近会话自动打开逻辑');
+if (!iframeHtml.includes('id="ai-regenerate-button"') || !iframeHtml.includes('id="ai-copy-conversation-button"')
+	|| !iframeHtml.includes('id="ai-edit-hint"') || !iframeHtml.includes('id="ai-edit-cancel"')
+	|| !iframeEditor.includes('function pbAiRegenerateLastReply') || !iframeEditor.includes('function pbAiCopyConversationMarkdown')
+	|| !iframeEditor.includes('function pbAiBeginEditMessage') || !iframeEditor.includes('navigator.clipboard')
+	|| !iframeEditor.includes('execCommand'))
+	failures.push('缺少重新生成 / 复制对话 / 修改输入功能');
+if (!iframeCss.includes('.ai-chat-actions') || !iframeCss.includes('.user-message-edit') || !iframeCss.includes('.user-message-bubble'))
+	failures.push('缺少会话操作按钮或用户消息编辑按钮样式');
 if (!iframeHtml.includes('class="assistant-message-head"') || !iframeHtml.includes('class="assistant-message-body"')
 	|| !iframeHtml.includes('../images/logo.png') || !iframeEditor.includes("avatarImage.src = '../images/logo.png'"))
 	failures.push('缺少预算助手 logo 头像或左侧正文消息结构');

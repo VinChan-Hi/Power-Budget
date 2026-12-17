@@ -197,7 +197,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.7</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.8</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -243,7 +243,18 @@
 							</div>
 						</div>
 					</div>
-					<form class="chat-compose" id="chat-form"><textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea><div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送" disabled>↑</button></div></form>
+					<div class="ai-chat-actions" id="ai-chat-actions">
+						<button class="ai-chat-action" id="ai-regenerate-button" type="button" title="重新生成最后一条回复" disabled>重新生成</button>
+						<button class="ai-chat-action" id="ai-copy-conversation-button" type="button" title="复制完整对话（保留 Markdown 格式）" disabled>复制对话</button>
+					</div>
+					<form class="chat-compose" id="chat-form">
+						<div class="ai-edit-hint" id="ai-edit-hint" hidden>
+							<span>正在修改这条消息，发送后会重新生成后续回复。</span>
+							<button type="button" id="ai-edit-cancel">取消修改</button>
+						</div>
+						<textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea>
+						<div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送" disabled>↑</button></div>
+					</form>
 				</aside>
 			</main>
 			<div class="pb-pick-hint" id="pb-pick-hint" hidden>点击节点绑定原理图，点击取消退出绑定</div>
