@@ -771,10 +771,30 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 				};
 			}
 		}
+		return undefined;
 	}
-	const bySchematic = entries.filter(entry => (ref.schematicUuid && entry.uuid === ref.schematicUuid) || (!ref.schematicUuid && ref.schematicName && entry.name === ref.schematicName));
-	const candidates = bySchematic.length ? bySchematic : entries.filter(entry => ref.schematicName && entry.name === ref.schematicName);
-	for (const entry of candidates) {
+	if (ref.schematicUuid) {
+		const entry = entries.find(item => item.uuid === ref.schematicUuid);
+		if (!entry)
+			return undefined;
+		const page = ref.pageName
+			? entry.pages.find(item => item.name === ref.pageName)
+			: (entry.pages.length === 1 ? entry.pages[0] : undefined);
+		if (page) {
+			return {
+				pageUuid: page.uuid,
+				pageName: page.name,
+				schematicUuid: entry.uuid,
+				schematicName: entry.name,
+			};
+		}
+		return undefined;
+	}
+	if (!ref.schematicName)
+		return undefined;
+	for (const entry of entries) {
+		if (entry.name !== ref.schematicName)
+			continue;
 		const page = ref.pageName
 			? entry.pages.find(item => item.name === ref.pageName)
 			: (entry.pages.length === 1 ? entry.pages[0] : undefined);

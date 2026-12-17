@@ -11,6 +11,7 @@
  */
 import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from './flow/types';
 import extensionConfig from '../extension.json' with { type: 'json' };
+import type { CircuitBoardScope } from './flow/engine';
 import {
 	applyFlowGraph,
 	captureSelection,
@@ -237,6 +238,7 @@ export async function powerBudgetFocusCircuit(
 		schematicName?: string;
 		pageUuid?: string;
 		pageName?: string;
+		scope?: CircuitBoardScope;
 	},
 ): Promise<boolean> {
 	ensureBridge();

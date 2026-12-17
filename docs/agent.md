@@ -71,7 +71,7 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
 - 坐标超出范围会被夹到 0-1040 / 0-680；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。
 - 0.4.2 起，编辑器面板只读显示节点名称、类型与自动识别的所在地网络（`位于：...`）；位号、器件、输入/输出网络、参考地输入框已移除。`binding` 字段仍保留并参与导出、生成与回读，Agent 可直接写入；`位于` 由节点与地网络容器的位置实时计算，不写入数据。
-- 0.4.3 起，`powerBudgetCaptureSelection` 读取当前激活的原理图图页并带上 `schematicUuid` / `pageUuid`；`binding.circuit` 可以指向当前工程内任意原理图图页，旧数据缺少 UUID 时按「原理图名 + 图页名」回退。
+- 0.4.3 起，`powerBudgetCaptureSelection` 读取当前激活的原理图图页并带上 `schematicUuid` / `pageUuid`；0.5.15 起一张流程图只绑定当前工程内的一个板子（Board），`binding.circuit` 只能指向该板子下的原理图/图页，旧数据缺少 UUID 时也只在所属板子内按「原理图名 + 图页名」回退。
 
 ### 节点电源特性（可选）
 
@@ -224,7 +224,7 @@ lceda-pro invoke ... --fn powerBudgetFocusCircuit \
   --args '{"primitiveIds":["..."],"bbox":{"minX":100,"minY":200,"maxX":500,"maxY":500},"schematicUuid":"<schematic-uuid>","pageUuid":"<page-uuid>"}'
 ```
 
-`powerBudgetCaptureSelection` 只读取当前激活的原理图图页，不会切换图页；焦点不在原理图图页时会报错。`powerBudgetFocusCircuit` 优先使用 `pageUuid` 定位，缺失时按 `schematicName` / `pageName` 回退，因此可以定位到工程内任意原理图中的旧绑定。
+`powerBudgetCaptureSelection` 只读取当前激活的原理图图页，不会切换图页；焦点不在原理图图页时会报错。`powerBudgetFocusCircuit` 优先使用 `pageUuid` 定位，缺失时按 `schematicName` / `pageName` 回退；0.5.15 起可用 `scope: { projectId, boardName, schematicUuid }` 限定板子范围，编辑器调用时始终会传入流程图绑定的范围，不能跨板子跳转。
 
 编辑器里对应操作：
 
@@ -258,7 +258,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - `powerBudgetSync`：从当前激活的原理图图页回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power` 与 `binding.circuit` 等绑定字段，并保留两端节点仍存在的信号连线及其 `signal` 属性。
 - `powerBudgetGetFlow`：读取已保存的流程图与修订号，适合 Agent 在用户剪枝后继续加工。
 - `powerBudgetStatus`：返回当前激活的原理图上下文（焦点不在原理图页时回退首张图页）、节点数、已绑定数、修订号。
-- `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取当前图页选区 / 按图页 UUID 或名称还原选区。
+- `powerBudgetCaptureSelection` / `powerBudgetFocusCircuit`：读取当前图页选区（包含 `projectId`、`boardName`）/ 按图页 UUID 或名称还原选区；`powerBudgetFocusCircuit` 支持 `scope` 限定板子范围。
 
 ## 流程图工程文件
 
@@ -270,6 +270,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
   "version": 2,
   "exportedAt": "2026-12-14T03:00:00.000Z",
   "project": { "projectId": "...", "schematicName": "Schematic1_1", "pageName": "P1" },
+  "document": { "title": "主电源", "boardBinding": { "projectId": "...", "boardName": "A板" } },
   "graph": { "nodes": [], "edges": [] }
 }
 ```

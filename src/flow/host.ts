@@ -21,6 +21,7 @@ import {
 	searchDevices,
 	status,
 	takePendingCircuitBinding,
+	validateCircuitBindings,
 } from './engine';
 import { exportFlowchartPdf } from './pdf';
 import { chatWithAi, getAiConfig, getAiHistory, getAiUserProfile, saveAiConfig, saveAiHistory } from './ai';
@@ -275,6 +276,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				schematicName: params?.schematicName,
 				pageUuid: params?.pageUuid,
 				pageName: params?.pageName,
+				scope: params?.scope,
 			});
 
 		case 'renderCircuitPreview':
@@ -285,7 +287,11 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				schematicName: params?.schematicName,
 				pageUuid: params?.pageUuid,
 				pageName: params?.pageName,
+				scope: params?.scope,
 			});
+
+		case 'validateCircuitBindings':
+			return validateCircuitBindings(params?.refs, params?.scope);
 
 		case 'takePendingBind':
 			return takePendingCircuitBinding();
@@ -352,6 +358,37 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				String(params?.title ?? '电源预算'),
 			);
 			return true;
+
+		case 'confirm':
+			return await new Promise<boolean>((resolve) => {
+				let settled = false;
+				const done = (value: boolean) => {
+					if (settled)
+						return;
+					settled = true;
+					resolve(Boolean(value));
+				};
+				try {
+					const dialog = (eda as any).sys_Dialog;
+					const result = dialog.showConfirmationMessage(
+						String(params?.message ?? ''),
+						String(params?.title ?? '电源预算'),
+						String(params?.confirmText ?? '确定'),
+						String(params?.cancelText ?? '取消'),
+						(value: boolean) => done(value),
+					);
+					if (typeof result === 'boolean')
+						done(result);
+					if (result && typeof result.then === 'function')
+						result.then((value: any) => {
+							if (typeof value === 'boolean')
+								done(value);
+						}).catch(() => done(false));
+				}
+				catch {
+					done(false);
+				}
+			});
 
 		case 'exportPdf':
 			return exportFlowchartPdf(params ?? {});

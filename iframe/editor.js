@@ -32,7 +32,7 @@
 	const LEGACY_CANVAS_HEIGHT = 700;
 	const history = [];
 	const redoHistory = [];
-	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false, projectBound: false }];
+	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false, projectBound: false, boardBinding: null }];
 	const defaultViewBox = { x: 0, y: 0, width: FLOW_CANVAS_WIDTH, height: FLOW_CANVAS_HEIGHT };
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
@@ -373,12 +373,13 @@
 		applyLayer();
 		setViewBox({ ...defaultViewBox });
 		pbUpdateBindButton();
+		pbScheduleBindingValidation(80);
 	}
 
 	function createDocument() {
 		saveScene();
 		const title = `流程图${nextDocumentId - 1}`;
-		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: true, imported: false, projectBound: false };
+		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: true, imported: false, projectBound: false, boardBinding: null };
 		documents.push(documentState);
 		activeDocument = documentState;
 		replaceScene(documentState.scene);
@@ -389,6 +390,7 @@
 		applyLayer();
 		setViewBox({ ...defaultViewBox });
 		pbUpdateBindButton();
+		pbScheduleBindingValidation(80);
 		notify(`已新建「${title}」`);
 	}
 
@@ -412,6 +414,7 @@
 		}
 		renderTabs();
 		pbUpdateBindButton();
+		pbScheduleBindingValidation(80);
 		notify(`已关闭「${documentState.title}」`);
 	}
 
@@ -1477,7 +1480,19 @@
 		}
 		badge.setAttribute('cx', String(cx));
 		badge.setAttribute('cy', String(cy));
-		badge.setAttribute('class', `status-badge ${pbStatusClass(node.dataset.status || 'pending')}`);
+		const issue = node.dataset.bindingIssue || '';
+		badge.setAttribute('class', `status-badge ${pbStatusClass(node.dataset.status || 'pending')}${issue ? ' binding-invalid' : ''}`);
+		let badgeTitle = badge.querySelector('title');
+		if (issue) {
+			if (!badgeTitle) {
+				badgeTitle = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+				badge.append(badgeTitle);
+			}
+			badgeTitle.textContent = pbBindingIssueMessage(issue);
+		}
+		else {
+			badgeTitle?.remove();
+		}
 	}
 
 	function pbSyncAllStatusBadges() {
@@ -2489,7 +2504,7 @@
 		try {
 			const status = await pbRequest('status');
 			if (status?.context) {
-				pbContext = status.context;
+				pbApplyBoardContext(status.context);
 				pbRevision = Number(status.revision) || 0;
 			}
 		}
@@ -2937,7 +2952,7 @@
 		try {
 			const info = await pbRequest('status');
 			if (info?.context) {
-				pbContext = info.context;
+				pbApplyBoardContext(info.context);
 				pbRevision = Number(info.revision) || 0;
 			}
 		}
@@ -3016,7 +3031,7 @@
 			const projectId = String(info.context.projectId || '');
 			if (!projectId || projectId === pbAiHistoryProjectId)
 				return;
-			pbContext = info.context;
+			pbApplyBoardContext(info.context);
 			pbRevision = Number(info.revision) || 0;
 			await pbAiRefreshProjectHistory({ openLatest: true });
 		}
@@ -3537,6 +3552,11 @@
 	let pbSeq = 0;
 	let pbSelectedId = null;
 	let pbContext = null;
+	let pbActiveContextKey = '';
+	let pbBindingValidationTimer = 0;
+	let pbBindingValidationRunning = false;
+	let pbBindingValidationQueued = false;
+	let pbBoardContextPollBusy = false;
 	let pbBusy = false;
 	let pbRevision = 0;
 	let pbPendingGraph = null;
@@ -3642,8 +3662,15 @@
 		if (!node)
 			return;
 		const hadCircuit = pbIsCircuitBound(node);
+		const previousCircuit = JSON.stringify(pbBindingOf(node).circuit || null);
 		node.dataset.binding = JSON.stringify(binding || {});
 		const hasCircuit = pbIsCircuitBound(node);
+		const nextCircuit = JSON.stringify(binding?.circuit || null);
+		const circuitChanged = previousCircuit !== nextCircuit;
+		if (circuitChanged) {
+			delete node.dataset.bindingIssue;
+			delete node.dataset.bindingIssueMissing;
+		}
 		const role = node.dataset.node;
 		// 正极/负极首次绑定原理图时默认标红（不通过），之后可右键改为待检测/通过
 		if (!hadCircuit && hasCircuit && (role === 'positive' || role === 'negative') && (node.dataset.status || 'pending') === 'pending')
@@ -3651,6 +3678,8 @@
 		pbSyncStatusBadge(node);
 		saveScene();
 		pbMarkDirty();
+		if (circuitChanged)
+			pbScheduleBindingValidation(120);
 	}
 
 	/* ---------- 节点电源特性：数据模型与联动计算 ---------- */
@@ -5641,6 +5670,8 @@
 				activeDocument.title = documentInfo.title;
 				renderTabs();
 			}
+			if (Object.prototype.hasOwnProperty.call(documentInfo, 'boardBinding'))
+				activeDocument.boardBinding = pbNormalizeBoardBinding(documentInfo.boardBinding);
 		}
 
 		activeDocument.empty = graph.nodes.length === 0;
@@ -5650,6 +5681,7 @@
 		resetHistory();
 		updateSelection(null);
 		applyLayer();
+		pbScheduleBindingValidation(120);
 	}
 
 	/* ---------- 节点属性面板 ---------- */
@@ -5661,8 +5693,17 @@
 		if (!info)
 			return;
 		const circuit = binding.circuit;
+		const issue = node?.dataset.bindingIssue || '';
+		info.classList.toggle('binding-issue', Boolean(issue));
+		info.title = issue ? pbBindingIssueMessage(issue) : '';
 		if (circuit && circuit.count) {
 			info.textContent = `已关联：${pbCircuitSummary(circuit)} · ${circuit.schematicName || ''}/${circuit.pageName || ''}`;
+			if (issue) {
+				const missing = issue === 'changed' && node.dataset.bindingIssueMissing
+					? `（已缺失：${node.dataset.bindingIssueMissing}）`
+					: '';
+				info.textContent += ` ｜ ${pbBindingIssueMessage(issue)}${missing}`;
+			}
 		}
 		else {
 			info.textContent = '未关联：在原理图里选中一段电路或矩形框后点「读取 EDA 当前选区」';
@@ -5693,7 +5734,7 @@
 			pbPreviewKey = '';
 			return;
 		}
-		const key = `${circuit.schematicUuid || ''}|${circuit.schematicName || ''}|${circuit.pageUuid || ''}|${circuit.pageName || ''}|${JSON.stringify(circuit.bbox)}`;
+		const key = `${pbBoardBindingKey(activeDocument?.boardBinding)}|${circuit.schematicUuid || ''}|${circuit.schematicName || ''}|${circuit.pageUuid || ''}|${circuit.pageName || ''}|${JSON.stringify(circuit.bbox)}`;
 		if (key === pbPreviewKey && image.getAttribute('src'))
 			return;
 		pbPreviewKey = key;
@@ -5704,14 +5745,20 @@
 				schematicName: circuit.schematicName,
 				pageUuid: circuit.pageUuid,
 				pageName: circuit.pageName,
+				scope: pbCurrentDocumentBoardScope(),
 			});
 			if (dataUrl && pbPreviewKey === key) {
 				image.src = dataUrl;
 				image.hidden = false;
 			}
+			else if (pbPreviewKey === key) {
+				image.hidden = true;
+				image.removeAttribute('src');
+			}
 		}
 		catch {
 			image.hidden = true;
+			image.removeAttribute('src');
 		}
 	}
 
@@ -5787,6 +5834,12 @@
 				pbLog('读取选区为空：先在原理图框选，再回来绑定');
 				return;
 			}
+			const guard = pbEnsureBoardForCircuit(selection);
+			if (!guard.ok) {
+				notify(guard.message);
+				pbLog(guard.message);
+				return;
+			}
 			pbSetBinding(node, { ...pbBindingOf(node), circuit: selection });
 			pbRenderBindingFields();
 			pbLog(`已关联电路：${pbCircuitSummary(selection)}`);
@@ -5804,19 +5857,28 @@
 			notify('该节点还没有关联电路');
 			return;
 		}
+		if (!(await pbNodeCircuitCanJump(node, circuit)))
+			return;
 		try {
-			await pbRequest('focusCircuit', {
+			const focused = await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
 				bbox: circuit.bbox,
 				schematicUuid: circuit.schematicUuid,
 				schematicName: circuit.schematicName,
 				pageUuid: circuit.pageUuid,
 				pageName: circuit.pageName,
+				scope: pbCurrentDocumentBoardScope(),
 			});
+			if (focused === false) {
+				notify('未找到该节点绑定的电路元件，请确认绑定。');
+				pbLog(`定位失败：未找到「${node.dataset.title || node.dataset.nodeId || '节点'}」的绑定元件`);
+				return;
+			}
 			pbLog(`已定位到关联电路：${pbCircuitSummary(circuit)}`);
 		}
 		catch (error) {
 			pbLog(`定位失败：${error.message}`);
+			notify(`定位失败：${error.message}`);
 		}
 	}
 
@@ -5824,10 +5886,7 @@
 		const node = pbNode(pbSelectedId);
 		if (!node)
 			return;
-		const binding = { ...pbBindingOf(node) };
-		delete binding.circuit;
-		pbSetBinding(node, binding);
-		pbRenderBindingFields();
+		pbClearNodeCircuit(node);
 		pbLog('已解除节点与电路的关联');
 	}
 
@@ -5896,18 +5955,25 @@
 		}
 	}
 
-	async function pbJumpToCircuit(circuit, nodeTitle = null) {
+	async function pbJumpToCircuit(circuit, nodeTitle = null, node = null) {
+		if (node && !(await pbNodeCircuitCanJump(node, circuit)))
+			return;
 		try {
 			pbPrepareCollapsed(nodeTitle);
 			await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight, rect: pbCurrentRect() });
-			await pbRequest('focusCircuit', {
+			const focused = await pbRequest('focusCircuit', {
 				primitiveIds: circuit.primitiveIds,
 				bbox: circuit.bbox,
 				schematicUuid: circuit.schematicUuid,
 				schematicName: circuit.schematicName,
 				pageUuid: circuit.pageUuid,
 				pageName: circuit.pageName,
+				scope: pbCurrentDocumentBoardScope(),
 			});
+			if (focused === false) {
+				notify('未找到该节点绑定的电路元件，请确认绑定。');
+				pbLog(`跳转失败：未找到「${nodeTitle || '节点'}」的绑定元件`);
+			}
 		}
 		catch (error) {
 			notify(`跳转失败：${error.message}`);
@@ -5952,6 +6018,13 @@
 	async function pbEnterPickCircuit(selection) {
 		if (!selection?.count)
 			return false;
+		const selectionBoard = pbBoardBindingFromSelection(selection);
+		if (activeDocument?.boardBinding && selectionBoard && !pbBoardBindingMatches(activeDocument.boardBinding, selectionBoard)) {
+			const message = `该流程图只绑定到板子「${pbBoardBindingLabel(activeDocument.boardBinding)}」，当前选区属于「${pbBoardBindingLabel(selectionBoard)}」，不能跨板子绑定。请先点击顶部「联动」并确认解绑。`;
+			notify(message);
+			pbLog(message);
+			return false;
+		}
 		pbPickCircuit = selection;
 		if (document.body.classList.contains('pb-collapsed')) {
 			try {
@@ -6061,7 +6134,7 @@
 		pbEdaBody.innerHTML = '<div class="eda-view-title">当前原理图</div><div class="eda-view-meta">读取中…</div>';
 		try {
 			const info = await pbRequest('status');
-			pbContext = info.context;
+			pbApplyBoardContext(info.context);
 			pbRevision = Number(info.revision) || 0;
 			pbEdaBody.innerHTML = `
 				<div class="eda-view-title">当前原理图</div>
@@ -6114,7 +6187,7 @@
 	async function pbRefreshContext() {
 		try {
 			const info = await pbRequest('status');
-			pbContext = info.context;
+			pbApplyBoardContext(info.context);
 			pbRevision = Number(info.revision) || 0;
 			pbLog(`已连接：${info.context.projectName} · ${info.context.schematicName}/${info.context.pageName}`);
 			return true;
@@ -6122,6 +6195,22 @@
 		catch (error) {
 			pbLog(`连接失败：${error.message}`);
 			return false;
+		}
+	}
+
+	async function pbPollBoardContext() {
+		if (pbBoardContextPollBusy)
+			return false;
+		pbBoardContextPollBusy = true;
+		try {
+			const info = await pbRequest('status');
+			return info?.context ? pbApplyBoardContext(info.context) : false;
+		}
+		catch {
+			return false;
+		}
+		finally {
+			pbBoardContextPollBusy = false;
 		}
 	}
 
@@ -6265,6 +6354,7 @@
 				activeLayer,
 				grid: document.querySelector('#grid-setting')?.checked ?? true,
 				snap: document.querySelector('#snap-setting')?.checked ?? true,
+				boardBinding: pbNormalizeBoardBinding(activeDocument.boardBinding),
 			},
 			graph,
 		};
@@ -6421,6 +6511,7 @@
 				const result = await pbRequest('applyFlow', { graph, mode: 'replace' });
 				const previousPath = activeDocument.filePath;
 				const wasBound = Boolean(activeDocument.projectBound);
+				activeDocument.boardBinding = pbNormalizeBoardBinding(payload?.document?.boardBinding);
 				pbApplyGraph(graph, payload.document);
 				// 导入的内容来自外部，不再指向原来的本地路径；绑定时由“另存为/工程副本”落盘
 				activeDocument.filePath = null;
@@ -6482,11 +6573,12 @@
 			setEmptyCanvas(true);
 		}
 		else {
-			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false, projectBound: Boolean(bound) };
+			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false, projectBound: Boolean(bound), boardBinding: null };
 			documents.push(doc);
 			activateDocument(doc);
 		}
 		const info = { ...(payload?.document || {}), title };
+		doc.boardBinding = pbNormalizeBoardBinding(payload?.document?.boardBinding);
 		pbApplyGraph(graph, info);
 		doc.empty = graph.nodes.length === 0;
 		doc.filePath = path || null;
@@ -6618,14 +6710,498 @@
 		return true;
 	}
 
+	/* ---------- 板子级绑定与节点绑定校验 ---------- */
+
+	function pbNormalizeBoardBinding(raw) {
+		if (!raw || typeof raw !== 'object')
+			return null;
+		const projectId = String(raw.projectId || '').trim();
+		if (!projectId)
+			return null;
+		const boardName = String(raw.boardName || '').trim();
+		if (boardName)
+			return { projectId, boardName };
+		const schematicUuid = String(raw.schematicUuid || '').trim();
+		if (!schematicUuid)
+			return null;
+		const binding = { projectId, boardName: '', schematicUuid };
+		if (raw.schematicName)
+			binding.schematicName = String(raw.schematicName);
+		return binding;
+	}
+
+	function pbBoardBindingFromContext(context) {
+		if (!context?.projectId)
+			return null;
+		const boardName = String(context.boardName || '').trim();
+		if (boardName)
+			return { projectId: String(context.projectId), boardName };
+		if (context.schematicUuid) {
+			const binding = {
+				projectId: String(context.projectId),
+				boardName: '',
+				schematicUuid: String(context.schematicUuid),
+			};
+			if (context.schematicName)
+				binding.schematicName = String(context.schematicName);
+			return binding;
+		}
+		return null;
+	}
+
+	function pbBoardBindingFromSelection(selection) {
+		if (!selection)
+			return null;
+		const projectId = String(selection.projectId || pbContext?.projectId || '').trim();
+		if (!projectId)
+			return null;
+		if (Object.prototype.hasOwnProperty.call(selection, 'boardName')) {
+			const boardName = String(selection.boardName || '').trim();
+			if (boardName)
+				return { projectId, boardName };
+			if (selection.schematicUuid) {
+				const binding = {
+					projectId,
+					boardName: '',
+					schematicUuid: String(selection.schematicUuid),
+				};
+				if (selection.schematicName)
+					binding.schematicName = String(selection.schematicName);
+				return binding;
+			}
+		}
+		const fallback = pbBoardBindingFromContext(pbContext);
+		return fallback && fallback.projectId === projectId ? fallback : null;
+	}
+
+	function pbBoardBindingKey(binding) {
+		const normalized = pbNormalizeBoardBinding(binding);
+		if (!normalized)
+			return '';
+		return normalized.boardName
+			? `${normalized.projectId}|board|${normalized.boardName}`
+			: `${normalized.projectId}|schematic|${normalized.schematicUuid}`;
+	}
+
+	function pbBoardBindingMatches(left, right) {
+		const leftKey = pbBoardBindingKey(left);
+		const rightKey = pbBoardBindingKey(right);
+		return Boolean(leftKey && rightKey && leftKey === rightKey);
+	}
+
+	function pbBoardBindingLabel(binding) {
+		const normalized = pbNormalizeBoardBinding(binding);
+		if (!normalized)
+			return '未知板子';
+		return normalized.boardName || normalized.schematicName || '独立原理图';
+	}
+
+	function pbCurrentBoardBinding() {
+		return pbBoardBindingFromContext(pbContext);
+	}
+
+	function pbBoardContextKey(context) {
+		if (!context?.projectId)
+			return '';
+		return [
+			String(context.projectId || ''),
+			String(context.boardName || ''),
+			String(context.schematicUuid || ''),
+			String(context.pageUuid || ''),
+		].join('|');
+	}
+
+	function pbApplyBoardContext(context) {
+		if (!context)
+			return false;
+		pbContext = context;
+		const key = pbBoardContextKey(context);
+		if (!key || key === pbActiveContextKey)
+			return false;
+		pbActiveContextKey = key;
+		pbUpdateBindButton();
+		pbScheduleBindingValidation(120);
+		return true;
+	}
+
+	function pbBoardBindingScope(binding) {
+		const normalized = pbNormalizeBoardBinding(binding);
+		if (!normalized)
+			return undefined;
+		return {
+			projectId: normalized.projectId,
+			boardName: normalized.boardName || '',
+			schematicUuid: normalized.schematicUuid || undefined,
+		};
+	}
+
+	function pbCurrentDocumentBoardScope() {
+		return activeDocument?.boardBinding ? pbBoardBindingScope(activeDocument.boardBinding) : undefined;
+	}
+
+	function pbBoardBindingFromValidationResult(result, projectId) {
+		if (!result?.resolved || !projectId)
+			return null;
+		const boardName = String(result.boardName || '').trim();
+		if (boardName)
+			return { projectId, boardName };
+		if (result.schematicUuid) {
+			const binding = {
+				projectId,
+				boardName: '',
+				schematicUuid: String(result.schematicUuid),
+			};
+			if (result.schematicName)
+				binding.schematicName = String(result.schematicName);
+			return binding;
+		}
+		return null;
+	}
+
+	function pbBindingIssueMessage(status) {
+		if (status === 'missing')
+			return '该节点元件已消失！是否解绑？';
+		if (status === 'changed')
+			return '该节点发生变化，请确认！';
+		if (status === 'foreign')
+			return '该节点绑定在其他板子，不能跨板子跳转。';
+		return '';
+	}
+
+	function pbSetNodeBindingIssue(node, status, result) {
+		if (!node)
+			return;
+		if (status && status !== 'ok') {
+			node.dataset.bindingIssue = status;
+			const missing = Array.isArray(result?.missingDesignators) ? result.missingDesignators : [];
+			if (missing.length)
+				node.dataset.bindingIssueMissing = missing.join(',');
+			else
+				delete node.dataset.bindingIssueMissing;
+		}
+		else {
+			delete node.dataset.bindingIssue;
+			delete node.dataset.bindingIssueMissing;
+		}
+		pbSyncStatusBadge(node);
+	}
+
+	function pbClearAllBindingIssues() {
+		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => {
+			delete node.dataset.bindingIssue;
+			delete node.dataset.bindingIssueMissing;
+			pbSyncStatusBadge(node);
+		});
+		if (activeDocument)
+			activeDocument._bindingIssueSignature = '';
+		if (pbSelectedId)
+			pbRenderBindingFields();
+	}
+
+	function pbCollectCircuitValidationRefs() {
+		const refs = [];
+		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => {
+			const circuit = pbBindingOf(node).circuit;
+			if (circuit && typeof circuit === 'object')
+				refs.push({ nodeId: node.dataset.nodeId, circuit });
+		});
+		return refs;
+	}
+
+	function pbCollectBoardBindingsFromValidation(response) {
+		const projectId = String(response?.projectId || '').trim();
+		if (!projectId)
+			return [];
+		const found = new Map();
+		for (const result of Array.isArray(response?.results) ? response.results : []) {
+			const binding = pbBoardBindingFromValidationResult(result, projectId);
+			if (binding)
+				found.set(pbBoardBindingKey(binding), binding);
+		}
+		return [...found.values()];
+	}
+
+	function pbInferBoardBindingFromValidation(response) {
+		const found = pbCollectBoardBindingsFromValidation(response);
+		return found.length === 1 ? found[0] : null;
+	}
+
+	function pbApplyBindingValidationResults(doc, response) {
+		const results = new Map();
+		for (const result of Array.isArray(response?.results) ? response.results : [])
+			results.set(String(result.nodeId || ''), result);
+		const issueSummary = [];
+		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => {
+			const circuit = pbBindingOf(node).circuit;
+			const result = circuit ? results.get(String(node.dataset.nodeId || '')) : null;
+			pbSetNodeBindingIssue(node, result?.status || '', result);
+			if (result && result.status !== 'ok')
+				issueSummary.push({ nodeId: node.dataset.nodeId || '', status: result.status });
+		});
+		const signature = issueSummary
+			.map(issue => `${issue.nodeId}:${issue.status}`)
+			.sort()
+			.join('|');
+		const hadDifferentState = signature !== (doc?._bindingIssueSignature || '');
+		if (doc)
+			doc._bindingIssueSignature = signature;
+		if (pbSelectedId)
+			pbRenderBindingFields();
+		if (!signature || !hadDifferentState)
+			return;
+		const counts = { changed: 0, missing: 0, foreign: 0 };
+		for (const issue of issueSummary)
+			counts[issue.status] = (counts[issue.status] || 0) + 1;
+		const messages = [];
+		if (counts.missing === 1 && issueSummary.length === 1)
+			messages.push('该节点元件已消失！请双击节点确认是否解绑。');
+		else if (counts.missing)
+			messages.push(`${counts.missing} 个节点的元件已消失，请确认是否解绑。`);
+		if (counts.changed === 1 && issueSummary.length === 1)
+			messages.push('该节点发生变化，请确认！');
+		else if (counts.changed)
+			messages.push(`${counts.changed} 个节点发生变化，请确认！`);
+		if (counts.foreign)
+			messages.push(`${counts.foreign} 个节点绑定在其他板子，不能跨板子跳转。`);
+		if (messages.length)
+			notify(messages.join(' '));
+		pbLog(`节点绑定校验：${issueSummary.length} 个节点异常（${Object.entries(counts).filter(([, value]) => value).map(([key, value]) => `${key} ${value}`).join('，')}）`);
+	}
+
+	async function pbValidateCurrentDocumentBindings() {
+		if (pbBindingValidationRunning) {
+			pbBindingValidationQueued = true;
+			return;
+		}
+		pbBindingValidationRunning = true;
+		try {
+			do {
+				pbBindingValidationQueued = false;
+				const doc = activeDocument;
+				if (!doc)
+					break;
+				const refs = pbCollectCircuitValidationRefs();
+				if (!refs.length) {
+					pbApplyBindingValidationResults(doc, { results: [] });
+					break;
+				}
+				const scope = doc.boardBinding ? pbBoardBindingScope(doc.boardBinding) : undefined;
+				const response = await pbRequest('validateCircuitBindings', { refs, scope });
+				if (activeDocument !== doc) {
+					pbBindingValidationQueued = true;
+					continue;
+				}
+				if (response?.projectMismatch) {
+					pbClearAllBindingIssues();
+					break;
+				}
+				if (!Array.isArray(response?.results))
+					break;
+				if (!doc.boardBinding) {
+					const inferred = pbInferBoardBindingFromValidation(response);
+					if (inferred) {
+						doc.boardBinding = inferred;
+						pbUpdateBindButton();
+						pbLog(`已按节点绑定恢复流程图板子：${pbBoardBindingLabel(inferred)}`);
+						pbBindingValidationQueued = true;
+						continue;
+					}
+					const multipleBoards = pbCollectBoardBindingsFromValidation(response);
+					if (multipleBoards.length > 1 && !doc._multiBoardNoticeShown) {
+						doc._multiBoardNoticeShown = true;
+						notify('该流程图节点绑定了多个板子，请点击顶部「联动」选择当前板子并确认解绑。');
+					}
+				}
+				pbApplyBindingValidationResults(doc, response);
+			}
+			while (pbBindingValidationQueued && activeDocument);
+		}
+		catch (error) {
+			pbLog(`节点绑定校验失败：${String(error?.message || error)}`);
+		}
+		finally {
+			pbBindingValidationRunning = false;
+		}
+	}
+
+	function pbScheduleBindingValidation(delay = 80) {
+		if (pbBindingValidationTimer)
+			window.clearTimeout(pbBindingValidationTimer);
+		pbBindingValidationTimer = window.setTimeout(() => {
+			pbBindingValidationTimer = 0;
+			void pbValidateCurrentDocumentBindings();
+		}, Math.max(0, Number(delay) || 0));
+	}
+
+	async function pbValidateNodeCircuit(node) {
+		const circuit = node && pbBindingOf(node).circuit;
+		if (!circuit)
+			return 'none';
+		const doc = activeDocument;
+		const scope = doc?.boardBinding ? pbBoardBindingScope(doc.boardBinding) : undefined;
+		const response = await pbRequest('validateCircuitBindings', {
+			refs: [{ nodeId: node.dataset.nodeId, circuit }],
+			scope,
+		});
+		if (response?.projectMismatch)
+			return 'projectMismatch';
+		if (!Array.isArray(response?.results))
+			return 'ok';
+		const result = response.results[0];
+		if (!result)
+			return 'ok';
+		pbSetNodeBindingIssue(node, result.status, result);
+		if (pbSelectedId)
+			pbRenderBindingFields();
+		return result.status;
+	}
+
+	async function pbConfirmAction(message, title, confirmText = '确定', cancelText = '取消') {
+		try {
+			return Boolean(await pbRequest('confirm', {
+				message,
+				title,
+				confirmText,
+				cancelText,
+			}, 300000));
+		}
+		catch (error) {
+			pbLog(`确认对话框打开失败：${String(error?.message || error)}`);
+			return false;
+		}
+	}
+
+	function pbClearNodeCircuit(node) {
+		if (!node)
+			return;
+		const binding = { ...pbBindingOf(node) };
+		delete binding.circuit;
+		delete node.dataset.bindingIssue;
+		delete node.dataset.bindingIssueMissing;
+		pbSetBinding(node, binding);
+		pbRenderBindingFields();
+	}
+
+	async function pbNodeCircuitCanJump(node, circuit) {
+		if (!node || !circuit)
+			return false;
+		if (!activeDocument?.boardBinding) {
+			notify('当前流程图尚未绑定板子，请先点击顶部「联动」选择当前板子。');
+			return false;
+		}
+		let status = 'ok';
+		try {
+			status = await pbValidateNodeCircuit(node);
+		}
+		catch (error) {
+			notify(`校验节点绑定失败：${String(error?.message || error)}`);
+			pbLog(`校验节点绑定失败：${String(error?.message || error)}`);
+			return false;
+		}
+		const title = String(node.dataset.title || node.querySelector('.node-title, .network-label')?.textContent || '节点').trim();
+		const summary = `${pbCircuitSummary(circuit)} · ${circuit.schematicName || ''}/${circuit.pageName || ''}`;
+		if (status === 'missing') {
+			const confirmed = await pbConfirmAction(
+				`该节点元件已消失！是否解绑？\n\n节点：${title}\n原绑定：${summary}`,
+				'电源预算 · 节点绑定失效',
+				'解绑',
+				'取消',
+			);
+			if (confirmed) {
+				pbClearNodeCircuit(node);
+				pbLog(`已解绑失效的节点电路绑定：${title}`);
+				notify('已解绑失效的节点电路绑定');
+			}
+			return false;
+		}
+		if (status === 'changed') {
+			const missing = node.dataset.bindingIssueMissing ? `\n已不存在的元件：${node.dataset.bindingIssueMissing}` : '';
+			return await pbConfirmAction(
+				`该节点发生变化，请确认！\n\n节点：${title}\n绑定：${summary}${missing}\n\n是否仍然定位到该节点绑定的原理图？`,
+				'电源预算 · 节点绑定变化',
+				'仍然定位',
+				'取消',
+			);
+		}
+		if (status === 'foreign') {
+			notify('该节点绑定在其他板子，不能跨板子跳转。');
+			pbLog(`节点「${title}」绑定在其他板子，已阻止跨板子跳转`);
+			return false;
+		}
+		if (status === 'projectMismatch') {
+			notify('当前 EDA 工程与流程图绑定的工程不同，无法跳转。');
+			return false;
+		}
+		return status === 'ok';
+	}
+
+	function pbCountCircuitBindings() {
+		return pbCollectCircuitValidationRefs().length;
+	}
+
+	function pbClearAllCircuitBindings() {
+		let changed = 0;
+		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => {
+			const binding = pbBindingOf(node);
+			if (!binding.circuit)
+				return;
+			const next = { ...binding };
+			delete next.circuit;
+			delete node.dataset.bindingIssue;
+			delete node.dataset.bindingIssueMissing;
+			node.dataset.binding = JSON.stringify(next);
+			pbSyncStatusBadge(node);
+			changed++;
+		});
+		if (changed) {
+			saveScene();
+			if (activeDocument)
+				activeDocument._bindingIssueSignature = '';
+			pbMarkDirty();
+			pbRenderBindingFields();
+			pbSyncAllStatusBadges();
+		}
+		return changed;
+	}
+
+	function pbEnsureBoardForCircuit(circuit) {
+		const next = pbBoardBindingFromSelection(circuit);
+		if (!next)
+			return { ok: false, message: '无法确定当前选区的板子，请先切到原理图图页。' };
+		const doc = activeDocument;
+		if (!doc)
+			return { ok: false, message: '当前没有流程图。' };
+		if (!doc.boardBinding) {
+			if (pbCountCircuitBindings() > 0)
+				return { ok: false, message: '当前流程图尚未确定板子且已有节点绑定，请先点击顶部「联动」选择当前板子并确认解绑旧绑定。' };
+			doc.boardBinding = next;
+			pbUpdateBindButton();
+			pbLog(`流程图已绑定板子：${pbBoardBindingLabel(next)}`);
+		}
+		if (!pbBoardBindingMatches(doc.boardBinding, next)) {
+			return {
+				ok: false,
+				message: `该流程图只绑定到板子「${pbBoardBindingLabel(doc.boardBinding)}」，当前选区属于「${pbBoardBindingLabel(next)}」，不能跨板子绑定。请先点击顶部「联动」并确认解绑。`,
+			};
+		}
+		return { ok: true, board: next };
+	}
+
+	function pbFlowLinkedToCurrentBoard(doc = activeDocument) {
+		const current = pbCurrentBoardBinding();
+		return Boolean(doc?.projectBound && current && doc.boardBinding && pbBoardBindingMatches(doc.boardBinding, current));
+	}
+
 	function pbUpdateBindButton() {
 		const button = document.querySelector('#pb-bind-toggle');
 		if (!button)
 			return;
-		const bound = Boolean(activeDocument?.projectBound);
+		const bound = pbFlowLinkedToCurrentBoard();
+		const current = pbCurrentBoardBinding();
+		const suffix = current ? `「${pbBoardBindingLabel(current)}」` : '';
 		button.textContent = bound ? '断联' : '联动';
 		button.classList.toggle('active', bound);
-		button.title = bound ? '当前流程图已联动到工程，点击解绑' : '点击将当前流程图联动到当前工程';
+		button.title = bound ? `当前流程图已联动到当前板子${suffix}，点击解绑` : `点击将当前流程图联动到当前板子${suffix}`;
 		button.setAttribute('aria-pressed', String(bound));
 	}
 
@@ -6738,6 +7314,31 @@
 		const doc = activeDocument;
 		if (!doc)
 			return;
+		const currentBoard = pbCurrentBoardBinding();
+		if (!currentBoard) {
+			notify('无法确定当前板子，请先在 EDA 中打开一个原理图图页。');
+			return;
+		}
+		const previousBoard = doc.boardBinding;
+		const hasPreviousBoard = Boolean(previousBoard);
+		const boardChanged = Boolean(hasPreviousBoard && !pbBoardBindingMatches(previousBoard, currentBoard));
+		const hasOldCircuits = pbCountCircuitBindings() > 0;
+		if (boardChanged || (!hasPreviousBoard && hasOldCircuits)) {
+			const previousLabel = hasPreviousBoard ? pbBoardBindingLabel(previousBoard) : '其他板子（旧版绑定）';
+			const nextLabel = pbBoardBindingLabel(currentBoard);
+			const confirmed = await pbConfirmAction(
+				`该流程图绑定了其他板子，是否解绑？\n\n原绑定板子：${previousLabel}\n当前板子：${nextLabel}\n\n确认后会清除所有节点的原理图绑定，并把流程图联动到当前板子。`,
+				'电源预算 · 切换板子',
+				'解绑并联动',
+				'取消',
+			);
+			if (!confirmed)
+				return;
+			const cleared = pbClearAllCircuitBindings();
+			pbLog(`切换板子前已清除 ${cleared} 个节点的电路绑定`);
+		}
+		doc.boardBinding = currentBoard;
+		pbUpdateBindButton();
 		if (!doc.filePath) {
 			if (doc.imported) {
 				saveScene();
@@ -6776,8 +7377,12 @@
 				pbUpsertBoundFlowchart({ path: filePath, title: doc.title });
 				pbUpdateBindButton();
 				pbRenderFlowManager();
-				notify('已联动当前流程图到工程');
-				pbLog(`已联动当前流程图到工程：${doc.title}`);
+				notify('已联动当前流程图到当前板子');
+				pbLog(`已联动当前流程图到板子「${pbBoardBindingLabel(currentBoard)}」：${doc.title}`);
+				if (doc.filePath)
+					await pbSaveDocument(doc, false);
+				pbUpdateBindButton();
+				pbScheduleBindingValidation(120);
 			}
 		}
 		catch (error) {
@@ -7088,8 +7693,9 @@
 			modal.hidden = true;
 	});
 	document.querySelector('#export-pdf-button')?.addEventListener('click', pbExportPdf);
-	document.querySelector('#pb-bind-toggle')?.addEventListener('click', () => {
-		if (activeDocument?.projectBound)
+	document.querySelector('#pb-bind-toggle')?.addEventListener('click', async () => {
+		await pbPollBoardContext();
+		if (pbFlowLinkedToCurrentBoard())
 			pbUnbindProject();
 		else
 			pbBindProject();
@@ -7153,6 +7759,14 @@
 		if (pbPickCircuit && pbSelectedId) {
 			const node = pbNode(pbSelectedId);
 			if (node) {
+				const guard = pbEnsureBoardForCircuit(pbPickCircuit);
+				if (!guard.ok) {
+					notify(guard.message);
+					pbLog(guard.message);
+					pbPickCircuit = null;
+					pbSyncPickState();
+					return;
+				}
 				pbSetBinding(node, { ...pbBindingOf(node), circuit: pbPickCircuit });
 				const summary = pbCircuitSummary(pbPickCircuit);
 				pbPickCircuit = null;
@@ -7174,7 +7788,7 @@
 		event.preventDefault();
 		event.stopPropagation();
 		const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
-		pbJumpToCircuit(circuit, nodeTitle);
+		void pbJumpToCircuit(circuit, nodeTitle, node);
 	});
 
 	window.setInterval(() => pbPollPendingBind(), 400);
@@ -7182,6 +7796,24 @@
 	window.addEventListener('resize', () => window.setTimeout(pbReportWindowRect, 60));
 	window.setInterval(() => pbCheckUpdates(false), 5000);
 	window.setInterval(() => pbAiPollProject(), 3000);
+	window.setInterval(() => {
+		if (!document.hidden)
+			void pbPollBoardContext();
+	}, 1200);
+	window.setInterval(() => {
+		if (!document.hidden)
+			pbScheduleBindingValidation(0);
+	}, 10000);
+	window.addEventListener('focus', () => {
+		void pbPollBoardContext();
+		pbScheduleBindingValidation(80);
+	});
+	document.addEventListener('visibilitychange', () => {
+		if (!document.hidden) {
+			void pbPollBoardContext();
+			pbScheduleBindingValidation(80);
+		}
+	});
 
 	function pbSyncCollapsedState() {
 		const collapsed = window.innerHeight < 320;

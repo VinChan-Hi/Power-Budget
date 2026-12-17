@@ -69,6 +69,15 @@ interface ResolvedProjectPage {
 	pageName: string;
 	schematicUuid: string;
 	schematicName: string;
+	boardName: string;
+}
+
+/** 当前流程图绑定的板子范围；用于阻止跨板子解析/跳转 */
+export interface CircuitBoardScope {
+	projectId?: string;
+	/** 有值表示 Board 级别范围；为空时按独立原理图 UUID 限定 */
+	boardName?: string;
+	schematicUuid?: string;
 }
 
 function projectDisplayName(info: any): string {
@@ -117,6 +126,7 @@ function contextFromPage(project: any, entry: ProjectSchematicEntry, page: { uui
 	return {
 		projectId: String(project.uuid),
 		projectName: projectDisplayName(project),
+		boardName: entry.boardName || '',
 		schematicUuid: entry.uuid,
 		schematicName: entry.name,
 		pageUuid: page.uuid,
@@ -176,9 +186,11 @@ async function currentSchematicContext(project: any, pageUuidHint?: string): Pro
 	const schematicUuid = String(schematic?.uuid || page?.parentSchematicUuid || '');
 	if (!pageUuid || !pageName || !schematicUuid || !schematic?.name)
 		return undefined;
+	const entry = collectProjectSchematics(project).find(item => item.uuid === schematicUuid);
 	return {
 		projectId: String(project.uuid),
 		projectName: projectDisplayName(project),
+		boardName: entry?.boardName || String(schematic?.parentBoardName || ''),
 		schematicUuid,
 		schematicName: String(schematic.name),
 		pageUuid,
@@ -949,6 +961,10 @@ export interface CircuitSelection {
 	frames: CircuitFrame[];
 	bbox?: CircuitBBox;
 	count: number;
+	/** 捕获选区时所在工程 UUID */
+	projectId?: string;
+	/** 所属板子（Board）名称；独立原理图为空 */
+	boardName?: string;
 	/** 所属原理图 UUID（新捕获的选区会带上，用于跨原理图精确定位） */
 	schematicUuid?: string;
 	schematicName: string;
@@ -1012,6 +1028,8 @@ export async function captureSelection(): Promise<CircuitSelection> {
 		frames,
 		bbox,
 		count: ids.length,
+		projectId: context.projectId,
+		boardName: context.boardName || '',
 		schematicUuid: context.schematicUuid,
 		schematicName: context.schematicName,
 		pageUuid: context.pageUuid,
@@ -1020,39 +1038,82 @@ export async function captureSelection(): Promise<CircuitSelection> {
 	};
 }
 
-/** 在当前工程的全部原理图/图页中解析目标图页；优先 UUID，旧数据按名称回退 */
+function entryMatchesBoardScope(entry: ProjectSchematicEntry, scope?: CircuitBoardScope): boolean {
+	if (!scope)
+		return true;
+	const boardName = String(scope.boardName || '').trim();
+	if (boardName)
+		return String(entry.boardName || '') === boardName;
+	const schematicUuid = String(scope.schematicUuid || '').trim();
+	if (schematicUuid)
+		return entry.uuid === schematicUuid;
+	return true;
+}
+
+/**
+ * 在限定板子（或独立原理图）的范围内解析目标图页。
+ * UUID 命中失败时不再回退到其他原理图的同名图页，避免删除后误跳到其他板子。
+ */
 async function resolveProjectPage(options: {
 	pageUuid?: string;
 	schematicUuid?: string;
 	schematicName?: string;
 	pageName?: string;
-}): Promise<ResolvedProjectPage | undefined> {
+}, scope?: CircuitBoardScope): Promise<ResolvedProjectPage | undefined> {
 	const info = await E().dmt_Project.getCurrentProjectInfo();
-	const entries = collectProjectSchematics(info);
+	if (!info)
+		return undefined;
+	if (scope?.projectId && String(scope.projectId) !== String(info.uuid || ''))
+		return undefined;
+	const allEntries = collectProjectSchematics(info);
+	const scopedEntries = allEntries.filter(entry => entryMatchesBoardScope(entry, scope));
+	if (!scopedEntries.length)
+		return undefined;
 	const result = (entry: ProjectSchematicEntry, page: { uuid: string; name: string }): ResolvedProjectPage => ({
 		pageUuid: page.uuid,
 		pageName: page.name,
 		schematicUuid: entry.uuid,
 		schematicName: entry.name,
+		boardName: entry.boardName || '',
 	});
 	if (options.pageUuid) {
-		for (const entry of entries) {
+		for (const entry of scopedEntries) {
 			const page = entry.pages.find(item => item.uuid === options.pageUuid);
 			if (page)
 				return result(entry, page);
 		}
-	}
-	if (options.schematicName && options.pageName) {
-		const entry = entries.find(item => item.name === options.schematicName);
-		const page = entry?.pages.find(item => item.name === options.pageName);
-		if (entry && page)
-			return result(entry, page);
+		// 同一原理图内图页 UUID 变更时，仅允许按图页名恢复
+		if (options.schematicUuid) {
+			const entry = scopedEntries.find(item => item.uuid === options.schematicUuid);
+			const page = options.pageName ? entry?.pages.find(item => item.name === options.pageName) : undefined;
+			if (entry && page)
+				return result(entry, page);
+		}
+		return undefined;
 	}
 	if (options.schematicUuid) {
-		const entry = entries.find(item => item.uuid === options.schematicUuid);
-		const page = entry?.pages.find(item => item.name === options.pageName) ?? (options.pageName ? undefined : entry?.pages[0]);
+		const entry = scopedEntries.find(item => item.uuid === options.schematicUuid);
+		if (!entry)
+			return undefined;
+		const page = options.pageName
+			? entry.pages.find(item => item.name === options.pageName)
+			: (entry.pages.length === 1 ? entry.pages[0] : undefined);
 		if (entry && page)
 			return result(entry, page);
+		return undefined;
+	}
+	if (options.schematicName && options.pageName) {
+		const matches: Array<{ entry: ProjectSchematicEntry; page: { uuid: string; name: string } }> = [];
+		for (const entry of scopedEntries) {
+			if (entry.name !== options.schematicName)
+				continue;
+			const page = entry.pages.find(item => item.name === options.pageName);
+			if (page)
+				matches.push({ entry, page });
+		}
+		// 旧数据没有 UUID 时，只在范围内只有一个同名图页候选中回退
+		if (matches.length === 1)
+			return result(matches[0].entry, matches[0].page);
 	}
 	return undefined;
 }
@@ -1070,13 +1131,25 @@ export async function focusCircuit(
 		schematicName?: string;
 		pageUuid?: string;
 		pageName?: string;
+		/** 需求跳转的板子范围；由流程图绑定决定，阻止跨板子跳转 */
+		scope?: CircuitBoardScope;
 	} = {},
 ): Promise<boolean> {
 	if (!Array.isArray(primitiveIds) || !primitiveIds.length)
 		throw new Error('没有可定位的电路图元');
 	const context = await getContext();
-	const resolved = await resolveProjectPage(options);
-	const pageUuid = resolved?.pageUuid ?? context.pageUuid;
+	const hasReference = Boolean(options.pageUuid || options.schematicUuid || options.schematicName || options.pageName);
+	let pageUuid: string;
+	if (hasReference) {
+		const resolved = await resolveProjectPage(options, options.scope);
+		if (!resolved)
+			throw new Error('绑定的原理图或图页已不存在，或不属于当前流程图绑定的板子，无法跳转');
+		pageUuid = resolved.pageUuid;
+	}
+	else {
+		// 兼容不传绑定引用的外部 API：直接在当前页选中图元
+		pageUuid = context.pageUuid;
+	}
 	const tabId = await E().dmt_EditorControl.openDocument(pageUuid);
 	if (tabId)
 		await E().dmt_EditorControl.waitForDocumentReady(tabId);
@@ -1107,7 +1180,7 @@ export async function focusCircuit(
 /** 对绑定的矩形区域做只读截图，供流程图面板预览 */
 export async function renderCircuitPreview(
 	bbox: CircuitBBox,
-	page: { schematicUuid?: string; schematicName?: string; pageUuid?: string; pageName?: string } = {},
+	page: { schematicUuid?: string; schematicName?: string; pageUuid?: string; pageName?: string; scope?: CircuitBoardScope } = {},
 ): Promise<string | undefined> {
 	const context = await getContext();
 	const resolved = await resolveProjectPage({
@@ -1115,11 +1188,13 @@ export async function renderCircuitPreview(
 		schematicUuid: page.schematicUuid,
 		schematicName: page.schematicName,
 		pageName: page.pageName,
-	});
+	}, page.scope);
+	if (!resolved)
+		return undefined;
 	const result = await E().sch_Document.renderRegion({
 		projectId: context.projectId,
-		schematicName: resolved?.schematicName || page.schematicName || context.schematicName,
-		pageName: resolved?.pageName || page.pageName || context.pageName,
+		schematicName: resolved.schematicName,
+		pageName: resolved.pageName,
 		region: { minX: bbox.minX, minY: bbox.minY, maxX: bbox.maxX, maxY: bbox.maxY },
 		width: 520,
 		format: 'png',
@@ -1129,6 +1204,209 @@ export async function renderCircuitPreview(
 		return undefined;
 	const buffer = await file.arrayBuffer();
 	return `data:image/png;base64,${bytesToBase64(new Uint8Array(buffer))}`;
+}
+
+/** 节点电路绑定校验结果 */
+export type CircuitBindingStatus = 'ok' | 'changed' | 'missing' | 'foreign';
+
+export interface CircuitBindingCheck {
+	nodeId?: string;
+	status: CircuitBindingStatus;
+	/** 实际解析到的板子/图页信息（未解析到时不返回） */
+	resolved?: boolean;
+	boardName?: string;
+	schematicUuid?: string;
+	schematicName?: string;
+	pageUuid?: string;
+	pageName?: string;
+	totalDesignators?: number;
+	matchedDesignators?: number;
+	missingDesignators?: string[];
+}
+
+export interface CircuitBindingCheckResponse {
+	projectId: string;
+	projectName: string;
+	projectMismatch?: boolean;
+	results: CircuitBindingCheck[];
+}
+
+interface CircuitCandidate {
+	entry: ProjectSchematicEntry;
+	page: { uuid: string; name: string };
+}
+
+/** 从工程树中收集某个绑定的候选图页；有 UUID 时绝不跨其他原理图按名称回退 */
+function collectCircuitCandidates(entries: ProjectSchematicEntry[], circuit: any): CircuitCandidate[] {
+	const pageUuid = String(circuit?.pageUuid || '').trim();
+	const schematicUuid = String(circuit?.schematicUuid || '').trim();
+	const schematicName = String(circuit?.schematicName || '').trim();
+	const pageName = String(circuit?.pageName || '').trim();
+	const byUuid: CircuitCandidate[] = [];
+	if (pageUuid) {
+		for (const entry of entries) {
+			const page = entry.pages.find(item => item.uuid === pageUuid);
+			if (page)
+				byUuid.push({ entry, page });
+		}
+		if (byUuid.length)
+			return byUuid;
+	}
+	if (schematicUuid) {
+		const entry = entries.find(item => item.uuid === schematicUuid);
+		if (!entry)
+			return [];
+		const page = pageName
+			? entry.pages.find(item => item.name === pageName)
+			: (entry.pages.length === 1 ? entry.pages[0] : undefined);
+		return page ? [{ entry, page }] : [];
+	}
+	if (pageUuid)
+		return [];
+	if (!schematicName || !pageName)
+		return [];
+	const candidates: CircuitCandidate[] = [];
+	for (const entry of entries) {
+		if (entry.name !== schematicName)
+			continue;
+		const page = entry.pages.find(item => item.name === pageName);
+		if (page)
+			candidates.push({ entry, page });
+	}
+	return candidates;
+}
+
+interface CircuitCandidateMatch {
+	total: number;
+	matched: number;
+	missingDesignators: string[];
+}
+
+async function matchCircuitCandidate(
+	projectId: string,
+	candidate: CircuitCandidate,
+	circuit: any,
+	cache: Map<string, any>,
+): Promise<CircuitCandidateMatch> {
+	const designators = Array.isArray(circuit?.designators)
+		? circuit.designators.map((value: any) => String(value || '').trim()).filter(Boolean)
+		: [];
+	const primitiveIds = new Set<string>(
+		Array.isArray(circuit?.primitiveIds) ? circuit.primitiveIds.map((value: any) => String(value || '')) : [],
+	);
+	if (!designators.length)
+		return { total: 0, matched: 0, missingDesignators: [] };
+	const source = E().sch_SourcePrimitiveComponent;
+	if (!source || typeof source.get !== 'function') {
+		// 旧 EDA 不提供源数据查询时，只确认图页存在，不误报元件缺失
+		return { total: designators.length, matched: designators.length, missingDesignators: [] };
+	}
+	let matched = 0;
+	const missingDesignators: string[] = [];
+	for (const designator of designators) {
+		const key = `${candidate.entry.name}|${candidate.page.name}|${designator}`;
+		let lookup: any;
+		if (cache.has(key)) {
+			lookup = cache.get(key);
+		}
+		else {
+			lookup = await source.get({
+				projectId,
+				schematicName: candidate.entry.name,
+				pageName: candidate.page.name,
+				designator,
+			});
+			cache.set(key, lookup);
+		}
+		const actualPrimitiveId = lookup?.ok && lookup.value ? String(lookup.value.primitiveId || '') : '';
+		const exists = Boolean(actualPrimitiveId) && (!primitiveIds.size || primitiveIds.has(actualPrimitiveId));
+		if (exists)
+			matched++;
+		else
+			missingDesignators.push(designator);
+	}
+	return { total: designators.length, matched, missingDesignators };
+}
+
+/**
+ * 校验节点电路绑定（按当前工程与可选板子范围）。
+ * - changed: 仅部分绑定元件仍存在
+ * - missing: 原图页不存在，或所有绑定元件都已消失
+ * - foreign: 匹配到其他板子（或不在流程图的板子范围）
+ */
+export async function validateCircuitBindings(
+	refs: unknown,
+	scope?: CircuitBoardScope,
+): Promise<CircuitBindingCheckResponse> {
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	if (!info)
+		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
+	const projectId = String(info.uuid || '');
+	const projectName = projectDisplayName(info);
+	if (scope?.projectId && String(scope.projectId) !== projectId)
+		return { projectId, projectName, projectMismatch: true, results: [] };
+	const entries = collectProjectSchematics(info);
+	const cache = new Map<string, any>();
+	const results: CircuitBindingCheck[] = [];
+	for (const ref of Array.isArray(refs) ? refs : []) {
+		const circuit = ref && typeof ref === 'object' ? (ref as any).circuit : undefined;
+		if (!circuit || typeof circuit !== 'object')
+			continue;
+		const nodeId = String((ref as any).nodeId ?? '');
+		const candidates = collectCircuitCandidates(entries, circuit);
+		if (!candidates.length) {
+			results.push({
+				nodeId,
+				status: 'missing',
+				resolved: false,
+				schematicUuid: String(circuit.schematicUuid || ''),
+				schematicName: String(circuit.schematicName || ''),
+				pageUuid: String(circuit.pageUuid || ''),
+				pageName: String(circuit.pageName || ''),
+				totalDesignators: Array.isArray(circuit.designators) ? circuit.designators.length : 0,
+				matchedDesignators: 0,
+				missingDesignators: Array.isArray(circuit.designators) ? circuit.designators.slice() : [],
+			});
+			continue;
+		}
+		let best: (CircuitCandidate & CircuitCandidateMatch & { inScope: boolean }) | undefined;
+		for (const candidate of candidates) {
+			const match = await matchCircuitCandidate(projectId, candidate, circuit, cache);
+			const inScope = scope ? entryMatchesBoardScope(candidate.entry, scope) : true;
+			const better = !best
+				|| match.matched > best.matched
+				|| (match.matched === best.matched && inScope && !best.inScope);
+			if (better)
+				best = { ...candidate, ...match, inScope };
+		}
+		if (!best) {
+			results.push({ nodeId, status: 'missing', resolved: false });
+			continue;
+		}
+		let status: CircuitBindingStatus;
+		if (scope && !best.inScope)
+			status = best.matched > 0 || best.total === 0 ? 'foreign' : 'missing';
+		else if (!best.total || best.matched === best.total)
+			status = 'ok';
+		else if (best.matched > 0)
+			status = 'changed';
+		else
+			status = 'missing';
+		results.push({
+			nodeId,
+			status,
+			resolved: true,
+			boardName: best.entry.boardName || '',
+			schematicUuid: best.entry.uuid,
+			schematicName: best.entry.name,
+			pageUuid: best.page.uuid,
+			pageName: best.page.name,
+			totalDesignators: best.total,
+			matchedDesignators: best.matched,
+			missingDesignators: best.missingDesignators,
+		});
+	}
+	return { projectId, projectName, results };
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

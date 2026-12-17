@@ -649,8 +649,15 @@ if (metaText.includes('bindCircuitToFlowMenu') || metaText.includes('绑定选�
 const bindSelectionButton = iframeHtml.match(/<button[^>]*id="pb-bind-selection"[^>]*>([\s\S]*?)<\/button>/);
 if (!bindSelectionButton || !/绑定/.test(bindSelectionButton[1]) || bindSelectionButton[1].includes('<svg'))
 	failures.push('紧凑栏绑定按钮应为文字“绑定”');
-if (!iframeEditor.includes('const bound = Boolean(activeDocument?.projectBound)') || !iframeEditor.includes("button.textContent = bound ? '断联' : '联动'"))
+if (!iframeEditor.includes('const bound = pbFlowLinkedToCurrentBoard();') || !iframeEditor.includes("button.textContent = bound ? '断联' : '联动'"))
 	failures.push('工程联动按钮未按状态显示联动/断联');
+if (!iframeEditor.includes('function pbValidateCurrentDocumentBindings') || !iframeEditor.includes('function pbNodeCircuitCanJump')
+	|| !iframeEditor.includes('function pbEnsureBoardForCircuit') || !iframeEditor.includes('function pbClearAllCircuitBindings')
+	|| !iframeEditor.includes('该流程图绑定了其他板子，是否解绑？') || !iframeEditor.includes('该节点元件已消失！是否解绑？')
+	|| !iframeEditor.includes('该节点发生变化，请确认！') || !iframeEditor.includes('validateCircuitBindings')
+	|| !iframeCss.includes('.status-badge.binding-invalid')
+	|| !code.includes('validateCircuitBindings') || !code.includes('showConfirmationMessage'))
+	failures.push('缺少板子级绑定校验、失效红灯或解绑确认实现');
 if (!iframeEditor.includes('pbBoundFlowcharts') || !iframeEditor.includes('startupRemove') || !iframeEditor.includes('张打开失败'))
 	failures.push('缺少按文档联动或启动失败提示实现');
 if (!iframeHtml.includes('id="flow-manager-modal"') || !iframeHtml.includes('id="flow-manager-open"'))

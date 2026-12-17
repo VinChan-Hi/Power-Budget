@@ -48,6 +48,8 @@ export interface FlowCircuitBinding {
 	/** 所属原理图 UUID（新数据包含；旧数据可能只有名称） */
 	schematicUuid?: string;
 	schematicName?: string;
+	/** 所属板子（Board）名称；独立原理图为空 */
+	boardName?: string;
 	/** 所属图页 UUID（新数据包含；旧数据可能只有名称） */
 	pageUuid?: string;
 	pageName?: string;
@@ -205,6 +207,8 @@ export interface DeviceSummary {
 export interface SchematicContext {
 	projectId: string;
 	projectName: string;
+	/** 所属板子（Board）名称；独立原理图为空 */
+	boardName?: string;
 	schematicUuid: string;
 	schematicName: string;
 	pageUuid: string;
