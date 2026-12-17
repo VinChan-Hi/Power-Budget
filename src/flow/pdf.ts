@@ -91,7 +91,6 @@ interface PdfFontGroup {
 const PDF_FONT_GROUPS: PdfFontGroup[] = [
 	{ label: '思源黑体', normal: ['SourceHanSansCN-Normal.otf'], bold: ['SourceHanSansCN-Bold.otf'] },
 	{ label: 'HarmonyOS Sans SC', normal: ['HarmonyOS_Sans_SC_Regular.ttf', 'HarmonyOS_Sans_SC.ttf'], bold: ['HarmonyOS_Sans_SC_Bold.ttf'] },
-	{ label: '微软雅黑', normal: ['msyh.ttc', 'msyh.ttf'], bold: ['msyhbd.ttc', 'msyhbd.ttf'] },
 	{ label: '等线', normal: ['Deng.ttf'], bold: ['Dengb.ttf'] },
 	{ label: '宋体/黑体', normal: ['simsun.ttc'], bold: ['simhei.ttf'] },
 	{ label: '苹方', normal: ['PingFang.ttc'], bold: ['PingFang.ttc'] },
@@ -401,7 +400,7 @@ async function loadFlowFonts(): Promise<FlowFonts> {
 			};
 		}
 	}
-	throw new Error('未找到可用于 PDF 导出的系统字体。请安装思源黑体 CN、HarmonyOS Sans SC 或 Microsoft YaHei，并确认已开启扩展外部交互权限。');
+	throw new Error('未找到可用于 PDF 导出的系统字体。请安装思源黑体 CN 或 HarmonyOS Sans SC，并确认已开启扩展外部交互权限。');
 }
 
 function sanitizeFileName(name: string): string {

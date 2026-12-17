@@ -65,6 +65,8 @@
 	let pbAiHistoryLimitNotice = false;
 	let pbAiHistoryLoaded = false;
 	let pbAiHistoryLoadPromise = null;
+	let pbAiHistoryProjectId = '';
+	let pbAiOpening = false;
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
 	let pbAiContextType = 'flow';
@@ -2100,15 +2102,27 @@
 	document.querySelector('#redo').addEventListener('click', redo);
 	document.querySelector('#scroll-left').addEventListener('click', () => tabsElement.scrollBy({ left: -(tabsElement.querySelector('.tab')?.offsetWidth || 134), behavior: 'smooth' }));
 	document.querySelector('#scroll-right').addEventListener('click', () => tabsElement.scrollBy({ left: tabsElement.querySelector('.tab')?.offsetWidth || 134, behavior: 'smooth' }));
-	document.querySelector('#toggle-ai').addEventListener('click', () => {
+	document.querySelector('#toggle-ai').addEventListener('click', async () => {
 		hideContextMenu();
 		const opening = aiPanel.hidden;
-		aiPanel.hidden = !opening;
-		inspector.hidden = opening;
-		document.querySelector('#toggle-ai').classList.toggle('active', opening);
-		if (opening) {
+		if (!opening) {
+			aiPanel.hidden = true;
+			inspector.hidden = false;
+			document.querySelector('#toggle-ai').classList.remove('active');
+			return;
+		}
+		if (pbAiOpening)
+			return;
+		pbAiOpening = true;
+		try {
 			void pbLoadAiConfig();
-			void pbAiLoadHistory();
+			await pbAiRefreshProjectHistory({ openLatest: true });
+		}
+		finally {
+			pbAiOpening = false;
+			aiPanel.hidden = false;
+			inspector.hidden = true;
+			document.querySelector('#toggle-ai').classList.add('active');
 		}
 	});
 	document.querySelector('#close-ai').addEventListener('click', () => {
@@ -2680,8 +2694,10 @@
 			container.scrollTop = 0;
 	}
 
-	async function pbAiPersistActiveConversation() {
+	async function pbAiPersistActiveConversation(projectId = pbAiHistoryProjectId) {
 		if (!pbAiConversation.length)
+			return false;
+		if (!projectId)
 			return false;
 		let record = pbAiActiveConversationId
 			? pbAiHistory.find(item => item.id === pbAiActiveConversationId)
@@ -2710,8 +2726,8 @@
 			.map(message => ({ role: message.role, content: message.content }));
 		pbAiSortHistory();
 		try {
-			const saved = await pbRequest('aiSaveHistory', { conversations: pbAiHistory });
-			if (Array.isArray(saved)) {
+			const saved = await pbRequest('aiSaveHistory', { projectId, conversations: pbAiHistory });
+			if (pbAiHistoryProjectId === projectId && Array.isArray(saved)) {
 				pbAiHistory = saved;
 				pbAiSortHistory();
 			}
@@ -2723,29 +2739,120 @@
 		}
 	}
 
+	function pbAiSetHistoryProject(projectId) {
+		const next = String(projectId || '');
+		if (next === pbAiHistoryProjectId)
+			return false;
+		pbAiHistoryProjectId = next;
+		pbAiHistory = [];
+		pbAiHistoryLoaded = false;
+		pbAiHistoryLoadPromise = null;
+		pbAiHistoryDeleteId = null;
+		pbAiHistoryLimitNotice = false;
+		pbAiActiveConversationId = null;
+		pbAiConversation = [];
+		pbAiClearMessageView();
+		pbAiShowWelcome(true);
+		pbAiCloseHistoryModal();
+		return true;
+	}
+
+	async function pbAiSyncProject() {
+		try {
+			const info = await pbRequest('status');
+			if (info?.context) {
+				pbContext = info.context;
+				pbRevision = Number(info.revision) || 0;
+			}
+		}
+		catch {
+			// 没有打开工程或桥接暂时失败时保留已知上下文，AI 面板仍可打开。
+		}
+		return pbAiSetHistoryProject(pbContext?.projectId ? String(pbContext.projectId) : '');
+	}
+
 	function pbAiLoadHistory() {
+		const projectId = pbAiHistoryProjectId;
+		if (!projectId) {
+			pbAiHistory = [];
+			pbAiHistoryLoaded = true;
+			return Promise.resolve(pbAiHistory);
+		}
+		if (pbAiHistoryLoaded)
+			return Promise.resolve(pbAiHistory);
 		if (pbAiHistoryLoadPromise)
 			return pbAiHistoryLoadPromise;
-		pbAiHistoryLoadPromise = (async () => {
+		const loadPromise = (async () => {
 			try {
-				const saved = await pbRequest('aiGetHistory');
-				pbAiHistory = Array.isArray(saved) ? saved : [];
+				const saved = await pbRequest('aiGetHistory', { projectId });
+				if (pbAiHistoryProjectId === projectId) {
+					pbAiHistory = Array.isArray(saved) ? saved : [];
+					pbAiSortHistory();
+				}
 			}
 			catch (error) {
-				pbAiHistory = [];
-				pbLog(`预算助手历史读取失败：${String(error?.message || error)}`);
+				if (pbAiHistoryProjectId === projectId) {
+					pbAiHistory = [];
+					pbAiSortHistory();
+					pbLog(`预算助手历史读取失败：${String(error?.message || error)}`);
+				}
 			}
-			pbAiSortHistory();
-			pbAiHistoryLoaded = true;
+			finally {
+				if (pbAiHistoryProjectId === projectId)
+					pbAiHistoryLoaded = true;
+			}
 		})();
-		return pbAiHistoryLoadPromise;
+		pbAiHistoryLoadPromise = loadPromise;
+		loadPromise.finally(() => {
+			if (pbAiHistoryLoadPromise === loadPromise)
+				pbAiHistoryLoadPromise = null;
+		});
+		return loadPromise;
+	}
+
+	function pbAiOpenLatestConversation() {
+		if (pbAiBusy)
+			return;
+		const latest = pbAiHistory[0];
+		if (latest)
+			pbAiActivateConversation(latest);
+		else
+			pbAiResetConversation();
+	}
+
+	async function pbAiRefreshProjectHistory({ openLatest = false } = {}) {
+		if (pbAiBusy)
+			return false;
+		const changed = await pbAiSyncProject();
+		await pbAiLoadHistory();
+		if (openLatest && (changed || !pbAiActiveConversationId || !pbAiHistory.some(record => record.id === pbAiActiveConversationId)))
+			pbAiOpenLatestConversation();
+		return changed;
+	}
+
+	async function pbAiPollProject() {
+		if (aiPanel.hidden || pbAiBusy || pbAiOpening)
+			return;
+		try {
+			const info = await pbRequest('status');
+			if (!info?.context)
+				return;
+			const projectId = String(info.context.projectId || '');
+			if (!projectId || projectId === pbAiHistoryProjectId)
+				return;
+			pbContext = info.context;
+			pbRevision = Number(info.revision) || 0;
+			await pbAiRefreshProjectHistory({ openLatest: true });
+		}
+		catch {
+			// 工程切换轮询失败时保持当前界面
+		}
 	}
 
 	async function pbAiStartNewConversation() {
 		if (pbAiBusy)
 			return;
-		if (!pbAiHistoryLoaded)
-			await pbAiLoadHistory();
+		await pbAiRefreshProjectHistory();
 		if (pbAiBusy)
 			return;
 		if (pbAiHistory.length >= AI_CONVERSATION_LIMIT) {
@@ -2765,7 +2872,7 @@
 	}
 
 	function pbAiPromptHistoryLimit() {
-		notify(`历史对话已达 ${AI_CONVERSATION_LIMIT} 条，请先在「历史对话」中删除一些旧对话`);
+		notify(`当前工程的历史对话已达 ${AI_CONVERSATION_LIMIT} 条，请先在「历史对话」中删除一些旧对话`);
 		pbAiOpenHistoryModal({ limit: true });
 	}
 
@@ -2801,11 +2908,11 @@
 		const list = modal.querySelector('#ai-history-list');
 		if (note) {
 			if (pbAiHistory.length >= AI_CONVERSATION_LIMIT)
-				note.textContent = `历史对话已达 ${AI_CONVERSATION_LIMIT} 条，请删除至少 1 条旧对话后再新建对话。`;
+				note.textContent = `当前工程历史对话已达 ${AI_CONVERSATION_LIMIT} 条，请删除至少 1 条旧对话后再新建对话。`;
 			else if (pbAiHistoryLimitNotice)
-				note.textContent = '已腾出历史对话位置，现在可以关闭窗口并新建对话。';
+				note.textContent = '已腾出当前工程的历史对话位置，现在可以关闭窗口并新建对话。';
 			else
-				note.textContent = `最多保存 ${AI_CONVERSATION_LIMIT} 条历史对话，当前 ${pbAiHistory.length} 条；删除后不可恢复。`;
+				note.textContent = `仅显示当前工程的历史对话；最多保存 ${AI_CONVERSATION_LIMIT} 条，当前 ${pbAiHistory.length} 条。删除后不可恢复。`;
 			note.classList.toggle('warning', pbAiHistory.length >= AI_CONVERSATION_LIMIT);
 		}
 		if (!list)
@@ -2814,7 +2921,7 @@
 		if (!pbAiHistory.length) {
 			const empty = document.createElement('div');
 			empty.className = 'ai-history-empty';
-			empty.textContent = '暂无历史对话。';
+			empty.textContent = '当前工程暂无历史对话。';
 			list.append(empty);
 			return;
 		}
@@ -2868,8 +2975,7 @@
 		const modal = document.querySelector('#ai-history-modal');
 		if (!modal)
 			return;
-		if (!pbAiHistoryLoaded)
-			await pbAiLoadHistory();
+		await pbAiRefreshProjectHistory();
 		pbAiHistoryLimitNotice = Boolean(limit);
 		pbAiHistoryDeleteId = null;
 		pbAiRenderAiHistoryList();
@@ -2907,9 +3013,13 @@
 		}
 		if (action === 'confirm-delete') {
 			const next = pbAiHistory.filter(item => item.id !== id);
+			const projectId = pbAiHistoryProjectId;
+			if (!projectId)
+				return;
 			try {
-				const saved = await pbRequest('aiSaveHistory', { conversations: next });
-				pbAiHistory = Array.isArray(saved) ? saved : next;
+				const saved = await pbRequest('aiSaveHistory', { projectId, conversations: next });
+				if (pbAiHistoryProjectId === projectId)
+					pbAiHistory = Array.isArray(saved) ? saved : next;
 			}
 			catch (error) {
 				pbLog(`预算助手历史删除失败：${String(error?.message || error)}`);
@@ -2989,25 +3099,32 @@
 			void pbOpenAiConfigModal();
 			return;
 		}
-		if (!pbAiHistoryLoaded) {
-			pbAiBusy = true;
-			pbAiRenderAiConfigState();
-			try {
-				await pbAiLoadHistory();
-			}
-			finally {
-				pbAiBusy = false;
-				pbAiRenderAiConfigState();
-			}
-			void pbSendAiMessage(message);
+		pbAiBusy = true;
+		pbRenderAiConfigState();
+		try {
+			await pbAiSyncProject();
+			await pbAiLoadHistory();
+		}
+		catch (error) {
+			pbAiBusy = false;
+			pbRenderAiConfigState();
+			pbLog(`预算助手项目历史准备失败：${String(error?.message || error)}`);
+			notify(`无法载入当前工程的历史对话：${String(error?.message || error)}`);
 			return;
 		}
 		if (!pbAiActiveConversationId && pbAiHistory.length >= AI_CONVERSATION_LIMIT) {
+			pbAiBusy = false;
+			pbRenderAiConfigState();
 			pbAiPromptHistoryLimit();
 			return;
 		}
-		pbAiBusy = true;
-		pbRenderAiConfigState();
+		const projectId = pbAiHistoryProjectId;
+		if (!projectId) {
+			pbAiBusy = false;
+			pbRenderAiConfigState();
+			pbAiAppendAssistantMessage('无法确定当前 EDA 工程，无法保存本次对话。请先打开一个工程。', { error: true });
+			return;
+		}
 		const input = document.querySelector('#chat-input');
 		if (input)
 			input.value = '';
@@ -3049,7 +3166,7 @@
 		}
 		finally {
 			try {
-				await pbAiPersistActiveConversation();
+				await pbAiPersistActiveConversation(projectId);
 			}
 			catch (error) {
 				pbLog(`预算助手历史保存失败：${String(error?.message || error)}`);
@@ -6766,6 +6883,7 @@
 	window.setInterval(() => pbReportWindowRect(), 500);
 	window.addEventListener('resize', () => window.setTimeout(pbReportWindowRect, 60));
 	window.setInterval(() => pbCheckUpdates(false), 5000);
+	window.setInterval(() => pbAiPollProject(), 3000);
 
 	function pbSyncCollapsedState() {
 		const collapsed = window.innerHeight < 320;
@@ -6819,7 +6937,6 @@
 	pbUpdateBindButton();
 	pbSyncWindowTitle();
 	void pbLoadAiConfig();
-	void pbAiLoadHistory();
 	pbRefreshContext().then(async (connected) => {
 		if (!connected)
 			return;

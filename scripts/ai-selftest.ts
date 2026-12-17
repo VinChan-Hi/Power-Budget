@@ -94,12 +94,21 @@ const conversation = {
 		{ role: 'assistant', content: '**结论**' },
 	],
 };
-const historySaved = await saveAiHistory({ conversations: [conversation] });
+const historySaved = await saveAiHistory({ projectId: 'project-a', conversations: [conversation] });
 assert(historySaved.length === 1 && historySaved[0].messages.length === 2, 'history should be saved');
 assert(historySaved[0].contextType === 'schematicFlow', 'history context type should be preserved');
-const historyRead = getAiHistory();
+const historyRead = getAiHistory({ projectId: 'project-a' });
 assert(historyRead.length === 1 && historyRead[0].title === '测试历史对话', 'history should be read back');
 assert(historyRead[0].messages[1].content === '**结论**', 'history message content should be preserved');
+assert(storage.has('powerBudget.aiHistory.project-a'), 'history should be stored under the project id');
+
+const projectBConversation = { ...conversation, id: 'conv-test-b', title: '工程 B 的对话' };
+await saveAiHistory({ projectId: 'project-b', conversations: [projectBConversation] });
+assert(getAiHistory({ projectId: 'project-a' }).length === 1 && getAiHistory({ projectId: 'project-a' })[0].id === 'conv-test-1', 'project A history must not include project B');
+assert(getAiHistory({ projectId: 'project-b' }).length === 1 && getAiHistory({ projectId: 'project-b' })[0].id === 'conv-test-b', 'project B history should be independent');
+storage.set('powerBudget.aiHistory', [{ ...conversation, id: 'conv-legacy', title: '旧版未归属对话' }]);
+assert(getAiHistory({ projectId: 'project-a' }).length === 1 && getAiHistory({ projectId: 'project-a' })[0].id === 'conv-test-1', 'legacy global history must not leak into a project');
+assert(getAiHistory({}).length === 0, 'missing project id should not read legacy history');
 
 const tooMany = Array.from({ length: 31 }, (_, index) => ({
 	id: `conv-limit-${index}`,
@@ -110,12 +119,21 @@ const tooMany = Array.from({ length: 31 }, (_, index) => ({
 }));
 let historyLimitError = '';
 try {
-	await saveAiHistory({ conversations: tooMany });
+	await saveAiHistory({ projectId: 'project-a', conversations: tooMany });
 }
 catch (error) {
 	historyLimitError = String((error as any).message || error);
 }
 assert(historyLimitError.includes('30'), 'history should reject more than 30 conversations');
-assert(getAiHistory().length === 1, 'failed history save should not overwrite stored history');
+assert(getAiHistory({ projectId: 'project-a' }).length === 1, 'failed history save should not overwrite stored history');
 
-console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError }, null, 2));
+let historyMissingProjectError = '';
+try {
+	await saveAiHistory({ conversations: [conversation] });
+}
+catch (error) {
+	historyMissingProjectError = String((error as any).message || error);
+}
+assert(historyMissingProjectError.includes('工程标识'), 'history save should require a project id');
+
+console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError, historyMissingProjectError }, null, 2));

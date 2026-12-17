@@ -557,6 +557,10 @@ if (!iframeHtml.includes('id="ai-new-chat"') || !iframeHtml.includes('id="ai-his
 if (!iframeEditor.includes('function pbAiStartNewConversation') || !iframeEditor.includes('function pbAiRenderAiHistoryList')
 	|| !iframeEditor.includes('aiGetHistory') || !iframeEditor.includes('aiSaveHistory'))
 	failures.push('缺少历史对话读写与渲染逻辑');
+if (!aiSource.includes('powerBudget.aiHistory.') || !iframeEditor.includes("aiGetHistory', { projectId")
+	|| !iframeEditor.includes("aiSaveHistory', { projectId") || !iframeEditor.includes('pbAiPollProject')
+	|| !iframeEditor.includes('pbAiRefreshProjectHistory({ openLatest: true })'))
+	failures.push('历史对话未按 EDA 工程隔离或缺少最近会话自动打开逻辑');
 if (!iframeHtml.includes('class="assistant-message-head"') || !iframeHtml.includes('class="assistant-message-body"')
 	|| !iframeHtml.includes('../images/logo.png') || !iframeEditor.includes("avatarImage.src = '../images/logo.png'"))
 	failures.push('缺少预算助手 logo 头像或左侧正文消息结构');
@@ -579,12 +583,14 @@ const requiredSystemFonts = [
 	'SourceHanSansCN-Bold',
 	'HarmonyOS_Sans_SC_Regular',
 	'HarmonyOS_Sans_SC_Bold',
-	'Microsoft YaHei',
-	'微软雅黑',
 	'sans-serif',
 ];
 if (!requiredSystemFonts.every(name => iframeCss.includes(name)))
 	failures.push('界面字体的系统回退声明不完整');
+for (const name of ['Microsoft YaHei', 'MicrosoftYaHei', '微软雅黑', 'msyh']) {
+	if (iframeCss.includes(name) || pdfSource.includes(name))
+		failures.push(`仍显式指定了微软雅黑字体：${name}`);
+}
 if (!ignoreRules.split(/\r?\n/).includes('/font/'))
 	failures.push('font/ 目录未从扩展包排除');
 if (!pdfSource.includes('sys_ClientUrl') || !pdfSource.includes('getDocumentsPath') || pdfSource.includes('getExtensionFile'))

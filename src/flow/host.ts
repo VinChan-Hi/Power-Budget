@@ -366,7 +366,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return chatWithAi(params ?? {});
 
 		case 'aiGetHistory':
-			return getAiHistory();
+			return getAiHistory(params ?? {});
 
 		case 'aiSaveHistory':
 			return saveAiHistory(params ?? {});

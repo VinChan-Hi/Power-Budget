@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.5.7
+
+- 历史对话改为按 EDA 工程 UUID 分别存储：`powerBudget.aiHistory.<工程UUID>`，每个工程独立保留最多 30 条，切换工程不再看到其他工程的历史。
+- 打开 AI 面板时自动打开当前工程最近更新的会话；AI 面板打开期间切换工程，会自动切换为新工程的最近会话。
+- 旧版本未记录工程归属的 `powerBudget.aiHistory` 全局历史不再展示，避免跨工程串会话；原数据保留在扩展用户配置中。
+- 界面与 PDF 导出的系统字体回退移除 Microsoft YaHei：思源黑体 CN Normal/Bold → HarmonyOS Sans SC Regular/Bold → 系统默认字体。
+- 增加按工程历史隔离、最近会话自动打开和字体回退检查。
+
 ## 0.5.6
 
 - 界面字体改为系统字体回退，不再打包 `font/` 下的字体文件：思源黑体 CN Normal/Bold → HarmonyOS Sans SC Regular/Bold → Microsoft YaHei → 系统默认字体。

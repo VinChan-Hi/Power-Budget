@@ -6,7 +6,8 @@
  */
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
-const AI_HISTORY_KEY = 'powerBudget.aiHistory';
+// 历史按 EDA 工程 UUID 分键保存；旧版 powerBudget.aiHistory 未记录工程归属，本版本不再读取，避免跨工程串历史。
+const AI_HISTORY_KEY_PREFIX = 'powerBudget.aiHistory.';
 const AI_HISTORY_MAX_CONVERSATIONS = 30;
 const AI_HISTORY_MAX_MESSAGES = 100;
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -180,9 +181,16 @@ function normalizeConversationList(input: unknown): AiConversationRecord[] {
 	return records;
 }
 
-export function getAiHistory(): AiConversationRecord[] {
+function historyStorageKey(projectId: string): string {
+	return `${AI_HISTORY_KEY_PREFIX}${projectId}`;
+}
+
+export function getAiHistory(params: { projectId?: unknown } = {}): AiConversationRecord[] {
+	const projectId = String(params.projectId ?? '').trim();
+	if (!projectId)
+		return [];
 	try {
-		const raw = E()?.sys_Storage?.getExtensionUserConfig?.(AI_HISTORY_KEY);
+		const raw = E()?.sys_Storage?.getExtensionUserConfig?.(historyStorageKey(projectId));
 		return normalizeConversationList(raw).slice(0, AI_HISTORY_MAX_CONVERSATIONS);
 	}
 	catch {
@@ -190,14 +198,17 @@ export function getAiHistory(): AiConversationRecord[] {
 	}
 }
 
-export async function saveAiHistory(params: { conversations?: unknown } = {}): Promise<AiConversationRecord[]> {
+export async function saveAiHistory(params: { projectId?: unknown; conversations?: unknown } = {}): Promise<AiConversationRecord[]> {
+	const projectId = String(params.projectId ?? '').trim();
+	if (!projectId)
+		throw new Error('缺少工程标识，无法保存历史对话');
 	if (!Array.isArray(params.conversations))
 		throw new Error('历史对话数据无效');
 	const records = normalizeConversationList(params.conversations);
 	if (records.length > AI_HISTORY_MAX_CONVERSATIONS)
 		throw new Error(`历史对话最多保存 ${AI_HISTORY_MAX_CONVERSATIONS} 条，请先删除旧对话`);
 	try {
-		const ok = await E().sys_Storage.setExtensionUserConfig(AI_HISTORY_KEY, records);
+		const ok = await E().sys_Storage.setExtensionUserConfig(historyStorageKey(projectId), records);
 		if (ok === false)
 			throw new Error('写入扩展配置失败');
 	}
