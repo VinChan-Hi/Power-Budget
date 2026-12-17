@@ -915,6 +915,14 @@ if (!Array.isArray(samples) || samples.length !== 6
 	|| !expectedSampleFiles.every(name => samples.some(sample => sample.filename === name))
 	|| samples.some(sample => !sample.title || !Array.isArray(sample.payload?.graph?.nodes) || !sample.payload.graph.nodes.length))
 	failures.push('宿主 getFlowSamples 未返回 6 个中文命名的内置案例');
+const importStart = iframeEditor.indexOf('function pbImportFlow(');
+const importEnd = iframeEditor.indexOf('本地文件与工程绑定', importStart);
+const importBlock = importStart >= 0 ? iframeEditor.slice(importStart, importEnd > importStart ? importEnd : importStart + 2600) : '';
+if (!importBlock.includes('pbOpenFlowPayload(payload, null, pbFlowTitleFromPath')
+	|| !importBlock.includes('已导入到新标签页')
+	|| importBlock.includes('startupRemove')
+	|| importBlock.includes('pbApplyGraph(graph, payload.document)'))
+	failures.push('导入流程图必须打开到独立标签槽位，不能覆盖当前画布或解除当前联动');
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');

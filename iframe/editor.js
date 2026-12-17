@@ -7226,29 +7226,18 @@
 				if (!graph || !Array.isArray(graph.nodes))
 					throw new Error('不是有效的流程图工程文件');
 				const result = await pbRequest('applyFlow', { graph, mode: 'replace' });
-				const previousPath = activeDocument.filePath;
-				const wasBound = Boolean(activeDocument.projectBound);
-				activeDocument.boardBinding = pbNormalizeBoardBinding(payload?.document?.boardBinding);
-				pbApplyGraph(graph, payload.document);
+				// 导入到独立流程图槽位：当前画布与其工程联动保持不变；仅在只有一张空白初始标签时复用该空白页。
+				const doc = pbOpenFlowPayload(payload, null, pbFlowTitleFromPath(file.name || ''), false);
 				// 导入的内容来自外部，不再指向原来的本地路径；绑定时由“另存为/工程副本”落盘
-				activeDocument.filePath = null;
-				activeDocument.imported = true;
-				activeDocument.projectBound = false;
-				pbMarkDirty(activeDocument);
-				if (wasBound && previousPath) {
-					try {
-						await pbRequest('startupRemove', { flowchart: { path: previousPath } });
-						pbRemoveBoundFlowchart(previousPath);
-					}
-					catch {
-						// 解绑失败不阻断导入
-					}
-				}
+				doc.filePath = null;
+				doc.imported = true;
+				doc.projectBound = false;
+				pbMarkDirty(doc);
 				pbUpdateBindButton();
 				pbRenderFlowManager();
 				pbRevision = Number(result.revision) || 0;
-				pbLog(`已导入流程图工程：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线（含 ${(graph.edges || []).filter(edge => edge.geometry?.d).length} 条还原布线）`);
-				notify('流程图工程已导入');
+				pbLog(`已导入流程图工程到新标签页「${doc.title}」：${graph.nodes.length} 个节点、${(graph.edges || []).length} 条连线（含 ${(graph.edges || []).filter(edge => edge.geometry?.d).length} 条还原布线）`);
+				notify(`流程图工程已导入到新标签页「${doc.title}」`);
 			}
 			catch (error) {
 				pbLog(`导入失败：${error.message}`);
