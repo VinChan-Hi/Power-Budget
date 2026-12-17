@@ -36,6 +36,8 @@ export interface FlowBinding {
 	pinGnd?: string;
 	/** 关联的原理图电路（可来自工程内任意原理图图页） */
 	circuit?: FlowCircuitBinding;
+	/** 节点的“不通过”是否由缺件校验自动设置；恢复完整后可还原为待检测 */
+	statusAutoFailed?: boolean;
 }
 
 /** 节点关联的一段原理图电路（通常来自选区捕获） */

@@ -1521,6 +1521,10 @@
 		const binding = pbBindingOf(node);
 		const nextBinding = { ...binding };
 		let bindingChanged = false;
+		if (Object.prototype.hasOwnProperty.call(nextBinding, 'statusAutoFailed')) {
+			delete nextBinding.statusAutoFailed;
+			bindingChanged = true;
+		}
 		if ((status === 'pending' || status === 'complete') && issue === 'changed' && binding.circuit) {
 			const missing = String(node.dataset.bindingIssueMissing || '')
 				.split(',')
@@ -6986,20 +6990,59 @@
 
 	/**
 	 * 把校验结果反映到节点状态：元件异常统一复用“标记不通过”的红色状态点。
-	 * 已确认的部分缺件按通过处理；全部消失/跨板异常则保持不通过并锁定手动状态。
+	 * 缺件恢复时仅还原被自动判为不通过的节点，并回到待检测；原本手动不通过的节点保持不通过。
 	 */
+	function pbRestoreBindingStatusAfterRecovery(node) {
+		const binding = pbBindingOf(node);
+		const hasAutoFailed = Boolean(binding.statusAutoFailed);
+		const hasAcceptedMissing = Boolean(binding.circuit && Array.isArray(binding.circuit.acceptedMissingDesignators));
+		if (!hasAutoFailed && !hasAcceptedMissing)
+			return false;
+		const next = { ...binding };
+		if (hasAutoFailed) {
+			delete next.statusAutoFailed;
+			if (node.dataset.status === 'failed')
+				node.dataset.status = 'pending';
+		}
+		if (hasAcceptedMissing) {
+			const nextCircuit = { ...binding.circuit };
+			delete nextCircuit.acceptedMissingDesignators;
+			next.circuit = nextCircuit;
+		}
+		node.dataset.binding = JSON.stringify(next);
+		pbSyncStatusBadge(node);
+		return true;
+	}
+
 	function pbApplyNodeBindingValidation(node, result) {
 		if (!node || !result)
 			return false;
-		const circuit = pbBindingOf(node).circuit;
-		if (result.status === 'ok' || pbCircuitChangedAccepted(circuit, result)) {
+		const binding = pbBindingOf(node);
+		const circuit = binding.circuit;
+		if (result.status === 'ok') {
+			const changed = pbRestoreBindingStatusAfterRecovery(node);
 			pbSetNodeBindingIssue(node, '', null);
-			return false;
+			return changed;
+		}
+		if (pbCircuitChangedAccepted(circuit, result)) {
+			let clearedAutoFlag = false;
+			if (binding.statusAutoFailed) {
+				const next = { ...binding };
+				delete next.statusAutoFailed;
+				node.dataset.binding = JSON.stringify(next);
+				clearedAutoFlag = true;
+			}
+			pbSetNodeBindingIssue(node, '', null);
+			return clearedAutoFlag;
 		}
 		let statusChanged = false;
-		if (node.dataset.status !== 'failed') {
+		const wasFailed = node.dataset.status === 'failed';
+		if (!wasFailed) {
 			node.dataset.status = 'failed';
 			statusChanged = true;
+			if (!binding.statusAutoFailed) {
+				node.dataset.binding = JSON.stringify({ ...binding, statusAutoFailed: true });
+			}
 		}
 		pbSetNodeBindingIssue(node, result.status, result);
 		return statusChanged;

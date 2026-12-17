@@ -656,6 +656,7 @@ if (!iframeEditor.includes('function pbValidateCurrentDocumentBindings') || !ifr
 	|| !iframeEditor.includes('该流程图绑定了其他板子，是否解绑？') || !iframeEditor.includes('该节点元件已消失！是否解绑？')
 	|| !iframeEditor.includes('该节点发生变化，请确认！') || !iframeEditor.includes('validateCircuitBindings')
 	|| !iframeEditor.includes('function pbCircuitChangedAccepted') || !iframeEditor.includes('acceptedMissingDesignators')
+	|| !iframeEditor.includes('statusAutoFailed') || !iframeEditor.includes('function pbRestoreBindingStatusAfterRecovery')
 	|| !iframeCss.includes('.status-option:disabled')
 	|| !code.includes('validateCircuitBindings') || !code.includes('showConfirmationMessage'))
 	failures.push('缺少板子级绑定校验、缺件自动不通过或解绑确认实现');
