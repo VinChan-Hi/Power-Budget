@@ -130,6 +130,7 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 
 - `node.svg`：节点内部 SVG（形状、标题、`meta` 文本、状态标记），导入时原样回填。
 - `edge.geometry`：`{ d, from, to, fromLocal, toLocal, fromAxis, toAxis, fromOutward, toOutward, waypoints }`，其中 `d` 是完整路径，`waypoints` 是拐弯折点，`fromLocal` / `toLocal` 是相对节点的锚点。
+- 0.5.19 起，编辑器交互创建（或重新吸附）的连线锚点坐标落在 7.5 的半格坐标上：在节点外接矩形边缘取半格候选点并过滤到实际轮廓，圆角/斜边节点不再沿轮廓弧长取样。旧数据中已保存的非半格锚点保持原样。
 
 ```json
 {

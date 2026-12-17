@@ -28,6 +28,7 @@
 	const FLOW_CANVAS_HEIGHT = 1244;
 	const FLOW_MARGIN_X = 16;
 	const FLOW_MARGIN_TOP = 12;
+	const CONNECTION_GRID_STEP = 7.5;
 	const LEGACY_CANVAS_WIDTH = 1080;
 	const LEGACY_CANVAS_HEIGHT = 700;
 	const history = [];
@@ -798,64 +799,114 @@
 			localX: localPoint.x,
 			localY: localPoint.y,
 		});
+		const fallback = () => {
+			const x = Math.round((point?.x ?? 0) / CONNECTION_GRID_STEP) * CONNECTION_GRID_STEP;
+			const y = Math.round((point?.y ?? 0) / CONNECTION_GRID_STEP) * CONNECTION_GRID_STEP;
+			return { x, y, localX: x, localY: y, edgeAxis: null, outward: 0 };
+		};
+		if (!shape || typeof shape.getBBox !== 'function' || !point)
+			return fallback();
+		let inverse = null;
+		try {
+			inverse = matrix ? matrix.inverse() : null;
+		}
+		catch {
+			inverse = null;
+		}
+		const toLocal = worldPoint => {
+			if (!inverse)
+				return { x: worldPoint.x, y: worldPoint.y };
+			return {
+				x: worldPoint.x * inverse.a + worldPoint.y * inverse.c + inverse.e,
+				y: worldPoint.x * inverse.b + worldPoint.y * inverse.d + inverse.f,
+			};
+		};
 		const bounds = shape.getBBox();
-		let nearest = null;
-		let nearestAxis = null;
-		let nearestOutward = 0;
-		let closestDistance = Infinity;
-		const consider = (localPoint, localNormal) => {
-			const candidate = toWorld(localPoint);
-			const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
-			if (distance < closestDistance) {
-				nearest = candidate;
-				closestDistance = distance;
-				if (localNormal) {
-					const normalX = localNormal.x * (matrix?.a || 1) + localNormal.y * (matrix?.c || 0);
-					const normalY = localNormal.x * (matrix?.b || 0) + localNormal.y * (matrix?.d || 1);
-					nearestAxis = Math.abs(normalX) > Math.abs(normalY) ? 'horizontal' : 'vertical';
-					nearestOutward = Math.sign(nearestAxis === 'horizontal' ? normalX : normalY);
+		const grid = CONNECTION_GRID_STEP;
+		const worldCorners = [
+			{ x: bounds.x, y: bounds.y },
+			{ x: bounds.x + bounds.width, y: bounds.y },
+			{ x: bounds.x, y: bounds.y + bounds.height },
+			{ x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+		].map(corner => toWorld(corner));
+		const worldMinX = Math.min(...worldCorners.map(corner => corner.x));
+		const worldMaxX = Math.max(...worldCorners.map(corner => corner.x));
+		const worldMinY = Math.min(...worldCorners.map(corner => corner.y));
+		const worldMaxY = Math.max(...worldCorners.map(corner => corner.y));
+		const round = value => Math.round(value * 1000) / 1000;
+		const gridValues = (min, max) => {
+			const values = [];
+			const start = Math.ceil((min - 0.001) / grid) * grid;
+			for (let value = start; value <= max + 0.001; value += grid)
+				values.push(round(value));
+			return values;
+		};
+		const gridXs = gridValues(worldMinX, worldMaxX);
+		const gridYs = gridValues(worldMinY, worldMaxY);
+		// 只取节点外接矩形四条边上、落在全局 7.5px 半格坐标上的点；
+		// 先向矩形内收拢到最近的半格线，避免自定义 SVG 的包围盒本身不贴格。
+		const topY = round(Math.ceil((worldMinY - 0.001) / grid) * grid);
+		const bottomY = round(Math.floor((worldMaxY + 0.001) / grid) * grid);
+		const leftX = round(Math.ceil((worldMinX - 0.001) / grid) * grid);
+		const rightX = round(Math.floor((worldMaxX + 0.001) / grid) * grid);
+		const candidates = [];
+		const addCandidate = (x, y, edgeAxis, outward) => candidates.push({ x, y, edgeAxis, outward });
+		for (const x of gridXs) {
+			if (topY <= worldMaxY + 0.001)
+				addCandidate(x, topY, 'vertical', -1);
+			if (bottomY >= worldMinY - 0.001)
+				addCandidate(x, bottomY, 'vertical', 1);
+		}
+		for (const y of gridYs) {
+			if (leftX <= worldMaxX + 0.001)
+				addCandidate(leftX, y, 'horizontal', -1);
+			if (rightX >= worldMinX - 0.001)
+				addCandidate(rightX, y, 'horizontal', 1);
+		}
+		const onShape = candidate => {
+			if (typeof shape.isPointInFill !== 'function')
+				return true;
+			const local = toLocal(candidate);
+			if (!Number.isFinite(local.x) || !Number.isFinite(local.y))
+				return false;
+			try {
+				let target;
+				if (typeof DOMPoint === 'function')
+					target = new DOMPoint(local.x, local.y);
+				else {
+					target = shape.ownerSVGElement.createSVGPoint();
+					target.x = local.x;
+					target.y = local.y;
 				}
+				return shape.isPointInFill(target);
+			}
+			catch {
+				return true;
 			}
 		};
-		if (typeof shape.getTotalLength === 'function') {
-			const length = shape.getTotalLength();
-			for (let at = 0; at < length; at += 7.5) {
-				const localPoint = shape.getPointAtLength(at);
-				const before = shape.getPointAtLength(Math.max(0, at - 0.5));
-				const after = shape.getPointAtLength(Math.min(length, at + 0.5));
-				const tangentX = after.x - before.x;
-				const tangentY = after.y - before.y;
-				let normal = { x: -tangentY, y: tangentX };
-				const centerX = bounds.x + bounds.width / 2;
-				const centerY = bounds.y + bounds.height / 2;
-				if (normal.x * (localPoint.x - centerX) + normal.y * (localPoint.y - centerY) < 0)
-					normal = { x: -normal.x, y: -normal.y };
-				consider(localPoint, normal);
+		const nearestOf = pool => {
+			let nearest = null;
+			let nearestLocal = null;
+			let closestDistance = Infinity;
+			for (const candidate of pool) {
+				const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
+				if (distance < closestDistance) {
+					closestDistance = distance;
+					nearest = candidate;
+					nearestLocal = toLocal(candidate);
+				}
 			}
-			const localPoint = shape.getPointAtLength(length);
-			const before = shape.getPointAtLength(Math.max(0, length - 0.5));
-			let normal = { x: -(localPoint.y - before.y), y: localPoint.x - before.x };
-			const centerX = bounds.x + bounds.width / 2;
-			const centerY = bounds.y + bounds.height / 2;
-			if (normal.x * (localPoint.x - centerX) + normal.y * (localPoint.y - centerY) < 0)
-				normal = { x: -normal.x, y: -normal.y };
-			consider(localPoint, normal);
-		}
-		else {
-			for (let offset = 0; offset <= bounds.width; offset += 7.5) {
-				const x = Math.min(bounds.x + offset, bounds.x + bounds.width);
-				consider({ x, y: bounds.y }, { x: 0, y: -1 });
-				consider({ x, y: bounds.y + bounds.height }, { x: 0, y: 1 });
-			}
-			for (let offset = 0; offset <= bounds.height; offset += 7.5) {
-				const y = Math.min(bounds.y + offset, bounds.y + bounds.height);
-				consider({ x: bounds.x, y }, { x: -1, y: 0 });
-				consider({ x: bounds.x + bounds.width, y }, { x: 1, y: 0 });
-			}
-		}
-		nearest.edgeAxis = nearestAxis;
-		nearest.outward = nearestOutward;
-		return nearest;
+			return nearest ? { ...nearest, localX: nearestLocal.x, localY: nearestLocal.y } : null;
+		};
+		// 圆角/斜边节点允许落在轮廓内的半格点优先；没有可用的轮廓内半格点时，
+		// 再退回外接矩形边上的半格点，保证任何节点都能连上线。
+		const nearest = nearestOf(candidates.filter(onShape)) || nearestOf(candidates);
+		if (nearest)
+			return nearest;
+		const x = Math.min(worldMaxX, Math.max(worldMinX, round(Math.round(point.x / grid) * grid)));
+		const y = Math.min(worldMaxY, Math.max(worldMinY, round(Math.round(point.y / grid) * grid)));
+		const local = toLocal({ x, y });
+		return { x, y, localX: local.x, localY: local.y, edgeAxis: null, outward: 0 };
 	}
 
 	function isConnectionAllowed(start, end) {
