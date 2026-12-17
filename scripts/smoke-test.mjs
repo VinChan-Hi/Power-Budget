@@ -498,9 +498,11 @@ const arrowToolIndex = iframeHtml.indexOf('id="connect-one-way"');
 if (!(pdfToolIndex > iframeHtml.indexOf('id="file-menu-button"') && pdfToolIndex < spacerToolIndex && spacerToolIndex < aiToolIndex && aiToolIndex < arrowToolIndex))
 	failures.push('工具栏 AI / PDF 按钮位置不符合预期');
 const windowTitle = '电源预算 | 电源树驱动的硬件开发';
-if (!iframeEditor.includes(windowTitle) || iframeEditor.includes('PB_WINDOW_TITLE_GUIDE')
-	|| iframeEditor.includes('（选中原理图后点击绑定）') || !iframeEditor.includes('function pbSyncWindowTitle'))
-	failures.push('窗口标题未统一或收起后仍会切换');
+const collapsedWindowTitle = '电源树驱动的硬件开发（选中原理图后点击绑定）';
+if (!iframeEditor.includes(windowTitle) || !iframeEditor.includes(collapsedWindowTitle)
+	|| !iframeEditor.includes("document.body.classList.contains('pb-collapsed') ? PB_WINDOW_TITLE_GUIDE : PB_WINDOW_TITLE")
+	|| !iframeEditor.includes('function pbSyncWindowTitle'))
+	failures.push('窗口标题未按展开/收起状态切换');
 const windowTitleEscaped = [...windowTitle].map((char) => {
 	const codePoint = char.codePointAt(0);
 	return codePoint > 127 ? `\\u${codePoint.toString(16).toUpperCase().padStart(4, '0')}` : char;

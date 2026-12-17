@@ -5833,10 +5833,11 @@
 
 	let pbCollapsedNodeTitle = null;
 	const PB_WINDOW_TITLE = '电源预算 | 电源树驱动的硬件开发';
+	const PB_WINDOW_TITLE_GUIDE = '电源树驱动的硬件开发（选中原理图后点击绑定）';
 	let pbWindowTitleSynced = null;
 
 	function pbSyncWindowTitle() {
-		const title = PB_WINDOW_TITLE;
+		const title = document.body.classList.contains('pb-collapsed') ? PB_WINDOW_TITLE_GUIDE : PB_WINDOW_TITLE;
 		if (title === pbWindowTitleSynced)
 			return;
 		pbWindowTitleSynced = title;
