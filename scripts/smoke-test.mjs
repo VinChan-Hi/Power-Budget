@@ -573,6 +573,12 @@ if (!iframeCss.includes('.ai-flow-proposal-apply') || !iframeCss.includes('.ai-f
 	|| !aiSource.includes('AI_AGENT_DRAWING_PROMPT') || !code.includes('AI_AGENT_DRAWING_PROMPT')
 	|| !code.includes('power-budget-flow-proposal') || !code.includes('groundGroups'))
 	failures.push('缺少 Agent 绘图提示、样式或宿主接入');
+if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
+	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
+	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(answer)')
+	|| !iframeCss.includes('.ai-question-card') || !iframeCss.includes('.ai-question-custom')
+	|| !code.includes('powerbudget-question') || !code.includes('allowCustom'))
+	failures.push('缺少 Agent 结构化提问卡片、选项/自定义回答或提示接入');
 if (!iframeHtml.includes('id="ai-new-chat"') || !iframeHtml.includes('id="ai-history-button"')
 	|| !iframeHtml.includes('id="ai-history-modal"'))
 	failures.push('缺少新对话 / 历史对话按钮或历史弹窗');

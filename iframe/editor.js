@@ -2812,9 +2812,54 @@
 		return { displayText: text.trim(), proposal: null, parseError: '' };
 	}
 
+	const PB_AGENT_QUESTION_FORMAT = 'power-budget-question';
+	let pbAiQuestionSerial = 0;
+
+	function pbAiQuestionFromContent(content) {
+		const text = String(content ?? '');
+		const fence = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
+		let match;
+		while ((match = fence.exec(text))) {
+			const language = String(match[1] || '').trim().toLowerCase();
+			const marked = language === 'powerbudget-question' || language === 'power-budget-question';
+			if (!marked && language !== 'json' && language !== '')
+				continue;
+			let question;
+			try {
+				question = JSON.parse(String(match[2] || '').trim());
+			}
+			catch (error) {
+				if (!marked)
+					continue;
+				const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+				return { displayText, question: null, parseError: `Agent 提问 JSON 解析失败：${String(error?.message || error)}` };
+			}
+			if (!question || typeof question !== 'object' || Array.isArray(question))
+				continue;
+			const formatOk = question.format === PB_AGENT_QUESTION_FORMAT;
+			if (!marked && !formatOk)
+				continue;
+			const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+			return { displayText, question, parseError: '' };
+		}
+		return { displayText: text.trim(), question: null, parseError: '' };
+	}
+
 	function pbAiAssistantDisplayContent(content) {
-		const extracted = pbAiFlowProposalFromContent(content);
-		return extracted.displayText || '已生成流程图方案，请在下方确认是否应用。';
+		const flow = pbAiFlowProposalFromContent(content);
+		const question = pbAiQuestionFromContent(flow.displayText);
+		const text = question.displayText.trim();
+		if (text)
+			return text;
+		const hasQuestion = Boolean(question.question || question.parseError);
+		const hasFlow = Boolean(flow.proposal || flow.parseError);
+		if (hasQuestion && hasFlow)
+			return '请回答下方问题，并查看流程图方案。';
+		if (hasQuestion)
+			return '请回答下方问题。';
+		if (hasFlow)
+			return '已生成流程图方案，请在下方确认是否应用。';
+		return text;
 	}
 
 	function pbAgentFiniteNumber(value) {
@@ -3338,6 +3383,210 @@
 		}
 	}
 
+	function pbAiQuestionOptions(question) {
+		if (!question || !Array.isArray(question.options))
+			return [];
+		const options = [];
+		for (const raw of question.options.slice(0, 12)) {
+			let label = '';
+			let description = '';
+			if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+				label = String(raw.label ?? raw.text ?? raw.title ?? raw.value ?? '').trim();
+				description = String(raw.description ?? raw.detail ?? '').trim();
+			}
+			else {
+				label = String(raw ?? '').trim();
+			}
+			if (!label)
+				continue;
+			options.push({ label: label.slice(0, 240), description: description.slice(0, 320) });
+		}
+		return options;
+	}
+
+	function pbAiQuestionSpec(question) {
+		if (!question || typeof question !== 'object' || Array.isArray(question))
+			return { error: 'Agent 提问内容无效。' };
+		const text = String(question.question ?? question.text ?? question.prompt ?? '').trim().slice(0, 1200);
+		if (!text)
+			return { error: 'Agent 提问缺少 question 字段。' };
+		if (question.options !== undefined && question.options !== null && !Array.isArray(question.options))
+			return { error: 'Agent 提问的 options 必须是数组。' };
+		const options = pbAiQuestionOptions(question);
+		const allowCustom = question.allowCustom !== false || !options.length;
+		if (!allowCustom && !options.length)
+			return { error: 'Agent 提问既没有选项，也没有允许手动输入。' };
+		return {
+			error: '',
+			id: String(question.id ?? '').trim().slice(0, 80),
+			text,
+			options,
+			allowCustom,
+			multiple: question.multiple === true,
+			customLabel: String(question.customLabel ?? '其他回答（可手动输入）').trim().slice(0, 120) || '其他回答（可手动输入）',
+			placeholder: String(question.placeholder ?? '输入你的回答…').trim().slice(0, 180) || '输入你的回答…',
+		};
+	}
+
+	function pbAiSetQuestionAnswered(card, answer = '') {
+		if (!card || card.classList.contains('answered'))
+			return;
+		card.classList.add('answered');
+		const state = card.querySelector('.ai-question-state');
+		if (state)
+			state.textContent = '已回答';
+		card.querySelectorAll('input, button').forEach(control => { control.disabled = true; });
+		if (answer)
+			card.title = `已回答：${answer}`;
+	}
+
+	function pbAiAppendQuestionCard(body, content) {
+		if (!body)
+			return;
+		body.querySelector('.ai-question-card')?.remove();
+		const extracted = pbAiQuestionFromContent(content);
+		if (!extracted.parseError && !extracted.question)
+			return;
+		const card = document.createElement('div');
+		card.className = 'ai-question-card';
+		if (extracted.parseError) {
+			card.classList.add('ai-question-card-error');
+			const message = document.createElement('div');
+			message.className = 'ai-question-card-error-text';
+			message.textContent = extracted.parseError;
+			card.append(message);
+			body.append(card);
+			return;
+		}
+		const spec = pbAiQuestionSpec(extracted.question);
+		if (spec.error) {
+			card.classList.add('ai-question-card-error');
+			const message = document.createElement('div');
+			message.className = 'ai-question-card-error-text';
+			message.textContent = spec.error;
+			card.append(message);
+			body.append(card);
+			return;
+		}
+		if (spec.id)
+			card.dataset.questionId = spec.id;
+		const head = document.createElement('div');
+		head.className = 'ai-question-head';
+		const tag = document.createElement('span');
+		tag.className = 'ai-question-tag';
+		tag.textContent = 'Agent 提问';
+		const state = document.createElement('span');
+		state.className = 'ai-question-state';
+		state.textContent = '待回答';
+		head.append(tag);
+		if (spec.multiple) {
+			const multiple = document.createElement('span');
+			multiple.className = 'ai-question-mode';
+			multiple.textContent = '可多选';
+			head.append(multiple);
+		}
+		head.append(state);
+		card.append(head);
+		const text = document.createElement('div');
+		text.className = 'ai-question-text';
+		text.textContent = spec.text;
+		card.append(text);
+		if (spec.options.length) {
+			const options = document.createElement('div');
+			options.className = 'ai-question-options';
+			const groupName = `pb-ai-question-${++pbAiQuestionSerial}`;
+			spec.options.forEach((option, index) => {
+				const label = document.createElement('label');
+				label.className = 'ai-question-option';
+				const input = document.createElement('input');
+				input.type = spec.multiple ? 'checkbox' : 'radio';
+				if (!spec.multiple)
+					input.name = groupName;
+				input.value = String(index);
+				const copy = document.createElement('span');
+				copy.className = 'ai-question-option-copy';
+				const caption = document.createElement('span');
+				caption.className = 'ai-question-option-label';
+				caption.textContent = option.label;
+				copy.append(caption);
+				if (option.description) {
+					const description = document.createElement('span');
+					description.className = 'ai-question-option-description';
+					description.textContent = option.description;
+					copy.append(description);
+				}
+				label.append(input, copy);
+				options.append(label);
+			});
+			card.append(options);
+		}
+		let customInput = null;
+		if (spec.allowCustom) {
+			const wrap = document.createElement('label');
+			wrap.className = 'ai-question-custom';
+			const label = document.createElement('span');
+			label.className = 'ai-question-custom-label';
+			label.textContent = spec.customLabel;
+			customInput = document.createElement('input');
+			customInput.type = 'text';
+			customInput.className = 'ai-question-custom-input';
+			customInput.placeholder = spec.placeholder;
+			customInput.maxLength = 500;
+			customInput.autocomplete = 'off';
+			wrap.append(label, customInput);
+			card.append(wrap);
+		}
+		const error = document.createElement('div');
+		error.className = 'ai-question-error';
+		error.hidden = true;
+		const actions = document.createElement('div');
+		actions.className = 'ai-question-actions';
+		const submit = document.createElement('button');
+		submit.type = 'button';
+		submit.className = 'ai-question-submit';
+		submit.textContent = '发送回答';
+		const hint = document.createElement('span');
+		hint.className = 'ai-question-hint';
+		hint.textContent = '选择选项，或在文本框手动输入后发送';
+		const submitAnswer = () => {
+			if (card.classList.contains('answered'))
+				return;
+			if (pbAiBusy) {
+				notify('请等待当前对话回复完成后再回答。');
+				return;
+			}
+			const selected = [...card.querySelectorAll('.ai-question-option input:checked')]
+				.map(input => spec.options[Number(input.value)]?.label || '')
+				.filter(Boolean);
+			const custom = customInput ? customInput.value.trim() : '';
+			const parts = [...selected];
+			if (custom)
+				parts.push(custom);
+			if (!parts.length) {
+				error.hidden = false;
+				error.textContent = '请选择一个选项，或输入你的回答。';
+				(spec.allowCustom ? customInput : submit)?.focus();
+				return;
+			}
+			error.hidden = true;
+			const answer = parts.join('；').slice(0, 2000);
+			pbAiSetQuestionAnswered(card, answer);
+			void pbSendAiMessage(answer);
+		};
+		submit.addEventListener('click', submitAnswer);
+		customInput?.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter' && !event.isComposing) {
+				event.preventDefault();
+				submitAnswer();
+			}
+		});
+		actions.append(submit, hint);
+		card.append(error, actions);
+		body.append(card);
+		if (pbAiBusy || !pbAiConfig.configured)
+			card.querySelectorAll('input, button').forEach(control => { control.disabled = true; });
+	}
+
 	function pbAiConversationTitle(messages) {
 		const firstUser = (messages || []).find(message => message.role === 'user');
 		const title = firstUser ? String(firstUser.content || '').replace(/\s+/g, ' ').trim() : '';
@@ -3386,6 +3635,11 @@
 		});
 		document.querySelectorAll('#chat-messages .ai-flow-proposal-apply').forEach((button) => {
 			button.disabled = pbAiBusy;
+		});
+		document.querySelectorAll('#chat-messages .ai-question-card:not(.answered)').forEach((card) => {
+			card.querySelectorAll('input, button').forEach((control) => {
+				control.disabled = pbAiBusy || !pbAiConfig.configured;
+			});
 		});
 	}
 
@@ -3559,8 +3813,11 @@
 				pbAiAppendUserMessage(message.content, index);
 			else if (message.role === 'assistant') {
 				const assistant = pbAiAppendAssistantMessage(message.content, { markdown: true });
-				if (assistant)
+				if (assistant) {
+					if (list.slice(index + 1).some(item => item && item.role === 'user'))
+						assistant.body.querySelectorAll('.ai-question-card').forEach(card => pbAiSetQuestionAnswered(card));
 					pbAiAppendAssistantRegenerate(assistant.row, index);
+				}
 			}
 		}
 		pbAiUpdateChatActions();
@@ -4002,8 +4259,10 @@
 		textElement.className = 'ai-message-text';
 		pbAiSetAssistantContent(textElement, markdown ? pbAiAssistantDisplayContent(text) : text, { markdown });
 		body.append(textElement);
-		if (markdown && !pending && !error)
+		if (markdown && !pending && !error) {
 			pbAiAppendFlowProposal(body, text);
+			pbAiAppendQuestionCard(body, text);
+		}
 		row.append(head, body);
 		container.append(row);
 		pbAiScrollToBottom();
@@ -4080,6 +4339,7 @@
 				pending.row.classList.remove('ai-pending');
 				pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
 				pbAiAppendFlowProposal(pending.body, content);
+				pbAiAppendQuestionCard(pending.body, content);
 				pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
 			}
 		}
@@ -8842,6 +9102,8 @@
 		agent: {
 			parse: pbAiFlowProposalFromContent,
 			resolve: pbAgentResolveFlowProposal,
+			parseQuestion: pbAiQuestionFromContent,
+			questionSpec: pbAiQuestionSpec,
 		},
 	};
 

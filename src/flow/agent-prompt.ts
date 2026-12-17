@@ -37,6 +37,36 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 4. graph 必须是**完整最终图**，不是增量补丁：包含最终保留的每一个节点和每一条连线。应用会替换当前画布；不要只写新增节点，也不要写“其余节点不变”。
 5. 回复正文先简明说明方案（关键电压、负载模式、接地划分、假设），最后放绘图块。不要在正文重复完整 JSON，也不要声称已经应用；可提醒用户点击下方「应用到当前流程图」（非空画布会再次确认）。用户取消或信息不足时不要伪造已应用。
 
+### 向用户提问（信息不足或需要确认时）
+
+当关键信息缺失、存在需要用户选择的分支，或直接绘图会做出不可靠假设时，先向用户提问，不要猜造。提问时在回复末尾输出唯一一个以 powerbudget-question 为语言标记的 fenced code block（不要再同时输出 powerbudget-flow 绘图块）；等用户回答后再根据回答继续分析或绘图。
+
+提问块是严格 JSON：
+
+\`\`\`powerbudget-question
+{
+  "format": "power-budget-question",
+  "version": 1,
+  "id": "input-voltage",
+  "question": "主电源的输入电压是多少？",
+  "options": [
+    { "label": "5V（USB / 适配器）", "description": "常见的 5V 直流输入" },
+    { "label": "12V 适配器" },
+    { "label": "电池供电" }
+  ],
+  "allowCustom": true,
+  "customLabel": "其他电压，手动输入",
+  "placeholder": "例如：24V / 48V / 7.4V 锂电池",
+  "multiple": false
+}
+\`\`\`
+
+- question 必填，写成简洁的中文问题；options 可选，是选项数组（可为字符串或 {label, description} 对象），建议 2–5 个简短、明确、互斥的选项。
+- allowCustom 默认 true：界面会提供文本输入让用户自由回答。除非问题确实只允许固定选项，否则保持 true；即使提供选项，也要让用户可以手动输入。
+- multiple 可选，默认 false（单选）；只有确实需要同时选多项时才设为 true。id、customLabel、placeholder 可选；没有选项时只显示文本输入。
+- 提问块和绘图块不要在同一个回复中同时出现。用户回答后，其回答会作为下一条用户消息传入；你应结合之前的问题理解回答，再继续。一次只问当前最关键的问题，优先问电压、输入/输出路数、负载模式、地划分等会改变拓扑或参数的关键点。
+- 回复正文可简短说明为什么问；不要在正文重复 JSON。不要声称用户已经回答。
+
 ### 建模语义（电源树）
 
 五种角色（role）：
@@ -47,7 +77,8 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 - process（处理）：本身不改变电压，按 power.processLoad 分为两种模式：
   - 滤波/检测/分配模式：processLoad=false。相当于导线或十字路口，自动继承上级电压和电流；可一对多继续向后级供电。不要给它写不同的输出电压。
   - 负载模式：processLoad=true（缺省也是 true）。如果 processOutputEnabled=false，它是纯负载/漏极：没有可用电源输出，功率最多属于负载，**必须用 power 层单向连线接到 negative 实现闭环，不能再向其他节点供电**。如果 processOutputEnabled=true 且 processOutputPower>0，它是 PMIC 式“既耗电又给下级供电”的节点：上游接给它，outputVoltage 仍继承上级，再把它连接到多个 convert 节点表示多路稳压输出（例如 1.8V、1.2V、0.6V）；用 processOutputPower 表示输出功率，用 ratedPower/maxPower 表示自身负载。不要用 process 节点实现升压/降压等电压变化——下游一旦要改变电压，就应接 convert。
-- ground（地网络）：可选背景容器，用来标记节点属于哪个参考地（PGND、GND、DGND、CHASSIS/机壳地等），不是功率路径上的接地点，**不要从节点向 ground 画 power 边，也不要用地网络节点代替 negative**。如果只有一种普通地/没有区分必要，可以不标地网络；有功率地与信号地等多个地时，用顶层 groundGroups 指定每个容器包含哪些节点：
+- ground（地网络）：背景容器，用来标记节点属于哪个参考地（PGND、GND、DGND、CHASSIS/机壳地等），不是功率路径上的接地点，**不要从节点向 ground 画 power 边，也不要用地网络节点代替 negative**。
+- **默认强制使用地网络**：除非用户在本次要求中明确说“不要画地网络 / 不需要地网络节点”，否则每次生成或修改流程图都必须至少包含一个地网络容器；即使只有一种普通地、即使只是简单的一段电源链，也默认用一个统一的 GND · 参考地 容器包住相关节点，不能省略。有功率地与信号地等多个地时，用顶层 groundGroups 给不同容器指定成员。每个容器必须包含真实相关节点、不能为空。用顶层 groundGroups 声明每个容器包含哪些节点：
   { "id": "gnd-33", "title": "GND · 3.3V 参考地", "nodes": ["ldo33", "mcu"] }
   入口支持 members 但不是首选。扩展会根据成员位置自动生成 ground 背景容器。每个成员必须是 graph 中非 ground 的节点 id；不要让一个 groundGroups 跨到无关支路。若仍提供 role=ground 的显式节点，则不要再用 groundGroups。
 
@@ -74,5 +105,6 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 
 - 每个 edge.from / edge.to 都是 graph.nodes 中存在的 id；节点 id 唯一；role 合法。
 - 正极/负极存在（除用户明确只要一个局部片段外）；每个纯负载节点的 power 边最终走向 negative，没有给纯负载继续供下游；PMIC 的多路下游是 convert 节点。
+- 除非用户明确要求不画地网络，否则至少有 1 个 ground 容器；有多个地域时分别命名；没有分区需求时用统一的 GND 容器。
 - power 层没有 two-way；groundGroups 的成员存在且不是 ground 节点；没有电源边指向地网络容器。
 - 若参数没有把握，用文字说明假设或先提问；不要输出不合法 JSON。`;
