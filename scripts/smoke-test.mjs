@@ -583,6 +583,8 @@ if (!iframeCss.includes('.assistant-message-actions') || !iframeCss.includes('.a
 	|| !iframeCss.includes('.chat-compose-actions') || !iframeCss.includes('.ai-compose-action')
 	|| !iframeCss.includes('.user-message-edit') || !iframeCss.includes('.user-message-bubble'))
 	failures.push('缺少会话操作按钮或用户消息编辑按钮样式');
+if (iframeEditor.includes('inspector.hidden'))
+	failures.push('打开或关闭 AI 面板时不应隐藏参数检查器');
 if (!aiSource.includes('https://api.deepseek.com') || !aiSource.includes('deepseek-flash')
 	|| !iframeEditor.includes("AI_DEFAULT_BASE_URL = 'https://api.deepseek.com'")
 	|| !iframeEditor.includes("AI_DEFAULT_MODEL = 'deepseek-flash'"))

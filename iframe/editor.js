@@ -6,7 +6,6 @@
 	const tabsElement = document.querySelector('#tabs');
 	const visibilityButton = document.querySelector('#toggle-muted');
 	const visibilityIcon = visibilityButton.innerHTML;
-	const inspector = document.querySelector('#inspector');
 	const connectionProperties = document.querySelector('#connection-properties');
 	const connectionTitle = document.querySelector('#connection-title');
 	const connectionLayerField = document.querySelector('#connection-layer');
@@ -2112,7 +2111,6 @@
 		const opening = aiPanel.hidden;
 		if (!opening) {
 			aiPanel.hidden = true;
-			inspector.hidden = false;
 			document.querySelector('#toggle-ai').classList.remove('active');
 			return;
 		}
@@ -2129,13 +2127,11 @@
 		finally {
 			pbAiOpening = false;
 			aiPanel.hidden = false;
-			inspector.hidden = true;
 			document.querySelector('#toggle-ai').classList.add('active');
 		}
 	});
 	document.querySelector('#close-ai').addEventListener('click', () => {
 		aiPanel.hidden = true;
-		inspector.hidden = false;
 		document.querySelector('#toggle-ai').classList.remove('active');
 		const configModal = document.querySelector('#ai-config-modal');
 		if (configModal)
