@@ -10,7 +10,8 @@ const AI_CONFIG_KEY = 'powerBudget.ai';
 const AI_HISTORY_KEY_PREFIX = 'powerBudget.aiHistory.';
 const AI_HISTORY_MAX_CONVERSATIONS = 30;
 const AI_HISTORY_MAX_MESSAGES = 100;
-const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+const DEFAULT_BASE_URL = 'https://api.deepseek.com';
+const DEFAULT_MODEL = 'deepseek-flash';
 const AI_TIMEOUT_MS = 120000;
 
 interface StoredAiConfig {
@@ -106,7 +107,7 @@ function publicConfig(stored: StoredAiConfig): AiPublicConfig {
 	catch {
 		baseUrl = DEFAULT_BASE_URL;
 	}
-	const model = String(stored.model || '').trim();
+	const model = String(stored.model || '').trim() || DEFAULT_MODEL;
 	const hasApiKey = Boolean(String(stored.apiKey || '').trim());
 	return {
 		baseUrl,
@@ -148,9 +149,7 @@ export function getAiUserProfile(): AiUserProfile {
 export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown } = {}): Promise<AiPublicConfig> {
 	const existing = readStoredConfig();
 	const baseUrl = normalizeBaseUrl(params.baseUrl ?? existing.baseUrl);
-	const model = String(params.model ?? existing.model ?? '').trim();
-	if (!model)
-		throw new Error('请填写模型名称');
+	const model = String(params.model ?? existing.model ?? '').trim() || DEFAULT_MODEL;
 	const providedKey = String(params.apiKey ?? '').trim().replace(/^Bearer\s+/i, '');
 	const apiKey = providedKey || String(existing.apiKey || '').trim();
 	if (!apiKey)

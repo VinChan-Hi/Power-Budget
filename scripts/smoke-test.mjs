@@ -567,15 +567,26 @@ if (!aiSource.includes('powerBudget.aiHistory.') || !iframeEditor.includes("aiGe
 	|| !iframeEditor.includes("aiSaveHistory', { projectId") || !iframeEditor.includes('pbAiPollProject')
 	|| !iframeEditor.includes('pbAiRefreshProjectHistory({ openLatest: true })'))
 	failures.push('历史对话未按 EDA 工程隔离或缺少最近会话自动打开逻辑');
-if (!iframeHtml.includes('id="ai-regenerate-button"') || !iframeHtml.includes('id="ai-copy-conversation-button"')
+if (!iframeHtml.includes('id="ai-copy-conversation-button"')
 	|| !iframeHtml.includes('id="ai-edit-hint"') || !iframeHtml.includes('id="ai-edit-cancel"')
-	|| !iframeEditor.includes('function pbAiRegenerateLastReply') || !iframeEditor.includes('function pbAiCopyConversationMarkdown')
+	|| !iframeHtml.includes('>复制会话</button>') || !iframeHtml.includes('>发送</button>')
+	|| !iframeEditor.includes('function pbAiRegenerateReply') || !iframeEditor.includes('function pbAiAppendAssistantRegenerate')
+	|| !iframeEditor.includes('assistant-message-regenerate') || !iframeEditor.includes('function pbAiCopyConversationMarkdown')
 	|| !iframeEditor.includes('function pbAiBeginEditMessage') || !iframeEditor.includes('navigator.clipboard')
 	|| !iframeEditor.includes('execCommand') || !iframeEditor.includes('function pbAiLoadUserProfile')
 	|| !iframeEditor.includes('function pbAiCurrentUserDisplayName') || !iframeEditor.includes('user-message-name'))
-	failures.push('缺少重新生成 / 复制对话 / 修改输入功能');
-if (!iframeCss.includes('.ai-chat-actions') || !iframeCss.includes('.user-message-edit') || !iframeCss.includes('.user-message-bubble'))
+	failures.push('缺少每轮重新生成 / 复制会话 / 修改输入功能');
+if (iframeHtml.includes('id="ai-regenerate-button"') || iframeHtml.includes('id="ai-chat-actions"')
+	|| iframeCss.includes('.ai-chat-actions'))
+	failures.push('旧版全局重新生成/复制操作栏未移除');
+if (!iframeCss.includes('.assistant-message-actions') || !iframeCss.includes('.assistant-message-regenerate')
+	|| !iframeCss.includes('.chat-compose-actions') || !iframeCss.includes('.ai-compose-action')
+	|| !iframeCss.includes('.user-message-edit') || !iframeCss.includes('.user-message-bubble'))
 	failures.push('缺少会话操作按钮或用户消息编辑按钮样式');
+if (!aiSource.includes('https://api.deepseek.com') || !aiSource.includes('deepseek-flash')
+	|| !iframeEditor.includes("AI_DEFAULT_BASE_URL = 'https://api.deepseek.com'")
+	|| !iframeEditor.includes("AI_DEFAULT_MODEL = 'deepseek-flash'"))
+	failures.push('预算助手默认 API 地址或模型不正确');
 if (!iframeCss.includes('.user-message-name') || !aiSource.includes('getAiUserProfile')
 	|| !aiSource.includes('getUserInfo') || !aiSource.includes('isOfflineMode')
 	|| !iframeEditor.includes('aiGetUserProfile'))

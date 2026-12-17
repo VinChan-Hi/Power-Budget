@@ -33,6 +33,8 @@ function assert(condition: unknown, message: string): asserts condition {
 
 const initial = getAiConfig();
 assert(initial.configured === false && initial.hasApiKey === false, 'initial config should be unconfigured');
+assert(initial.baseUrl === 'https://api.deepseek.com', 'default base url should be DeepSeek');
+assert(initial.model === 'deepseek-flash', 'default model should be deepseek-flash');
 assert(!('apiKey' in initial), 'public config must not expose apiKey');
 
 const saved = await saveAiConfig({ baseUrl: 'https://example.test/v1/', apiKey: 'sk-test', model: 'model-a' });
@@ -99,6 +101,12 @@ catch (error) {
 	unconfigured = String((error as any).message || error);
 }
 assert(unconfigured.includes('使用预算助手前请先配置'), 'unconfigured chat should be rejected with prompt');
+
+const defaultSaved = await saveAiConfig({ apiKey: 'sk-default', model: '' });
+assert(defaultSaved.baseUrl === 'https://api.deepseek.com' && defaultSaved.model === 'deepseek-flash',
+	'blank base url/model should fall back to DeepSeek defaults');
+assert(defaultSaved.configured, 'default model plus API key should configure the assistant');
+storage.delete('powerBudget.ai');
 
 const conversation = {
 	id: 'conv-test-1',

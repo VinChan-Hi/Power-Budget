@@ -56,8 +56,10 @@
 	const AI_REQUEST_MESSAGE_LIMIT = 24;
 	const AI_CONVERSATION_LIMIT = 30;
 	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
+	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
+	const AI_DEFAULT_MODEL = 'deepseek-flash';
 	const AI_CONTEXT_LABELS = { flow: '流程图', schematic: '原理图', schematicFlow: '原理图和流程图' };
-	let pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
+	let pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false };
 	let pbAiConversation = [];
 	let pbAiHistory = [];
 	let pbAiActiveConversationId = null;
@@ -2236,14 +2238,14 @@
 	function pbLoadAiConfig() {
 		return pbRequest('aiGetConfig').then((config) => {
 			pbAiConfig = {
-				baseUrl: String(config?.baseUrl || 'https://api.openai.com/v1'),
-				model: String(config?.model || ''),
+				baseUrl: String(config?.baseUrl || AI_DEFAULT_BASE_URL),
+				model: String(config?.model || AI_DEFAULT_MODEL),
 				hasApiKey: Boolean(config?.hasApiKey),
 				configured: Boolean(config?.configured),
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
-			pbAiConfig = { baseUrl: 'https://api.openai.com/v1', model: '', hasApiKey: false, configured: false };
+			pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false };
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
 		});
@@ -2278,9 +2280,9 @@
 		const model = document.querySelector('#ai-config-model');
 		const error = document.querySelector('#ai-config-error');
 		if (baseUrl)
-			baseUrl.value = pbAiConfig.baseUrl || 'https://api.openai.com/v1';
+			baseUrl.value = pbAiConfig.baseUrl || AI_DEFAULT_BASE_URL;
 		if (model)
-			model.value = pbAiConfig.model || '';
+			model.value = pbAiConfig.model || AI_DEFAULT_MODEL;
 		if (apiKey) {
 			apiKey.value = '';
 			apiKey.placeholder = pbAiConfig.hasApiKey ? '已保存，留空保持不变' : 'sk-...';
@@ -2325,11 +2327,6 @@
 		const apiKey = keyInput?.value.trim() || '';
 		const model = modelInput?.value.trim() || '';
 		pbAiConfigError('');
-		if (!model) {
-			pbAiConfigError('请填写模型名称');
-			modelInput?.focus();
-			return;
-		}
 		if (!apiKey && !pbAiConfig.hasApiKey) {
 			pbAiConfigError('请填写 API Key');
 			keyInput?.focus();
@@ -2349,8 +2346,8 @@
 		try {
 			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model });
 			pbAiConfig = {
-				baseUrl: String(saved?.baseUrl || baseUrl || 'https://api.openai.com/v1'),
-				model: String(saved?.model || model),
+				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
+				model: String(saved?.model || model || AI_DEFAULT_MODEL),
 				hasApiKey: Boolean(saved?.hasApiKey),
 				configured: Boolean(saved?.configured),
 			};
@@ -2664,15 +2661,14 @@
 	}
 
 	function pbAiUpdateChatActions() {
-		const regenerate = document.querySelector('#ai-regenerate-button');
 		const copy = document.querySelector('#ai-copy-conversation-button');
-		const hasUserMessage = pbAiConversation.some(message => message.role === 'user');
-		if (regenerate)
-			regenerate.disabled = pbAiBusy || pbAiEditingIndex !== null || !pbAiConfig.configured || !hasUserMessage;
 		if (copy)
 			copy.disabled = pbAiBusy || !pbAiConversation.length;
 		document.querySelectorAll('#chat-messages .user-message-edit').forEach((button) => {
 			button.disabled = pbAiBusy;
+		});
+		document.querySelectorAll('#chat-messages .assistant-message-regenerate').forEach((button) => {
+			button.disabled = pbAiBusy || pbAiEditingIndex !== null || !pbAiConfig.configured;
 		});
 	}
 
@@ -2761,10 +2757,10 @@
 		}
 		try {
 			await pbAiWriteClipboard(markdown);
-			notify('已复制对话（包含 Markdown 格式）');
+			notify('已复制会话（包含 Markdown 格式）');
 		}
 		catch (error) {
-			notify(`复制对话失败：${String(error?.message || error)}`);
+			notify(`复制会话失败：${String(error?.message || error)}`);
 		}
 	}
 
@@ -2842,8 +2838,11 @@
 				continue;
 			if (message.role === 'user')
 				pbAiAppendUserMessage(message.content, index);
-			else if (message.role === 'assistant')
-				pbAiAppendAssistantMessage(message.content, { markdown: true });
+			else if (message.role === 'assistant') {
+				const assistant = pbAiAppendAssistantMessage(message.content, { markdown: true });
+				if (assistant)
+					pbAiAppendAssistantRegenerate(assistant.row, index);
+			}
 		}
 		pbAiUpdateChatActions();
 		pbAiScrollToBottom();
@@ -3290,6 +3289,24 @@
 		return { row, textElement };
 	}
 
+	function pbAiAppendAssistantRegenerate(row, index) {
+		if (!row || !Number.isInteger(index))
+			return;
+		row.querySelector('.assistant-message-actions')?.remove();
+		const actions = document.createElement('div');
+		actions.className = 'assistant-message-actions';
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'assistant-message-regenerate';
+		button.textContent = '重新生成';
+		button.title = '重新生成这条回复（会移除后续对话）';
+		button.setAttribute('aria-label', '重新生成这条回复');
+		button.dataset.aiRegenerateIndex = String(index);
+		button.disabled = pbAiBusy || pbAiEditingIndex !== null || !pbAiConfig.configured;
+		actions.append(button);
+		row.append(actions);
+	}
+
 	async function pbAiBeginReplyRequest() {
 		pbAiBusy = true;
 		pbRenderAiConfigState();
@@ -3335,11 +3352,13 @@
 				context,
 			}, 180000);
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
+			const assistantIndex = pbAiConversation.length;
+			pbAiConversation.push({ role: 'assistant', content });
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
 				pbAiSetAssistantContent(pending.textElement, content, { markdown: true });
+				pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
 			}
-			pbAiConversation.push({ role: 'assistant', content });
 		}
 		catch (error) {
 			if (pending) {
@@ -3395,20 +3414,28 @@
 		await pbAiRequestAssistantReply({ projectId, contextType, clearInput: true });
 	}
 
-	async function pbAiRegenerateLastReply() {
-		if (pbAiBusy)
+	async function pbAiRegenerateReply(index) {
+		if (pbAiBusy || pbAiEditingIndex !== null)
 			return;
 		if (!pbAiConfig.configured) {
 			pbAiAppendAssistantMessage('使用预算助手前请先配置。点击右上角「配置」填写 API 地址、API Key 和模型。', { error: true });
 			void pbOpenAiConfigModal();
 			return;
 		}
-		if (!pbAiConversation.some(message => message.role === 'user'))
+		if (!Number.isInteger(index)
+			|| index < 0
+			|| index >= pbAiConversation.length
+			|| pbAiConversation[index].role !== 'assistant'
+			|| !pbAiConversation.slice(0, index).some(message => message.role === 'user'))
 			return;
 		const projectId = await pbAiBeginReplyRequest();
 		if (!projectId)
 			return;
-		if (!pbAiConversation.some(message => message.role === 'user')) {
+		if (!Number.isInteger(index)
+			|| index < 0
+			|| index >= pbAiConversation.length
+			|| pbAiConversation[index].role !== 'assistant'
+			|| !pbAiConversation.slice(0, index).some(message => message.role === 'user')) {
 			pbAiBusy = false;
 			pbRenderAiConfigState();
 			const latest = pbAiHistory[0];
@@ -3425,9 +3452,7 @@
 			return;
 		}
 		pbAiCancelEditing({ restoreDraft: true });
-		const last = pbAiConversation[pbAiConversation.length - 1];
-		if (last && last.role === 'assistant')
-			pbAiConversation.pop();
+		pbAiConversation = pbAiConversation.slice(0, index);
 		if (!pbAiConversation.some(message => message.role === 'user')) {
 			pbAiBusy = false;
 			pbRenderAiConfigState();
@@ -3477,16 +3502,22 @@
 			return;
 		void pbAiHandleHistoryAction(button.dataset.aiHistoryAction, button.dataset.aiHistoryId);
 	});
-	document.querySelector('#ai-regenerate-button')?.addEventListener('click', () => void pbAiRegenerateLastReply());
 	document.querySelector('#ai-copy-conversation-button')?.addEventListener('click', () => void pbAiCopyConversationMarkdown());
 	document.querySelector('#ai-edit-cancel')?.addEventListener('click', () => pbAiCancelEditing());
 	document.querySelector('#chat-messages')?.addEventListener('click', (event) => {
-		const button = event.target.closest?.('.user-message-edit');
-		if (!button || button.disabled || pbAiBusy)
+		const editButton = event.target.closest?.('.user-message-edit');
+		if (editButton && !editButton.disabled && !pbAiBusy) {
+			const index = Number(editButton.dataset.aiMessageIndex);
+			if (Number.isInteger(index))
+				pbAiBeginEditMessage(index);
 			return;
-		const index = Number(button.dataset.aiMessageIndex);
+		}
+		const regenerateButton = event.target.closest?.('.assistant-message-regenerate');
+		if (!regenerateButton || regenerateButton.disabled || pbAiBusy)
+			return;
+		const index = Number(regenerateButton.dataset.aiRegenerateIndex);
 		if (Number.isInteger(index))
-			pbAiBeginEditMessage(index);
+			void pbAiRegenerateReply(index);
 	});
 
 	document.querySelectorAll('.form-field input:not([disabled]), .form-field textarea, .form-field select').forEach((field) => {

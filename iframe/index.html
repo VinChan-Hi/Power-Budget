@@ -197,7 +197,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.10</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.5.11</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -242,17 +242,19 @@
 							</div>
 						</div>
 					</div>
-					<div class="ai-chat-actions" id="ai-chat-actions">
-						<button class="ai-chat-action" id="ai-regenerate-button" type="button" title="重新生成最后一条回复" disabled>重新生成</button>
-						<button class="ai-chat-action" id="ai-copy-conversation-button" type="button" title="复制完整对话（保留 Markdown 格式）" disabled>复制对话</button>
-					</div>
 					<form class="chat-compose" id="chat-form">
 						<div class="ai-edit-hint" id="ai-edit-hint" hidden>
 							<span>正在修改这条消息，发送后会重新生成后续回复。</span>
 							<button type="button" id="ai-edit-cancel">取消修改</button>
 						</div>
 						<textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea>
-						<div><span>AI 建议仅供参考，请核对电气规格</span><button type="submit" class="send-button" aria-label="发送" disabled>↑</button></div>
+						<div class="chat-compose-footer">
+							<span>AI 建议仅供参考，请核对电气规格</span>
+							<div class="chat-compose-actions">
+								<button class="ai-compose-action" id="ai-copy-conversation-button" type="button" title="复制完整会话（保留 Markdown 格式）" disabled>复制会话</button>
+								<button type="submit" class="send-button" aria-label="发送" disabled>发送</button>
+							</div>
+						</div>
 					</form>
 				</aside>
 			</main>
@@ -285,9 +287,9 @@
 			<div class="modal-backdrop" id="ai-config-modal" hidden>
 				<form class="settings-modal ai-config-modal" id="ai-config-form" role="dialog" aria-modal="true" aria-labelledby="ai-config-title">
 					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET AI</span><h2 id="ai-config-title">预算助手配置</h2></div><button class="icon-button" id="ai-config-close" type="button" aria-label="关闭配置">×</button></div>
-					<label class="form-field"><span>API 地址（Base URL）</span><input id="ai-config-base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" /></label>
+					<label class="form-field"><span>API 地址（Base URL）</span><input id="ai-config-base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.deepseek.com" /></label>
 					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
-					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="例如 gpt-4o-mini" /></label>
+					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
 					<div class="ai-config-error" id="ai-config-error" hidden></div>
 					<div class="modal-actions"><button class="secondary-button" id="ai-config-cancel" type="button">取消</button><button class="primary-button" type="submit">保存</button></div>
