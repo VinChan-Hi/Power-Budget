@@ -156,7 +156,7 @@ assert(fullAccessSystem.includes('分析与绘电源树模式') && fullAccessSys
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'schematicFlow', flowchart: {}, schematic: {} } });
 const analysisOnlySystem = JSON.parse(requests[0].data).messages[0].content;
-assert(analysisOnlySystem.includes('电源分析') && analysisOnlySystem.includes('schematic.snapshot')
+assert(analysisOnlySystem.includes('仅电源分析') && analysisOnlySystem.includes('schematic.snapshot')
 	&& !analysisOnlySystem.includes('power-budget-flow-proposal')
 	&& !analysisOnlySystem.includes('## 完全权限模式')
 	&& !analysisOnlySystem.includes('"action": "modify"'),

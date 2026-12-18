@@ -202,7 +202,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.8.1</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.8.2</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -218,7 +218,7 @@
 							<strong>上下文：</strong>
 							<select id="ai-context-select" class="ai-context-select" aria-label="切换预算助手上下文" title="选择要发送给预算助手的上下文">
 								<option value="agentFlow">分析与绘电源树</option>
-								<option value="schematicFlow">电源分析</option>
+								<option value="schematicFlow">仅电源分析</option>
 								<option value="fullAccess">完全权限</option>
 							</select>
 						</div>
@@ -242,7 +242,7 @@
 							</div>
 							<div class="assistant-message-body">
 								<p class="ai-message-text">你好！我是预算助手。我可以结合当前上下文中的节点、电源规格和连线，帮你分析电源树、检查整机功耗预算，并给出设计建议。</p>
-								<p class="ai-capability-note">AI 对话和分析之外，选择上方「分析与绘电源树」可分析、生成或修改当前流程图；「电源分析」可阅读原理图和流程图；「完全权限」还可读取并修改当前原理图（生成/更新器件、导线和网络标记）。应用前会由你确认；流程图应用后可用 Ctrl+Z 撤销。PCB 与嘉立创 SKILL 工具不在当前能力范围。</p>
+								<p class="ai-capability-note">AI 对话和分析之外，选择上方「分析与绘电源树」可分析、生成或修改当前流程图；「仅电源分析」可阅读原理图和流程图；「完全权限」还可读取并修改当前原理图（生成/更新器件、导线和网络标记）。应用前会由你确认；流程图应用后可用 Ctrl+Z 撤销。PCB 与嘉立创 SKILL 工具不在当前能力范围。</p>
 								<div class="suggestion-list"><button data-ai-context="agentFlow">参考案例7，帮我绘制STM32的3.3V电源树。</button><button>检查整机功耗预算</button><button data-ai-context="agentFlow">帮我用DRV8833绘制12V电机驱动电路。</button><button>生成节点设计摘要</button></div>
 							</div>
 						</div>

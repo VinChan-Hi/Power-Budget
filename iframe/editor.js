@@ -61,11 +61,11 @@
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
 	const AI_CONTEXT_LABELS = {
 		agentFlow: '分析与绘电源树',
-		schematicFlow: '电源分析',
+		schematicFlow: '仅电源分析',
 		fullAccess: '完全权限',
 		// 旧对话兼容：load 时统一归一到上面的三种上下文。
 		flow: '分析与绘电源树',
-		schematic: '电源分析',
+		schematic: '仅电源分析',
 	};
 	const AI_CONTEXT_ALIASES = { flow: 'agentFlow', schematic: 'schematicFlow' };
 	function pbAiNormalizeContextType(value) {

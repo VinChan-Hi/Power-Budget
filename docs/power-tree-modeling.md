@@ -1,4 +1,4 @@
-# 电源树建模规范（0.8.1）
+# 电源树建模规范（0.8.2）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -210,8 +210,8 @@
 AI 上下文选择器在 0.7.0 只保留三种模式：
 
 - **分析与绘电源树**（`agentFlow`）：完整流程图 + `referenceCases` + `powerbudget-flow` 绘图协议；可分析、可生成/修改流程图。
-- **电源分析**（`schematicFlow`）：完整流程图 + 当前原理图选区/绑定节点 + `schematic.snapshot`；只读、只分析。
-- **完全权限**（`fullAccess`）：在电源分析基础上附带 `referenceCases` 与绘图协议；还可输出 `powerbudget-schematic-action`，经用户确认后修改原理图。
+- **仅电源分析**（`schematicFlow`）：完整流程图 + 当前原理图选区/绑定节点 + `schematic.snapshot`；只读、只分析。
+- **完全权限**（`fullAccess`）：在仅电源分析基础上附带 `referenceCases` 与绘图协议；还可输出 `powerbudget-schematic-action`，经用户确认后修改原理图。
 
 `schematic.snapshot` 来自当前激活原理图页的 EDA 读取，结构为：
 

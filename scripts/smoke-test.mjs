@@ -581,9 +581,9 @@ if (aiCodeWithoutComments.includes('globalThis'))
 const aiContextSelectHtml = (iframeHtml.match(/<select id="ai-context-select"[\s\S]*?<\/select>/) || [''])[0];
 const aiContextOptions = [...aiContextSelectHtml.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)]
 	.map(match => `${match[1]}:${match[2]}`);
-const expectedAiContextOptions = ['agentFlow:分析与绘电源树', 'schematicFlow:电源分析', 'fullAccess:完全权限'];
+const expectedAiContextOptions = ['agentFlow:分析与绘电源树', 'schematicFlow:仅电源分析', 'fullAccess:完全权限'];
 if (JSON.stringify(aiContextOptions) !== JSON.stringify(expectedAiContextOptions) || iframeHtml.includes('value="selection"'))
-	failures.push('预算助手上下文应只保留「分析与绘电源树 / 电源分析 / 完全权限」3 个选项');
+	failures.push('预算助手上下文应只保留「分析与绘电源树 / 仅电源分析 / 完全权限」3 个选项');
 if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上下文：')
 	|| !iframeHtml.includes('>历史</button>')
 	|| iframeHtml.includes('context-spark') || iframeCss.includes('context-spark')

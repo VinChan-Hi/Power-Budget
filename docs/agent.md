@@ -278,7 +278,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 lceda-pro invoke ... --fn powerBudgetReadSchematicSnapshot
 ```
 
-内置 AI 的「电源分析」/「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
+内置 AI 的「仅电源分析」/「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
 
 ### 修改：`powerBudgetApplySchematicOperations`
 

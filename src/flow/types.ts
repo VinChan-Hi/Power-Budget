@@ -228,7 +228,7 @@ export interface GenerateResult {
 	warnings: string[];
 }
 
-/** 原理图当前图页的只读快照（供 AI「电源分析 / 完全权限」阅读） */
+/** 原理图当前图页的只读快照（供 AI「仅电源分析 / 完全权限」阅读） */
 export interface SchematicSnapshotPin {
 	pinId: string;
 	pinNumber: string;

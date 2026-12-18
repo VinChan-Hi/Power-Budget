@@ -1663,7 +1663,7 @@ export function takePendingCircuitBinding(): CircuitSelection | null {
 }
 
 /**
- * 读取当前原理图页的只读快照，供「电源分析 / 完全权限」上下文阅读。
+ * 读取当前原理图页的只读快照，供「仅电源分析 / 完全权限」上下文阅读。
  * 组件列表通过文档层 API 枚举，引脚/网络/属性统一整理为纯 JSON，避免把 EDA 对象传入模型上下文。
  */
 export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
