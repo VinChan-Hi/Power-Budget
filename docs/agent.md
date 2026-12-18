@@ -134,6 +134,7 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 
 - `node.svg`：节点内部 SVG（形状、标题、`meta` 文本、状态标记），导入时原样回填。
 - `edge.geometry`：`{ d, from, to, fromLocal, toLocal, fromAxis, toAxis, fromOutward, toOutward, waypoints }`，其中 `d` 是完整路径，`waypoints` 是拐弯折点，`fromLocal` / `toLocal` 是相对节点的锚点。
+- 连线建议使用**正交折线并避开节点**：按 `A(x1,y1) → B(x1,y2) → C(x3,y2)` 的折点序列组织，相邻两点共享 x 或 y；若直线前方有节点，应从该节点外侧绕行并留 15~20 px 间隙，不要穿过节点或其文字。内置 Agent 的 `"layout":"auto"` 提案会自动生成这种避障折线；外部 Agent 自行写坐标/geometry 时请遵守同一规则。
 - 0.5.19 起，编辑器交互创建（或重新吸附）的连线锚点坐标落在 7.5 的半格坐标上：在节点外接矩形边缘取半格候选点并过滤到实际轮廓，圆角/斜边节点不再沿轮廓弧长取样。旧数据中已保存的非半格锚点保持原样。
 
 ```json

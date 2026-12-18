@@ -103,6 +103,9 @@ assert(agentSystem.includes('参考内置案例（referenceCases）') && agentSy
 assert(agentSystem.includes('信号方向是**弱约束**') && agentSystem.includes('双向代表双方互相通信')
 	&& agentSystem.includes('单向代表单向通信、采集、控制') && agentSystem.includes('UART') && agentSystem.includes('CAN'),
 	'agent prompt should explain weak signal-direction conventions');
+assert(agentSystem.includes('连线走线与避障（必须遵守）') && agentSystem.includes('前方有节点必须绕行')
+	&& agentSystem.includes('A(x1,y1) → B(x1,y2) → C(x3,y2)') && agentSystem.includes('15~20 px'),
+	'agent prompt should require orthogonal obstacle-avoiding routes');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');

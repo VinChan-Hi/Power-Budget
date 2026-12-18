@@ -3155,47 +3155,307 @@
 		};
 	}
 
+	const PB_AGENT_ROUTE_CLEARANCE = 20;
+	const PB_AGENT_ROUTE_STUB = 26;
+	const PB_AGENT_ROUTE_BEND_COST = 60;
+
+	function pbAgentRouteRound(value) {
+		return Math.round(Number(value) * 10) / 10;
+	}
+
+	function pbAgentRouteRect(node) {
+		return {
+			x: Number(node.x) || 0,
+			y: Number(node.y) || 0,
+			width: Number(node.width) || 105,
+			height: Number(node.height) || 60,
+		};
+	}
+
+	function pbAgentRouteSimplified(points) {
+		const simplified = [];
+		for (const raw of points) {
+			const point = { x: pbAgentRouteRound(raw.x), y: pbAgentRouteRound(raw.y) };
+			const last = simplified[simplified.length - 1];
+			if (last && Math.abs(last.x - point.x) < 0.05 && Math.abs(last.y - point.y) < 0.05)
+				continue;
+			if (simplified.length >= 2) {
+				const previous = simplified[simplified.length - 2];
+				const middle = simplified[simplified.length - 1];
+				const sameX = Math.abs(previous.x - middle.x) < 0.05 && Math.abs(middle.x - point.x) < 0.05;
+				const sameY = Math.abs(previous.y - middle.y) < 0.05 && Math.abs(middle.y - point.y) < 0.05;
+				if (sameX || sameY)
+					simplified.pop();
+			}
+			simplified.push(point);
+		}
+		return simplified;
+	}
+
+	function pbAgentSegmentCrossesRect(a, b, rect) {
+		const EPS = 0.05;
+		const minX = Math.min(a.x, b.x);
+		const maxX = Math.max(a.x, b.x);
+		const minY = Math.min(a.y, b.y);
+		const maxY = Math.max(a.y, b.y);
+		if (Math.abs(a.x - b.x) < EPS) {
+			if (!(a.x > rect.x + EPS && a.x < rect.x + rect.width - EPS))
+				return false;
+			return Math.min(maxY, rect.y + rect.height) - Math.max(minY, rect.y) > EPS;
+		}
+		if (Math.abs(a.y - b.y) < EPS) {
+			if (!(a.y > rect.y + EPS && a.y < rect.y + rect.height - EPS))
+				return false;
+			return Math.min(maxX, rect.x + rect.width) - Math.max(minX, rect.x) > EPS;
+		}
+		return false;
+	}
+
+	function pbAgentRouteLineBlocked(a, b, obstacles) {
+		for (const rect of obstacles) {
+			if (pbAgentSegmentCrossesRect(a, b, rect))
+				return true;
+		}
+		return false;
+	}
+
+	/**
+	 * 正交避障布线：从源节点端口出发，经过 26px 引出段后，在“障碍物边界 + 20px 净空”的候选网格上
+	 * 用 Dijkstra（带拐弯代价）找路；所有线段只能是水平或竖直，不能穿过任何非 ground 节点。
+	 */
+	function pbAgentOrthogonalRoute(nodes, from, to) {
+		const fromRect = pbAgentRouteRect(from);
+		const toRect = pbAgentRouteRect(to);
+		const fromCenter = { x: fromRect.x + fromRect.width / 2, y: fromRect.y + fromRect.height / 2 };
+		const toCenter = { x: toRect.x + toRect.width / 2, y: toRect.y + toRect.height / 2 };
+		const below = toRect.y >= fromRect.y + fromRect.height;
+		const above = fromRect.y >= toRect.y + toRect.height;
+		let start;
+		let end;
+		let stubStart;
+		let stubEnd;
+		if (below || above) {
+			const down = below;
+			start = { x: fromCenter.x, y: fromRect.y + (down ? fromRect.height : 0) };
+			end = { x: toCenter.x, y: toRect.y + (down ? 0 : toRect.height) };
+			stubStart = { x: start.x, y: start.y + (down ? PB_AGENT_ROUTE_STUB : -PB_AGENT_ROUTE_STUB) };
+			stubEnd = { x: end.x, y: end.y - (down ? PB_AGENT_ROUTE_STUB : -PB_AGENT_ROUTE_STUB) };
+		}
+		else {
+			const right = toCenter.x >= fromCenter.x;
+			start = { x: fromRect.x + (right ? fromRect.width : 0), y: fromCenter.y };
+			end = { x: toRect.x + (right ? 0 : toRect.width), y: toCenter.y };
+			stubStart = { x: start.x + (right ? PB_AGENT_ROUTE_STUB : -PB_AGENT_ROUTE_STUB), y: start.y };
+			stubEnd = { x: end.x - (right ? PB_AGENT_ROUTE_STUB : -PB_AGENT_ROUTE_STUB), y: end.y };
+		}
+		start = { x: pbAgentRouteRound(start.x), y: pbAgentRouteRound(start.y) };
+		end = { x: pbAgentRouteRound(end.x), y: pbAgentRouteRound(end.y) };
+		stubStart = { x: pbAgentRouteRound(stubStart.x), y: pbAgentRouteRound(stubStart.y) };
+		stubEnd = { x: pbAgentRouteRound(stubEnd.x), y: pbAgentRouteRound(stubEnd.y) };
+		const fallbackPoints = () => {
+			const points = [start];
+			if (below || above) {
+				if (Math.abs(end.x - start.x) >= 0.05) {
+					const midY = pbAgentRouteRound((start.y + end.y) / 2);
+					points.push({ x: start.x, y: midY }, { x: end.x, y: midY });
+				}
+			}
+			else if (Math.abs(end.y - start.y) >= 0.05) {
+				const midX = pbAgentRouteRound((start.x + end.x) / 2);
+				points.push({ x: midX, y: start.y }, { x: midX, y: end.y });
+			}
+			points.push(end);
+			return pbAgentRouteSimplified(points);
+		};
+		if (Math.abs(stubStart.x - stubEnd.x) < 0.05 && Math.abs(stubStart.y - stubEnd.y) < 0.05)
+			return { points: pbAgentRouteSimplified([start, stubStart, end]), routed: true };
+
+		const obstacles = nodes
+			.filter(node => node.role !== 'ground')
+			.map((node) => {
+				const rect = pbAgentRouteRect(node);
+				return {
+					x: rect.x - PB_AGENT_ROUTE_CLEARANCE,
+					y: rect.y - PB_AGENT_ROUTE_CLEARANCE,
+					width: rect.width + PB_AGENT_ROUTE_CLEARANCE * 2,
+					height: rect.height + PB_AGENT_ROUTE_CLEARANCE * 2,
+				};
+			});
+		const xs = [stubStart.x, stubEnd.x, 15, FLOW_CANVAS_WIDTH - 15];
+		const ys = [stubStart.y, stubEnd.y, 15, FLOW_CANVAS_HEIGHT - 15];
+		for (const rect of obstacles) {
+			xs.push(rect.x, rect.x + rect.width);
+			ys.push(rect.y, rect.y + rect.height);
+		}
+		if (Math.abs(stubStart.x - stubEnd.x) >= 0.05)
+			xs.push((stubStart.x + stubEnd.x) / 2);
+		if (Math.abs(stubStart.y - stubEnd.y) >= 0.05)
+			ys.push((stubStart.y + stubEnd.y) / 2);
+		const gridX = [...new Set(xs.map(pbAgentRouteRound))].sort((a, b) => a - b);
+		const gridY = [...new Set(ys.map(pbAgentRouteRound))].sort((a, b) => a - b);
+		const startIx = gridX.indexOf(stubStart.x);
+		const startIy = gridY.indexOf(stubStart.y);
+		const endIx = gridX.indexOf(stubEnd.x);
+		const endIy = gridY.indexOf(stubEnd.y);
+		if (startIx < 0 || startIy < 0 || endIx < 0 || endIy < 0 || gridX.length * gridY.length > 20000)
+			return { points: fallbackPoints(), routed: false };
+		const nx = gridX.length;
+		const ny = gridY.length;
+		const blockedVertex = new Uint8Array(nx * ny);
+		for (let iy = 0; iy < ny; iy++) {
+			for (let ix = 0; ix < nx; ix++) {
+				const x = gridX[ix];
+				const y = gridY[iy];
+				if (obstacles.some(rect => x > rect.x + 0.05 && x < rect.x + rect.width - 0.05
+					&& y > rect.y + 0.05 && y < rect.y + rect.height - 0.05))
+					blockedVertex[iy * nx + ix] = 1;
+			}
+		}
+		const startVertex = startIy * nx + startIx;
+		const goalVertex = endIy * nx + endIx;
+		if (blockedVertex[startVertex] || blockedVertex[goalVertex])
+			return { points: fallbackPoints(), routed: false };
+		const stateCount = nx * ny * 3;
+		const distances = new Float64Array(stateCount).fill(Number.POSITIVE_INFINITY);
+		const previousState = new Int32Array(stateCount).fill(-1);
+		const heap = [];
+		const pushHeap = (cost, state) => {
+			heap.push([cost, state]);
+			let index = heap.length - 1;
+			while (index > 0) {
+				const parent = Math.floor((index - 1) / 2);
+				if (heap[parent][0] <= heap[index][0])
+					break;
+				[heap[parent], heap[index]] = [heap[index], heap[parent]];
+				index = parent;
+			}
+		};
+		const popHeap = () => {
+			const top = heap[0];
+			const last = heap.pop();
+			if (heap.length && last) {
+				heap[0] = last;
+				let index = 0;
+				while (true) {
+					const left = index * 2 + 1;
+					const right = left + 1;
+					let smallest = index;
+					if (left < heap.length && heap[left][0] < heap[smallest][0])
+						smallest = left;
+					if (right < heap.length && heap[right][0] < heap[smallest][0])
+						smallest = right;
+					if (smallest === index)
+						break;
+					[heap[smallest], heap[index]] = [heap[index], heap[smallest]];
+					index = smallest;
+				}
+			}
+			return top;
+		};
+		const startState = startVertex * 3;
+		distances[startState] = 0;
+		pushHeap(0, startState);
+		let goalState = -1;
+		while (heap.length) {
+			const [cost, state] = popHeap();
+			if (cost > distances[state] + 1e-6)
+				continue;
+			const vertex = Math.floor(state / 3);
+			if (vertex === goalVertex) {
+				goalState = state;
+				break;
+			}
+			const ix = vertex % nx;
+			const iy = Math.floor(vertex / nx);
+			const direction = state % 3;
+			const x = gridX[ix];
+			const y = gridY[iy];
+			const moves = [
+				[ix + 1, iy, 1, gridX[ix + 1] === undefined ? 0 : Math.abs(gridX[ix + 1] - x)],
+				[ix - 1, iy, 1, gridX[ix - 1] === undefined ? 0 : Math.abs(x - gridX[ix - 1])],
+				[ix, iy + 1, 2, gridY[iy + 1] === undefined ? 0 : Math.abs(gridY[iy + 1] - y)],
+				[ix, iy - 1, 2, gridY[iy - 1] === undefined ? 0 : Math.abs(y - gridY[iy - 1])],
+			];
+			for (const [nextIx, nextIy, nextDirection, distance] of moves) {
+				if (nextIx < 0 || nextIx >= nx || nextIy < 0 || nextIy >= ny || !distance)
+					continue;
+				const nextVertex = nextIy * nx + nextIx;
+				if (blockedVertex[nextVertex])
+					continue;
+				const nextPoint = { x: gridX[nextIx], y: gridY[nextIy] };
+				if (pbAgentRouteLineBlocked({ x, y }, nextPoint, obstacles))
+					continue;
+				const nextState = nextVertex * 3 + nextDirection;
+				const bendCost = direction !== 0 && direction !== nextDirection ? PB_AGENT_ROUTE_BEND_COST : 0;
+				const nextCost = cost + distance + bendCost;
+				if (nextCost + 1e-6 < distances[nextState]) {
+					distances[nextState] = nextCost;
+					previousState[nextState] = state;
+					pushHeap(nextCost, nextState);
+				}
+			}
+		}
+		if (goalState < 0)
+			return { points: fallbackPoints(), routed: false };
+		const pathPoints = [];
+		for (let state = goalState; state !== -1; state = previousState[state]) {
+			const vertex = Math.floor(state / 3);
+			pathPoints.push({ x: gridX[vertex % nx], y: gridY[Math.floor(vertex / nx)] });
+		}
+		pathPoints.reverse();
+		return { points: pbAgentRouteSimplified([start, ...pathPoints, end]), routed: true };
+	}
+
 	function pbAgentAutoRouteEdges(nodes, edges) {
 		const byId = new Map(nodes.map(node => [node.id, node]));
-		const center = node => ({ x: node.x + (node.width || 105) / 2, y: node.y + (node.height || 60) / 2 });
+		const routeWarnings = [];
+		const edgeLabel = edge => {
+			const from = byId.get(edge.from);
+			const to = byId.get(edge.to);
+			return `${from?.title || edge.from} → ${to?.title || edge.to}`;
+		};
 		for (const edge of edges) {
 			const from = byId.get(edge.from);
 			const to = byId.get(edge.to);
 			if (!from || !to)
 				continue;
-			const fromCenter = center(from);
-			const toCenter = center(to);
-			let start;
-			let end;
-			let waypoints = [];
-			const targetBelow = to.y >= from.y + (from.height || 60);
-			const targetAbove = from.y >= to.y + (to.height || 60);
-			if (targetBelow || targetAbove) {
-				// 主方向上下：从底边中点到顶边中点（或反向），折点放在层间空隙。
-				const fromBottom = targetBelow;
-				start = { x: from.x + (from.width || 105) / 2, y: from.y + (fromBottom ? (from.height || 60) : 0) };
-				end = { x: to.x + (to.width || 105) / 2, y: to.y + (fromBottom ? 0 : (to.height || 60)) };
-				if (Math.abs(end.x - start.x) >= 1) {
-					const midY = Math.round((start.y + end.y) / 2);
-					waypoints = [{ x: start.x, y: midY }, { x: end.x, y: midY }];
-				}
-			}
-			else {
-				const fromRight = toCenter.x >= fromCenter.x;
-				start = { x: from.x + (fromRight ? (from.width || 105) : 0), y: from.y + (from.height || 60) / 2 };
-				end = { x: to.x + (fromRight ? 0 : (to.width || 105)), y: to.y + (to.height || 60) / 2 };
-				if (Math.abs(end.y - start.y) >= 1) {
-					const midX = Math.round((start.x + end.x) / 2);
-					waypoints = [{ x: midX, y: start.y }, { x: midX, y: end.y }];
-				}
-			}
+			const route = pbAgentOrthogonalRoute(nodes, from, to);
+			if (!route.routed)
+				routeWarnings.push(`连线「${edgeLabel(edge)}」未能找到完全避开节点的自动走线，请调整节点布局或留出通道。`);
+			const points = route.points;
+			const start = points[0];
+			const end = points[points.length - 1];
 			edge.geometry = {
-				from: { x: Math.round(start.x * 10) / 10, y: Math.round(start.y * 10) / 10 },
-				to: { x: Math.round(end.x * 10) / 10, y: Math.round(end.y * 10) / 10 },
-				waypoints: waypoints.map(point => ({ x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 })),
-				d: pbPathFromPoints([start, ...waypoints, end]),
+				from: { x: pbAgentRouteRound(start.x), y: pbAgentRouteRound(start.y) },
+				to: { x: pbAgentRouteRound(end.x), y: pbAgentRouteRound(end.y) },
+				waypoints: points.slice(1, -1).map(point => ({ x: pbAgentRouteRound(point.x), y: pbAgentRouteRound(point.y) })),
+				d: pbPathFromPoints(points),
 			};
 		}
+		const routeIssues = new Set(routeWarnings);
+		const obstacles = nodes.filter(node => node.role !== 'ground');
+		edgeLoop:
+		for (const edge of edges) {
+			const geometry = edge.geometry;
+			if (!geometry)
+				continue;
+			const points = [geometry.from, ...(geometry.waypoints || []), geometry.to].filter(point => point && Number.isFinite(point.x) && Number.isFinite(point.y));
+			for (let index = 0; index < points.length - 1; index++) {
+				const a = points[index];
+				const b = points[index + 1];
+				if (Math.abs(a.x - b.x) > 0.05 && Math.abs(a.y - b.y) > 0.05) {
+					routeIssues.add(`连线「${edgeLabel(edge)}」存在非正交（斜线）线段，请使用水平/竖直折线。`);
+					continue edgeLoop;
+				}
+				for (const node of obstacles) {
+					if (pbAgentSegmentCrossesRect(a, b, pbAgentRouteRect(node))) {
+						routeIssues.add(`连线「${edgeLabel(edge)}」穿过了节点「${node.title || node.id}」，应绕行该节点外侧。`);
+						continue edgeLoop;
+					}
+				}
+			}
+		}
+		return [...routeIssues];
 	}
 
 	function pbAgentModelingWarnings(nodes, edges) {
@@ -3494,7 +3754,7 @@
 				nodes.push({ id, role: 'ground', title, description: String(group.description || '').trim().slice(0, 200), ...rect, status: 'pending' });
 			}
 		}
-		pbAgentAutoRouteEdges(nodes, edges);
+		warnings.push(...pbAgentAutoRouteEdges(nodes, edges));
 		warnings.push(...pbAgentModelingWarnings(nodes, edges));
 		const uniqueWarnings = [...new Set(warnings)];
 		if (errors.length)

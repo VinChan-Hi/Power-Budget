@@ -596,6 +596,10 @@ if (!iframeEditor.includes('function pbAiNormalizeContextType') || !iframeEditor
 if (!iframeHtml.includes('connection-signal-direction-hint') || !iframeEditor.includes('connection-signal-direction-hint')
 	|| !iframeEditor.includes('双向代表双方互相通信；单向代表单向通信、采集、控制'))
 	failures.push('缺少信号层方向弱约束说明');
+if (!iframeEditor.includes('function pbAgentOrthogonalRoute') || !iframeEditor.includes('function pbAgentSegmentCrossesRect')
+	|| !iframeEditor.includes('PB_AGENT_ROUTE_CLEARANCE') || !iframeEditor.includes('未能找到完全避开节点的自动走线')
+	|| !iframeEditor.includes('穿过了节点'))
+	failures.push('缺少 Agent 连线的正交避障路由或走线校验');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')
