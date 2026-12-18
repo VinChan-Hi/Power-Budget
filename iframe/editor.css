@@ -152,7 +152,7 @@ button { color: inherit; }
 #connection-edit-hint { margin: 2px 2px 10px; }
 .connection-preview { opacity: .8; stroke-dasharray: 6 4; pointer-events: none; }
 .placement-preview { opacity: .4; pointer-events: none; }
-.signal-wire { stroke-width: 2.2; }
+.signal-wire { stroke-width: 2.2; stroke-dasharray: 8 5; }
 .flow-node { cursor: pointer; outline: none; }
 .node-shape { fill: var(--card-bg); stroke: #8c98a8; stroke-width: 1.5; filter: url(#node-shadow); transition: stroke .12s, fill .12s; }
 .flow-node:hover .node-shape { stroke: #c8963f; }
@@ -319,8 +319,11 @@ button { color: inherit; }
 .ai-flow-proposal-warnings { margin: 1px 0 0; padding: 6px 8px; border-left: 3px solid #d6a64f; border-radius: 3px; background: #fff4dc; color: #8b631b; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-flow-proposal-warnings.error { border-left-color: #c75c68; background: #fdf0f1; color: #a9444f; }
 .ai-flow-proposal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.ai-flow-proposal-target-label { flex: 0 0 auto; color: #8d7d5d; font-size: 10px; font-weight: 600; }
 .ai-flow-proposal-apply { height: 27px; padding: 0 10px; border: 1px solid #b58124; border-radius: 6px; background: #b58124; color: #ffffff; cursor: pointer; font-family: inherit; font-size: 10px; font-weight: 600; }
 .ai-flow-proposal-apply:hover { background: #9f6d1b; border-color: #9f6d1b; }
+.ai-flow-proposal-apply-current { border-color: #d8dde2; background: #ffffff; color: #7c858e; font-weight: 500; }
+.ai-flow-proposal-apply-current:hover { border-color: #c5ccd3; background: #f5f6f7; color: #626c75; }
 .ai-flow-proposal-apply:disabled { opacity: .45; cursor: not-allowed; }
 .ai-flow-proposal-hint { flex: 1 1 auto; color: #9a8a6a; font-size: 9px; line-height: 1.45; }
 .ai-flow-proposal-error { border-color: #e3a4a4; background: #fff4f4; color: #a9444f; }
@@ -328,6 +331,7 @@ button { color: inherit; }
 .ai-question-card { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border: 1px solid #aacbd8; border-radius: 8px; background: #f2fafc; color: #314f5f; font-size: 10px; line-height: 1.55; }
 .ai-question-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ai-question-tag { flex: 0 0 auto; padding: 1px 5px; border-radius: 999px; background: #2c7f9e; color: #ffffff; font-size: 9px; line-height: 1.45; }
+.ai-question-progress { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: #e9f4f8; color: #3d7890; font-size: 9px; line-height: 1.45; }
 .ai-question-mode { flex: 0 0 auto; padding: 1px 5px; border-radius: 999px; background: #e3f3f8; color: #2c7f9e; font-size: 9px; line-height: 1.45; }
 .ai-question-state { margin-left: auto; color: #7a8b99; font-size: 9px; }
 .ai-question-text { color: #284655; font-size: 11px; font-weight: 600; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -346,6 +350,9 @@ button { color: inherit; }
 .ai-question-submit { height: 27px; padding: 0 10px; border: 1px solid #2c7f9e; border-radius: 6px; background: #2c7f9e; color: #ffffff; cursor: pointer; font-family: inherit; font-size: 10px; font-weight: 600; }
 .ai-question-submit:hover { background: #236b85; border-color: #236b85; }
 .ai-question-submit:disabled { opacity: .45; cursor: not-allowed; }
+.ai-question-prev { height: 27px; padding: 0 10px; border: 1px solid #c9d7de; border-radius: 6px; background: #ffffff; color: #617785; cursor: pointer; font-family: inherit; font-size: 10px; font-weight: 500; }
+.ai-question-prev:hover { border-color: #a9c3cf; background: #f7fbfc; color: #456a7a; }
+.ai-question-prev:disabled { opacity: .45; cursor: not-allowed; }
 .ai-question-hint { color: #8297a4; font-size: 9px; line-height: 1.45; }
 .ai-question-error { color: #b24a4a; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-question-error[hidden] { display: none; }

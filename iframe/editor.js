@@ -2382,7 +2382,7 @@
 		if (!pbAiConfig.configured)
 			input.placeholder = '使用预算助手前请先配置…';
 		else if (pbAiContextType === 'agentFlow')
-			input.placeholder = '描述要绘制的电源树，例如：5V输入经3.3V LDO给STM32供电…';
+			input.placeholder = '描述要绘制或修改的电源树，例如：把电机驱动 maxPower 改成 20W，或新增 3.3V 传感器支路…';
 		else
 			input.placeholder = '询问电源预算相关问题…';
 	}
@@ -2832,7 +2832,7 @@
 				if (!marked)
 					continue;
 				const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
-				return { displayText, question: null, parseError: `Agent 提问 JSON 解析失败：${String(error?.message || error)}` };
+				return { displayText, question: null, questions: [], parseError: `Agent 提问 JSON 解析失败：${String(error?.message || error)}` };
 			}
 			if (!question || typeof question !== 'object' || Array.isArray(question))
 				continue;
@@ -2840,9 +2840,16 @@
 			if (!marked && !formatOk)
 				continue;
 			const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
-			return { displayText, question, parseError: '' };
+			if (Object.prototype.hasOwnProperty.call(question, 'questions')) {
+				if (!Array.isArray(question.questions))
+					return { displayText, question: null, questions: [], parseError: 'Agent 提问的 questions 必须是数组。' };
+				if (!question.questions.length)
+					return { displayText, question: null, questions: [], parseError: 'Agent 一次提问至少需要 1 个问题。' };
+				return { displayText, question: null, questions: question.questions, batch: true, parseError: '' };
+			}
+			return { displayText, question, questions: [question], batch: false, parseError: '' };
 		}
-		return { displayText: text.trim(), question: null, parseError: '' };
+		return { displayText: text.trim(), question: null, questions: [], parseError: '' };
 	}
 
 	function pbAiAssistantDisplayContent(content) {
@@ -2851,7 +2858,7 @@
 		const text = question.displayText.trim();
 		if (text)
 			return text;
-		const hasQuestion = Boolean(question.question || question.parseError);
+		const hasQuestion = Boolean(question.question || question.parseError || question.questions?.length);
 		const hasFlow = Boolean(flow.proposal || flow.parseError);
 		if (hasQuestion && hasFlow)
 			return '请回答下方问题，并查看流程图方案。';
@@ -3080,6 +3087,24 @@
 		return warnings;
 	}
 
+	function pbAgentMergeBinding(base, incoming) {
+		const merged = base && typeof base === 'object' && !Array.isArray(base)
+			? JSON.parse(JSON.stringify(base))
+			: {};
+		if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming))
+			return merged;
+		for (const [key, value] of Object.entries(incoming)) {
+			if (value === undefined || value === null)
+				continue;
+			if (typeof value === 'string' && !value.trim())
+				continue;
+			if (value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length)
+				continue;
+			merged[key] = JSON.parse(JSON.stringify(value));
+		}
+		return merged;
+	}
+
 	function pbAgentResolveFlowProposal(proposal) {
 		const errors = [];
 		const warnings = [];
@@ -3099,6 +3124,18 @@
 			return fail('绘图方案节点超过 240 个，无法应用。');
 		const existing = pbGraph();
 		const existingById = new Map((existing.nodes || []).map(node => [node.id, node]));
+		// 模型重画时可能改节点 id；对 id 未复用的旧节点，仅按“同角色 + 同标题”兜底恢复节点绑定。
+		const proposedNodeIds = new Set(graphInput.nodes.map(raw => String(raw?.id ?? '').trim()).filter(Boolean));
+		const existingTitleBindings = new Map();
+		for (const item of existing.nodes || []) {
+			if (proposedNodeIds.has(item.id) || !item.binding || typeof item.binding !== 'object' || !Object.keys(item.binding).length)
+				continue;
+			const key = `${item.role}:${String(item.title || '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+			const list = existingTitleBindings.get(key) || [];
+			list.push(item);
+			existingTitleBindings.set(key, list);
+		}
+		const titleBindingClaimed = new Set();
 		const rawGroups = proposal.groundGroups;
 		if (rawGroups !== undefined && !Array.isArray(rawGroups))
 			return fail('groundGroups 必须是数组。');
@@ -3132,8 +3169,9 @@
 			const rawHeight = pbAgentFiniteNumber(raw.height);
 			const width = Math.max(15, Math.min(900, rawWidth !== undefined ? rawWidth : (sameExisting?.width || defaults.width)));
 			const height = Math.max(15, Math.min(900, rawHeight !== undefined ? rawHeight : (sameExisting?.height || defaults.height)));
-			const x = pbAgentFiniteNumber(raw.x);
-			const y = pbAgentFiniteNumber(raw.y);
+			// 修改参数/增枝时若模型没重复写旧节点坐标，默认沿用原坐标，避免无谓重排。
+			const x = raw.x !== undefined ? pbAgentFiniteNumber(raw.x) : sameExisting?.x;
+			const y = raw.y !== undefined ? pbAgentFiniteNumber(raw.y) : sameExisting?.y;
 			const statusValue = raw.status !== undefined ? String(raw.status).trim() : '';
 			const status = ['pending', 'complete', 'failed'].includes(statusValue)
 				? statusValue
@@ -3142,19 +3180,42 @@
 			if (raw.power !== undefined && raw.power !== null) {
 				if (typeof raw.power !== 'object' || Array.isArray(raw.power))
 					return fail(`节点 ${id} 的 power 必须是对象。`);
-				power = pbPowerNormalize(raw.power);
+				const incomingPower = pbPowerNormalize(raw.power);
+				if (sameExisting?.power) {
+					// 修改参数时允许模型只写变更字段；其余既有参数从当前节点合并保留。
+					power = JSON.parse(JSON.stringify(sameExisting.power));
+					Object.assign(power, incomingPower);
+					if (incomingPower.groundResistances) {
+						power.groundResistances = {
+							...(sameExisting.power.groundResistances || {}),
+							...incomingPower.groundResistances,
+						};
+					}
+				}
+				else {
+					power = incomingPower;
+				}
 			}
 			else if (sameExisting?.power) {
 				power = JSON.parse(JSON.stringify(sameExisting.power));
+			}
+			let bindingSource = existingNode;
+			if (!bindingSource) {
+				const key = `${role}:${String(title || '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+				const candidate = (existingTitleBindings.get(key) || []).find(item => !titleBindingClaimed.has(item.id));
+				if (candidate) {
+					bindingSource = candidate;
+					titleBindingClaimed.add(candidate.id);
+				}
 			}
 			let binding;
 			if (raw.binding !== undefined && raw.binding !== null) {
 				if (typeof raw.binding !== 'object' || Array.isArray(raw.binding))
 					return fail(`节点 ${id} 的 binding 必须是对象。`);
-				binding = JSON.parse(JSON.stringify(raw.binding));
+				binding = pbAgentMergeBinding(bindingSource?.binding, raw.binding);
 			}
-			else if (sameExisting?.binding) {
-				binding = JSON.parse(JSON.stringify(sameExisting.binding));
+			else if (bindingSource?.binding) {
+				binding = JSON.parse(JSON.stringify(bindingSource.binding));
 			}
 			const keepSvg = Boolean(sameExisting && sameExisting.svg
 				&& sameExisting.title === title
@@ -3322,7 +3383,7 @@
 		}
 		const meta = document.createElement('div');
 		meta.className = 'ai-flow-proposal-meta';
-		meta.textContent = `${counts.nodes} 个节点 · ${counts.edges} 条连线${counts.groups ? ` · ${counts.groups} 个地网络容器` : ''} · 替换当前流程图`;
+		meta.textContent = `${counts.nodes} 个节点 · ${counts.edges} 条连线${counts.groups ? ` · ${counts.groups} 个地网络容器` : ''} · 可选择应用到本流程图或新流程图`;
 		card.append(meta);
 		const warnings = document.createElement('div');
 		warnings.className = 'ai-flow-proposal-warnings';
@@ -3330,23 +3391,86 @@
 		card.append(warnings);
 		const actions = document.createElement('div');
 		actions.className = 'ai-flow-proposal-actions';
-		const button = document.createElement('button');
-		button.type = 'button';
-		button.className = 'ai-flow-proposal-apply';
-		button.textContent = '应用到当前流程图';
-		button.title = '校验方案后替换当前画布，非空画布会再次确认';
+		const targetLabel = document.createElement('span');
+		targetLabel.className = 'ai-flow-proposal-target-label';
+		targetLabel.textContent = '应用到：';
+		const newButton = document.createElement('button');
+		newButton.type = 'button';
+		newButton.className = 'ai-flow-proposal-apply ai-flow-proposal-apply-new';
+		newButton.textContent = '新流程图';
+		newButton.title = '新建一个流程图标签并应用该方案，原流程图保持不变';
+		const currentButton = document.createElement('button');
+		currentButton.type = 'button';
+		currentButton.className = 'ai-flow-proposal-apply ai-flow-proposal-apply-current';
+		currentButton.textContent = '本流程图';
+		currentButton.title = '应用到当前流程图，保留名称、保存位置与已有绑定';
 		const hint = document.createElement('span');
 		hint.className = 'ai-flow-proposal-hint';
-		hint.textContent = '非空画布会先确认，可用 Ctrl+Z 撤销';
-		button.addEventListener('click', () => { void pbAiApplyFlowProposal(button, warnings, proposal); });
-		actions.append(button, hint);
+		hint.textContent = '新流程图会新建标签；本流程图保留名称与保存位置，非空画布会先确认';
+		newButton.addEventListener('click', () => { void pbAiApplyFlowProposal(newButton, warnings, proposal, 'new'); });
+		currentButton.addEventListener('click', () => { void pbAiApplyFlowProposal(currentButton, warnings, proposal, 'current'); });
+		actions.append(targetLabel, newButton, currentButton, hint);
 		card.append(actions);
 		body.append(card);
 		if (pbAiBusy)
-			button.disabled = true;
+			actions.querySelectorAll('.ai-flow-proposal-apply').forEach(button => { button.disabled = true; });
 	}
 
-	async function pbAiApplyFlowProposal(button, warningsElement, proposal) {
+	function pbAgentFlowChangeSummary(currentGraph, nextGraph) {
+		const oldNodes = new Map((currentGraph?.nodes || []).map(node => [node.id, node]));
+		const newNodes = new Map((nextGraph?.nodes || []).map(node => [node.id, node]));
+		const powerKey = node => JSON.stringify(Object.keys(node?.power || {}).sort().map(key => [key, node.power[key]]));
+		let addedNodes = 0;
+		let removedNodes = 0;
+		let parameterChanges = 0;
+		let renamedNodes = 0;
+		for (const [id, node] of newNodes) {
+			const previous = oldNodes.get(id);
+			if (!previous) {
+				addedNodes++;
+				continue;
+			}
+			if (String(previous.title || '') !== String(node.title || ''))
+				renamedNodes++;
+			if (powerKey(previous) !== powerKey(node))
+				parameterChanges++;
+		}
+		for (const id of oldNodes.keys()) {
+			if (!newNodes.has(id))
+				removedNodes++;
+		}
+		const edgeKey = edge => `${edge.layer || 'power'}|${edge.from}->${edge.to}`;
+		const oldEdges = new Set((currentGraph?.edges || []).map(edgeKey));
+		const newEdges = new Set((nextGraph?.edges || []).map(edgeKey));
+		let addedEdges = 0;
+		let removedEdges = 0;
+		for (const key of newEdges) {
+			if (!oldEdges.has(key))
+				addedEdges++;
+		}
+		for (const key of oldEdges) {
+			if (!newEdges.has(key))
+				removedEdges++;
+		}
+		const changes = [];
+		if (addedNodes)
+			changes.push(`新增节点 ${addedNodes}`);
+		if (removedNodes)
+			changes.push(`删除节点 ${removedNodes}`);
+		if (parameterChanges)
+			changes.push(`参数变更 ${parameterChanges}`);
+		if (renamedNodes)
+			changes.push(`名称变更 ${renamedNodes}`);
+		if (addedEdges)
+			changes.push(`新增连线 ${addedEdges}`);
+		if (removedEdges)
+			changes.push(`删除连线 ${removedEdges}`);
+		return changes.length
+			? `相对当前图纸：${changes.join('、')}`
+			: '相对当前图纸：节点、参数与连线没有变化（可能仅调整布局或外观）';
+	}
+
+	async function pbAiApplyFlowProposal(button, warningsElement, proposal, target = 'current') {
 		if (pbAiBusy) {
 			notify('请等待当前对话回复完成后再应用绘图方案。');
 			return;
@@ -3367,39 +3491,44 @@
 			warningsElement.textContent = resolved.warnings.slice(0, 4).join('\n')
 				+ (resolved.warnings.length > 4 ? `\n还有 ${resolved.warnings.length - 4} 条提示` : '');
 		}
+		const isNewTarget = target === 'new';
 		const currentNodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
 		const currentEdges = diagram.querySelectorAll('.wire[data-connection-id]').length;
-		if (currentNodes > 0) {
+		if (!isNewTarget && currentNodes > 0) {
+			const changeSummary = pbAgentFlowChangeSummary(pbGraph(), resolved.graph);
 			const confirmed = await pbConfirmAction(
-				`Agent 生成的「${resolved.title || '流程图'}」将替换当前画布内容。\n\n当前：${currentNodes} 个节点、${currentEdges} 条连线\n应用后：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线\n\n应用后可用 Ctrl+Z 撤销。`,
+				`Agent 生成的「${resolved.title || '流程图'}」将应用到当前流程图。\n\n当前：${currentNodes} 个节点、${currentEdges} 条连线\n应用后：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线\n${changeSummary}\n\n会保留当前流程图的名称、保存位置与工程联动；应用后可用 Ctrl+Z 撤销。`,
 				'电源预算 · Agent 绘图',
-				'替换并应用',
+				'应用到本流程图',
 				'取消',
 			);
 			if (!confirmed)
 				return;
 		}
 		try {
-			const previousTitle = activeDocument.title;
-			pbApplyGraph(resolved.graph, resolved.title ? { title: resolved.title } : undefined, { preserveHistory: true });
-			fitCanvas();
-			button.textContent = '重新应用';
-			button.title = '再次用这个方案替换当前画布';
-			if (resolved.title && resolved.title !== previousTitle && activeDocument.projectBound && activeDocument.filePath) {
-				try {
-					const addResult = await pbRequest('startupAdd', { flowchart: { path: activeDocument.filePath, title: resolved.title } });
-					if (addResult?.ok) {
-						pbUpsertBoundFlowchart({ path: activeDocument.filePath, title: resolved.title });
-						pbUpdateBindButton();
-						pbRenderFlowManager();
-					}
-				}
-				catch {
-					// 工程联动标题同步失败不影响已应用的流程图
-				}
+			if (isNewTarget) {
+				createDocument();
+				pbApplyGraph(resolved.graph, resolved.title ? { title: resolved.title } : undefined, { preserveHistory: true });
+				fitCanvas();
+				pbRenderFlowManager();
+				pbUpdateBindButton();
+				notify(`已应用到新流程图「${activeDocument.title}」：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
+				pbLog(`已应用 Agent 绘图到新流程图「${activeDocument.title}」：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
 			}
-			notify(`已应用 Agent 绘图：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
-			pbLog(`已应用 Agent 绘图「${resolved.title || activeDocument.title}」：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
+			else {
+				const previousTitle = activeDocument.title;
+				const previousPath = activeDocument.filePath;
+				pbApplyGraph(resolved.graph, undefined, { preserveHistory: true });
+				// 应用到本流程图只更新图内容：名称、保存位置与工程联动保持不变。
+				if (activeDocument.title !== previousTitle) {
+					activeDocument.title = previousTitle;
+					renderTabs();
+				}
+				activeDocument.filePath = previousPath;
+				fitCanvas();
+				notify(`已应用到本流程图「${previousTitle}」：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
+				pbLog(`已应用 Agent 绘图到本流程图「${previousTitle}」：${resolved.graph.nodes.length} 个节点、${resolved.graph.edges.length} 条连线`);
+			}
 			if (resolved.warnings.length)
 				pbLog(`Agent 绘图建模提示：${resolved.warnings.slice(0, 6).join('；')}`);
 		}
@@ -3471,148 +3600,212 @@
 			return;
 		body.querySelector('.ai-question-card')?.remove();
 		const extracted = pbAiQuestionFromContent(content);
-		if (!extracted.parseError && !extracted.question)
+		const rawQuestions = Array.isArray(extracted.questions)
+			? extracted.questions
+			: (extracted.question ? [extracted.question] : []);
+		if (!extracted.parseError && !rawQuestions.length)
 			return;
 		const card = document.createElement('div');
 		card.className = 'ai-question-card';
-		if (extracted.parseError) {
+		const showCardError = (messageText) => {
 			card.classList.add('ai-question-card-error');
 			const message = document.createElement('div');
 			message.className = 'ai-question-card-error-text';
-			message.textContent = extracted.parseError;
-			card.append(message);
+			message.textContent = messageText;
+			card.replaceChildren(message);
 			body.append(card);
-			return;
-		}
-		const spec = pbAiQuestionSpec(extracted.question);
-		if (spec.error) {
-			card.classList.add('ai-question-card-error');
-			const message = document.createElement('div');
-			message.className = 'ai-question-card-error-text';
-			message.textContent = spec.error;
-			card.append(message);
-			body.append(card);
-			return;
-		}
-		if (spec.id)
-			card.dataset.questionId = spec.id;
-		const head = document.createElement('div');
-		head.className = 'ai-question-head';
-		const tag = document.createElement('span');
-		tag.className = 'ai-question-tag';
-		tag.textContent = 'Agent 提问';
-		const state = document.createElement('span');
-		state.className = 'ai-question-state';
-		state.textContent = '待回答';
-		head.append(tag);
-		if (spec.multiple) {
-			const multiple = document.createElement('span');
-			multiple.className = 'ai-question-mode';
-			multiple.textContent = '可多选';
-			head.append(multiple);
-		}
-		head.append(state);
-		card.append(head);
-		const text = document.createElement('div');
-		text.className = 'ai-question-text';
-		text.textContent = spec.text;
-		card.append(text);
-		if (spec.options.length) {
-			const options = document.createElement('div');
-			options.className = 'ai-question-options';
-			const groupName = `pb-ai-question-${++pbAiQuestionSerial}`;
-			spec.options.forEach((option, index) => {
-				const label = document.createElement('label');
-				label.className = 'ai-question-option';
-				const input = document.createElement('input');
-				input.type = spec.multiple ? 'checkbox' : 'radio';
-				if (!spec.multiple)
-					input.name = groupName;
-				input.value = String(index);
-				const copy = document.createElement('span');
-				copy.className = 'ai-question-option-copy';
-				const caption = document.createElement('span');
-				caption.className = 'ai-question-option-label';
-				caption.textContent = option.label;
-				copy.append(caption);
-				if (option.description) {
-					const description = document.createElement('span');
-					description.className = 'ai-question-option-description';
-					description.textContent = option.description;
-					copy.append(description);
-				}
-				label.append(input, copy);
-				options.append(label);
-			});
-			card.append(options);
-		}
-		let customInput = null;
-		if (spec.allowCustom) {
-			const wrap = document.createElement('label');
-			wrap.className = 'ai-question-custom';
-			const label = document.createElement('span');
-			label.className = 'ai-question-custom-label';
-			label.textContent = spec.customLabel;
-			customInput = document.createElement('input');
-			customInput.type = 'text';
-			customInput.className = 'ai-question-custom-input';
-			customInput.placeholder = spec.placeholder;
-			customInput.maxLength = 500;
-			customInput.autocomplete = 'off';
-			wrap.append(label, customInput);
-			card.append(wrap);
-		}
-		const error = document.createElement('div');
-		error.className = 'ai-question-error';
-		error.hidden = true;
-		const actions = document.createElement('div');
-		actions.className = 'ai-question-actions';
-		const submit = document.createElement('button');
-		submit.type = 'button';
-		submit.className = 'ai-question-submit';
-		submit.textContent = '发送回答';
-		const hint = document.createElement('span');
-		hint.className = 'ai-question-hint';
-		hint.textContent = '选择选项，或在文本框手动输入后发送';
-		const submitAnswer = () => {
-			if (card.classList.contains('answered'))
-				return;
-			if (pbAiBusy) {
-				notify('请等待当前对话回复完成后再回答。');
-				return;
-			}
-			const selected = [...card.querySelectorAll('.ai-question-option input:checked')]
-				.map(input => spec.options[Number(input.value)]?.label || '')
-				.filter(Boolean);
-			const custom = customInput ? customInput.value.trim() : '';
-			const parts = [...selected];
-			if (custom)
-				parts.push(custom);
-			if (!parts.length) {
-				error.hidden = false;
-				error.textContent = '请选择一个选项，或输入你的回答。';
-				(spec.allowCustom ? customInput : submit)?.focus();
-				return;
-			}
-			error.hidden = true;
-			const answer = parts.join('；').slice(0, 2000);
-			pbAiSetQuestionAnswered(card, answer);
-			void pbSendAiMessage(answer);
 		};
-		submit.addEventListener('click', submitAnswer);
-		customInput?.addEventListener('keydown', (event) => {
-			if (event.key === 'Enter' && !event.isComposing) {
-				event.preventDefault();
-				submitAnswer();
+		if (extracted.parseError) {
+			showCardError(extracted.parseError);
+			return;
+		}
+		if (rawQuestions.length > 8) {
+			showCardError('Agent 一次最多只能提出 8 个问题。');
+			return;
+		}
+		const specs = [];
+		for (let index = 0; index < rawQuestions.length; index++) {
+			const spec = pbAiQuestionSpec(rawQuestions[index]);
+			if (spec.error) {
+				showCardError(`第 ${index + 1} 题：${spec.error}`);
+				return;
 			}
-		});
-		actions.append(submit, hint);
-		card.append(error, actions);
+			specs.push(spec);
+		}
+		if (!specs.length)
+			return;
+		const isBatch = specs.length > 1;
+		const answers = specs.map(() => ({ selected: [], custom: '', answer: '' }));
+		let stepIndex = 0;
+		const renderStep = () => {
+			const spec = specs[stepIndex];
+			const saved = answers[stepIndex];
+			card.replaceChildren();
+			card.classList.toggle('ai-question-batch', isBatch);
+			const head = document.createElement('div');
+			head.className = 'ai-question-head';
+			const tag = document.createElement('span');
+			tag.className = 'ai-question-tag';
+			tag.textContent = 'Agent 提问';
+			head.append(tag);
+			if (isBatch) {
+				const progress = document.createElement('span');
+				progress.className = 'ai-question-progress';
+				progress.textContent = `第 ${stepIndex + 1} / ${specs.length} 题`;
+				head.append(progress);
+			}
+			if (spec.multiple) {
+				const multiple = document.createElement('span');
+				multiple.className = 'ai-question-mode';
+				multiple.textContent = '可多选';
+				head.append(multiple);
+			}
+			const state = document.createElement('span');
+			state.className = 'ai-question-state';
+			state.textContent = '待回答';
+			head.append(state);
+			card.append(head);
+			const text = document.createElement('div');
+			text.className = 'ai-question-text';
+			text.textContent = spec.text;
+			card.append(text);
+			const error = document.createElement('div');
+			error.className = 'ai-question-error';
+			error.hidden = true;
+			if (spec.options.length) {
+				const options = document.createElement('div');
+				options.className = 'ai-question-options';
+				const groupName = `pb-ai-question-${++pbAiQuestionSerial}`;
+				spec.options.forEach((option, index) => {
+					const label = document.createElement('label');
+					label.className = 'ai-question-option';
+					const input = document.createElement('input');
+					input.type = spec.multiple ? 'checkbox' : 'radio';
+					if (!spec.multiple)
+						input.name = groupName;
+					input.value = String(index);
+					input.checked = saved.selected.includes(index);
+					input.addEventListener('change', () => { error.hidden = true; });
+					const copy = document.createElement('span');
+					copy.className = 'ai-question-option-copy';
+					const caption = document.createElement('span');
+					caption.className = 'ai-question-option-label';
+					caption.textContent = option.label;
+					copy.append(caption);
+					if (option.description) {
+						const description = document.createElement('span');
+						description.className = 'ai-question-option-description';
+						description.textContent = option.description;
+						copy.append(description);
+					}
+					label.append(input, copy);
+					options.append(label);
+				});
+				card.append(options);
+			}
+			let customInput = null;
+			if (spec.allowCustom) {
+				const wrap = document.createElement('label');
+				wrap.className = 'ai-question-custom';
+				const label = document.createElement('span');
+				label.className = 'ai-question-custom-label';
+				label.textContent = spec.customLabel;
+				customInput = document.createElement('input');
+				customInput.type = 'text';
+				customInput.className = 'ai-question-custom-input';
+				customInput.placeholder = spec.placeholder;
+				customInput.maxLength = 500;
+				customInput.autocomplete = 'off';
+				customInput.value = saved.custom || '';
+				customInput.addEventListener('input', () => { error.hidden = true; });
+				wrap.append(label, customInput);
+				card.append(wrap);
+			}
+			const actions = document.createElement('div');
+			actions.className = 'ai-question-actions';
+			const collectCurrent = () => {
+				const selected = [...card.querySelectorAll('.ai-question-option input:checked')]
+					.map(input => Number(input.value))
+					.filter(index => Number.isInteger(index) && Boolean(spec.options[index]));
+				const custom = customInput ? customInput.value.trim() : '';
+				const answer = [...selected.map(index => spec.options[index].label), ...(custom ? [custom] : [])]
+					.join('；').slice(0, 2000);
+				return { selected, custom, answer };
+			};
+			const submit = document.createElement('button');
+			submit.type = 'button';
+			submit.className = 'ai-question-submit';
+			submit.textContent = !isBatch ? '发送回答' : (stepIndex < specs.length - 1 ? '下一题' : '提交回答');
+			const hint = document.createElement('span');
+			hint.className = 'ai-question-hint';
+			hint.textContent = !isBatch
+				? '选择选项，或在文本框手动输入后发送'
+				: (stepIndex < specs.length - 1 ? '回答后点击「下一题」；全部回答完后统一提交' : '这是最后一题；提交后会把全部回答一起发送给 AI');
+			const primaryAction = () => {
+				if (card.classList.contains('answered'))
+					return;
+				if (pbAiBusy) {
+					notify('请等待当前对话回复完成后再回答。');
+					return;
+				}
+				const collected = collectCurrent();
+				if (!collected.answer) {
+					error.hidden = false;
+					error.textContent = '请选择一个选项，或输入你的回答。';
+					(spec.allowCustom ? customInput : submit)?.focus();
+					return;
+				}
+				error.hidden = true;
+				answers[stepIndex] = collected;
+				if (isBatch && stepIndex < specs.length - 1) {
+					stepIndex++;
+					renderStep();
+					return;
+				}
+				if (isBatch) {
+					const missing = answers.findIndex(item => !item.answer);
+					if (missing >= 0) {
+						stepIndex = missing;
+						renderStep();
+						return;
+					}
+					const message = `我对以上问题的回答：\n${specs.map((item, index) => `${index + 1}. ${item.text}\n   回答：${answers[index].answer}`).join('\n')}`.slice(0, 8000);
+					pbAiSetQuestionAnswered(card, message);
+					void pbSendAiMessage(message);
+					return;
+				}
+				pbAiSetQuestionAnswered(card, collected.answer);
+				void pbSendAiMessage(collected.answer);
+			};
+			submit.addEventListener('click', primaryAction);
+			if (isBatch && stepIndex > 0) {
+				const previous = document.createElement('button');
+				previous.type = 'button';
+				previous.className = 'ai-question-prev';
+				previous.textContent = '上一题';
+				previous.addEventListener('click', () => {
+					if (pbAiBusy || card.classList.contains('answered'))
+						return;
+					answers[stepIndex] = collectCurrent();
+					stepIndex--;
+					renderStep();
+				});
+				actions.append(previous);
+			}
+			customInput?.addEventListener('keydown', (event) => {
+				if (event.key === 'Enter' && !event.isComposing) {
+					event.preventDefault();
+					primaryAction();
+				}
+			});
+			actions.append(submit, hint);
+			card.append(error, actions);
+			if (pbAiBusy || !pbAiConfig.configured)
+				card.querySelectorAll('input, button').forEach(control => { control.disabled = true; });
+		};
+		renderStep();
 		body.append(card);
-		if (pbAiBusy || !pbAiConfig.configured)
-			card.querySelectorAll('input, button').forEach(control => { control.disabled = true; });
 	}
-
 	function pbAiConversationTitle(messages) {
 		const firstUser = (messages || []).find(message => message.role === 'user');
 		const title = firstUser ? String(firstUser.content || '').replace(/\s+/g, ' ').trim() : '';

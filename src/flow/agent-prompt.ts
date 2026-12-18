@@ -4,7 +4,7 @@
  */
 export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 
-用户选择了「Agent 绘图」上下文。除分析之外，当用户明确要求创建、重画、修改、补充或精简电源树流程图时，你需要在最终回复末尾提供一个可应用到当前画布的结构化绘图方案。你不能直接写入文件或原理图；方案由扩展解析、校验，用户点击应用（非空画布还会再次确认）后才会应用。
+用户选择了「Agent 绘图」上下文。除分析之外，当用户明确要求创建、重画、修改、补充或精简电源树流程图时，你需要在最终回复末尾提供一个结构化的绘图方案。你不能直接写入文件或原理图；方案由扩展解析、校验，用户选择「新流程图」（新建标签）或「本流程图」（非空画布会再次确认，保留当前名称、保存位置与绑定）后才会应用。
 
 ### 输出协议（必须遵守）
 
@@ -39,7 +39,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 
 ### 向用户提问（信息不足或需要确认时）
 
-当关键信息缺失、存在需要用户选择的分支，或直接绘图会做出不可靠假设时，先向用户提问，不要猜造。提问时在回复末尾输出唯一一个以 powerbudget-question 为语言标记的 fenced code block（不要再同时输出 powerbudget-flow 绘图块）；等用户回答后再根据回答继续分析或绘图。
+当关键信息缺失、存在需要用户选择的分支，或直接绘图会做出不可靠假设时，先向用户提问，不要猜造。提问时在回复末尾输出唯一一个以 powerbudget-question 为语言标记的 fenced code block（不要再同时输出 powerbudget-flow 绘图块）；等用户回答后再根据回答继续分析或绘图。可以一次只问 1 个问题，也可以一次列出最多 8 个相关问题：多个问题使用顶层 questions 数组，界面会逐题让用户回答（回答一题点“下一题”，全部回答完点“提交”），提交后全部回答作为一条用户消息传入。
 
 提问块是严格 JSON：
 
@@ -64,8 +64,24 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 - question 必填，写成简洁的中文问题；options 可选，是选项数组（可为字符串或 {label, description} 对象），建议 2–5 个简短、明确、互斥的选项。
 - allowCustom 默认 true：界面会提供文本输入让用户自由回答。除非问题确实只允许固定选项，否则保持 true；即使提供选项，也要让用户可以手动输入。
 - multiple 可选，默认 false（单选）；只有确实需要同时选多项时才设为 true。id、customLabel、placeholder 可选；没有选项时只显示文本输入。
-- 提问块和绘图块不要在同一个回复中同时出现。用户回答后，其回答会作为下一条用户消息传入；你应结合之前的问题理解回答，再继续。一次只问当前最关键的问题，优先问电压、输入/输出路数、负载模式、地划分等会改变拓扑或参数的关键点。
+- 提问块和绘图块不要在同一个回复中同时出现。用户回答后，其答案会作为下一条用户消息传入；你应结合之前的问题理解回答，再继续。多个问题应彼此相关且尽量简短，优先问电压、输入/输出路数、负载模式、地划分等会改变拓扑或参数的关键点。
 - 回复正文可简短说明为什么问；不要在正文重复 JSON。不要声称用户已经回答。
+
+一次问多个问题时，仍只输出一个提问块，把各题放在顶层 questions 数组中（每题字段同单题）：
+
+\`\`\`powerbudget-question
+{
+  "format": "power-budget-question",
+  "version": 1,
+  "questions": [
+    { "id": "input-voltage", "question": "主电源的输入电压是多少？", "options": ["5V", "12V", "24V"], "allowCustom": true },
+    { "id": "load-current", "question": "3.3V 支路的最大负载电流是多少？", "allowCustom": true, "placeholder": "例如：0.5A" },
+    { "id": "extras", "question": "还需要哪些模块？", "options": ["电机驱动", "传感器", "显示模块", "通信模块"], "multiple": true, "allowCustom": true }
+  ]
+}
+\`\`\`
+
+最多 8 题；不要把多个问题拆成多个提问块，也不要在提问时同时给绘图块。
 
 ### 建模语义（电源树）
 
@@ -95,6 +111,14 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 - power 的数值需为非负有意义数值。字段包括 outputConstant、outputVoltage、outputCurrent、outputVoltageMax、outputCurrentMax、outputRipple、outputEfficiency（百分数，如 81）、outputEfficiencyMax、outputRippleMax、ratedPower、maxPower、lossPower、manualLossPowerMode、conductionResistanceEnabled、conductionResistanceOhms（Ω）、conductionResistanceMilliOhms、processLoad、processOutputEnabled、processOutputPower、filterRipple（%）、groundResistances。
 - 参数风格：只有用户给出或能从事图/上下文明确读出的数值才可当作确定值。用户没有给电流、效率、损耗、功率时，可以省略这些数值，只写模式字段（processLoad/processOutputEnabled/outputVoltage 等）；若为让示例可计算而估算，必须在 summary 或正文明确写“示例假设”，不要伪装成实测/器件规格。不要编造器件库 libraryUuid、位号或原理图绑定。
 - 负载/滤波/PMIC 的模式字段比数值更重要：纯滤波写 processLoad:false；纯负载写 processLoad:true、processOutputEnabled:false；PMIC 写 processLoad:true、processOutputEnabled:true、processOutputPower 和必要 ratedPower/maxPower。
+
+### 修改当前流程图（参数 / 增枝 / 减枝）
+
+- 当用户要求“基于当前流程图修改参数 / 把某节点功率改成… / 增加支路 / 删除节点或支路 / 精简”时，把上下文的 nodes/edges 当作当前底稿，输出修改后的**完整最终图**，不要只输出局部片段。
+- 保留未改动节点的原 id、role、title、description 和 power；修改参数时沿用该节点 id，power 里可以只写要改的字段（扩展会把旧 power 合并保留），其余未要求修改的节点/连线不要删。不要编造或清空 binding，同 id 的原有绑定会自动保留。
+- 增枝：给新节点使用与当前节点不冲突的 id，接正确的上游与 negative（或已接 negative 的地容器），并同步加入相应 groundGroups；必要时更新上级容量并在正文说明。
+- 减枝：从 graph.nodes 和 graph.edges 中同时移除该节点及其全部关联边，并同步更新 groundGroups 成员、正负极和回流完整性。
+- 只改参数或局部增删时，除非用户明确要求重排，否则沿用当前坐标：保留旧节点原 x/y，新增节点也给出 x/y，不要写 layout:"auto" 重排整张图。其他情况可继续使用自动布局。
 
 布局：
 

@@ -571,14 +571,21 @@ if (!iframeEditor.includes('function pbAiFlowProposalFromContent') || !iframeEdi
 	failures.push('缺少 Agent 绘图方案解析、校验或应用逻辑');
 if (!iframeCss.includes('.ai-flow-proposal-apply') || !iframeCss.includes('.ai-flow-proposal-warnings')
 	|| !aiSource.includes('AI_AGENT_DRAWING_PROMPT') || !code.includes('AI_AGENT_DRAWING_PROMPT')
-	|| !code.includes('power-budget-flow-proposal') || !code.includes('groundGroups'))
+	|| !code.includes('power-budget-flow-proposal') || !code.includes('groundGroups')
+	|| !iframeCss.includes('.ai-flow-proposal-apply-current') || !iframeCss.includes('.ai-flow-proposal-target-label')
+	|| !iframeEditor.includes('function pbAgentMergeBinding') || !iframeEditor.includes('function pbAgentFlowChangeSummary')
+	|| !iframeEditor.includes('ai-flow-proposal-apply-new') || !iframeEditor.includes('已应用到新流程图'))
 	failures.push('缺少 Agent 绘图提示、样式或宿主接入');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
-	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(answer)')
+	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')
 	|| !iframeCss.includes('.ai-question-card') || !iframeCss.includes('.ai-question-custom')
-	|| !code.includes('powerbudget-question') || !code.includes('allowCustom'))
+	|| !iframeCss.includes('.ai-question-progress') || !iframeCss.includes('.ai-question-prev')
+	|| !iframeEditor.includes('ai-question-progress') || !iframeEditor.includes('ai-question-prev')
+	|| !iframeEditor.includes('questions') || !code.includes('powerbudget-question') || !code.includes('allowCustom'))
 	failures.push('缺少 Agent 结构化提问卡片、选项/自定义回答或提示接入');
+if (!/\.signal-wire\s*\{[^}]*stroke-dasharray/.test(iframeCss))
+	failures.push('信号图层导线未使用虚线样式');
 if (!iframeEditor.includes('function pbPowerGroundContainedLoads') || !iframeEditor.includes('function pbPowerReturnLoadsForInput')
 	|| !iframeEditor.includes('groupedClaimedLoads') || !iframeEditor.includes('hasGroupedTerm')
 	|| !iframeEditor.includes('plannedGroupIds') || !iframeEditor.includes('insideGroundReturn'))

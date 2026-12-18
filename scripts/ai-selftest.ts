@@ -91,6 +91,10 @@ assert(agentSystem.includes('groundGroups') && agentSystem.includes('processLoad
 assert(agentSystem.includes('默认强制使用地网络') && agentSystem.includes('不要画地网络'), 'agent prompt should default to using ground containers');
 assert(agentSystem.includes('地网络到负极的汇总线') && agentSystem.includes('ground → negative')
 	&& agentSystem.includes('未独立连到 negative'), 'agent prompt should explain optional ground → negative return aggregation');
+assert(agentSystem.includes('一次列出最多 8 个相关问题') && agentSystem.includes('questions 数组'),
+	'agent prompt should support multi-question batches');
+assert(agentSystem.includes('修改当前流程图（参数 / 增枝 / 减枝）') && agentSystem.includes('不要只输出局部片段'),
+	'agent prompt should support parameter edits and branch add/remove');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');
