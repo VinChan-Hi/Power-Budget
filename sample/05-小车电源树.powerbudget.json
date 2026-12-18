@@ -463,7 +463,7 @@
         "from": "node-9",
         "to": "node-12",
         "layer": "signal",
-        "direction": "one-way",
+        "direction": "two-way",
         "geometry": {
           "d": "M 645 645 H 660 H 682.5 V 697.5 V 847.5 H 862.5 H 1050 V 690 V 675",
           "from": {
@@ -508,6 +508,9 @@
               "y": 847.5
             }
           ]
+        },
+        "signal": {
+          "protocol": "uart"
         }
       },
       {

@@ -100,6 +100,9 @@ assert(agentSystem.includes('修改当前流程图（参数 / 增枝 / 减枝）
 	'agent prompt should support parameter edits and branch add/remove');
 assert(agentSystem.includes('参考内置案例（referenceCases）') && agentSystem.includes('caseNumber 1–7')
 	&& agentSystem.includes('参考案例7'), 'agent prompt should explain built-in reference cases');
+assert(agentSystem.includes('信号方向是**弱约束**') && agentSystem.includes('双向代表双方互相通信')
+	&& agentSystem.includes('单向代表单向通信、采集、控制') && agentSystem.includes('UART') && agentSystem.includes('CAN'),
+	'agent prompt should explain weak signal-direction conventions');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');

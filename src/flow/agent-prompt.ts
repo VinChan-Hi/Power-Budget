@@ -103,6 +103,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 
 - 电源层用 layer="power"，方向只能是单向（可省略 direction）。代表从上级流向下级的功率路径。
 - 信号层用 layer="signal"，direction 可为 "one-way" 或 "two-way"；只用于控制、采集、通信等信号关系，不参与电压/功率计算。可用 signal 对象记录 protocol/control/acquisition/level 等，不要用 signal 边表示功率。
+  - 信号方向是**弱约束**（建模建议，不作为硬性校验）：**双向代表双方互相通信**；**单向代表单向通信、采集、控制**。单向例如 ADC 采集、PWM 控制、显示屏的单向数据、编码器/电机反馈等；双向例如双向 UART、CAN 通信等。请按实际主要用途选择方向，不要为了“看起来双向”虚构反向通路；没有依据的协议/电平留空，不要臆造。
 - 电源层连线不可为双向。除上述 ground → negative 回流汇总线外，边端点不得是 ground；不要画边到 ground 或从 ground 连到其他角色。
 - 常见拓扑：正极 → convert → process（滤波）→ convert … → process（负载/PMIC）→ negative。也允许正极直接分支给多个变换/处理节点。
 
@@ -138,7 +139,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 - 每个 edge.from / edge.to 都是 graph.nodes 中存在的 id（ground → negative 回流汇总线的 from 可以引用 groundGroups 的 id）；节点 id 唯一；role 合法。
 - 正极/负极存在（除用户明确只要一个局部片段外）；每个纯负载节点直接连到 negative，或位于已接 negative 的地容器内；没有给纯负载继续供下游；PMIC 的多路下游是 convert 节点。
 - 地网络容器为建议项：默认建议带至少 1 个 ground 容器（有多个地域时分别命名；没有分区需求时可统一用 GND 容器），但用户明确不要或需求无需分组时可以省略；不能把普通节点直接连到地容器或从地容器接收其他连线。
-- power 层没有 two-way；groundGroups 的成员存在且不是 ground 节点；ground 连线只能是 ground → negative 的 power 单向回流汇总线；没有电源边指向地网络容器或从 ground 连到其他角色。
+- power 层没有 two-way；signal 层只能是 one-way 或 two-way，方向语义仅作弱约束（双向=互相通信，单向=单向通信/采集/控制）；groundGroups 的成员存在且不是 ground 节点；ground 连线只能是 ground → negative 的 power 单向回流汇总线；没有电源边指向地网络容器或从 ground 连到其他角色。
 - 若参数没有把握，用文字说明假设或先提问；不要输出不合法 JSON。`;
 
 /**

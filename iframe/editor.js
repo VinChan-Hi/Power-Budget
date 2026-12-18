@@ -578,10 +578,13 @@
 			connectionLayerField.value = wireLayer;
 			connectionDirectionField.value = wireDirection;
 			connectionDirectionField.disabled = wireLayer === 'power';
-			connectionDirectionField.title = wireLayer === 'power' ? '电源层仅支持单向连线' : '';
+			connectionDirectionField.title = wireLayer === 'power' ? '电源层仅支持单向连线' : '双向代表双方互相通信；单向代表单向通信、采集、控制（弱约束）';
 			const directionHint = document.querySelector('#connection-direction-hint');
 			if (directionHint)
 				directionHint.hidden = wireLayer !== 'power';
+			const signalDirectionHint = document.querySelector('#connection-signal-direction-hint');
+			if (signalDirectionHint)
+				signalDirectionHint.hidden = wireLayer !== 'signal';
 		}
 
 		treeItems.replaceChildren();

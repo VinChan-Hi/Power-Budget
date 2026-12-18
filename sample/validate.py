@@ -337,6 +337,8 @@ def validate_file(path):
         direction = e.get("direction")
         if layer == "power" and direction != "one-way":
             err(f"{eid}: power 层必须是 one-way，实际 {direction!r}")
+        # 信号层单/双向只是弱语义约定（双向=互相通信，单向=单向通信/采集/控制），
+        # 这里只校验 direction 的取值合法，不强制与 protocol/control/acquisition 匹配。
         if layer == "signal" and direction not in ("one-way", "two-way"):
             err(f"{eid}: signal 层 direction 非法: {direction!r}")
         key = (layer, f, t)

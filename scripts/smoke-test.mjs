@@ -593,6 +593,9 @@ if (!iframeEditor.includes('function pbAiNormalizeContextType') || !iframeEditor
 	|| !aiSource.includes('AI_FULL_ACCESS_PROMPT') || !code.includes('AI_FULL_ACCESS_PROMPT')
 	|| !code.includes('readSchematicSnapshot') || !code.includes('applySchematicOperations'))
 	failures.push('缺少 0.7.0 的上下文归类、原理图读取/修改或开窗滚底接入');
+if (!iframeHtml.includes('connection-signal-direction-hint') || !iframeEditor.includes('connection-signal-direction-hint')
+	|| !iframeEditor.includes('双向代表双方互相通信；单向代表单向通信、采集、控制'))
+	failures.push('缺少信号层方向弱约束说明');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

@@ -994,6 +994,9 @@
           "fromOutward": 1,
           "toOutward": -1,
           "waypoints": []
+        },
+        "signal": {
+          "protocol": "can"
         }
       }
     ]

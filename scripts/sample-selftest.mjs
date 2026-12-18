@@ -123,10 +123,16 @@ if (!hasSignal(graphs.get(expectedFiles[0]), 'mcu', 'motor'))
 	failures.push('sample 01 must include PWM control and PWM input-capture on mcu -> motor');
 if (!hasSignal(graphs.get(expectedFiles[4]), 'node-12', 'node-10'))
 	failures.push('sample 05 must include PWM control and PWM input-capture on node-12 -> node-10');
+const car = graphs.get(expectedFiles[4]);
+const uartEdge = car?.edges?.find(edge => edge.id === 'connection-15' && edge.layer === 'signal');
+if (!uartEdge || uartEdge.from !== 'node-9' || uartEdge.to !== 'node-12'
+	|| uartEdge.direction !== 'two-way' || uartEdge.signal?.protocol !== 'uart')
+	failures.push('sample 05 must mark upper PC <-> MCU as two-way UART');
 const embodied = graphs.get(expectedFiles[5]);
+const canEdge = embodied?.edges?.find(edge => edge.id === 's-brain-mcu' && edge.layer === 'signal');
 if (embodied?.nodes?.filter(node => node.role === 'ground').length !== 3
-	|| !embodied?.edges?.some(edge => edge.layer === 'signal' && /^s-brain-mcu$/.test(edge.id || '')))
-	failures.push('sample 06 must include three ground containers and a brain <-> MCU signal');
+	|| !canEdge || canEdge.direction !== 'two-way' || canEdge.signal?.protocol !== 'can')
+	failures.push('sample 06 must include three ground containers and a two-way CAN brain <-> MCU signal');
 const all3v3 = graphs.get(expectedFiles[6]);
 const all3v3Ground = all3v3?.nodes?.find(node => node.role === 'ground');
 const all3v3Loads = all3v3?.nodes?.filter(node => node.role === 'process' && node.power?.processLoad) || [];
