@@ -169,7 +169,7 @@ Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读�
 }
 ```
 
-地网络是可选的背景容器：没有多种参考地时可以省略；需要区分 PGND/GND 等时，放置 `role: "ground"` 的背景节点，用矩形几何包含成员节点（不是用连线）。不要把节点连到 ground 节点，也不要为 groundGroups 再手写实际 ground 节点。
+地网络是背景参考容器：手工绘图可以按需省略，但 Agent 绘图默认每次都要至少使用一个地容器（即使只有一种普通地，也用统一的 `GND · 参考地` 包住相关节点），只有用户明确要求不要画地网络时才省略。需要区分 PGND/GND 等时，放置 `role: "ground"` 的背景节点，用矩形几何包含成员节点。不要把普通节点连到 ground；若要按地网络汇总回流，只允许从 ground 容器向 `negative` 画一条 power 单向线。内置 Agent 用 `groundGroups` 时不要为每组再手写实际 ground 节点，但可以让汇总线的 `from` 引用该组 id。
 
 `<lib>` 先通过 `powerBudgetSearchDevices` 查出来：
 

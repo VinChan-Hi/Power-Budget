@@ -2983,7 +2983,7 @@
 		for (const edge of edges) {
 			const from = byId.get(edge.from);
 			const to = byId.get(edge.to);
-			if (!from || !to || from.role === 'ground' || to.role === 'ground')
+			if (!from || !to)
 				continue;
 			const fromCenter = center(from);
 			const toCenter = center(to);
@@ -3024,6 +3024,7 @@
 		const warnings = [];
 		const byId = new Map(nodes.map(node => [node.id, node]));
 		const powerOut = new Map(nodes.map(node => [node.id, []]));
+		const groundReturnIds = new Set();
 		for (const edge of edges) {
 			if (edge.layer !== 'power')
 				continue;
@@ -3031,7 +3032,20 @@
 			if (!powerOut.has(edge.from) || !target)
 				continue;
 			powerOut.get(edge.from).push(target);
+			if (byId.get(edge.from)?.role === 'ground' && target.role === 'negative')
+				groundReturnIds.add(edge.from);
 		}
+		const insideGroundReturn = (node) => {
+			for (const groundId of groundReturnIds) {
+				const ground = byId.get(groundId);
+				if (!ground)
+					continue;
+				if (node.x < ground.x + ground.width && node.x + node.width > ground.x
+					&& node.y < ground.y + ground.height && node.y + node.height > ground.y)
+					return true;
+			}
+			return false;
+		};
 		if (!nodes.some(node => node.role === 'positive'))
 			warnings.push('没有正极电源入口节点。');
 		if (!nodes.some(node => node.role === 'negative'))
@@ -3049,7 +3063,7 @@
 				const downstream = outputs.filter(target => target.role !== 'negative');
 				if (load && !output && downstream.length)
 					warnings.push(`处理节点「${node.title}」是纯负载模式，却继续向后级供电；滤波请设 processLoad:false，PMIC 请启用 processOutputEnabled。`);
-				if (load && !output && !outputs.some(target => target.role === 'negative'))
+				if (load && !output && !outputs.some(target => target.role === 'negative') && !insideGroundReturn(node))
 					warnings.push(`纯负载节点「${node.title}」没有连到负极回流。`);
 				if (load && output && !(Number(spec.processOutputPower) > 0))
 					warnings.push(`处理节点「${node.title}」启用了输出功率，但 processOutputPower 未填写或为 0。`);
@@ -3157,6 +3171,15 @@
 			nodes.push(node);
 		}
 		const nodeById = new Map(nodes.map(node => [node.id, node]));
+		const plannedGroupIds = new Set();
+		if (Array.isArray(rawGroups)) {
+			for (let index = 0; index < rawGroups.length; index++) {
+				const group = rawGroups[index];
+				if (group && typeof group === 'object' && !Array.isArray(group))
+					plannedGroupIds.add(String(group.id ?? '').trim() || `ground-${index + 1}`);
+			}
+		}
+		const nodeRoleForEdge = id => nodeById.get(id)?.role || (plannedGroupIds.has(id) ? 'ground' : '');
 		const edges = [];
 		const edgeKeys = new Set();
 		for (let index = 0; index < graphInput.edges.length; index++) {
@@ -3165,13 +3188,16 @@
 				return fail(`graph.edges[${index}] 不是对象。`);
 			const from = String(raw.from ?? '').trim();
 			const to = String(raw.to ?? '').trim();
-			if (!nodeById.has(from) || !nodeById.has(to))
+			if ((!nodeById.has(from) && !plannedGroupIds.has(from)) || (!nodeById.has(to) && !plannedGroupIds.has(to)))
 				return fail(`连线 ${from || '(空)'} → ${to || '(空)'} 引用了不存在的节点。`);
-			if (nodeById.get(from).role === 'ground' || nodeById.get(to).role === 'ground')
-				return fail('地网络是背景容器，不能作为 power/signal 连线的端点；请改用 groundGroups。');
 			if (raw.layer !== undefined && raw.layer !== 'power' && raw.layer !== 'signal')
 				return fail(`连线 ${from} → ${to} 的 layer 非法：${raw.layer}`);
 			const layer = raw.layer === 'signal' ? 'signal' : 'power';
+			const fromRole = nodeRoleForEdge(from);
+			const toRole = nodeRoleForEdge(to);
+			if ((fromRole === 'ground' || toRole === 'ground')
+				&& !(fromRole === 'ground' && toRole === 'negative' && layer === 'power'))
+				return fail(`地网络容器只能用 power 单向连线接到负极回流（${from} → ${to} 不是 ground → negative）；其他连线请改用背景分组。`);
 			const direction = layer === 'signal' && raw.direction === 'two-way' ? 'two-way' : 'one-way';
 			if (layer === 'power' && raw.direction === 'two-way')
 				warnings.push(`电源层连线 ${from} → ${to} 已归一为单向。`);
@@ -5269,15 +5295,21 @@
 		return loads;
 	}
 
-	function pbPowerReturnCurrentForInput(model, inputId) {
+	function pbPowerReturnCurrentForInput(model, inputId, excludedLoads = null) {
 		const role = model.roles.get(inputId);
 		const spec = model.specs.get(inputId);
-		const loads = role === 'process' && spec.processLoad
-			? [inputId]
-			: pbPowerCollectReturnLoads(model, inputId, new Set(), 0, []);
+		const loadSet = new Set(pbPowerReturnLoadsForInput(model, inputId));
+		if (role === 'ground') {
+			for (const loadId of pbPowerGroundContainedLoads(model, inputId))
+				loadSet.add(loadId);
+		}
+		let loads = [...loadSet].sort(pbPowerCompareIds);
+		if (role === 'ground' && excludedLoads)
+			loads = loads.filter(loadId => !excludedLoads.has(loadId));
 		let minimum = 0;
 		let maximum = 0;
 		let count = 0;
+		const components = [];
 		for (const loadId of loads) {
 			const demand = pbPowerProcessDemand(model, loadId);
 			if (!(demand > 0))
@@ -5287,9 +5319,11 @@
 			if (!(voltageMin > 0))
 				continue;
 			const currentMax = demand / voltageMin;
-			minimum += voltageMax > 0 ? demand / voltageMax : currentMax;
+			const currentMin = voltageMax > 0 ? demand / voltageMax : currentMax;
+			minimum += currentMin;
 			maximum += currentMax;
 			count++;
+			components.push({ id: loadId, minimum: currentMin, maximum: currentMax });
 		}
 		if (!count) {
 			const isProcessLoad = role === 'process' && spec.processLoad;
@@ -5304,7 +5338,37 @@
 			if (currentMin !== undefined || currentMax !== undefined)
 				count = 1;
 		}
-		return { minimum, maximum, count, loads };
+		return { minimum, maximum, count, loads, components };
+	}
+
+	function pbPowerReturnLoadsForInput(model, inputId) {
+		const role = model.roles.get(inputId);
+		const spec = model.specs.get(inputId);
+		if (role === 'process' && spec?.processLoad)
+			return [inputId];
+		return pbPowerCollectReturnLoads(model, inputId, new Set(), 0, []);
+	}
+
+	function pbPowerGroundContainedLoads(model, groundId) {
+		// 地网络连到负极时，成员负载由容器矩形与负载节点的几何重叠决定（与界面“位于”一致）。
+		const groundNode = model.byId.get(groundId);
+		const groundRect = pbNodeRect(groundNode);
+		if (!groundRect)
+			return [];
+		const loads = [];
+		for (const node of model.nodes) {
+			const id = node.dataset.nodeId;
+			if (!id || id === groundId)
+				continue;
+			const role = model.roles.get(id);
+			const spec = model.specs.get(id);
+			if (role !== 'process' || !spec?.processLoad)
+				continue;
+			const rect = pbNodeRect(node);
+			if (rect && pbRectsOverlap(rect, groundRect))
+				loads.push(id);
+		}
+		return loads;
 	}
 
 	function pbPowerIsGroundHub(model, id) {
@@ -5779,15 +5843,50 @@
 
 	function pbPowerReturnHtml(model, id, spec, inputs) {
 		const isGroundHub = pbPowerIsGroundHub(model, id);
+		const isNegative = model.roles.get(id) === 'negative';
+		const independentLoads = new Set();
+		if (isNegative) {
+			for (const inputId of inputs) {
+				if (model.roles.get(inputId) === 'ground')
+					continue;
+				for (const loadId of pbPowerReturnLoadsForInput(model, inputId))
+					independentLoads.add(loadId);
+			}
+		}
+		const groupedClaimedLoads = new Set();
+		let hasGroupedTerm = false;
 		const rows = [];
 		const parts = [];
 		let totalMin = 0;
 		let totalMax = 0;
 		let hasCurrent = false;
 		for (const inputId of inputs) {
-			const current = pbPowerReturnCurrentForInput(model, inputId);
+			const grouped = isNegative && model.roles.get(inputId) === 'ground';
+			let current;
+			if (grouped) {
+				const excludedLoads = new Set(independentLoads);
+				for (const loadId of groupedClaimedLoads)
+					excludedLoads.add(loadId);
+				current = pbPowerReturnCurrentForInput(model, inputId, excludedLoads);
+				for (const loadId of current.loads)
+					groupedClaimedLoads.add(loadId);
+			}
+			else {
+				current = pbPowerReturnCurrentForInput(model, inputId);
+			}
+			if (grouped && current.count === 0)
+				continue;
 			const text = pbPowerFormatRange(current.minimum, current.maximum, 2);
-			parts.push(`${text} A`);
+			if (grouped) {
+				const components = current.components.length
+					? current.components.map(component => `${pbPowerFormatRange(component.minimum, component.maximum, 2)} A`)
+					: [`${text} A`];
+				parts.push(`(${components.join(' + ')})`);
+				hasGroupedTerm = true;
+			}
+			else {
+				parts.push(`${text} A`);
+			}
 			if (current.count > 0) {
 				totalMin += current.minimum;
 				totalMax += current.maximum;
@@ -5814,7 +5913,7 @@
 		let currentLabel;
 		if (!inputs.length || !hasCurrent)
 			currentLabel = '回流电流：0.00 A';
-		else if (parts.length === 1)
+		else if (parts.length === 1 && !hasGroupedTerm)
 			currentLabel = `回流电流：${parts[0]}`;
 		else
 			currentLabel = `回流电流：${parts.join(' + ')} = ${pbPowerFormatRange(totalMin, totalMax, 2)} A`;

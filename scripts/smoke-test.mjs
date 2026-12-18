@@ -579,6 +579,10 @@ if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.
 	|| !iframeCss.includes('.ai-question-card') || !iframeCss.includes('.ai-question-custom')
 	|| !code.includes('powerbudget-question') || !code.includes('allowCustom'))
 	failures.push('缺少 Agent 结构化提问卡片、选项/自定义回答或提示接入');
+if (!iframeEditor.includes('function pbPowerGroundContainedLoads') || !iframeEditor.includes('function pbPowerReturnLoadsForInput')
+	|| !iframeEditor.includes('groupedClaimedLoads') || !iframeEditor.includes('hasGroupedTerm')
+	|| !iframeEditor.includes('plannedGroupIds') || !iframeEditor.includes('insideGroundReturn'))
+	failures.push('缺少地网络到负极的回流电流分组、独立负载去重或 ground → negative 支持');
 if (!iframeHtml.includes('id="ai-new-chat"') || !iframeHtml.includes('id="ai-history-button"')
 	|| !iframeHtml.includes('id="ai-history-modal"'))
 	failures.push('缺少新对话 / 历史对话按钮或历史弹窗');
@@ -903,7 +907,7 @@ if (!syncedFlow.edges.some(edge => edge.layer === 'power' && edge.from === 'sync
 
 const sampleDir = path.join(root, 'sample');
 const sampleFiles = fs.existsSync(sampleDir) ? fs.readdirSync(sampleDir).filter(name => name.endsWith('.powerbudget.json')) : [];
-if (sampleFiles.length < 6 || !fs.existsSync(path.join(sampleDir, 'README.md'))
+if (sampleFiles.length < 7 || !fs.existsSync(path.join(sampleDir, 'README.md'))
 	|| !fs.existsSync(path.join(root, 'docs/power-tree-modeling.md')))
 	failures.push('缺少 0.6 电源树示例或建模文档');
 const expectedSampleFiles = [
@@ -913,14 +917,22 @@ const expectedSampleFiles = [
 	'04-PMIC多路供电.powerbudget.json',
 	'05-小车电源树.powerbudget.json',
 	'06-具身智能48V多路降压.powerbudget.json',
+	'07-全3.3V模块供电.powerbudget.json',
 ];
 if (expectedSampleFiles.some(name => !sampleFiles.includes(name)))
 	failures.push('电源树示例缺少中文命名的文件');
 const samples = await context.powerBudgetHost.invoke('getFlowSamples');
-if (!Array.isArray(samples) || samples.length !== 6
+if (!Array.isArray(samples) || samples.length !== 7
 	|| !expectedSampleFiles.every(name => samples.some(sample => sample.filename === name))
 	|| samples.some(sample => !sample.title || !Array.isArray(sample.payload?.graph?.nodes) || !sample.payload.graph.nodes.length))
-	failures.push('宿主 getFlowSamples 未返回 6 个中文命名的内置案例');
+	failures.push('宿主 getFlowSamples 未返回 7 个中文命名的内置案例');
+const all3v3Sample = samples.find(sample => sample.filename === '07-全3.3V模块供电.powerbudget.json');
+if (!all3v3Sample || all3v3Sample.payload.graph.nodes.length !== 14
+	|| all3v3Sample.payload.graph.edges.length !== 12
+	|| !all3v3Sample.payload.graph.edges.some(edge => edge.layer === 'power' && edge.from === 'gnd' && edge.to === 'neg')
+	|| all3v3Sample.payload.graph.nodes.filter(node => node.role === 'ground').length !== 1
+	|| all3v3Sample.payload.graph.nodes.filter(node => node.role === 'process' && node.power?.processLoad).length !== 8)
+	failures.push('全 3.3V 模块供电样例缺少 14 节点 / 8 负载 / GND → 负极回流汇总结构');
 const importStart = iframeEditor.indexOf('function pbImportFlow(');
 const importEnd = iframeEditor.indexOf('本地文件与工程绑定', importStart);
 const importBlock = importStart >= 0 ? iframeEditor.slice(importStart, importEnd > importStart ? importEnd : importStart + 2600) : '';

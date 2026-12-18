@@ -23,9 +23,10 @@ const expectedFiles = [
 	'04-PMIC多路供电.powerbudget.json',
 	'05-小车电源树.powerbudget.json',
 	'06-具身智能48V多路降压.powerbudget.json',
+	'07-全3.3V模块供电.powerbudget.json',
 ];
 if (files.length !== expectedFiles.length || expectedFiles.some(name => !files.includes(name)))
-	failures.push(`expected the six Chinese-named sample files, got ${files.join(', ')}`);
+	failures.push(`expected the seven Chinese-named sample files, got ${files.join(', ')}`);
 const graphs = new Map();
 
 for (const file of files) {
@@ -64,6 +65,10 @@ for (const file of files) {
 			failures.push(`${label}: portable sample ${node.id} should not carry schematic/device bindings`);
 	}
 	const groundNodes = nodes.filter(node => node.role === 'ground');
+	const returningGrounds = groundNodes.filter(area => edges.some(edge => edge.layer === 'power'
+		&& edge.from === area.id && byId.get(edge.to)?.role === 'negative'));
+	const insideReturningGround = node => returningGrounds.some(area => node.x < area.x + area.width
+		&& node.x + node.width > area.x && node.y < area.y + area.height && node.y + node.height > area.y);
 	for (const area of groundNodes) {
 		const members = nodes.filter(node => node.role !== 'ground'
 			&& node.x < area.x + area.width && node.x + node.width > area.x
@@ -78,8 +83,9 @@ for (const file of files) {
 			failures.push(`${label}: edge refers to missing node ${edge.from} -> ${edge.to}`);
 			continue;
 		}
-		if (from.role === 'ground' || to.role === 'ground')
-			failures.push(`${label}: ground container must not be an edge endpoint (${edge.from} -> ${edge.to})`);
+		if ((from.role === 'ground' || to.role === 'ground')
+			&& !(from.role === 'ground' && to.role === 'negative' && edge.layer === 'power'))
+			failures.push(`${label}: only ground -> negative power return edges may touch a ground container (${edge.from} -> ${edge.to})`);
 		if (edge.layer !== undefined && !['power', 'signal'].includes(edge.layer))
 			failures.push(`${label}: invalid layer ${edge.layer}`);
 		if (edge.layer !== 'signal' && edge.direction === 'two-way')
@@ -100,8 +106,8 @@ for (const file of files) {
 		if (load && !outputEnabled) {
 			if (downstream.some(target => target.role !== 'negative'))
 				failures.push(`${label}: pure-load process ${node.id} must not feed downstream nodes`);
-			if (!downstream.some(target => target.role === 'negative'))
-				failures.push(`${label}: pure-load process ${node.id} is not connected to negative`);
+			if (!downstream.some(target => target.role === 'negative') && !insideReturningGround(node))
+				failures.push(`${label}: pure-load process ${node.id} is not connected to negative or covered by a ground returning to negative`);
 		}
 		if (load && outputEnabled && !(Number(power.processOutputPower) > 0))
 			failures.push(`${label}: PMIC-like process ${node.id} needs processOutputPower`);
@@ -121,6 +127,17 @@ const embodied = graphs.get(expectedFiles[5]);
 if (embodied?.nodes?.filter(node => node.role === 'ground').length !== 3
 	|| !embodied?.edges?.some(edge => edge.layer === 'signal' && /^s-brain-mcu$/.test(edge.id || '')))
 	failures.push('sample 06 must include three ground containers and a brain <-> MCU signal');
+const all3v3 = graphs.get(expectedFiles[6]);
+const all3v3Ground = all3v3?.nodes?.find(node => node.role === 'ground');
+const all3v3Loads = all3v3?.nodes?.filter(node => node.role === 'process' && node.power?.processLoad) || [];
+if (!all3v3 || all3v3.nodes.length !== 14 || all3v3.edges.length !== 12
+	|| all3v3.nodes.filter(node => node.role === 'ground').length !== 1
+	|| all3v3Loads.length !== 8 || !all3v3Ground
+	|| !all3v3Loads.every(load => load.x < all3v3Ground.x + all3v3Ground.width && load.x + load.width > all3v3Ground.x
+		&& load.y < all3v3Ground.y + all3v3Ground.height && load.y + load.height > all3v3Ground.y)
+	|| !all3v3.edges.some(edge => edge.layer === 'power' && edge.from === all3v3Ground.id && edge.to === 'neg')
+	|| all3v3.nodes.find(node => node.id === 'buck33')?.power?.outputVoltage !== 3.3)
+	failures.push('sample 07 must be a 14-node all-3.3V network with 8 loads inside GND and a GND -> negative return edge');
 
 if (failures.length) {
 	console.error(`SAMPLE SELFTEST FAILED (${failures.length})`);

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Validate Power Budget 0.6.1 sample .powerbudget.json files.
+"""Validate Power Budget 0.6.4 sample .powerbudget.json files.
 
 Usage:
     python validate.py            # checks all *.powerbudget.json next to this file
@@ -56,6 +56,9 @@ EXPECTED_GROUNDS = {
         "dgnd": ["conv4812", "ups", "filter12", "conv1233", "brain", "mcu"],
         "gnd": ["conv485", "camera", "lidar"],
     },
+    "07-全3.3V模块供电.powerbudget.json": {
+        "gnd": ["buck33", "filter1", "filter2", "mcu1", "wifi2", "oled3", "key4", "buzzer5", "gyro6", "led7", "uart8"],
+    },
 }
 EXPECTED_NODE_COUNTS = {
     "01-5V电机与单片机.powerbudget.json": 7,
@@ -64,6 +67,7 @@ EXPECTED_NODE_COUNTS = {
     "04-PMIC多路供电.powerbudget.json": 9,
     "05-小车电源树.powerbudget.json": 14,
     "06-具身智能48V多路降压.powerbudget.json": 18,
+    "07-全3.3V模块供电.powerbudget.json": 14,
 }
 
 
@@ -322,8 +326,11 @@ def validate_file(path):
         if f == t:
             err(f"{eid}: 自环连线")
         fn, tn = nodes_by_id[f], nodes_by_id[t]
+        allowed_ground_return = (fn.get("role") == "ground" and tn.get("role") == "negative"
+                                 and e.get("layer") == "power")
         if fn.get("role") == "ground" or tn.get("role") == "ground":
-            err(f"{eid}: 连线不允许连接地网络容器 ({f} → {t})")
+            if not allowed_ground_return:
+                err(f"{eid}: 地网络容器只允许作为 ground → negative 的 power 回流汇总线起点 ({f} → {t})")
         layer = e.get("layer")
         if layer not in ("power", "signal"):
             err(f"{eid}: layer 非法: {layer!r}")
@@ -472,12 +479,25 @@ def validate_file(path):
         if e.get("layer") == "power" and e.get("from") in nodes_by_id and e.get("to") in nodes_by_id:
             power_out[e["from"]].append(e["to"])
             power_in[e["to"]].append(e["from"])
+    returning_grounds = set()
+    for nid, n in nodes_by_id.items():
+        if n.get("role") == "ground":
+            if power_in[nid]:
+                err(f"{nid}: 地网络容器不应有 power 输入")
+            for target in power_out[nid]:
+                if nodes_by_id.get(target, {}).get("role") == "negative":
+                    returning_grounds.add(nid)
+                else:
+                    err(f"{nid}: 地网络容器只能用 power 单向线接到 negative（{nid} → {target}）")
+
+    def inside_returning_ground(nid):
+        source_rect = rect(nodes_by_id[nid])
+        return any(overlap(rect(nodes_by_id[gid]), source_rect) for gid in returning_grounds)
+
     for nid, n in nodes_by_id.items():
         role = n.get("role")
         spec = n.get("power") or {}
         if role == "ground":
-            if power_out[nid] or power_in[nid]:
-                err(f"{nid}: 地网络容器不应连接 power 连线")
             continue
         if role == "positive":
             if not power_out[nid]:
@@ -493,8 +513,8 @@ def validate_file(path):
             load = spec.get("processLoad", True)
             output_enabled = bool(spec.get("processOutputEnabled", False))
             if load and not output_enabled:
-                if not power_out[nid]:
-                    err(f"{nid}: 负载节点没有汇入负极回流（应连到 negative）")
+                if not power_out[nid] and not inside_returning_ground(nid):
+                    err(f"{nid}: 负载节点没有汇入负极回流（应直接连 negative，或位于已接 negative 的地容器内）")
                 for target in power_out[nid]:
                     if nodes_by_id[target].get("role") != "negative":
                         err(f"{nid}: 纯负载节点只能连向 negative（{nid} → {target}）")
@@ -631,7 +651,7 @@ def main():
             for e in errors:
                 print("  [FAIL] " + e)
         else:
-            print("  [PASS] JSON/format, unique ids, endpoints, power direction, no ground edges,")
+            print("  [PASS] JSON/format, unique ids, endpoints, power direction, ground return rule,")
             print("         container membership & non-overlap, canvas/grid, geometry & route clearance")
     print("=" * 78)
     expected_files = set(EXPECTED_NODE_COUNTS)

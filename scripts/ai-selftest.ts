@@ -89,6 +89,8 @@ const agentSystem = JSON.parse(requests[0].data).messages[0].content;
 assert(agentSystem.includes('Agent 绘图模式') && agentSystem.includes('powerbudget-flow'), 'agent mode should include the drawing protocol');
 assert(agentSystem.includes('groundGroups') && agentSystem.includes('processLoad'), 'agent prompt should include power-tree modeling rules');
 assert(agentSystem.includes('默认强制使用地网络') && agentSystem.includes('不要画地网络'), 'agent prompt should default to using ground containers');
+assert(agentSystem.includes('地网络到负极的汇总线') && agentSystem.includes('ground → negative')
+	&& agentSystem.includes('未独立连到 negative'), 'agent prompt should explain optional ground → negative return aggregation');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');
