@@ -574,8 +574,13 @@ if (!iframeCss.includes('.ai-flow-proposal-apply') || !iframeCss.includes('.ai-f
 	|| !code.includes('power-budget-flow-proposal') || !code.includes('groundGroups')
 	|| !iframeCss.includes('.ai-flow-proposal-apply-current') || !iframeCss.includes('.ai-flow-proposal-target-label')
 	|| !iframeEditor.includes('function pbAgentMergeBinding') || !iframeEditor.includes('function pbAgentFlowChangeSummary')
-	|| !iframeEditor.includes('ai-flow-proposal-apply-new') || !iframeEditor.includes('已应用到新流程图'))
+	|| !iframeEditor.includes('ai-flow-proposal-apply-new') || !iframeEditor.includes('已应用到新流程图')
+	|| !iframeEditor.includes('function pbAiCompactReferenceCase') || !iframeEditor.includes('function pbAiLoadReferenceCases')
+	|| !iframeEditor.includes('referenceCaseCount') || !iframeEditor.includes('referenceCases')
+	|| !code.includes('referenceCases'))
 	failures.push('缺少 Agent 绘图提示、样式或宿主接入');
+if (iframeEditor.includes('ai-flow-proposal-hint') || iframeCss.includes('.ai-flow-proposal-hint'))
+	failures.push('应用目标下方的小字提示应已移除');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')
@@ -586,6 +591,10 @@ if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.
 	failures.push('缺少 Agent 结构化提问卡片、选项/自定义回答或提示接入');
 if (!/\.signal-wire\s*\{[^}]*stroke-dasharray/.test(iframeCss))
 	failures.push('信号图层导线未使用虚线样式');
+if (!iframeHtml.includes('参考案例7，帮我绘制STM32的3.3V电源树。')
+	|| !iframeHtml.includes('帮我用DRV8833绘制12V电机驱动电路。')
+	|| !iframeEditor.includes('描述要绘制和修改的电源树，或评审当前电源树。'))
+	failures.push('欢迎页建议项或 Agent 输入框提示未更新');
 if (!iframeEditor.includes('function pbPowerGroundContainedLoads') || !iframeEditor.includes('function pbPowerReturnLoadsForInput')
 	|| !iframeEditor.includes('groupedClaimedLoads') || !iframeEditor.includes('hasGroupedTerm')
 	|| !iframeEditor.includes('plannedGroupIds') || !iframeEditor.includes('insideGroundReturn'))

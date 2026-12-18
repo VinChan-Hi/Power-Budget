@@ -325,7 +325,6 @@ button { color: inherit; }
 .ai-flow-proposal-apply-current { border-color: #d8dde2; background: #ffffff; color: #7c858e; font-weight: 500; }
 .ai-flow-proposal-apply-current:hover { border-color: #c5ccd3; background: #f5f6f7; color: #626c75; }
 .ai-flow-proposal-apply:disabled { opacity: .45; cursor: not-allowed; }
-.ai-flow-proposal-hint { flex: 1 1 auto; color: #9a8a6a; font-size: 9px; line-height: 1.45; }
 .ai-flow-proposal-error { border-color: #e3a4a4; background: #fff4f4; color: #a9444f; }
 .ai-flow-proposal-error .ai-flow-proposal-error-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-question-card { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border: 1px solid #aacbd8; border-radius: 8px; background: #f2fafc; color: #314f5f; font-size: 10px; line-height: 1.55; }

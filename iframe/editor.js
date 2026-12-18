@@ -75,6 +75,7 @@
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
 	let pbAiContextType = 'flow';
+	let pbAiReferenceCasesPromise = null;
 	let pbAiMarkdownRenderer = null;
 	let toastTimer;
 	let textPromptResolver = null;
@@ -2382,7 +2383,7 @@
 		if (!pbAiConfig.configured)
 			input.placeholder = '使用预算助手前请先配置…';
 		else if (pbAiContextType === 'agentFlow')
-			input.placeholder = '描述要绘制或修改的电源树，例如：把电机驱动 maxPower 改成 20W，或新增 3.3V 传感器支路…';
+			input.placeholder = '描述要绘制和修改的电源树，或评审当前电源树。';
 		else
 			input.placeholder = '询问电源预算相关问题…';
 	}
@@ -2696,14 +2697,87 @@
 		};
 	}
 
-	function pbAiAgentFlowContext(data) {
+	function pbAiCompactReferenceCase(sample, index) {
+		const payload = sample?.payload && typeof sample.payload === 'object' ? sample.payload : (sample || {});
+		const graph = payload?.graph && typeof payload.graph === 'object' ? payload.graph : {};
+		const allNodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+		const allEdges = Array.isArray(graph.edges) ? graph.edges : [];
+		const rectOf = node => ({
+			x: Number(node?.x),
+			y: Number(node?.y),
+			width: Number(node?.width),
+			height: Number(node?.height),
+		});
+		const overlaps = (a, b) => [a.x, a.y, a.width, a.height, b.x, b.y, b.width, b.height].every(Number.isFinite)
+			&& a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+		const nodes = allNodes.filter(node => node && typeof node === 'object' && node.id).map(node => {
+			const entry = {
+				id: String(node.id),
+				role: String(node.role || ''),
+				title: String(node.title || ''),
+			};
+			if (node.description)
+				entry.description = String(node.description);
+			if (node.power && typeof node.power === 'object' && Object.keys(node.power).length)
+				entry.power = JSON.parse(JSON.stringify(node.power));
+			return entry;
+		});
+		const edges = allEdges.filter(edge => edge && typeof edge === 'object' && edge.from && edge.to).map(edge => {
+			const entry = { from: String(edge.from), to: String(edge.to), layer: edge.layer === 'signal' ? 'signal' : 'power' };
+			if (edge.direction)
+				entry.direction = String(edge.direction);
+			if (edge.signal && typeof edge.signal === 'object')
+				entry.signal = JSON.parse(JSON.stringify(edge.signal));
+			return entry;
+		});
+		const grounds = allNodes.filter(node => node && node.role === 'ground').map(ground => {
+			const groundRect = rectOf(ground);
+			const members = allNodes.filter(node => node && node.role !== 'ground' && overlaps(rectOf(node), groundRect)).map(node => node.id);
+			return { id: String(ground.id || ''), title: String(ground.title || ''), members };
+		});
+		return {
+			caseNumber: index + 1,
+			id: String(sample?.id || payload?.project?.projectId || ''),
+			filename: String(sample?.filename || ''),
+			title: String(payload?.document?.title || sample?.title || ''),
+			nodeCount: nodes.length,
+			edgeCount: edges.length,
+			groundCount: grounds.length,
+			nodes,
+			edges,
+			grounds,
+		};
+	}
+
+	function pbAiLoadReferenceCases() {
+		if (pbAiReferenceCasesPromise)
+			return pbAiReferenceCasesPromise;
+		pbAiReferenceCasesPromise = (async () => {
+			try {
+				const response = await pbRequest('getFlowSamples');
+				if (!Array.isArray(response))
+					return [];
+				return response.map(pbAiCompactReferenceCase).filter(item => item.nodes.length > 0);
+			}
+			catch (error) {
+				pbLog(`参考案例读取失败：${String(error?.message || error)}`);
+				return [];
+			}
+		})();
+		return pbAiReferenceCasesPromise;
+	}
+
+	async function pbAiAgentFlowContext(data) {
 		const flow = pbAiFlowContext(data);
+		const referenceCases = await pbAiLoadReferenceCases();
 		return {
 			...flow,
 			contextType: 'agentFlow',
 			contextLabel: AI_CONTEXT_LABELS.agentFlow,
 			agentMode: true,
 			applyMode: 'replace',
+			referenceCaseCount: referenceCases.length,
+			referenceCases,
 		};
 	}
 
@@ -3404,12 +3478,9 @@
 		currentButton.className = 'ai-flow-proposal-apply ai-flow-proposal-apply-current';
 		currentButton.textContent = '本流程图';
 		currentButton.title = '应用到当前流程图，保留名称、保存位置与已有绑定';
-		const hint = document.createElement('span');
-		hint.className = 'ai-flow-proposal-hint';
-		hint.textContent = '新流程图会新建标签；本流程图保留名称与保存位置，非空画布会先确认';
 		newButton.addEventListener('click', () => { void pbAiApplyFlowProposal(newButton, warnings, proposal, 'new'); });
 		currentButton.addEventListener('click', () => { void pbAiApplyFlowProposal(currentButton, warnings, proposal, 'current'); });
-		actions.append(targetLabel, newButton, currentButton, hint);
+		actions.append(targetLabel, newButton, currentButton);
 		card.append(actions);
 		body.append(card);
 		if (pbAiBusy)

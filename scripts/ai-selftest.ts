@@ -75,6 +75,7 @@ assert(req.options.headers.Authorization === 'Bearer sk-test', 'authorization he
 const body = JSON.parse(req.data);
 assert(body.model === 'model-b', 'model should be sent');
 assert(body.messages[0].role === 'system' && body.messages[0].content.includes('当前上下文'), 'system context should be included');
+assert(body.messages[0].content.includes('referenceCases'), 'system prompt should mention built-in reference cases');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
 assert(!body.messages[0].content.includes('power-budget-flow-proposal'), 'normal chat should not include the agent drawing prompt');
 
@@ -95,6 +96,8 @@ assert(agentSystem.includes('一次列出最多 8 个相关问题') && agentSyst
 	'agent prompt should support multi-question batches');
 assert(agentSystem.includes('修改当前流程图（参数 / 增枝 / 减枝）') && agentSystem.includes('不要只输出局部片段'),
 	'agent prompt should support parameter edits and branch add/remove');
+assert(agentSystem.includes('参考内置案例（referenceCases）') && agentSystem.includes('caseNumber 1–7')
+	&& agentSystem.includes('参考案例7'), 'agent prompt should explain built-in reference cases');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');
