@@ -1089,6 +1089,9 @@ const expectedSampleFiles = [
 ];
 if (expectedSampleFiles.some(name => !sampleFiles.includes(name)))
 	failures.push('电源树示例缺少中文命名的文件');
+const sampleReadme = fs.readFileSync(path.join(sampleDir, 'README.md'), 'utf8');
+if (!sampleReadme.includes('| 文件 | 标题 | 演示重点 |') || sampleReadme.includes('对应截图') || sampleReadme.includes('截图'))
+	failures.push('sample/README 不应再引用未随仓库提供的截图');
 const samples = await context.powerBudgetHost.invoke('getFlowSamples');
 if (!Array.isArray(samples) || samples.length !== 7
 	|| !expectedSampleFiles.every(name => samples.some(sample => sample.filename === name))

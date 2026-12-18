@@ -89,7 +89,9 @@ assert(requests.length === 1, 'agent mode should make one chat request');
 const agentSystem = JSON.parse(requests[0].data).messages[0].content;
 assert(agentSystem.includes('分析与绘电源树模式') && agentSystem.includes('powerbudget-flow'), 'agent mode should include the drawing protocol');
 assert(agentSystem.includes('groundGroups') && agentSystem.includes('processLoad'), 'agent prompt should include power-tree modeling rules');
-assert(agentSystem.includes('默认强制使用地网络') && agentSystem.includes('不要画地网络'), 'agent prompt should default to using ground containers');
+assert(agentSystem.includes('默认建议使用地网络（非强制）') && agentSystem.includes('不要画地网络')
+	&& agentSystem.includes('它不是硬性要求'), 'agent prompt should recommend but not force ground containers');
+assert(!agentSystem.includes('默认强制使用地网络'), 'agent prompt should not force ground containers');
 assert(agentSystem.includes('地网络到负极的汇总线') && agentSystem.includes('ground → negative')
 	&& agentSystem.includes('未独立连到 negative'), 'agent prompt should explain optional ground → negative return aggregation');
 assert(agentSystem.includes('一次列出最多 8 个相关问题') && agentSystem.includes('questions 数组'),

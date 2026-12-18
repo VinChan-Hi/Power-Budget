@@ -94,7 +94,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
   - 滤波/检测/分配模式：processLoad=false。相当于导线或十字路口，自动继承上级电压和电流；可一对多继续向后级供电。不要给它写不同的输出电压。
   - 负载模式：processLoad=true（缺省也是 true）。如果 processOutputEnabled=false，它是纯负载/漏极：没有可用电源输出，功率最多属于负载，**必须用 power 层单向连线接到 negative 实现闭环，不能再向其他节点供电**。如果 processOutputEnabled=true 且 processOutputPower>0，它是 PMIC 式“既耗电又给下级供电”的节点：上游接给它，outputVoltage 仍继承上级，再把它连接到多个 convert 节点表示多路稳压输出（例如 1.8V、1.2V、0.6V）；用 processOutputPower 表示输出功率，用 ratedPower/maxPower 表示自身负载。不要用 process 节点实现升压/降压等电压变化——下游一旦要改变电压，就应接 convert。
 - ground（地网络）：背景容器，用几何包含标记节点属于哪个参考地（PGND、GND、DGND、CHASSIS/机壳地等），不是负载，**不要从普通节点向 ground 画 power 边，也不要用地网络节点代替 negative**。
-- **默认强制使用地网络**：除非用户在本次要求中明确说“不要画地网络 / 不需要地网络节点”，否则每次生成或修改流程图都必须至少包含一个地网络容器；即使只有一种普通地、即使只是简单的一段电源链，也默认用一个统一的 GND · 参考地 容器包住相关节点，不能省略。有功率地与信号地等多个地时，用顶层 groundGroups 给不同容器指定成员。每个容器必须包含真实相关节点、不能为空。用顶层 groundGroups 声明每个容器包含哪些节点：
+- **默认建议使用地网络（非强制）**：地网络容器用于表达参考地分组，默认建议每次生成或修改流程图时带至少一个地网络容器；即使只有一种普通地，也可以用一个统一的 GND · 参考地 容器包住相关节点。它不是硬性要求：用户明确说“不要画地网络 / 不需要地网络节点”，或当前需求没必要分组时，可以省略。有功率地与信号地等多个地时，建议用顶层 groundGroups 给不同容器指定成员。每个容器必须包含真实相关节点、不能为空。用顶层 groundGroups 声明每个容器包含哪些节点：
   { "id": "gnd-33", "title": "GND · 3.3V 参考地", "nodes": ["ldo33", "mcu"] }
   入口支持 members 但不是首选。扩展会根据成员位置自动生成 ground 背景容器。每个成员必须是 graph 中非 ground 的节点 id；不要让一个 groundGroups 跨到无关支路。若仍提供 role=ground 的显式节点，则不要再用 groundGroups。
 - **地网络到负极的汇总线（可选）**：如果用户要求“地网络连到负极 / 按地网络汇总回流”，或你要复现该拓扑，允许且只允许从 ground 容器（含 groundGroups 的 id）向 negative 画一条 power 单向线 { "from": "dgnd", "to": "回流节点id", "layer": "power" }。此时该地域内未独立连到 negative 的负载回流会在负极公式里用括号分组，例如 (2.00 A + 1.00 A)；已独立连 negative 的负载不会重复计入该组。没有 ground→negative 线时，地容器只做背景分组，成员负载必须各自用 power 边连到 negative。不要从普通负载画边到 ground，也不要让 ground 接收其他连线。
@@ -137,7 +137,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 
 - 每个 edge.from / edge.to 都是 graph.nodes 中存在的 id（ground → negative 回流汇总线的 from 可以引用 groundGroups 的 id）；节点 id 唯一；role 合法。
 - 正极/负极存在（除用户明确只要一个局部片段外）；每个纯负载节点直接连到 negative，或位于已接 negative 的地容器内；没有给纯负载继续供下游；PMIC 的多路下游是 convert 节点。
-- 除非用户明确要求不画地网络，否则至少有 1 个 ground 容器；有多个地域时分别命名；没有分区需求时用统一的 GND 容器。
+- 地网络容器为建议项：默认建议带至少 1 个 ground 容器（有多个地域时分别命名；没有分区需求时可统一用 GND 容器），但用户明确不要或需求无需分组时可以省略；不能把普通节点直接连到地容器或从地容器接收其他连线。
 - power 层没有 two-way；groundGroups 的成员存在且不是 ground 节点；ground 连线只能是 ground → negative 的 power 单向回流汇总线；没有电源边指向地网络容器或从 ground 连到其他角色。
 - 若参数没有把握，用文字说明假设或先提问；不要输出不合法 JSON。`;
 
