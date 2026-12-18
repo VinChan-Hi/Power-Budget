@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.8.1
+
+- 开源准备版：README 顶部加入赛事话题标签；清理文档中的本机路径、样例的本地来源描述，以及 `scripts/cleanup-probe.js` 中硬编码的临时工程 UUID；`build/dist` 忽略本地导出的 `.powerbudget.json`。功能与 0.8.0 相同。
+
 ## 0.8.0
 
 - 原理图生成改为**图框自适应放置**：读取当前图页标题栏 `Width/Height`（缺失时回退到 `sheet` 图纸图元包围盒，再回退 A4），按 EDA 原理图 Y 向上翻转并把流程图节点包围盒铺进扣除边距、标题栏后的安全区；读取 `LIB_Symbol.getGeometry` 修正器件锚点与本体中心的偏移（不可用时自动回退）。回读时同一映射反算，`schematic.snapshot` 新增 `page` 区域/安全区/坐标方向。
