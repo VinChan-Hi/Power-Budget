@@ -1,8 +1,8 @@
-import { chatWithAi, getAiConfig, getAiHistory, getAiUserProfile, saveAiConfig, saveAiHistory } from '../src/flow/ai';
+import { chatWithAi, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
-let responder: () => Promise<any> = async () => ({ ok: true, status: 200, text: async () => '{}' });
+let responder: (...args: any[]) => Promise<any> = async () => ({ ok: true, status: 200, text: async () => '{}' });
 let environmentUser: any = { nickname: '测试昵称', username: 'test-username' };
 let environmentOffline = false;
 
@@ -17,12 +17,28 @@ let environmentOffline = false;
 	sys_ClientUrl: {
 		request: async (url: string, method: string, data: string, options: any) => {
 			requests.push({ url, method, data, options });
-			return responder();
+			return responder(url, method, data, options);
 		},
 	},
 	sys_Environment: {
 		getUserInfo: () => environmentUser,
 		isOfflineMode: () => environmentOffline,
+	},
+	lib_Device: {
+		search: async (keyword: string) => {
+			if (!String(keyword).includes('TPS55288'))
+				return [];
+			return [{
+				name: 'TPS55288',
+				uuid: 'dev-tps55288',
+				libraryUuid: 'lib-ti',
+				symbol: { uuid: 'sym-tps55288', libraryUuid: 'lib-ti', name: 'TPS55288' },
+				supplierId: 'C286257',
+				manufacturer: 'Texas Instruments',
+				description: '36V 16A Buck-Boost Converter',
+				footprint: { name: 'VQFN-32' },
+			}];
+		},
 	},
 };
 
@@ -76,6 +92,9 @@ const body = JSON.parse(req.data);
 assert(body.model === 'model-b', 'model should be sent');
 assert(body.messages[0].role === 'system' && body.messages[0].content.includes('当前上下文'), 'system context should be included');
 assert(body.messages[0].content.includes('referenceCases'), 'system prompt should mention built-in reference cases');
+assert(body.messages[0].content.includes('powerbudget-tool-call') && body.messages[0].content.includes('searchDevices')
+	&& body.messages[0].content.includes('webSearch') && body.messages[0].content.includes('webFetch'),
+	'system prompt should include component and web search tool protocol');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
 assert(!body.messages[0].content.includes('power-budget-flow-proposal'), 'normal chat should not include the agent drawing prompt');
 
@@ -106,6 +125,11 @@ assert(agentSystem.includes('信号方向是**弱约束**') && agentSystem.inclu
 assert(agentSystem.includes('连线走线与避障（必须遵守）') && agentSystem.includes('前方有节点必须绕行')
 	&& agentSystem.includes('A(x1,y1) → B(x1,y2) → C(x3,y2)') && agentSystem.includes('15~20 px'),
 	'agent prompt should require orthogonal obstacle-avoiding routes');
+assert(agentSystem.includes('辅助电源拓扑与压差') && agentSystem.includes('压差 ≤ 2V') && agentSystem.includes('压差 > 2V')
+	&& agentSystem.includes('7.4V→3.3V') && agentSystem.includes('DC-DC buck'),
+	'agent prompt should require LDO only when voltage drop is at most 2V');
+assert(agentSystem.includes('searchDevices') && agentSystem.includes('libraryUuid') && agentSystem.includes('不要为了凑绑定编造库 UUID'),
+	'agent prompt should bind real library ids found through search');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');
@@ -123,6 +147,9 @@ assert(fullAccessSystem.includes('完全权限模式') && fullAccessSystem.inclu
 	&& fullAccessSystem.includes('addNetFlag') && fullAccessSystem.includes('schematic.snapshot')
 	&& fullAccessSystem.includes('"operations"'),
 	'fullAccess context should include schematic read/modify protocols');
+assert(fullAccessSystem.includes('schematic.snapshot.page') && fullAccessSystem.includes('usable')
+	&& fullAccessSystem.includes('Y 向上') && fullAccessSystem.includes('所有坐标必须落在 usable 内'),
+	'fullAccess prompt should require reading schematic page bounds before placing');
 assert(fullAccessSystem.includes('分析与绘电源树模式') && fullAccessSystem.includes('powerbudget-flow'),
 	'fullAccess should also allow flowchart proposals');
 
@@ -138,6 +165,112 @@ assert(analysisOnlySystem.includes('电源分析') && analysisOnlySystem.include
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context, mode: 'assistant' });
 assert(!JSON.parse(requests[0].data).messages[0].content.includes('power-budget-flow-proposal'), 'assistant mode should stay analysis-only');
+
+// 自定义 Skill：配置导入、解析 frontmatter、仅在完全权限注入。
+assert(getAiSkills().length === 0, 'skills should start empty');
+const savedSkills = await saveAiSkills({
+	skills: [{
+		source: 'power-tree-helper/SKILL.md',
+		content: [
+			'---',
+			'name: power-tree-helper',
+			'description: >-',
+			'  Review voltage drop and',
+			'  propose a safe topology.',
+			'---',
+			'',
+			'# Power Tree Helper',
+			'When reviewing, calculate the LDO voltage drop and use SEARCH_DEVICE_FOR_BINDING.',
+		].join('\n'),
+	}],
+});
+assert(savedSkills.length === 1 && savedSkills[0].name === 'power-tree-helper'
+	&& savedSkills[0].description === 'Review voltage drop and propose a safe topology.'
+	&& savedSkills[0].chars === savedSkills[0].content.length
+	&& !savedSkills[0].content.startsWith('---'), 'SKILL.md frontmatter should be parsed and stripped');
+assert(getAiSkills().length === 1 && getAiSkills()[0].content.includes('SEARCH_DEVICE_FOR_BINDING'), 'saved skills should load back');
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '使用我的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const skillSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(skillSystem.includes('用户导入的自定义 Skills') && skillSystem.includes('<imported_skills>')
+	&& skillSystem.includes('power-tree-helper') && skillSystem.includes('SEARCH_DEVICE_FOR_BINDING')
+	&& skillSystem.includes('仅完全权限模式启用'), 'fullAccess should include imported skills in system prompt');
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '不要使用 Skill' }], context: { contextType: 'schematicFlow' } });
+const noSkillSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(!noSkillSystem.includes('<imported_skills>') && !noSkillSystem.includes('SEARCH_DEVICE_FOR_BINDING'),
+	'non-fullAccess contexts must not receive imported skills');
+await saveAiSkills({ skills: [] });
+assert(getAiSkills().length === 0, 'skills should be removable');
+
+// searchDevices → LIB_Device.search：工具调用块、回填结果、再次请求模型。
+let searchRound = 0;
+responder = async (url: string) => {
+	if (!String(url).includes('/chat/completions'))
+		return { ok: false, status: 500, text: async () => '' };
+	searchRound++;
+	const content = searchRound === 1
+		? ['正在查元件库。', '```powerbudget-tool-call', JSON.stringify({ tool: 'searchDevices', arguments: { keyword: 'TPS55288', limit: 3 } }), '```'].join('\n')
+		: '已找到 TPS55288（libraryUuid=lib-ti）。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mock-tool', choices: [{ message: { content } }] }) };
+};
+requests.length = 0;
+const searchChat = await chatWithAi({ messages: [{ role: 'user', content: '帮我查 TPS55288 元件' }], context: { contextType: 'schematicFlow' } });
+assert(searchChat.content === '已找到 TPS55288（libraryUuid=lib-ti）。', 'search tool loop should return final text without tool block');
+assert(searchChat.toolTrace?.length === 1 && searchChat.toolTrace[0].tool === 'searchDevices' && searchChat.toolTrace[0].ok,
+	'searchDevices tool should execute successfully');
+const searchData = searchChat.toolTrace[0].data as any;
+assert(searchData.results?.[0]?.name === 'TPS55288' && searchData.results[0].libraryUuid === 'lib-ti'
+	&& searchData.results[0].symbolUuid === 'sym-tps55288' && searchData.results[0].supplierId === 'C286257',
+	'searchDevices should map LIB_Device.search results with library/symbol ids');
+assert(requests.length === 2, 'search tool loop should make one follow-up AI request');
+const toolResultBody = JSON.parse(requests[1].data);
+assert(toolResultBody.messages.some((message: any) => message.role === 'user'
+	&& message.content.includes('TPS55288') && message.content.includes('lib-ti') && message.content.includes('symbolUuid')),
+	'tool result should be fed back to the model as an internal message');
+
+// webSearch → Bing RSS → webFetch → 网页正文；底层都走 sys_ClientUrl.request。
+let webRound = 0;
+const rss = '<?xml version="1.0"?><rss><channel><item><title>TPS55288 数据表</title>'
+	+ '<link>https://www.ti.com/product/TPS55288</link>'
+	+ '<description>36V 16A buck-boost converter &amp; datasheet</description></item></channel></rss>';
+responder = async (url: string) => {
+	if (String(url).includes('bing.com/search'))
+		return { ok: true, status: 200, headers: { get: () => 'application/rss+xml' }, text: async () => rss };
+	if (String(url).includes('www.ti.com/product/TPS55288'))
+		return {
+			ok: true,
+			status: 200,
+			headers: { get: () => 'text/html; charset=utf-8' },
+			text: async () => '<html><head><title>TPS55288 Spec</title></head><body><h1>TPS55288</h1><p>Input voltage 2.7V to 36V.</p><script>alert("ignore")</script></body></html>',
+		};
+	if (!String(url).includes('/chat/completions'))
+		return { ok: false, status: 500, text: async () => '' };
+	webRound++;
+	const content = webRound === 1
+		? ['先联网搜索。', '```powerbudget-tool-call', JSON.stringify({ tool: 'webSearch', arguments: { query: 'TPS55288 datasheet', maxResults: 3 } }), '```'].join('\n')
+		: webRound === 2
+			? ['读取 TI 页面。', '```powerbudget-tool-call', JSON.stringify({ tool: 'webFetch', arguments: { url: 'https://www.ti.com/product/TPS55288' } }), '```'].join('\n')
+			: '已查到 TI 页面：输入 2.7V–36V。来源：https://www.ti.com/product/TPS55288';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mock-web', choices: [{ message: { content } }] }) };
+};
+requests.length = 0;
+const webChat = await chatWithAi({ messages: [{ role: 'user', content: '帮我查 TPS55288 的输入电压范围' }], context: { contextType: 'schematicFlow' } });
+assert(webChat.content.includes('https://www.ti.com/product/TPS55288') && !webChat.content.includes('powerbudget-tool-call'),
+	'web tool loop should return cited final answer');
+assert(webChat.toolTrace?.length === 2 && webChat.toolTrace[0].tool === 'webSearch' && webChat.toolTrace[0].ok
+	&& webChat.toolTrace[1].tool === 'webFetch' && webChat.toolTrace[1].ok,
+	webChat.toolTrace?.[0]?.error || 'webSearch + webFetch tools should execute');
+const webSearchData = webChat.toolTrace[0].data as any;
+assert(webSearchData.engine === 'bing-rss' && webSearchData.results?.[0]?.url === 'https://www.ti.com/product/TPS55288'
+	&& webSearchData.results[0].snippet.includes('buck-boost'), 'webSearch should parse Bing RSS results');
+const webFetchData = webChat.toolTrace[1].data as any;
+assert(webFetchData.title === 'TPS55288 Spec' && webFetchData.text.includes('2.7V to 36V')
+	&& !webFetchData.text.includes('alert("ignore")'), 'webFetch should strip HTML/scripts and return readable text');
+assert(requests.some(request => request.url.includes('bing.com/search') && request.url.includes(encodeURIComponent('TPS55288 datasheet'))),
+	'webSearch should call sys_ClientUrl.request with the search query');
+assert(requests.some(request => request.url === 'https://www.ti.com/product/TPS55288'), 'webFetch should call sys_ClientUrl.request with the target URL');
+assert(requests.length === 5, 'web tool loop should make 3 AI + 2 network requests');
 
 responder = async () => ({
 	ok: false,

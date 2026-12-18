@@ -8,6 +8,7 @@
  */
 import type { FlowGraph } from './types';
 import extensionConfig from '../../extension.json' with { type: 'json' };
+import { chatWithAi, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, saveAiConfig, saveAiHistory, saveAiSkills } from './ai';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -25,7 +26,6 @@ import {
 	takePendingCircuitBinding,
 	validateCircuitBindings,
 } from './engine';
-import { chatWithAi, getAiConfig, getAiHistory, getAiUserProfile, saveAiConfig, saveAiHistory } from './ai';
 import { exportFlowchartPdf } from './pdf';
 import { listFlowSamples } from './samples';
 import {
@@ -382,11 +382,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 					);
 					if (typeof result === 'boolean')
 						done(result);
-					if (result && typeof result.then === 'function')
+					if (result && typeof result.then === 'function') {
 						result.then((value: any) => {
 							if (typeof value === 'boolean')
 								done(value);
 						}).catch(() => done(false));
+					}
 				}
 				catch {
 					done(false);
@@ -413,6 +414,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'aiSaveHistory':
 			return saveAiHistory(params ?? {});
+
+		case 'aiGetSkills':
+			return getAiSkills();
+
+		case 'aiSaveSkills':
+			return saveAiSkills(params ?? {});
 
 		case 'getFlowSamples':
 			return listFlowSamples();

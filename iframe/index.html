@@ -202,7 +202,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.7.3</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.8.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -296,6 +296,11 @@
 					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
 					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
+					<div class="ai-skill-config">
+						<div class="ai-skill-config-head"><div><strong>自定义 Skills</strong><span class="ai-skill-badge">仅「完全权限」生效</span></div><label class="secondary-button ai-skill-import-button" for="ai-skill-file">导入 SKILL.md…</label><input id="ai-skill-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden /></div>
+						<div class="pb-power-hint">导入自己的 SKILL.md 或 Markdown 技能说明，可一次多选同一 Skill 的参考文档。保存在本机扩展配置中，仅在「完全权限」上下文提供给 Agent；最多 6 个、合计 80000 字符。导入的是文本规则，不执行 Skill 附件脚本。</div>
+						<div class="ai-skill-list" id="ai-skill-list"></div>
+					</div>
 					<div class="ai-config-error" id="ai-config-error" hidden></div>
 					<div class="modal-actions"><button class="secondary-button" id="ai-config-cancel" type="button">取消</button><button class="primary-button" type="submit">保存</button></div>
 				</form>

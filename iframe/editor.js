@@ -56,6 +56,7 @@
 	const AI_REQUEST_MESSAGE_LIMIT = 24;
 	const AI_CONVERSATION_LIMIT = 30;
 	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
+	const AI_CHAT_TIMEOUT_MS = 720000;
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
 	const AI_CONTEXT_LABELS = {
@@ -94,6 +95,8 @@
 	let pbAiUserDisplayName = '用户';
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
+	let pbAiSkills = [];
+	let pbAiSkillsLoading = false;
 	let pbAiContextType = 'agentFlow';
 	let pbAiReferenceCasesPromise = null;
 	let pbAiMarkdownRenderer = null;
@@ -2429,8 +2432,143 @@
 		pbAiUpdateChatActions();
 	}
 
+	function pbRenderAiSkillList() {
+		const list = document.querySelector('#ai-skill-list');
+		if (!list)
+			return;
+		list.replaceChildren();
+		if (!pbAiSkills.length) {
+			const empty = document.createElement('div');
+			empty.className = 'ai-skill-empty';
+			empty.textContent = '尚未导入 Skill。可导入 SKILL.md 或 Markdown 技能说明；仅在「完全权限」生效。';
+			list.append(empty);
+			return;
+		}
+		for (const skill of pbAiSkills) {
+			const item = document.createElement('div');
+			item.className = 'ai-skill-item';
+			const main = document.createElement('div');
+			main.className = 'ai-skill-item-main';
+			const name = document.createElement('div');
+			name.className = 'ai-skill-name';
+			name.textContent = skill.name || '未命名 Skill';
+			name.title = name.textContent;
+			const meta = document.createElement('div');
+			meta.className = 'ai-skill-meta';
+			meta.textContent = [skill.source || '', `${Number(skill.chars) || String(skill.content || '').length} 字符`, skill.description || ''].filter(Boolean).join(' · ');
+			meta.title = meta.textContent;
+			main.append(name, meta);
+			const remove = document.createElement('button');
+			remove.type = 'button';
+			remove.className = 'ai-skill-remove';
+			remove.dataset.aiSkillRemove = String(skill.id || '');
+			remove.textContent = '移除';
+			remove.title = `移除 Skill：${skill.name || ''}`;
+			item.append(main, remove);
+			list.append(item);
+		}
+	}
+
+	async function pbLoadAiSkills() {
+		if (pbAiSkillsLoading)
+			return;
+		pbAiSkillsLoading = true;
+		try {
+			const list = await pbRequest('aiGetSkills');
+			pbAiSkills = Array.isArray(list) ? list : [];
+		}
+		catch (error) {
+			pbAiSkills = [];
+			pbLog(`读取自定义 Skill 失败：${String(error?.message || error)}`);
+		}
+		finally {
+			pbAiSkillsLoading = false;
+			pbRenderAiSkillList();
+		}
+	}
+
+	async function pbHandleAiSkillImport(event) {
+		const input = event?.target;
+		const files = [...(input?.files || [])];
+		if (input)
+			input.value = '';
+		if (!files.length || pbAiSkillsLoading)
+			return;
+		pbAiConfigError('');
+		if (files.length + pbAiSkills.length > 6) {
+			pbAiConfigError('最多导入 6 个 Skill，请先移除不需要的条目');
+			return;
+		}
+		const incoming = [];
+		for (const file of files) {
+			if (!/\.(?:md|markdown|txt)$/i.test(file.name)) {
+				pbAiConfigError(`只支持导入 .md / .markdown / .txt 文件：${file.name}`);
+				return;
+			}
+			if (file.size > 240000) {
+				pbAiConfigError(`文件「${file.name}」过大（上限 60000 字符），请精简后再导入`);
+				return;
+			}
+			let content = '';
+			try {
+				content = await file.text();
+			}
+			catch (error) {
+				pbAiConfigError(`读取文件「${file.name}」失败：${String(error?.message || error)}`);
+				return;
+			}
+			if (!content.trim()) {
+				pbAiConfigError(`文件「${file.name}」没有内容`);
+				return;
+			}
+			incoming.push({ source: file.name, content });
+		}
+		pbAiSkillsLoading = true;
+		try {
+			const merged = [...pbAiSkills];
+			for (const item of incoming) {
+				const index = merged.findIndex(skill => skill.source && skill.source === item.source);
+				if (index >= 0)
+					merged[index] = item;
+				else
+					merged.push(item);
+			}
+			const saved = await pbRequest('aiSaveSkills', { skills: merged });
+			pbAiSkills = Array.isArray(saved) ? saved : [];
+			pbRenderAiSkillList();
+			notify(`已导入 ${incoming.length} 个 Skill（仅「完全权限」生效）`);
+		}
+		catch (error) {
+			pbAiConfigError(String(error?.message || error));
+		}
+		finally {
+			pbAiSkillsLoading = false;
+		}
+	}
+
+	async function pbRemoveAiSkill(id) {
+		const skill = pbAiSkills.find(item => String(item.id || '') === String(id || ''));
+		if (!skill || pbAiSkillsLoading)
+			return;
+		pbAiConfigError('');
+		pbAiSkillsLoading = true;
+		try {
+			const saved = await pbRequest('aiSaveSkills', { skills: pbAiSkills.filter(item => String(item.id || '') !== String(id || '')) });
+			pbAiSkills = Array.isArray(saved) ? saved : [];
+			pbRenderAiSkillList();
+			notify(`已移除 Skill：${skill.name || '未命名 Skill'}`);
+		}
+		catch (error) {
+			pbAiConfigError(String(error?.message || error));
+		}
+		finally {
+			pbAiSkillsLoading = false;
+		}
+	}
+
 	async function pbOpenAiConfigModal() {
 		await pbLoadAiConfig();
+		await pbLoadAiSkills();
 		const modal = document.querySelector('#ai-config-modal');
 		if (!modal)
 			return;
@@ -3514,6 +3652,24 @@
 			}
 			if (node.role === 'negative' && outputs.length)
 				warnings.push(`负极回流节点「${node.title}」不应继续向后级供电。`);
+		}
+		const ldoPattern = /\bldo\b|线性稳压|linear\s+regulator/i;
+		for (const node of nodes) {
+			if (node.role !== 'convert' || !ldoPattern.test(`${node.title || ''} ${node.description || ''}`))
+				continue;
+			const vout = Number(node.power?.outputVoltage);
+			if (!Number.isFinite(vout))
+				continue;
+			const vinValues = edges
+				.filter(edge => edge.layer === 'power' && edge.to === node.id)
+				.map(edge => Number(byId.get(edge.from)?.power?.outputVoltage))
+				.filter(Number.isFinite);
+			if (!vinValues.length)
+				continue;
+			const vin = Math.max(...vinValues);
+			const drop = vin - vout;
+			if (drop > 2.0001)
+				warnings.push(`变换节点「${node.title}」是 LDO，但输入 ${Number(vin.toFixed(2))} V → 输出 ${Number(vout.toFixed(2))} V，压差约 ${Number(drop.toFixed(2))} V 大于 2V；建议改用 DC-DC buck（或合适的开关拓扑）。`);
 		}
 		return warnings;
 	}
@@ -5297,13 +5453,13 @@
 			pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
 		}
 		if (pending)
-			pending.textElement.textContent = '正在请求模型…';
+			pending.textElement.textContent = '正在请求模型（需要时会自动查元件库/联网，可能稍久）…';
 		try {
 			const result = await pbRequest('aiChat', {
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
 				mode: contextType === 'agentFlow' || contextType === 'fullAccess' ? 'agent' : 'assistant',
-			}, 180000);
+			}, AI_CHAT_TIMEOUT_MS);
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
 			const assistantIndex = pbAiConversation.length;
 			pbAiConversation.push({ role: 'assistant', content });
@@ -5446,6 +5602,12 @@
 	document.querySelector('#ai-config-close')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-cancel')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
+	document.querySelector('#ai-skill-file')?.addEventListener('change', (event) => void pbHandleAiSkillImport(event));
+	document.querySelector('#ai-skill-list')?.addEventListener('click', (event) => {
+		const button = event.target.closest?.('button[data-ai-skill-remove]');
+		if (button)
+			void pbRemoveAiSkill(button.dataset.aiSkillRemove);
+	});
 	document.querySelector('#ai-context-select')?.addEventListener('change', (event) => {
 		const value = String(event.target?.value || '');
 		pbAiSetContextType(value);

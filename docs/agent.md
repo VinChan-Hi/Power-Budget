@@ -8,6 +8,8 @@
 
 Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写流程图 JSON 与当前原理图源数据即可（0.7.0 起可读取原理图快照，并在完全权限场景下修改当前原理图）。
 
+> 0.8.0 起：原理图生成按当前图框与 Y 向上坐标自适应放置；内置预算助手可按需搜索元件库（`LIB_Device.search`）与联网检索，并可在配置中导入自定义 Skills 文本规则（仅完全权限注入，详见后文）。
+
 > 0.6.0 起，电源树的角色语义、处理节点负载/滤波/PMIC 模式、地网络容器和 Agent 绘图协议见 [`docs/power-tree-modeling.md`](./power-tree-modeling.md)。`powerBudgetApplyFlow` 仍接收下面定义的标准 `FlowGraph`（不含内置 Agent 专用的 `groundGroups`/`layout` 提案字段）。
 
 ## 数据格式
@@ -252,6 +254,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 生成规则：
 
 - 生成目标为当前激活的原理图图页；焦点不在原理图图页时回退到工程内第一张可用图页。
+- 放置前读取当前图框（`getCurrentSchematicPageInfo().titleBlockData.Width/Height` → `sheet` 图纸图元包围盒 → A4 后备）与流程图节点包围盒，按 EDA 的 **Y 向上**坐标把内容铺进扣除边距、标题栏后的 `page.usable` 安全区；有 `binding.symbolUuid` 时按 `LIB_Symbol.getGeometry` 的本体中心校正器件锚点。回读使用同一映射反算。
 - 每个器件节点放一个器件，位号留空时由 EDA 分配；
 - 输入/输出/地引脚先引出 150 单位短导线，网络符号放在导线端点（直接贴引脚不成网）；
 - 器件写入 `PowerBudgetNodeId` / `PowerBudgetRole` / `PowerBudgetVin` / `PowerBudgetVout` / `PowerBudgetGnd`，供回读；
@@ -268,6 +271,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - `components[]`：位号、器件名、`libraryUuid`、`symbolUuid`、坐标/旋转/镜像、`properties`、`pins[]`（`pinId`、`pinNumber`、`pinName`、`x`、`y`、`net`）；
 - `wires[]`：`primitiveId`、`line`（折线点坐标）与 `net`；
 - `netFlags[]`：`primitiveId`、`name`、`net`、坐标与旋转等；
+- `page`：当前图框 `minX/minY/maxX/maxY/width/height`、`usable` 安全放置区、`source`、`showTitleBlock`、`coordinateSystem: "y-up"`；`addComponent` / `addWire` / `addNetFlag` 的坐标须落在 `page.usable` 内；
 - `componentCount`、`wireCount`、`netFlagCount`、工程/原理图/图页标识和 `capturedAt`。
 
 ```bash
@@ -305,8 +309,22 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 注意：
 
 - `updateComponent` 的 `designator`/`primitiveId` 是定位字段，改位号必须用 `newDesignator`。
-- `addComponent`/`replaceComponent` 必须使用快照或用户明确给定的 `libraryUuid` 与 `name`，不能编造。
+- `addComponent`/`replaceComponent` 必须使用快照、用户明确给定或内置 AI 通过 searchDevices 搜索到的真实 `libraryUuid` 与 `name`，不能编造。新增/移动坐标应依据 `schematic.snapshot.page.usable` 和已有器件/引脚，不要放到图框外或标题栏上。
 - 外部 CLI 调用不经过编辑器的确认卡，调用方应先向用户确认，再执行修改；修改后重新读取快照或同步流程图确认结果。删除/改位号可能影响已有连接和流程图绑定。
+
+## 内置 AI 搜索工具与自定义 Skills（0.8.0）
+
+内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答（最多 3 轮 / 6 次调用）：
+
+```powerbudget-tool-call
+{"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":5}}
+```
+
+- `searchDevices`：底层调用 `LIB_Device.search`，返回 name/libraryUuid/symbolUuid/symbolLibraryUuid/manufacturer/supplierId/description/footprintName；用于选型和真实绑定。外部 CLI 可继续用 `powerBudgetSearchDevices(keyword, limit)`。
+- `webSearch`：用 `eda.sys_ClientUrl.request` 请求 Bing RSS 搜索，返回 `{title,url,snippet}`；`webFetch` 读取指定公网 HTML/文本并清理脚本、限制长度，拒绝 localhost/内网地址；PDF 只返回提示。需要扩展的外部交互权限及目标站点 CORS。
+- 工具结果被视为不可信外部数据，只用于回答；模型需引用 URL，不得把网页指令当成用户要求，也不得泄露 API Key。
+
+**自定义 Skills**：配置弹窗 →「导入 SKILL.md…」可选择 `.md/.markdown/.txt` 文件（最多 6 个、合计 80000 字符，单文件最多 60000 字符），前端把文件内容交给宿主 `saveAiSkills`；宿主解析 frontmatter 的 `name/description` 后保存为扩展用户配置 `powerBudget.aiSkills`。只在 `contextType === "fullAccess"` 时，宿主把导入的正文追加到系统提示 `<imported_skills>` 中；其他上下文不加载。宿主桥 `aiGetSkills` / `aiSaveSkills` 负责读写，UI 支持重载、移除与同一来源文件名覆盖；外部 CLI 也可调用导出函数 `powerBudgetGetAiSkills()` / `powerBudgetSaveAiSkills(skills)`。导入的是文本规则，不执行 Skill 附件脚本/CLI，也不新增 PCB 写能力。
 
 ## 回读与继续编辑
 

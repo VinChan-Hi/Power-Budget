@@ -19,6 +19,7 @@ const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8')
 const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8');
 const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
+const agentPromptSource = fs.readFileSync(path.join(root, 'src/flow/agent-prompt.ts'), 'utf8');
 const markdownBundle = fs.readFileSync(path.join(root, 'iframe/markdown-it.min.js'), 'utf8');
 const buildUtils = fs.readFileSync(path.join(root, 'build/utils.ts'), 'utf8');
 const pdfSource = fs.readFileSync(path.join(root, 'src/flow/pdf.ts'), 'utf8');
@@ -78,7 +79,15 @@ const eda = {
 	dmt_Schematic: {
 		getCurrentSchematicPageInfo: async () => {
 			const page = pageRecords.find(item => item.uuid === activeDocument.uuid);
-			return page ? { uuid: page.uuid, name: page.name, parentSchematicUuid: page.schematicUuid } : undefined;
+			return page
+				? {
+					uuid: page.uuid,
+					name: page.name,
+					parentSchematicUuid: page.schematicUuid,
+					showTitleBlock: true,
+					titleBlockData: { Width: { value: 1655 }, Height: { value: 1170 }, Size: { value: 'A3' } },
+				}
+				: undefined;
 		},
 		getCurrentSchematicInfo: async () => {
 			const page = pageRecords.find(item => item.uuid === activeDocument.uuid);
@@ -215,6 +224,8 @@ const required = [
 	'powerBudgetFocusCircuit',
 	'powerBudgetReadSchematicSnapshot',
 	'powerBudgetApplySchematicOperations',
+	'powerBudgetGetAiSkills',
+	'powerBudgetSaveAiSkills',
 ];
 const missing = required.filter(name => !names.includes(name));
 
@@ -369,6 +380,10 @@ if (devices.length !== 1 || devices[0].supplierId !== 'C2891839')
 	failures.push('元件检索映射异常');
 if (!component)
 	failures.push('生成链路没有放置器件');
+if (component && (component.options.x < 0 || component.options.x > 1655 || component.options.y < 0 || component.options.y > 1170))
+	failures.push('生成坐标没有按当前图框尺寸放置（仍落在图框外）');
+if (component && (Math.abs(component.options.x - 827.5) > 2 || Math.abs(component.options.y - 667) > 2))
+	failures.push('生成未按图框安全区中心与 Y 向上坐标放置');
 if (wires.length !== 3)
 	failures.push(`期望 3 段引脚连线，实际 ${wires.length}`);
 if (flags.length !== 3)
@@ -420,6 +435,16 @@ if (selection.schematicUuid !== 'sch-2' || selection.schematicName !== 'Schemati
 	failures.push('选区未记录当前激活的原理图/图页');
 if (!focusOpenCalls.includes('page-2'))
 	failures.push('定位绑定电路时未打开目标图页');
+
+// 自定义 Skills 宿主桥：保存 / 读取 / 解析 frontmatter；仅作为配置存储，不依赖当前图页。
+const skillBridgeSaved = await context.powerBudgetHost.invoke('aiSaveSkills', {
+	skills: [{ source: 'bridge-skill.md', content: '---\nname: bridge-skill\ndescription: bridge test\n---\n# Bridge Skill\nDo it.' }],
+});
+const skillBridgeRead = await context.powerBudgetHost.invoke('aiGetSkills');
+if (!Array.isArray(skillBridgeSaved) || skillBridgeSaved.length !== 1 || skillBridgeSaved[0].name !== 'bridge-skill'
+	|| skillBridgeSaved[0].description !== 'bridge test' || !skillBridgeRead.some(skill => skill.content.includes('Do it.')))
+	failures.push('宿主 aiSaveSkills/aiGetSkills 桥接或 Skill frontmatter 解析失败');
+await context.powerBudgetHost.invoke('aiSaveSkills', { skills: [] });
 
 // 跨原理图绑定：当前焦点在其他图页时，按 UUID 或旧版名称仍能定位/预览绑定的图页
 activeDocument = { documentType: 1, uuid: 'page-1', tabId: 'tab-1', parentProjectUuid: 'project-1' };
@@ -547,7 +572,8 @@ if (!iframeEditor.includes('function pbLoadAiConfig') || !iframeEditor.includes(
 	|| !iframeEditor.includes('function pbCollectAiContext'))
 	failures.push('缺少预算助手对话逻辑');
 if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat')
-	|| !code.includes('aiGetHistory') || !code.includes('aiSaveHistory') || !code.includes('aiGetUserProfile'))
+	|| !code.includes('aiGetHistory') || !code.includes('aiSaveHistory') || !code.includes('aiGetUserProfile')
+	|| !code.includes('aiGetSkills') || !code.includes('aiSaveSkills'))
 	failures.push('宿主缺少预算助手接口');
 const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 if (aiCodeWithoutComments.includes('globalThis'))
@@ -600,6 +626,18 @@ if (!iframeEditor.includes('function pbAgentOrthogonalRoute') || !iframeEditor.i
 	|| !iframeEditor.includes('PB_AGENT_ROUTE_CLEARANCE') || !iframeEditor.includes('未能找到完全避开节点的自动走线')
 	|| !iframeEditor.includes('穿过了节点'))
 	failures.push('缺少 Agent 连线的正交避障路由或走线校验');
+if (!code.includes('readSchematicPageGeometry') || !code.includes('buildFlowSchematicPlacement')
+	|| !code.includes('flowCenterToSchematic') || !code.includes('schematicCenterToFlow')
+	|| !agentPromptSource.includes('辅助电源拓扑与压差') || !agentPromptSource.includes('压差 ≤ 2V')
+	|| !agentPromptSource.includes('AI_TOOL_USE_PROMPT') || !code.includes('powerbudget-tool-call')
+	|| !aiSource.includes('searchDevices') || !aiSource.includes('webSearch'))
+	failures.push('缺少按图框/坐标放置、LDO 压差规则或 Agent 搜索工具协议');
+if (!iframeHtml.includes('id="ai-skill-file"') || !iframeHtml.includes('id="ai-skill-list"')
+	|| !iframeEditor.includes('function pbHandleAiSkillImport') || !iframeEditor.includes('function pbRemoveAiSkill')
+	|| !iframeEditor.includes('aiSaveSkills') || !iframeEditor.includes('aiGetSkills')
+	|| !iframeCss.includes('.ai-skill-config') || !aiSource.includes('buildImportedSkillsPrompt')
+	|| !aiSource.includes('用户导入的自定义 Skills'))
+	failures.push('缺少配置中的自定义 Skill 导入/保存/完全权限注入');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')
@@ -985,7 +1023,7 @@ const snapshotFlags = [{
 	getState_Y: () => 950,
 	getState_Rotation: () => 0,
 }];
-eda.sch_PrimitiveComponent.getAll = async (type) => type === 'netflag' ? snapshotFlags : snapshotParts;
+eda.sch_PrimitiveComponent.getAll = async (type) => type === 'netflag' ? snapshotFlags : type === 'sheet' ? [] : snapshotParts;
 eda.sch_PrimitiveWire = {
 	getAll: async () => [{
 		getState_PrimitiveId: () => 'wire-1',
@@ -1009,6 +1047,11 @@ if (snapshot.componentCount !== 2 || snapshot.wireCount !== 1 || snapshot.netFla
 	|| snapshot.wires[0]?.net !== 'VIN_5V' || snapshot.wires[0]?.line?.[0]?.[0] !== 900
 	|| snapshot.netFlags[0]?.net !== 'GND' || snapshot.netFlags[0]?.primitiveId !== 'flag-1')
 	failures.push('原理图快照未返回完整的器件/引脚/网络/导线/网络标记');
+if (snapshot.page?.width !== 1655 || snapshot.page?.height !== 1170 || snapshot.page?.source !== 'title-block'
+	|| snapshot.page?.coordinateSystem !== 'y-up' || snapshot.page?.usable?.minY <= snapshot.page?.minY
+	|| snapshot.page?.usable?.maxY >= snapshot.page?.maxY
+	|| snapshot.page?.usable?.minX <= snapshot.page?.minX || snapshot.page?.usable?.maxX >= snapshot.page?.maxX)
+	failures.push('原理图快照未返回当前图框尺寸/安全放置区/坐标方向');
 
 const snapshotSourceCalls = [];
 eda.sch_SourcePrimitiveComponent.get = async (options) => {

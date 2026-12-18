@@ -280,12 +280,35 @@ export interface SchematicSnapshot {
 	pageUuid: string;
 	pageName: string;
 	capturedAt: string;
+	/** 当前图框及扣除边距/标题栏后的可用放置区（10mil 单位，Y 向上） */
+	page?: SchematicPageGeometry;
 	componentCount: number;
 	wireCount: number;
 	netFlagCount: number;
 	components: SchematicSnapshotComponent[];
 	wires: SchematicSnapshotWire[];
 	netFlags: SchematicSnapshotNetFlag[];
+}
+
+/** 当前原理图图框/可用放置区；EDA 原理图坐标 Y 向上 */
+export interface SchematicPageGeometry {
+	minX: number;
+	minY: number;
+	maxX: number;
+	maxY: number;
+	width: number;
+	height: number;
+	/** 图框来源：title-block = 图页标题栏尺寸，sheet = 图纸图元包围盒，default = A4 后备 */
+	source: 'title-block' | 'sheet' | 'default';
+	showTitleBlock: boolean;
+	/** 扣除四周边距与标题栏后的安全放置区域 */
+	usable: {
+		minX: number;
+		minY: number;
+		maxX: number;
+		maxY: number;
+	};
+	coordinateSystem: 'y-up';
 }
 
 /** 一次原理图修改动作执行结果 */

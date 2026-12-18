@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.8.0
+
+- 原理图生成改为**图框自适应放置**：读取当前图页标题栏 `Width/Height`（缺失时回退到 `sheet` 图纸图元包围盒，再回退 A4），按 EDA 原理图 Y 向上翻转并把流程图节点包围盒铺进扣除边距、标题栏后的安全区；读取 `LIB_Symbol.getGeometry` 修正器件锚点与本体中心的偏移（不可用时自动回退）。回读时同一映射反算，`schematic.snapshot` 新增 `page` 区域/安全区/坐标方向。
+- 新增 **LDO 压差规则**：辅助电源仅当 `ΔV = Vin − Vout ≤ 2V` 才优先 LDO，压差 > 2V 必须用 DC-DC buck 或其他开关拓扑；提示词与建模文档同步，并在模型把 >2V 压差节点标成 LDO 时给出建模警告（例如 2S 7.4V→3.3V）。
+- 预算助手新增按需工具与内部工具循环：`searchDevices` 调用 `LIB_Device.search` 搜索嘉立创元件库；`webSearch` / `webFetch` 通过 `eda.sys_ClientUrl.request` 联网搜索并读取公开网页。模型用 `powerbudget-tool-call` 块发起，宿主执行后自动回传结果继续回答（最多 3 轮/6 次调用）；提示词要求使用真实 `libraryUuid` 绑定和来源 URL。
+- AI 配置新增 **自定义 Skills 导入**：可导入 `SKILL.md`、Markdown 或文本（最多 6 个、合计 80000 字符），解析 `name/description` 后保存在本机扩展配置；仅在「完全权限」上下文作为附加规则注入，可重新导入或移除。宿主桥新增 `aiGetSkills` / `aiSaveSkills`，CLI 导出 `powerBudgetGetAiSkills` / `powerBudgetSaveAiSkills`。当前为文本规则注入，不执行 Skill 附件脚本/CLI，也不新增 PCB 写能力。
+
 ## 0.7.3
 
 - 内置 Agent 自动布线改为**正交避障路由**：按节点边界外扩 20 px 净空生成候选通道，用带拐弯代价的 Dijkstra 搜索水平/竖直折线；前方有节点时从节点外侧绕行，不再直线穿过节点；无可达路径时回退并提示。

@@ -25,6 +25,7 @@ import type {
 	SchematicContext,
 	SchematicOperationResult,
 	SchematicOperationsResult,
+	SchematicPageGeometry,
 	SchematicSnapshot,
 	SchematicSnapshotComponent,
 	SchematicSnapshotNetFlag,
@@ -316,6 +317,198 @@ export function schematicToFlow(x: number, y: number): { x: number; y: number } 
 	return { x: Math.max(0, Math.round((x - 1200) / 6)), y: Math.max(0, Math.round((y - 900) / 6)) };
 }
 
+const FLOW_NODE_DEFAULT_SIZES: Record<FlowRole, { width: number; height: number }> = {
+	positive: { width: 105, height: 30 },
+	convert: { width: 135, height: 45 },
+	process: { width: 135, height: 60 },
+	negative: { width: 105, height: 30 },
+	ground: { width: 165, height: 90 },
+};
+
+const DEFAULT_SCHEMATIC_PAGE = { width: 1170, height: 825 };
+const symbolBodyCenterCache = new Map<string, { x: number; y: number } | undefined>();
+
+function flowNodeSize(node: any): { width: number; height: number } {
+	const fallback = FLOW_NODE_DEFAULT_SIZES[node?.role as FlowRole] || FLOW_NODE_DEFAULT_SIZES.process;
+	const width = Number(node?.width);
+	const height = Number(node?.height);
+	return {
+		width: Number.isFinite(width) && width > 0 ? width : fallback.width,
+		height: Number.isFinite(height) && height > 0 ? height : fallback.height,
+	};
+}
+
+/**
+ * 读取当前原理图图框大小与可用放置区。
+ * 坐标与 EDA 原理图一致：10mil 单位、Y 向上；优先用标题栏 Width/Height，失败再用图纸图元包围盒。
+ */
+export async function readSchematicPageGeometry(): Promise<SchematicPageGeometry> {
+	let pageInfo: any = null;
+	try {
+		pageInfo = await E().dmt_Schematic?.getCurrentSchematicPageInfo?.();
+	}
+	catch {
+		pageInfo = null;
+	}
+	const block = pageInfo?.titleBlockData || {};
+	let width = Number(block?.Width?.value ?? block?.Width);
+	let height = Number(block?.Height?.value ?? block?.Height);
+	let minX = 0;
+	let minY = 0;
+	let source: SchematicPageGeometry['source'] = 'title-block';
+	if (!(Number.isFinite(width) && Number.isFinite(height) && width >= 300 && height >= 200)) {
+		width = 0;
+		height = 0;
+		source = 'sheet';
+		try {
+			const sheets: any[] = await E().sch_PrimitiveComponent.getAll('sheet') ?? [];
+			const ids = sheets
+				.map(sheet => String(sheet?.getState_PrimitiveId?.() ?? '').trim())
+				.filter(Boolean);
+			if (ids.length && typeof E().sch_Primitive?.getPrimitivesBBox === 'function') {
+				const bbox = await E().sch_Primitive.getPrimitivesBBox(ids);
+				const bx = Number(bbox?.minX);
+				const by = Number(bbox?.minY);
+				const bx2 = Number(bbox?.maxX);
+				const by2 = Number(bbox?.maxY);
+				if ([bx, by, bx2, by2].every(Number.isFinite) && bx2 - bx >= 300 && by2 - by >= 200) {
+					minX = bx;
+					minY = by;
+					width = bx2 - bx;
+					height = by2 - by;
+				}
+			}
+		}
+		catch {
+			// 旧版 EDA 不支持图元包围盒时退回默认图框
+		}
+	}
+	if (!(Number.isFinite(width) && Number.isFinite(height) && width >= 300 && height >= 200)) {
+		minX = 0;
+		minY = 0;
+		width = DEFAULT_SCHEMATIC_PAGE.width;
+		height = DEFAULT_SCHEMATIC_PAGE.height;
+		source = 'default';
+	}
+	const showTitleBlock = pageInfo?.showTitleBlock !== false;
+	const horizontalMargin = Math.max(45, Math.round(width * 0.045));
+	const topMargin = Math.max(40, Math.round(height * 0.05));
+	const bottomBase = Math.max(40, Math.round(height * 0.05));
+	const titleBlockReserve = showTitleBlock ? Math.max(90, Math.round(height * 0.14)) : 0;
+	const usable = {
+		minX: minX + horizontalMargin,
+		minY: minY + bottomBase + titleBlockReserve,
+		maxX: minX + width - horizontalMargin,
+		maxY: minY + height - topMargin,
+	};
+	if (usable.maxX - usable.minX < 200 || usable.maxY - usable.minY < 120) {
+		usable.minX = minX + 30;
+		usable.minY = minY + 30;
+		usable.maxX = minX + width - 30;
+		usable.maxY = minY + height - 30;
+	}
+	return {
+		minX,
+		minY,
+		maxX: minX + width,
+		maxY: minY + height,
+		width,
+		height,
+		source,
+		showTitleBlock,
+		usable,
+		coordinateSystem: 'y-up',
+	};
+}
+
+export interface FlowSchematicPlacement {
+	flowMinX: number;
+	flowMinY: number;
+	flowWidth: number;
+	flowHeight: number;
+	left: number;
+	/** 流程 y=flowMinY 对应的原理图 Y 坐标（EDA Y 向上） */
+	top: number;
+	scale: number;
+	page: SchematicPageGeometry;
+}
+
+/** 根据当前图框与流程图节点包围盒，计算铺进图框安全区、Y 轴翻转后的映射。 */
+export function buildFlowSchematicPlacement(nodes: FlowNode[], page: SchematicPageGeometry): FlowSchematicPlacement {
+	let flowMinX = Number.POSITIVE_INFINITY;
+	let flowMinY = Number.POSITIVE_INFINITY;
+	let flowMaxX = Number.NEGATIVE_INFINITY;
+	let flowMaxY = Number.NEGATIVE_INFINITY;
+	for (const node of nodes || []) {
+		const size = flowNodeSize(node);
+		const x = Number(node?.x);
+		const y = Number(node?.y);
+		if (!Number.isFinite(x) || !Number.isFinite(y))
+			continue;
+		flowMinX = Math.min(flowMinX, x);
+		flowMinY = Math.min(flowMinY, y);
+		flowMaxX = Math.max(flowMaxX, x + size.width);
+		flowMaxY = Math.max(flowMaxY, y + size.height);
+	}
+	if (!Number.isFinite(flowMinX) || !Number.isFinite(flowMinY) || !Number.isFinite(flowMaxX) || !Number.isFinite(flowMaxY)) {
+		flowMinX = 0;
+		flowMinY = 0;
+		flowMaxX = 1920;
+		flowMaxY = 1244;
+	}
+	const flowWidth = Math.max(1, flowMaxX - flowMinX);
+	const flowHeight = Math.max(1, flowMaxY - flowMinY);
+	const usableWidth = page.usable.maxX - page.usable.minX;
+	const usableHeight = page.usable.maxY - page.usable.minY;
+	const scale = Math.max(0.01, Math.min(usableWidth / flowWidth, usableHeight / flowHeight, 2.5));
+	const usedWidth = flowWidth * scale;
+	const usedHeight = flowHeight * scale;
+	const left = page.usable.minX + (usableWidth - usedWidth) / 2;
+	const top = page.usable.maxY - (usableHeight - usedHeight) / 2;
+	return { flowMinX, flowMinY, flowWidth, flowHeight, left, top, scale, page };
+}
+
+export function flowCenterToSchematic(placement: FlowSchematicPlacement, x: number, y: number): { x: number; y: number } {
+	return {
+		x: placement.left + (x - placement.flowMinX) * placement.scale,
+		y: placement.top - (y - placement.flowMinY) * placement.scale,
+	};
+}
+
+export function schematicCenterToFlow(placement: FlowSchematicPlacement, x: number, y: number): { x: number; y: number } {
+	return {
+		x: placement.flowMinX + (x - placement.left) / placement.scale,
+		y: placement.flowMinY + (placement.top - y) / placement.scale,
+	};
+}
+
+/** 读取符号本体中心相对放置锚点的偏移，用于把器件视觉中心对准流程节点中心。 */
+async function readSymbolBodyCenter(binding: FlowBinding | undefined): Promise<{ x: number; y: number } | undefined> {
+	const symbolUuid = String(binding?.symbolUuid || '').trim();
+	const symbolLibraryUuid = String(binding?.symbolLibraryUuid || binding?.libraryUuid || '').trim();
+	if (!symbolUuid || !symbolLibraryUuid)
+		return undefined;
+	const key = `${symbolLibraryUuid}|${symbolUuid}`;
+	if (symbolBodyCenterCache.has(key))
+		return symbolBodyCenterCache.get(key);
+	let center: { x: number; y: number } | undefined;
+	try {
+		const geometry = await E().lib_Symbol?.getGeometry?.(symbolUuid, symbolLibraryUuid);
+		const bbox = geometry?.bodyBBox || geometry?.fullBBox;
+		if (bbox && [bbox.minX, bbox.minY, bbox.maxX, bbox.maxY].every(Number.isFinite)) {
+			center = {
+				x: (Number(bbox.minX) + Number(bbox.maxX)) / 2,
+				y: (Number(bbox.minY) + Number(bbox.maxY)) / 2,
+			};
+		}
+	}
+	catch {
+		center = undefined;
+	}
+	symbolBodyCenterCache.set(key, center);
+	return center;
+}
+
 /** 解析网表，返回 位号 → { 引脚号: 网络名 } */
 function parsePinNets(netlistText: string): Map<string, Record<string, string>> {
 	const map = new Map<string, Record<string, string>>();
@@ -356,6 +549,8 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 	const nodes: FlowNode[] = [];
 	const stored = await readStoredGraph(context.projectId);
 	const storedNodes = new Map((stored?.nodes ?? []).map(node => [node.id, node]));
+	const pageGeometry = await readSchematicPageGeometry();
+	const placement = stored?.nodes?.length ? buildFlowSchematicPlacement(stored.nodes, pageGeometry) : undefined;
 
 	for (const component of components) {
 		const props = otherProps(component);
@@ -363,7 +558,6 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 		if (!nodeId)
 			continue;
 		const role = (props[PROP.role] || 'process') as FlowRole;
-		const position = schematicToFlow(component.getState_X(), component.getState_Y());
 		const binding: FlowBinding = {
 			designator: component.getState_Designator(),
 			name: props.DeviceName || component.getState_Name(),
@@ -380,6 +574,25 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 				if ((binding as Record<string, unknown>)[key] === undefined || (binding as Record<string, unknown>)[key] === '')
 					(binding as Record<string, unknown>)[key] = value;
 			}
+		}
+		const anchorX = Number(component.getState_X()) || 0;
+		const anchorY = Number(component.getState_Y()) || 0;
+		let position: { x: number; y: number };
+		if (placement) {
+			const bodyCenter = await readSymbolBodyCenter(binding);
+			const flowCenter = schematicCenterToFlow(
+				placement,
+				anchorX + (bodyCenter?.x || 0),
+				anchorY + (bodyCenter?.y || 0),
+			);
+			const size = flowNodeSize(storedNodes.get(nodeId) || { role });
+			position = {
+				x: Math.round(flowCenter.x - size.width / 2),
+				y: Math.round(flowCenter.y - size.height / 2),
+			};
+		}
+		else {
+			position = schematicToFlow(anchorX, anchorY);
 		}
 		nodes.push({
 			id: nodeId,
@@ -1462,6 +1675,7 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
 	catch {
 		// 画布未就绪时仍尽量读取源数据
 	}
+	const pageGeometry = await readSchematicPageGeometry();
 	let pinNets = new Map<string, Record<string, string>>();
 	try {
 		pinNets = parsePinNets(await E().sch_Netlist.getNetlist('EasyEDA'));
@@ -1575,6 +1789,7 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
 		componentCount: components.length,
 		wireCount: wires.length,
 		netFlagCount: netFlags.length,
+		page: pageGeometry,
 		components,
 		wires,
 		netFlags,
@@ -1827,9 +2042,25 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 	if (!Array.isArray(graph.nodes) || !graph.nodes.length)
 		throw new Error('流程图里没有节点，先添加节点再生成');
 
+	const page = await readSchematicPageGeometry();
+	const placement = buildFlowSchematicPlacement(graph.nodes, page);
+	if (page.source === 'default')
+		result.warnings.push('未能读取当前原理图图框尺寸，已按 A4 默认图框安全区放置。');
 	for (const node of graph.nodes) {
-		const position = flowToSchematic(node.x, node.y);
 		const binding = node.binding ?? {};
+		const size = flowNodeSize(node);
+		const target = flowCenterToSchematic(
+			placement,
+			(Number(node.x) || 0) + size.width / 2,
+			(Number(node.y) || 0) + size.height / 2,
+		);
+		const bodyCenter = node.role === 'convert' || node.role === 'process'
+			? await readSymbolBodyCenter(binding)
+			: undefined;
+		const position = {
+			x: target.x - (bodyCenter?.x || 0),
+			y: target.y - (bodyCenter?.y || 0),
+		};
 
 		if (node.role === 'positive') {
 			await placeNetFlag(context, binding.vin || 'VIN', position, 'Power');

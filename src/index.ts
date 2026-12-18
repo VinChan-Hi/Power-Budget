@@ -9,8 +9,11 @@
  * 所有能力同时导出为函数，CLI / Agent 可直接调用：
  *   lceda-pro invoke --session <id> --ext-uuid <uuid> --fn powerBudgetSync
  */
+
 import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext, SchematicOperationsResult, SchematicSnapshot } from './flow/types';
 import extensionConfig from '../extension.json' with { type: 'json' };
+import type { AiSkillRecord } from './flow/ai';
+import { getAiSkills, saveAiSkills } from './flow/ai';
 import type { CircuitBoardScope } from './flow/engine';
 import {
 	applyFlowGraph,
@@ -279,4 +282,14 @@ export async function powerBudgetOpenSchematic(): Promise<boolean> {
 	const context = await getContext();
 	const tabId = await (eda as any).dmt_EditorControl.openDocument(context.pageUuid);
 	return Boolean(tabId);
+}
+
+/** 读取配置中的自定义 Skills（仅在 fullAccess 上下文注入给内置 AI） */
+export function powerBudgetGetAiSkills(): AiSkillRecord[] {
+	return getAiSkills();
+}
+
+/** 导入/更新配置中的自定义 Skills；skills 为 {source,content} 或已规范化的 Skill 数组 */
+export async function powerBudgetSaveAiSkills(skills: unknown[]): Promise<AiSkillRecord[]> {
+	return saveAiSkills({ skills });
 }
