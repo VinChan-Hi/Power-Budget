@@ -23,6 +23,13 @@ import type {
 	FlowRole,
 	GenerateResult,
 	SchematicContext,
+	SchematicOperationResult,
+	SchematicOperationsResult,
+	SchematicSnapshot,
+	SchematicSnapshotComponent,
+	SchematicSnapshotNetFlag,
+	SchematicSnapshotPin,
+	SchematicSnapshotWire,
 } from './types';
 import { PROP, ROLE_LABEL } from './types';
 
@@ -1440,6 +1447,371 @@ export function takePendingCircuitBinding(): CircuitSelection | null {
 	const current = pendingCircuitBinding;
 	pendingCircuitBinding = null;
 	return current;
+}
+
+/**
+ * 读取当前原理图页的只读快照，供「电源分析 / 完全权限」上下文阅读。
+ * 组件列表通过文档层 API 枚举，引脚/网络/属性统一整理为纯 JSON，避免把 EDA 对象传入模型上下文。
+ */
+export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
+	const context = await getContext();
+	await ensurePageOpen(context);
+	try {
+		unwrap(await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 }));
+	}
+	catch {
+		// 画布未就绪时仍尽量读取源数据
+	}
+	let pinNets = new Map<string, Record<string, string>>();
+	try {
+		pinNets = parsePinNets(await E().sch_Netlist.getNetlist('EasyEDA'));
+	}
+	catch {
+		pinNets = new Map();
+	}
+	let rawComponents: any[] = [];
+	try {
+		rawComponents = await E().sch_PrimitiveComponent.getAll('part') ?? [];
+	}
+	catch {
+		rawComponents = [];
+	}
+	const components: SchematicSnapshotComponent[] = [];
+	for (const component of rawComponents) {
+		const primitiveId = String(component.getState_PrimitiveId?.() ?? '');
+		const designator = String(component.getState_Designator?.() ?? '');
+		const info = component.getState_Component?.() || {};
+		const libraryUuid = String(info.libraryUuid ?? '');
+		const symbolUuid = info.uuid !== undefined ? String(info.uuid) : '';
+		const nets = designator ? (pinNets.get(designator) || {}) : {};
+		const pins: SchematicSnapshotPin[] = [];
+		try {
+			const rawPins: any[] = await component.getAllPins?.() ?? [];
+			for (const pin of rawPins) {
+				const pinNumber = String(pin.getState_PinNumber?.() ?? '');
+				const entry: SchematicSnapshotPin = {
+					pinId: String(pin.getState_PrimitiveId?.() ?? ''),
+					pinNumber,
+					pinName: String(pin.getState_PinName?.() ?? ''),
+					x: Number(pin.getState_X?.() ?? 0),
+					y: Number(pin.getState_Y?.() ?? 0),
+					net: String(nets[pinNumber] || ''),
+				};
+				if (pin.getState_NoConnected?.())
+					entry.noConnected = true;
+				pins.push(entry);
+			}
+		}
+		catch {
+			// 引脚读取失败不影响其它器件
+		}
+		const entry: SchematicSnapshotComponent = {
+			primitiveId,
+			designator,
+			name: String(component.getState_Name?.() || info.name || ''),
+			libraryUuid,
+			x: Number(component.getState_X?.() ?? 0),
+			y: Number(component.getState_Y?.() ?? 0),
+			rotation: Number(component.getState_Rotation?.() ?? 0),
+			mirror: Boolean(component.getState_Mirror?.()),
+			properties: JSON.parse(JSON.stringify(otherProps(component))),
+			pins,
+		};
+		if (symbolUuid)
+			entry.symbolUuid = symbolUuid;
+		const subPartName = component.getState_SubPartName?.();
+		if (subPartName)
+			entry.subPartName = String(subPartName);
+		components.push(entry);
+	}
+	let rawWires: any[] = [];
+	try {
+		rawWires = await E().sch_PrimitiveWire.getAll() ?? [];
+	}
+	catch {
+		rawWires = [];
+	}
+	const wires: SchematicSnapshotWire[] = rawWires.map((wire: any) => {
+		const line = wire.getState_Line?.();
+		return {
+			primitiveId: String(wire.getState_PrimitiveId?.() ?? ''),
+			line: Array.isArray(line) ? JSON.parse(JSON.stringify(line)) : [],
+			net: String(wire.getState_Net?.() ?? ''),
+		};
+	});
+	let rawFlags: any[] = [];
+	try {
+		rawFlags = await E().sch_PrimitiveComponent.getAll('netflag') ?? [];
+	}
+	catch {
+		rawFlags = [];
+	}
+	const netFlags: SchematicSnapshotNetFlag[] = rawFlags.map((flag: any) => {
+		const entry: SchematicSnapshotNetFlag = {
+			primitiveId: String(flag.getState_PrimitiveId?.() ?? ''),
+			name: String(flag.getState_Name?.() ?? ''),
+			net: String(flag.getState_Net?.() ?? ''),
+			x: Number(flag.getState_X?.() ?? 0),
+			y: Number(flag.getState_Y?.() ?? 0),
+			rotation: Number(flag.getState_Rotation?.() ?? 0),
+		};
+		const designator = flag.getState_Designator?.();
+		if (designator)
+			entry.designator = String(designator);
+		const componentType = flag.getState_ComponentType?.();
+		if (componentType !== undefined)
+			entry.componentType = String(componentType);
+		return entry;
+	});
+	return {
+		projectId: context.projectId,
+		projectName: context.projectName,
+		...(context.boardName ? { boardName: context.boardName } : {}),
+		schematicUuid: context.schematicUuid,
+		schematicName: context.schematicName,
+		pageUuid: context.pageUuid,
+		pageName: context.pageName,
+		capturedAt: new Date().toISOString(),
+		componentCount: components.length,
+		wireCount: wires.length,
+		netFlagCount: netFlags.length,
+		components,
+		wires,
+		netFlags,
+	};
+}
+
+/**
+ * 完全权限模式下执行受控的原理图修改操作。
+ * 使用 SCH_SourcePrimitiveComponent / SCH_SourcePrimitiveWire 的 Source API，并在写入后等待持久化。
+ */
+export async function applySchematicOperations(operationsInput: unknown): Promise<SchematicOperationsResult> {
+	const operations = Array.isArray(operationsInput) ? operationsInput : [];
+	if (!operations.length)
+		throw new Error('没有要执行的原理图修改操作');
+	if (operations.length > 80)
+		throw new Error('一次最多执行 80 项原理图修改操作');
+	const context = await getContext();
+	const identity = {
+		projectId: context.projectId,
+		schematicName: context.schematicName,
+		pageName: context.pageName,
+	};
+	const results: SchematicOperationResult[] = [];
+	const warnings: string[] = [];
+	let applied = 0;
+	let failed = 0;
+	const numberValue = (value: any): number | undefined => {
+		if (value === undefined || value === null || value === '')
+			return undefined;
+		const number = Number(value);
+		return Number.isFinite(number) ? number : undefined;
+	};
+	const propertiesValue = (value: any): Record<string, string> | undefined => {
+		if (!value || typeof value !== 'object' || Array.isArray(value))
+			return undefined;
+		const result: Record<string, string> = {};
+		for (const [key, raw] of Object.entries(value)) {
+			if (raw === undefined || raw === null)
+				continue;
+			result[key] = String(raw);
+		}
+		return result;
+	};
+	const lineValue = (value: any): number[] | number[][] | undefined => {
+		if (!Array.isArray(value) || value.length < 2)
+			return undefined;
+		if (Array.isArray(value[0])) {
+			const points: number[][] = [];
+			for (const point of value) {
+				if (!Array.isArray(point) || point.length !== 2)
+					return undefined;
+				const x = Number(point[0]);
+				const y = Number(point[1]);
+				if (!Number.isFinite(x) || !Number.isFinite(y))
+					return undefined;
+				points.push([x, y]);
+			}
+			return points.length >= 2 ? points : undefined;
+		}
+		if (value.length % 2 !== 0)
+			return undefined;
+		const numbers = value.map((item: any) => Number(item));
+		return numbers.every((item: number) => Number.isFinite(item)) ? numbers : undefined;
+	};
+	const resolveComponentId = async (operation: any): Promise<string> => {
+		const direct = String(operation?.primitiveId ?? '').trim();
+		if (direct)
+			return direct;
+		const designator = String(operation?.designator ?? '').trim();
+		if (!designator)
+			throw new Error('需要 designator 或 primitiveId');
+		const lookup = unwrap<any>(await E().sch_SourcePrimitiveComponent.get({ ...identity, designator }));
+		const id = String(lookup?.primitiveId ?? '');
+		if (!id)
+			throw new Error(`找不到位号 ${designator} 的器件`);
+		return id;
+	};
+	for (let index = 0; index < operations.length; index++) {
+		const raw = operations[index];
+		const operation = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as any : null;
+		const kind = String(operation?.op ?? '').trim();
+		try {
+			if (!operation || !kind)
+				throw new Error('操作缺少 op');
+			if (kind === 'updateComponent') {
+				const primitiveId = await resolveComponentId(operation);
+				const patch: any = { ...identity, primitiveId };
+				let changed = false;
+				if (operation.newDesignator !== undefined) {
+					const designator = String(operation.newDesignator).trim();
+					if (!designator)
+						throw new Error('newDesignator 不能为空');
+					patch.designator = designator;
+					changed = true;
+				}
+				for (const key of ['x', 'y', 'rotation']) {
+					if (operation[key] !== undefined) {
+						const value = numberValue(operation[key]);
+						if (value === undefined)
+							throw new Error(`${key} 不是有效数值`);
+						patch[key] = value;
+						changed = true;
+					}
+				}
+				if (operation.mirror !== undefined) {
+					patch.mirror = Boolean(operation.mirror);
+					changed = true;
+				}
+				if (operation.properties !== undefined) {
+					const properties = propertiesValue(operation.properties);
+					if (!properties)
+						throw new Error('properties 必须是对象');
+					patch.properties = properties;
+					changed = true;
+				}
+				if (!changed)
+					throw new Error('updateComponent 没有可更新的字段');
+				unwrap(await E().sch_SourcePrimitiveComponent.update(patch));
+				if (patch.designator)
+					warnings.push(`第 ${index + 1} 项修改了位号，请同步检查流程图绑定`);
+			}
+			else if (kind === 'replaceComponent') {
+				const primitiveId = await resolveComponentId(operation);
+				const libraryUuid = String(operation.libraryUuid ?? '').trim();
+				const name = String(operation.name ?? '').trim();
+				if (!libraryUuid || !name)
+					throw new Error('replaceComponent 需要 libraryUuid 和 name');
+				unwrap(await E().sch_SourcePrimitiveComponent.replace({ ...identity, primitiveId, libraryUuid, name }));
+			}
+			else if (kind === 'removeComponent') {
+				const primitiveId = await resolveComponentId(operation);
+				const removed = unwrap<any>(await E().sch_SourcePrimitiveComponent.remove({
+					...identity,
+					primitiveId,
+					...(operation.withWires === true ? { withWires: true } : {}),
+				}));
+				if (Number(removed?.removedWires) > 0)
+					warnings.push(`第 ${index + 1} 项同时删除了 ${removed.removedWires} 条关联走线`);
+			}
+			else if (kind === 'addComponent') {
+				const libraryUuid = String(operation.libraryUuid ?? '').trim();
+				const name = String(operation.name ?? '').trim();
+				const x = numberValue(operation.x);
+				const y = numberValue(operation.y);
+				if (!libraryUuid || !name || x === undefined || y === undefined)
+					throw new Error('addComponent 需要 libraryUuid、name、x、y');
+				const options: any = { ...identity, libraryUuid, name, x, y };
+				if (operation.designator !== undefined && String(operation.designator).trim())
+					options.designator = String(operation.designator).trim();
+				if (operation.rotation !== undefined) {
+					const rotation = numberValue(operation.rotation);
+					if (rotation === undefined)
+						throw new Error('rotation 不是有效数值');
+					options.rotation = rotation;
+				}
+				if (operation.mirror !== undefined)
+					options.mirror = Boolean(operation.mirror);
+				if (operation.subPartName !== undefined && String(operation.subPartName).trim())
+					options.subPartName = String(operation.subPartName).trim();
+				if (operation.properties !== undefined) {
+					const properties = propertiesValue(operation.properties);
+					if (!properties)
+						throw new Error('properties 必须是对象');
+					options.properties = properties;
+				}
+				unwrap(await E().sch_SourcePrimitiveComponent.add(options));
+			}
+			else if (kind === 'addWire') {
+				const line = lineValue(operation.line);
+				if (!line)
+					throw new Error('addWire 的 line 必须是至少 2 个端点的坐标数组');
+				const options: any = { ...identity, line };
+				if (operation.net !== undefined && String(operation.net).trim())
+					options.net = String(operation.net).trim();
+				unwrap(await E().sch_SourcePrimitiveWire.add(options));
+			}
+			else if (kind === 'removeWire') {
+				const primitiveId = String(operation.primitiveId ?? '').trim();
+				if (!primitiveId)
+					throw new Error('removeWire 需要 primitiveId');
+				unwrap(await E().sch_SourcePrimitiveWire.remove({ ...identity, primitiveId }));
+				warnings.push(`第 ${index + 1} 项删除了导线组 ${primitiveId}；同一连通网络的走线可能一并删除`);
+			}
+			else if (kind === 'addNetFlag') {
+				const type = String(operation.type ?? '').trim();
+				const net = String(operation.net ?? '').trim();
+				const x = numberValue(operation.x);
+				const y = numberValue(operation.y);
+				if (!['Power', 'Ground', 'AnalogGround', 'ProtectGround'].includes(type))
+					throw new Error('addNetFlag 的 type 必须是 Power / Ground / AnalogGround / ProtectGround');
+				if (!net || x === undefined || y === undefined)
+					throw new Error('addNetFlag 需要 net、x、y');
+				const options: any = { ...identity, type, net, x, y };
+				if (operation.rotation !== undefined) {
+					const rotation = numberValue(operation.rotation);
+					if (rotation === undefined)
+						throw new Error('rotation 不是有效数值');
+					options.rotation = rotation;
+				}
+				if (operation.mirror !== undefined)
+					options.mirror = Boolean(operation.mirror);
+				unwrap(await E().sch_SourcePrimitiveComponent.addNetFlag(options));
+			}
+			else if (kind === 'removeNetFlag') {
+				const primitiveId = String(operation.primitiveId ?? '').trim();
+				if (!primitiveId)
+					throw new Error('removeNetFlag 需要 primitiveId');
+				unwrap(await E().sch_SourcePrimitiveComponent.removeNetFlag({ ...identity, primitiveId }));
+			}
+			else {
+				throw new Error(`不支持的原理图操作：${kind}`);
+			}
+			results.push({ index, op: kind, ok: true });
+			applied++;
+		}
+		catch (error) {
+			failed++;
+			results.push({ index, op: kind || '(未命名)', ok: false, error: String((error as Error)?.message || error) });
+			warnings.push(`第 ${index + 1} 项失败后已停止执行后续操作`);
+			break;
+		}
+	}
+	if (applied) {
+		try {
+			await E().sch_SourceDocument.waitForPersistReady({ projectId: context.projectId, timeoutMs: 120000 });
+		}
+		catch {
+			// 云端工程可能 notApplicable；写入已完成
+		}
+		try {
+			await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 });
+		}
+		catch {
+			// 画布刷新较慢时错误会在后续操作中体现
+		}
+	}
+	return { ok: failed === 0, applied, failed, results, warnings };
 }
 
 /**

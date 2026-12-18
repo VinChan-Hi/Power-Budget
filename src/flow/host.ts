@@ -10,12 +10,14 @@ import type { FlowGraph } from './types';
 import extensionConfig from '../../extension.json' with { type: 'json' };
 import {
 	applyFlowGraph,
+	applySchematicOperations,
 	captureSelection,
 	focusCircuit,
 	generateFromFlow,
 	getContext,
 	getStoredFlow,
 	readFlowFromSchematic,
+	readSchematicSnapshot,
 	renderCircuitPreview,
 	saveGraph,
 	searchDevices,
@@ -23,8 +25,8 @@ import {
 	takePendingCircuitBinding,
 	validateCircuitBindings,
 } from './engine';
-import { exportFlowchartPdf } from './pdf';
 import { chatWithAi, getAiConfig, getAiHistory, getAiUserProfile, saveAiConfig, saveAiHistory } from './ai';
+import { exportFlowchartPdf } from './pdf';
 import { listFlowSamples } from './samples';
 import {
 	openFlowchartFolder,
@@ -414,6 +416,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'getFlowSamples':
 			return listFlowSamples();
+
+		case 'readSchematicSnapshot':
+			return readSchematicSnapshot();
+
+		case 'applySchematicOperations':
+			return applySchematicOperations(params?.operations);
 
 		case 'openSchematic': {
 			const context = await getContext();

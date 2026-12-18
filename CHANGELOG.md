@@ -1,5 +1,18 @@
 # 更新日志
 
+## 0.7.0
+
+- 打开 AI 面板时自动滚动到最新消息（列表底部）；从头打开已有长会话或关闭后重新打开均定位到底部。
+- 预算助手上下文精简为 3 项：
+  - **分析与绘电源树**：分析与绘制流程图（合并原「流程图」和「Agent 绘图」，仍支持参考案例与完整绘图确认流程）。
+  - **电源分析**：阅读当前原理图与完整流程图，只做分析，不提供绘图或原理图修改动作。
+  - **完全权限**：在分析与绘图基础上，可读取原理图并请求修改流程图和原理图；有独立确认卡。
+- Agent 阅读原理图：`电源分析` / `完全权限` 上下文新增 `schematic.snapshot`，来自当前激活原理图页的 Source/doc 层读取，包含器件（位号、型号、`libraryUuid`、坐标、属性、引脚及网络）、导线（`primitiveId`、折线、网络）和网络标记。
+- Agent 修改原理图（完全权限）：`powerbudget-schematic-action` 新增 `action: "modify"`，通过嘉立创 EDA Source API 执行 `updateComponent` / `replaceComponent` / `removeComponent` / `addComponent` / `addWire` / `removeWire` / `addNetFlag` / `removeNetFlag`；每项操作在确认卡中列出，用户确认后按顺序执行，遇错停止，写入后等待持久化。原 `action: "generate"`（流程图已绑定器件生成到原理图）保留。
+- 宿主与 CLI 新增原理图能力：`readSchematicSnapshot` / `applySchematicOperations`，导出 `powerBudgetReadSchematicSnapshot` / `powerBudgetApplySchematicOperations`。
+- 历史对话的旧上下文自动归一：`flow → agentFlow`、`schematic / schematicFlow → schematicFlow`；旧「原理图和流程图」并入「电源分析」。
+- 欢迎页能力说明、AI 输入框提示、提示词、建模/Agent 文档与自检样例同步更新；输入框提示统一为「描述要绘制和修改的电源树，或评审当前电源树。」
+
 ## 0.6.6
 
 - 移除方案卡片应用按钮下方的说明小字，仅保留 `应用到：`、新流程图与本流程图两个按钮。

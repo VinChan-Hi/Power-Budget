@@ -213,6 +213,8 @@ const required = [
 	'powerBudgetGetFlow',
 	'powerBudgetCaptureSelection',
 	'powerBudgetFocusCircuit',
+	'powerBudgetReadSchematicSnapshot',
+	'powerBudgetApplySchematicOperations',
 ];
 const missing = required.filter(name => !names.includes(name));
 
@@ -550,13 +552,14 @@ if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.inc
 const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 if (aiCodeWithoutComments.includes('globalThis'))
 	failures.push('AI 主线程不应通过 globalThis 访问 EDA API');
-if (!iframeHtml.includes('id="ai-context-select"') || !iframeHtml.includes('value="schematic"')
-	|| !iframeHtml.includes('value="schematicFlow"') || !iframeHtml.includes('value="agentFlow"')
-	|| !iframeHtml.includes('>Agent 绘图</option>') || iframeHtml.includes('value="selection"'))
-	failures.push('缺少预算助手上下文切换选择器');
+const aiContextSelectHtml = (iframeHtml.match(/<select id="ai-context-select"[\s\S]*?<\/select>/) || [''])[0];
+const aiContextOptions = [...aiContextSelectHtml.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)]
+	.map(match => `${match[1]}:${match[2]}`);
+const expectedAiContextOptions = ['agentFlow:分析与绘电源树', 'schematicFlow:电源分析', 'fullAccess:完全权限'];
+if (JSON.stringify(aiContextOptions) !== JSON.stringify(expectedAiContextOptions) || iframeHtml.includes('value="selection"'))
+	failures.push('预算助手上下文应只保留「分析与绘电源树 / 电源分析 / 完全权限」3 个选项');
 if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上下文：')
-	|| !iframeHtml.includes('>流程图</option>') || !iframeHtml.includes('>原理图</option>')
-	|| !iframeHtml.includes('>原理图和流程图</option>') || !iframeHtml.includes('>历史</button>')
+	|| !iframeHtml.includes('>历史</button>')
 	|| iframeHtml.includes('context-spark') || iframeCss.includes('context-spark')
 	|| iframeHtml.includes('ai-heading-actions') || iframeCss.includes('ai-heading-actions'))
 	failures.push('AI 面板顶部或上下文栏未按要求精简');
@@ -581,6 +584,15 @@ if (!iframeCss.includes('.ai-flow-proposal-apply') || !iframeCss.includes('.ai-f
 	failures.push('缺少 Agent 绘图提示、样式或宿主接入');
 if (iframeEditor.includes('ai-flow-proposal-hint') || iframeCss.includes('.ai-flow-proposal-hint'))
 	failures.push('应用目标下方的小字提示应已移除');
+if (!iframeEditor.includes('function pbAiNormalizeContextType') || !iframeEditor.includes('function pbAiFullAccessContext')
+	|| !iframeEditor.includes('function pbAiContextAllowsFlowEdit') || !iframeEditor.includes('function pbAiContextAllowsSchematicEdit')
+	|| !iframeEditor.includes('readSchematicSnapshot') || !iframeEditor.includes('applySchematicOperations')
+	|| !iframeEditor.includes('function pbAiSchematicActionFromContent') || !iframeEditor.includes('function pbAiAppendSchematicAction')
+	|| !iframeEditor.includes('function pbAiApplySchematicModify') || !iframeEditor.includes('powerbudget-schematic-action')
+	|| !iframeEditor.includes('requestAnimationFrame(pbAiScrollToBottom)')
+	|| !aiSource.includes('AI_FULL_ACCESS_PROMPT') || !code.includes('AI_FULL_ACCESS_PROMPT')
+	|| !code.includes('readSchematicSnapshot') || !code.includes('applySchematicOperations'))
+	failures.push('缺少 0.7.0 的上下文归类、原理图读取/修改或开窗滚底接入');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')
@@ -920,6 +932,146 @@ if (!syncedSignal || syncedSignal.layer !== 'signal' || syncedSignal.direction !
 	failures.push('从原理图回读时未保留信号连线属性');
 if (!syncedFlow.edges.some(edge => edge.layer === 'power' && edge.from === 'sync-1' && edge.to === 'sync-2'))
 	failures.push('从原理图回读时未保留同端点的电源连线');
+
+// 0.7.0：原理图快照读取（引脚/网络/导线/网络标记）与 Source API 修改操作。
+const snapshotParts = [
+	{
+		getState_PrimitiveId: () => 'part-u1',
+		getState_Designator: () => 'U1',
+		getState_Name: () => 'AMS1117-3.3',
+		getState_Component: () => ({ libraryUuid: 'lib-reg', uuid: 'sym-reg', name: 'AMS1117-3.3' }),
+		getState_X: () => 1000,
+		getState_Y: () => 800,
+		getState_Rotation: () => 0,
+		getState_Mirror: () => false,
+		getState_SubPartName: () => undefined,
+		getState_OtherProperty: () => ({ Value: '3.3V' }),
+		getAllPins: async () => [
+			{ getState_PrimitiveId: () => 'pin-u1-1', getState_PinNumber: () => '1', getState_PinName: () => 'VIN', getState_X: () => 900, getState_Y: () => 800, getState_NoConnected: () => false },
+			{ getState_PrimitiveId: () => 'pin-u1-2', getState_PinNumber: () => '2', getState_PinName: () => 'VOUT', getState_X: () => 1100, getState_Y: () => 800, getState_NoConnected: () => false },
+		],
+	},
+	{
+		getState_PrimitiveId: () => 'part-r3',
+		getState_Designator: () => 'R3',
+		getState_Name: () => '10k',
+		getState_Component: () => ({ libraryUuid: 'lib-res', uuid: 'sym-res', name: '10k' }),
+		getState_X: () => 1200,
+		getState_Y: () => 700,
+		getState_Rotation: () => 90,
+		getState_Mirror: () => false,
+		getState_SubPartName: () => undefined,
+		getState_OtherProperty: () => ({ Value: '10k' }),
+		getAllPins: async () => [
+			{ getState_PrimitiveId: () => 'pin-r3-1', getState_PinNumber: () => '1', getState_PinName: () => '1', getState_X: () => 1200, getState_Y: () => 650, getState_NoConnected: () => false },
+			{ getState_PrimitiveId: () => 'pin-r3-2', getState_PinNumber: () => '2', getState_PinName: () => '2', getState_X: () => 1200, getState_Y: () => 750, getState_NoConnected: () => false },
+		],
+	},
+];
+const snapshotFlags = [{
+	getState_PrimitiveId: () => 'flag-1',
+	getState_Name: () => 'GND',
+	getState_Net: () => 'GND',
+	getState_Designator: () => '',
+	getState_ComponentType: () => 'netflag',
+	getState_X: () => 1250,
+	getState_Y: () => 950,
+	getState_Rotation: () => 0,
+}];
+eda.sch_PrimitiveComponent.getAll = async (type) => type === 'netflag' ? snapshotFlags : snapshotParts;
+eda.sch_PrimitiveWire = {
+	getAll: async () => [{
+		getState_PrimitiveId: () => 'wire-1',
+		getState_Line: () => [[900, 800], [850, 800]],
+		getState_Net: () => 'VIN_5V',
+	}],
+};
+eda.sch_Netlist.getNetlist = async () => JSON.stringify({
+	components: {
+		c1: { props: { Designator: 'U1' }, pinInfoMap: { 1: { net: 'VIN_5V' }, 2: { net: 'VOUT_3V3' } } },
+		c2: { props: { Designator: 'R3' }, pinInfoMap: { 1: { net: 'VOUT_3V3' }, 2: { net: 'GND' } } },
+	},
+});
+const snapshot = await exported.powerBudgetReadSchematicSnapshot();
+const snapshotU1 = snapshot.components.find(component => component.designator === 'U1');
+if (snapshot.componentCount !== 2 || snapshot.wireCount !== 1 || snapshot.netFlagCount !== 1
+	|| !snapshotU1 || snapshotU1.name !== 'AMS1117-3.3' || snapshotU1.libraryUuid !== 'lib-reg'
+	|| snapshotU1.properties?.Value !== '3.3V' || snapshotU1.pins?.length !== 2
+	|| snapshotU1.pins.find(pin => pin.pinNumber === '1')?.net !== 'VIN_5V'
+	|| snapshot.components.find(component => component.designator === 'R3')?.rotation !== 90
+	|| snapshot.wires[0]?.net !== 'VIN_5V' || snapshot.wires[0]?.line?.[0]?.[0] !== 900
+	|| snapshot.netFlags[0]?.net !== 'GND' || snapshot.netFlags[0]?.primitiveId !== 'flag-1')
+	failures.push('原理图快照未返回完整的器件/引脚/网络/导线/网络标记');
+
+const snapshotSourceCalls = [];
+eda.sch_SourcePrimitiveComponent.get = async (options) => {
+	snapshotSourceCalls.push({ type: 'component.get', options });
+	if (options.designator === 'U1')
+		return { ok: true, value: { primitiveId: 'part-u1', designator: 'U1' } };
+	if (options.designator === 'R3')
+		return { ok: true, value: { primitiveId: 'part-r3', designator: 'R3' } };
+	return { ok: true, value: null };
+};
+eda.sch_SourcePrimitiveComponent.update = async (options) => {
+	snapshotSourceCalls.push({ type: 'component.update', options });
+	return { ok: true, value: { primitiveId: options.primitiveId, designator: options.designator || 'U1' } };
+};
+eda.sch_SourcePrimitiveComponent.replace = async (options) => {
+	snapshotSourceCalls.push({ type: 'component.replace', options });
+	return { ok: true, value: { primitiveId: options.primitiveId } };
+};
+eda.sch_SourcePrimitiveComponent.remove = async (options) => {
+	snapshotSourceCalls.push({ type: 'component.remove', options });
+	return { ok: true, value: { primitiveId: options.primitiveId, removedWires: 1 } };
+};
+eda.sch_SourcePrimitiveComponent.removeNetFlag = async (options) => {
+	snapshotSourceCalls.push({ type: 'netFlag.remove', options });
+	return { ok: true, value: { primitiveId: options.primitiveId } };
+};
+eda.sch_SourcePrimitiveWire.remove = async (options) => {
+	snapshotSourceCalls.push({ type: 'wire.remove', options });
+	return { ok: true, value: { primitiveId: options.primitiveId } };
+};
+const modifyOperations = [
+	{ op: 'updateComponent', designator: 'U1', newDesignator: 'U1B', properties: { Value: '3.3V' } },
+	{ op: 'replaceComponent', designator: 'R3', libraryUuid: 'lib-res2', name: '1k' },
+	{ op: 'removeComponent', designator: 'R3', withWires: true },
+	{ op: 'addComponent', designator: 'U2', libraryUuid: 'lib-reg', name: 'AMS1117-1.8', x: 1400, y: 900, rotation: 90, properties: { Value: '1.8V' } },
+	{ op: 'addWire', line: [[100, 100], [200, 100]], net: 'VOUT_1V8' },
+	{ op: 'removeWire', primitiveId: 'wire-1' },
+	{ op: 'addNetFlag', type: 'Ground', net: 'GND', x: 1300, y: 950 },
+	{ op: 'removeNetFlag', primitiveId: 'flag-1' },
+];
+const sourceCallStart = calls.length;
+const modified = await exported.powerBudgetApplySchematicOperations(modifyOperations);
+const operationCalls = calls.slice(sourceCallStart);
+const updateCall = snapshotSourceCalls.find(call => call.type === 'component.update');
+const replaceCall = snapshotSourceCalls.find(call => call.type === 'component.replace');
+const removeCall = snapshotSourceCalls.find(call => call.type === 'component.remove');
+const addCall = operationCalls.find(call => call.type === 'component.add' && call.options.designator === 'U2');
+const addWireCall = operationCalls.find(call => call.type === 'wire.add' && call.options.net === 'VOUT_1V8');
+const removeWireCall = snapshotSourceCalls.find(call => call.type === 'wire.remove');
+const addFlagCall = operationCalls.find(call => call.type === 'netFlag.add' && call.options.net === 'GND' && call.options.x === 1300);
+const removeFlagCall = snapshotSourceCalls.find(call => call.type === 'netFlag.remove');
+if (!modified.ok || modified.applied !== 8 || modified.failed !== 0
+	|| !updateCall || updateCall.options.primitiveId !== 'part-u1' || updateCall.options.designator !== 'U1B'
+	|| updateCall.options.properties?.Value !== '3.3V'
+	|| !replaceCall || replaceCall.options.name !== '1k' || replaceCall.options.libraryUuid !== 'lib-res2'
+	|| !removeCall || removeCall.options.primitiveId !== 'part-r3' || removeCall.options.withWires !== true
+	|| !addCall || addCall.options.x !== 1400 || addCall.options.rotation !== 90
+	|| !addWireCall || !removeWireCall || !addFlagCall || !removeFlagCall
+	|| !modified.warnings.some(warning => warning.includes('位号'))
+	|| !modified.warnings.some(warning => warning.includes('导线组')))
+	failures.push('原理图修改未按 Source API 执行 update/replace/remove/add/wire/netFlag 操作');
+const wireRemoveCountBeforeFailure = snapshotSourceCalls.filter(call => call.type === 'wire.remove').length;
+const failedOperations = await exported.powerBudgetApplySchematicOperations([
+	{ op: 'updateComponent', designator: 'NO-SUCH', x: 10 },
+	{ op: 'removeWire', primitiveId: 'wire-never' },
+]);
+if (failedOperations.ok || failedOperations.applied !== 0 || failedOperations.failed !== 1
+	|| failedOperations.results[0]?.ok !== false
+	|| snapshotSourceCalls.filter(call => call.type === 'wire.remove').length !== wireRemoveCountBeforeFailure)
+	failures.push('原理图修改遇到失败时应停止后续操作并返回失败结果');
 
 const sampleDir = path.join(root, 'sample');
 const sampleFiles = fs.existsSync(sampleDir) ? fs.readdirSync(sampleDir).filter(name => name.endsWith('.powerbudget.json')) : [];

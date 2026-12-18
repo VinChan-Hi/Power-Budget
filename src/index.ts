@@ -9,17 +9,19 @@
  * 所有能力同时导出为函数，CLI / Agent 可直接调用：
  *   lceda-pro invoke --session <id> --ext-uuid <uuid> --fn powerBudgetSync
  */
-import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext } from './flow/types';
+import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext, SchematicOperationsResult, SchematicSnapshot } from './flow/types';
 import extensionConfig from '../extension.json' with { type: 'json' };
 import type { CircuitBoardScope } from './flow/engine';
 import {
 	applyFlowGraph,
+	applySchematicOperations,
 	captureSelection,
 	focusCircuit,
 	generateFromFlow,
 	getContext,
 	getStoredFlow,
 	readFlowFromSchematic,
+	readSchematicSnapshot,
 	readStoredGraph,
 	saveGraph,
 	searchDevices,
@@ -202,6 +204,18 @@ export async function powerBudgetStatus(): Promise<{
 export async function powerBudgetSync(): Promise<FlowGraph> {
 	ensureBridge();
 	return readFlowFromSchematic();
+}
+
+/** 读取当前原理图页快照（器件、引脚/网络、导线、网络标记），供 Agent 阅读原理图 */
+export async function powerBudgetReadSchematicSnapshot(): Promise<SchematicSnapshot> {
+	ensureBridge();
+	return readSchematicSnapshot();
+}
+
+/** 按操作列表修改当前原理图（Source API）：支持增删改器件、换型、增删导线与网络标记 */
+export async function powerBudgetApplySchematicOperations(operations: unknown[]): Promise<SchematicOperationsResult> {
+	ensureBridge();
+	return applySchematicOperations(operations);
 }
 
 /**

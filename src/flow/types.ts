@@ -228,6 +228,82 @@ export interface GenerateResult {
 	warnings: string[];
 }
 
+/** 原理图当前图页的只读快照（供 AI「电源分析 / 完全权限」阅读） */
+export interface SchematicSnapshotPin {
+	pinId: string;
+	pinNumber: string;
+	pinName: string;
+	x: number;
+	y: number;
+	net: string;
+	noConnected?: boolean;
+}
+
+export interface SchematicSnapshotComponent {
+	primitiveId: string;
+	designator: string;
+	name: string;
+	libraryUuid: string;
+	symbolUuid?: string;
+	x: number;
+	y: number;
+	rotation: number;
+	mirror: boolean;
+	subPartName?: string;
+	properties: Record<string, string | number | boolean>;
+	pins: SchematicSnapshotPin[];
+}
+
+export interface SchematicSnapshotWire {
+	primitiveId: string;
+	line: number[] | number[][];
+	net: string;
+}
+
+export interface SchematicSnapshotNetFlag {
+	primitiveId: string;
+	name: string;
+	net: string;
+	designator?: string;
+	componentType?: string;
+	x: number;
+	y: number;
+	rotation: number;
+}
+
+export interface SchematicSnapshot {
+	projectId: string;
+	projectName: string;
+	boardName?: string;
+	schematicUuid: string;
+	schematicName: string;
+	pageUuid: string;
+	pageName: string;
+	capturedAt: string;
+	componentCount: number;
+	wireCount: number;
+	netFlagCount: number;
+	components: SchematicSnapshotComponent[];
+	wires: SchematicSnapshotWire[];
+	netFlags: SchematicSnapshotNetFlag[];
+}
+
+/** 一次原理图修改动作执行结果 */
+export interface SchematicOperationResult {
+	index: number;
+	op: string;
+	ok: boolean;
+	error?: string;
+}
+
+export interface SchematicOperationsResult {
+	ok: boolean;
+	applied: number;
+	failed: number;
+	results: SchematicOperationResult[];
+	warnings: string[];
+}
+
 export const ROLE_LABEL: Record<FlowRole, string> = {
 	positive: '正极',
 	convert: '变换',

@@ -1,8 +1,8 @@
-# 电源树建模规范（0.6.0）
+# 电源树建模规范（0.7.0）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
-- 内置预算助手的 **Agent 绘图** 模式（系统提示词 `src/flow/agent-prompt.ts`）；
+- 内置预算助手的 **「分析与绘电源树」/「完全权限」** 模式（系统提示词 `src/flow/agent-prompt.ts`）；
 - 外部 Agent 通过 `powerBudgetApplyFlow` 写入流程图；
 - `sample/` 示例与人工绘图。
 
@@ -120,7 +120,7 @@
 
 ## 8. 内置 Agent 绘图协议（摘要）
 
-选择 AI 面板的 **Agent 绘图** 上下文，模型在最终回复结尾输出唯一一个 `powerbudget-flow` 代码块：
+选择 AI 面板的 **分析与绘电源树**（或 **完全权限**）上下文，模型在最终回复结尾输出唯一一个 `powerbudget-flow` 代码块：
 
 ```json
 {
@@ -195,9 +195,47 @@
 
 ### 8.3 查看内置案例（`referenceCases`）
 
-- Agent 绘图上下文会自动附带 `referenceCases`：7 个内置案例的 `caseNumber`（1–7）、`filename`、`title`、节点（含 `power` 参数与 description）、连线（含 `signal`）及地容器成员（`grounds`）。不包含坐标/走线/SVG 等几何冗余。
+- 「分析与绘电源树」/「完全权限」上下文会自动附带 `referenceCases`：7 个内置案例的 `caseNumber`（1–7）、`filename`、`title`、节点（含 `power` 参数与 description）、连线（含 `signal`）及地容器成员（`grounds`）。不包含坐标/走线/SVG 等几何冗余。
 - `caseNumber` 与工具栏「案例」菜单顺序一致：1 = 5V 电机与单片机供电，2 = 5V 转 3.3V 单片机供电，3 = 2400W ACDC 电源树，4 = PMIC 多路供电，5 = 小车电源树，6 = 具身智能 48V 多路降压，7 = 全 3.3V 模块统一供电。
 - 用户说「参考案例7」时，Agent 可按 `caseNumber === 7` 读取案例并参考其拓扑、命名、参数组织和地网络划分来裁剪或改写；不要照抄无关模块或直接套用示例数值。用户只要求评审/解释案例时无需输出绘图块；`referenceCases` 为空时不要编造案例。
+
+### 8.4 读取原理图与修改原理图（0.7.0）
+
+AI 上下文选择器在 0.7.0 只保留三种模式：
+
+- **分析与绘电源树**（`agentFlow`）：完整流程图 + `referenceCases` + `powerbudget-flow` 绘图协议；可分析、可生成/修改流程图。
+- **电源分析**（`schematicFlow`）：完整流程图 + 当前原理图选区/绑定节点 + `schematic.snapshot`；只读、只分析。
+- **完全权限**（`fullAccess`）：在电源分析基础上附带 `referenceCases` 与绘图协议；还可输出 `powerbudget-schematic-action`，经用户确认后修改原理图。
+
+`schematic.snapshot` 来自当前激活原理图页的 EDA 读取，结构为：
+
+- `components[]`：`primitiveId`、`designator`、`name`、`libraryUuid`、`symbolUuid`、`x/y`、`rotation`、`mirror`、`properties`、`pins[]`（`pinId`、`pinNumber`、`pinName`、`x/y`、`net`、可选 `noConnected`）。
+- `wires[]`：`primitiveId`、`line`（点坐标数组或扁平坐标数组）、`net`。
+- `netFlags[]`：`primitiveId`、`name`、`net`、`x/y`、`rotation`，以及可用的 `designator`/`componentType`。
+- 以及 `componentCount`、`wireCount`、`netFlagCount`、工程/原理图/图页标识和 `capturedAt`。
+
+完全权限的原理图动作在最终回复末尾输出唯一一个 `powerbudget-schematic-action` 代码块；`action` 为 `generate` 或 `modify`：
+
+- `generate`：把当前流程图中带 `binding.name + binding.libraryUuid` 的节点生成到当前原理图页；需要 `title`/`summary` 可选。
+- `modify`：提供 `operations[]`（最多 80 项），逐项调用 EDA Source API 执行，遇错停止；全部完成后等待持久化。支持：
+
+```json
+[
+  { "op": "updateComponent", "designator": "U1", "properties": { "Value": "3.3V" }, "newDesignator": "U1A", "x": 1000, "y": 800, "rotation": 0, "mirror": false },
+  { "op": "replaceComponent", "designator": "C2", "libraryUuid": "<库UUID>", "name": "<器件名>" },
+  { "op": "removeComponent", "designator": "R3", "withWires": true },
+  { "op": "addComponent", "designator": "U9", "libraryUuid": "<库UUID>", "name": "<器件名>", "x": 1200, "y": 800, "rotation": 0, "mirror": false, "properties": { "Value": "3.3V" } },
+  { "op": "addWire", "line": [[100, 100], [200, 100]], "net": "VOUT_5V" },
+  { "op": "removeWire", "primitiveId": "<wireId>" },
+  { "op": "addNetFlag", "type": "Ground", "net": "GND", "x": 100, "y": 200, "rotation": 0, "mirror": false },
+  { "op": "removeNetFlag", "primitiveId": "<flagId>" }
+]
+```
+
+- `updateComponent` 的 `designator`/`primitiveId` 用于定位；改位号用 `newDesignator`。`properties` 按键增量覆盖，至少给出一个修改字段。
+- `addComponent` / `replaceComponent` 必须使用快照或用户明确给出的 `libraryUuid` 与 `name`，不能编造；`addWire` 的 `line` 至少两个端点；`addNetFlag.type` 只能是 `Power` / `Ground` / `AnalogGround` / `ProtectGround`。
+- 修改位号、删除器件/导线可能影响已有连接和流程图绑定；`removeWire` 会删除导线组/连通网络走线。操作会先展示在确认卡，用户点击「应用修改」并确认后才写入；模型不能声称已执行。
+- 本协议不涉及 PCB 或嘉立创 CLI/SKILL；若要求这些能力，应说明当前不支持。
 
 **地网络默认**：Agent 每次绘图默认必须给出至少一个 `groundGroups`（或 explicit ground）容器；除非用户明确说不要地网络，不能自己为了方便而省略。没有多地域需求时使用统一的 `GND · 参考地` 容器围绕相关节点即可。
 

@@ -4,7 +4,7 @@
  * API Key 只保存在扩展用户配置中，不返回给 iframe；所有模型请求在本文件内发起。
  * EDA 扩展上下文禁用了全局 fetch，这里必须使用 sys_ClientUrl.request。
  */
-import { AI_AGENT_DRAWING_PROMPT } from './agent-prompt';
+import { AI_AGENT_DRAWING_PROMPT, AI_FULL_ACCESS_PROMPT } from './agent-prompt';
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
 // 历史按 EDA 工程 UUID 分键保存；旧版 powerBudget.aiHistory 未记录工程归属，本版本不再读取，避免跨工程串历史。
@@ -65,12 +65,12 @@ const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行
 - 根据用户提供的上下文（流程图、原理图、原理图和流程图的组合，或 Agent 绘图上下文），帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
 - 引用节点时优先使用用户能看懂的节点标题（必要时补充节点 ID）；计算时写明假设、公式和单位。
 - 如果上下文缺少参数，请明确说明缺少什么，不要凭空编造数值。
-- 上下文 JSON 的 contextType/contextLabel 表示上下文类型：flow 的 nodes/edges 是完整流程图；schematic 的 selection 是当前原理图选区、nodes/edges 是绑定到当前图页的流程图节点；schematicFlow 同时包含 flowchart（完整流程图）和 schematic（原理图选区及该页绑定节点）；agentFlow 是「Agent 绘图」上下文，包含完整流程图和 7 个内置案例的精简参考数据 referenceCases，并在系统附加指令中给出绘图建模规范与 powerbudget-flow 输出协议。
+- 上下文 JSON 的 contextType/contextLabel 表示上下文类型：agentFlow 是「分析与绘电源树」，包含完整流程图和 7 个内置案例的精简参考数据 referenceCases，并给出绘图建模规范与 powerbudget-flow 输出协议；schematicFlow 是「电源分析」，同时包含 flowchart（完整流程图）和 schematic（当前原理图选区、该页绑定节点，以及当前原理图页快照 schematic.snapshot：器件、引脚/网络、导线、网络标记），用于阅读和分析；fullAccess 是「完全权限」，同时包含上述 flowchart、schematic（含 snapshot）与 referenceCases，并允许输出 powerbudget-flow 与 powerbudget-schematic-action。
 - 可以使用 Markdown（标题、列表、表格、引用、代码块等）组织回答，界面会渲染这些格式。
 
 当前能力边界：
-- 普通对话提供上下文分析；当 host 附加了「Agent 绘图模式」指令时，你可以参考内置案例 referenceCases，并输出供扩展校验和用户确认的 powerbudget-flow 流程图方案，应用后修改的是扩展内的流程图，不是直接写文件或原理图。信息不足时可先用 powerbudget-question 向用户提问（带选项或让用户手动输入），等回答后继续。
-- 你尚不能直接修改原理图、生成或修改 PCB，也没有可调用嘉立创 CLI/SKILL 的工具。不要声称已经执行了这些操作；用户要求时，请说明这一能力尚未接入，并给出人工操作步骤或建议方案。
+- 普通对话提供上下文分析；在「分析与绘电源树」或「完全权限」模式下，你可以参考内置案例 referenceCases，并输出供扩展校验和用户确认的 powerbudget-flow 流程图方案（应用后修改的是扩展内的流程图，不是直接写文件）。「电源分析」只提供原理图和流程图的阅读、分析能力。
+- 只有在「完全权限」模式下，你才可以通过 powerbudget-schematic-action 请求生成或修改当前原理图：action="generate" 把当前流程图的已绑定器件生成到当前原理图页；action="modify" 按 operations 增删改器件、导线与网络标记。两者都由用户确认后经 Source API 执行。你仍不能生成或修改 PCB，也没有可调用嘉立创 CLI/SKILL 的工具。不要声称已经执行了尚未获得确认的操作；用户要求超出范围的操作时，请说明限制并给出建议。
 
 请使用中文回答，除非用户使用其他语言。`;
 
@@ -326,10 +326,15 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 			contextText = '';
 		}
 	}
-	const agentMode = params.mode === 'agent' || Boolean((params.context as any)?.contextType === 'agentFlow');
+	const requestedContextType = String((params.context as any)?.contextType || '').trim();
+	const fullAccessMode = requestedContextType === 'fullAccess' || Boolean((params.context as any)?.fullAccess);
+	const agentMode = params.mode === 'agent' || requestedContextType === 'agentFlow'
+		|| requestedContextType === 'fullAccess' || Boolean((params.context as any)?.agentMode);
 	const systemParts = [AI_SYSTEM_PROMPT];
 	if (agentMode)
 		systemParts.push(AI_AGENT_DRAWING_PROMPT);
+	if (fullAccessMode)
+		systemParts.push(AI_FULL_ACCESS_PROMPT);
 	if (contextText)
 		systemParts.push(`## 当前上下文（JSON）\n${contextText}`);
 	const systemContent = systemParts.join('\n\n');

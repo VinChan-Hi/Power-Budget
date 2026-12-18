@@ -58,7 +58,27 @@
 	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
-	const AI_CONTEXT_LABELS = { flow: '流程图', schematic: '原理图', schematicFlow: '原理图和流程图', agentFlow: 'Agent 绘图' };
+	const AI_CONTEXT_LABELS = {
+		agentFlow: '分析与绘电源树',
+		schematicFlow: '电源分析',
+		fullAccess: '完全权限',
+		// 旧对话兼容：load 时统一归一到上面的三种上下文。
+		flow: '分析与绘电源树',
+		schematic: '电源分析',
+	};
+	const AI_CONTEXT_ALIASES = { flow: 'agentFlow', schematic: 'schematicFlow' };
+	function pbAiNormalizeContextType(value) {
+		const raw = String(value ?? '').trim();
+		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_ALIASES, raw))
+			return AI_CONTEXT_ALIASES[raw];
+		return Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, raw) ? raw : 'agentFlow';
+	}
+	function pbAiContextAllowsFlowEdit() {
+		return pbAiContextType === 'agentFlow' || pbAiContextType === 'fullAccess';
+	}
+	function pbAiContextAllowsSchematicEdit() {
+		return pbAiContextType === 'fullAccess';
+	}
 	let pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false };
 	let pbAiConversation = [];
 	let pbAiHistory = [];
@@ -74,7 +94,7 @@
 	let pbAiUserDisplayName = '用户';
 	let pbAiBusy = false;
 	let pbAiConfigSaving = false;
-	let pbAiContextType = 'flow';
+	let pbAiContextType = 'agentFlow';
 	let pbAiReferenceCasesPromise = null;
 	let pbAiMarkdownRenderer = null;
 	let toastTimer;
@@ -2258,6 +2278,9 @@
 			pbAiOpening = false;
 			aiPanel.hidden = false;
 			document.querySelector('#toggle-ai').classList.add('active');
+			// 面板从 hidden 变为可见后滚动高度才可测量；打开时直接定位到最新消息。
+			pbAiScrollToBottom();
+			requestAnimationFrame(pbAiScrollToBottom);
 		}
 	});
 	document.querySelector('#close-ai').addEventListener('click', () => {
@@ -2382,10 +2405,8 @@
 			return;
 		if (!pbAiConfig.configured)
 			input.placeholder = '使用预算助手前请先配置…';
-		else if (pbAiContextType === 'agentFlow')
-			input.placeholder = '描述要绘制和修改的电源树，或评审当前电源树。';
 		else
-			input.placeholder = '询问电源预算相关问题…';
+			input.placeholder = '描述要绘制和修改的电源树，或评审当前电源树。';
 	}
 
 	function pbRenderAiConfigState() {
@@ -2601,9 +2622,10 @@
 	}
 
 	function pbAiContextBase(data, contextType) {
+		const normalizedContext = pbAiNormalizeContextType(contextType);
 		return {
-			contextType,
-			contextLabel: AI_CONTEXT_LABELS[contextType] || AI_CONTEXT_LABELS.flow,
+			contextType: normalizedContext,
+			contextLabel: AI_CONTEXT_LABELS[normalizedContext] || AI_CONTEXT_LABELS.agentFlow,
 			flowchartTitle: activeDocument?.title || '未命名',
 			project: pbAiProjectContext(),
 			selectedNodeIds: [...selectedNodeIds],
@@ -2643,6 +2665,18 @@
 		catch (error) {
 			selectionError = String(error?.message || error);
 		}
+		let snapshot = null;
+		let snapshotError = '';
+		try {
+			const value = await pbRequest('readSchematicSnapshot', {}, 60000);
+			if (value && typeof value === 'object')
+				snapshot = value;
+			else
+				snapshotError = '原理图快照读取返回为空';
+		}
+		catch (error) {
+			snapshotError = String(error?.message || error);
+		}
 		const boundNodes = data.nodes.filter(node => node.binding && pbAiCircuitOnCurrentPage(node.binding.circuit));
 		const boundIds = new Set(boundNodes.map(node => node.id));
 		const boundEdges = data.edges.filter(edge => boundIds.has(edge.from) && boundIds.has(edge.to));
@@ -2655,6 +2689,8 @@
 			nodes: boundNodes,
 			edges: boundEdges,
 			selection,
+			...(snapshot ? { snapshot } : {}),
+			...(snapshotError ? { snapshotError } : {}),
 		};
 		if (statusError)
 			result.statusError = statusError;
@@ -2692,6 +2728,8 @@
 				edges: schematic.edges,
 				...(schematic.statusError ? { statusError: schematic.statusError } : {}),
 				...(schematic.selectionError ? { selectionError: schematic.selectionError } : {}),
+				...(schematic.snapshot ? { snapshot: schematic.snapshot } : {}),
+				...(schematic.snapshotError ? { snapshotError: schematic.snapshotError } : {}),
 				...(schematic.note ? { note: schematic.note } : {}),
 			},
 		};
@@ -2781,12 +2819,30 @@
 		};
 	}
 
-	async function pbCollectAiContext(contextType = 'flow') {
+	async function pbAiFullAccessContext(data) {
+		const combined = await pbAiSchematicFlowContext(data);
+		const referenceCases = await pbAiLoadReferenceCases();
+		return {
+			...combined,
+			contextType: 'fullAccess',
+			contextLabel: AI_CONTEXT_LABELS.fullAccess,
+			agentMode: true,
+			fullAccess: true,
+			applyMode: 'replace',
+			referenceCaseCount: referenceCases.length,
+			referenceCases,
+		};
+	}
+
+	async function pbCollectAiContext(contextType = 'agentFlow') {
+		contextType = pbAiNormalizeContextType(contextType);
 		const data = pbCollectAiFlowData();
 		if (contextType === 'schematic')
 			return await pbAiSchematicContext(data);
 		if (contextType === 'schematicFlow')
 			return await pbAiSchematicFlowContext(data);
+		if (contextType === 'fullAccess')
+			return await pbAiFullAccessContext(data);
 		if (contextType === 'agentFlow')
 			return pbAiAgentFlowContext(data);
 		return pbAiFlowContext(data);
@@ -2926,18 +2982,56 @@
 		return { displayText: text.trim(), question: null, questions: [], parseError: '' };
 	}
 
+	const PB_AGENT_SCHEMATIC_ACTION_FORMAT = 'power-budget-schematic-action';
+
+	function pbAiSchematicActionFromContent(content) {
+		const text = String(content ?? '');
+		const fence = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
+		let match;
+		while ((match = fence.exec(text))) {
+			const language = String(match[1] || '').trim().toLowerCase();
+			const marked = language === 'powerbudget-schematic-action' || language === 'power-budget-schematic-action';
+			if (!marked && language !== 'json' && language !== '')
+				continue;
+			let action;
+			try {
+				action = JSON.parse(String(match[2] || '').trim());
+			}
+			catch (error) {
+				if (!marked)
+					continue;
+				const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+				return { displayText, action: null, parseError: `Agent 原理图动作 JSON 解析失败：${String(error?.message || error)}` };
+			}
+			if (!action || typeof action !== 'object' || Array.isArray(action))
+				continue;
+			const formatOk = action.format === PB_AGENT_SCHEMATIC_ACTION_FORMAT;
+			if (!marked && !formatOk)
+				continue;
+			const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+			return { displayText, action, parseError: '' };
+		}
+		return { displayText: text.trim(), action: null, parseError: '' };
+	}
+
 	function pbAiAssistantDisplayContent(content) {
 		const flow = pbAiFlowProposalFromContent(content);
-		const question = pbAiQuestionFromContent(flow.displayText);
+		const schematicAction = pbAiSchematicActionFromContent(flow.displayText);
+		const question = pbAiQuestionFromContent(schematicAction.displayText);
 		const text = question.displayText.trim();
 		if (text)
 			return text;
 		const hasQuestion = Boolean(question.question || question.parseError || question.questions?.length);
 		const hasFlow = Boolean(flow.proposal || flow.parseError);
-		if (hasQuestion && hasFlow)
-			return '请回答下方问题，并查看流程图方案。';
+		const hasSchematicAction = Boolean(schematicAction.action || schematicAction.parseError);
+		if (hasQuestion && (hasFlow || hasSchematicAction))
+			return '请回答下方问题，并查看下方卡片。';
 		if (hasQuestion)
 			return '请回答下方问题。';
+		if (hasFlow && hasSchematicAction)
+			return '已生成流程图方案和原理图动作，请在下方确认。';
+		if (hasSchematicAction)
+			return '已生成原理图动作，请在下方确认是否执行。';
 		if (hasFlow)
 			return '已生成流程图方案，请在下方确认是否应用。';
 		return text;
@@ -3546,6 +3640,10 @@
 			notify('请等待当前对话回复完成后再应用绘图方案。');
 			return;
 		}
+		if (!pbAiContextAllowsFlowEdit()) {
+			notify('当前上下文只提供分析；请切换到「分析与绘电源树」或「完全权限」后再应用流程图方案。');
+			return;
+		}
 		const resolved = pbAgentResolveFlowProposal(proposal);
 		if (!resolved.ok) {
 			if (warningsElement) {
@@ -3606,6 +3704,318 @@
 		catch (error) {
 			notify(`应用 Agent 绘图失败：${String(error?.message || error)}`);
 			pbLog(`应用 Agent 绘图失败：${String(error?.message || error)}`);
+		}
+	}
+
+	const PB_AI_SCHEMATIC_OPERATION_KINDS = ['updateComponent', 'replaceComponent', 'removeComponent', 'addComponent', 'addWire', 'removeWire', 'addNetFlag', 'removeNetFlag'];
+
+	function pbAiSchematicOperationLabel(operation, index) {
+		const kind = String(operation?.op ?? '').trim();
+		const target = String(operation?.designator || operation?.primitiveId || '').trim();
+		switch (kind) {
+			case 'updateComponent': {
+				const changes = [];
+				if (operation.newDesignator !== undefined)
+					changes.push(`位号→${operation.newDesignator}`);
+				if (operation.x !== undefined || operation.y !== undefined)
+					changes.push(`位置→(${operation.x ?? '?'}, ${operation.y ?? '?'})`);
+				if (operation.rotation !== undefined)
+					changes.push(`旋转→${operation.rotation}°`);
+				if (operation.mirror !== undefined)
+					changes.push(operation.mirror ? '镜像' : '取消镜像');
+				if (operation.properties && typeof operation.properties === 'object') {
+					const keys = Object.keys(operation.properties);
+					changes.push(`属性：${keys.slice(0, 3).join('、')}${keys.length > 3 ? '…' : ''}`);
+				}
+				return `更新器件 ${target || '?'}${changes.length ? `（${changes.join('；')}）` : ''}`;
+			}
+			case 'replaceComponent':
+				return `替换器件 ${target || '?'} → ${String(operation.name || '?')}`;
+			case 'removeComponent':
+				return `删除器件 ${target || '?'}${operation.withWires === true ? '（连带走线）' : ''}`;
+			case 'addComponent':
+				return `新增器件 ${String(operation.designator || operation.name || '?')} @ (${operation.x ?? '?'}, ${operation.y ?? '?'})`;
+			case 'addWire':
+				return `添加导线${operation.net ? `（${operation.net}）` : ''}`;
+			case 'removeWire':
+				return `删除导线组 ${target || '?'}`;
+			case 'addNetFlag':
+				return `添加网络标记 ${String(operation.net || '?')}（${String(operation.type || '?')}）`;
+			case 'removeNetFlag':
+				return `删除网络标记 ${target || '?'}`;
+			default:
+				return kind || `第 ${index + 1} 项`;
+		}
+	}
+
+	function pbAiAppendSchematicAction(body, content) {
+		if (!body)
+			return;
+		body.querySelector('.ai-schematic-action')?.remove();
+		const extracted = pbAiSchematicActionFromContent(content);
+		if (!extracted.parseError && !extracted.action)
+			return;
+		const card = document.createElement('div');
+		card.className = 'ai-schematic-action';
+		const showError = (messageText) => {
+			card.classList.add('ai-schematic-action-error');
+			const message = document.createElement('div');
+			message.className = 'ai-schematic-action-error-text';
+			message.textContent = messageText;
+			card.replaceChildren(message);
+			body.append(card);
+		};
+		if (extracted.parseError) {
+			showError(extracted.parseError);
+			return;
+		}
+		const action = extracted.action;
+		const kind = String(action.action ?? '').trim();
+		let operationList = [];
+		if (kind === 'modify') {
+			operationList = Array.isArray(action.operations) ? action.operations : [];
+			if (!operationList.length) {
+				showError('Agent 原理图修改动作需要非空的 operations 数组。');
+				return;
+			}
+			if (operationList.length > 80) {
+				showError('一次最多执行 80 项原理图修改操作。');
+				return;
+			}
+			const unsupported = operationList.find(operation => !operation || typeof operation !== 'object'
+				|| !PB_AI_SCHEMATIC_OPERATION_KINDS.includes(String(operation.op ?? '').trim()));
+			if (unsupported) {
+				showError(`Agent 原理图修改动作包含不支持的操作：${String(unsupported?.op || '(空)')}。`);
+				return;
+			}
+		}
+		else if (kind !== 'generate') {
+			showError(`Agent 原理图动作不支持 action：${kind || '(空)'}；当前支持 generate 与 modify。`);
+			return;
+		}
+		const isModify = kind === 'modify';
+		const title = String(action.title ?? '').trim().slice(0, 120) || (isModify ? '修改原理图' : '生成到原理图');
+		const summary = String(action.summary ?? '').trim().slice(0, 400) || (isModify
+			? `将执行 ${operationList.length} 项原理图修改操作。`
+			: '将当前流程图中已绑定器件的节点生成到当前原理图页。');
+		const head = document.createElement('div');
+		head.className = 'ai-schematic-action-head';
+		const tag = document.createElement('span');
+		tag.className = 'ai-schematic-action-tag';
+		tag.textContent = 'Agent 原理图';
+		const strong = document.createElement('strong');
+		strong.textContent = title;
+		head.append(tag, strong);
+		card.append(head);
+		const text = document.createElement('p');
+		text.className = 'ai-schematic-action-summary';
+		text.textContent = summary;
+		card.append(text);
+		const meta = document.createElement('div');
+		meta.className = 'ai-schematic-action-meta';
+		meta.textContent = isModify
+			? `完全权限动作 · 将直接修改当前原理图页（${operationList.length} 项操作，应用前需确认）`
+			: '完全权限动作 · 将当前流程图的已绑定器件生成到当前原理图页（新增器件、网络标记与短导线）';
+		card.append(meta);
+		if (isModify) {
+			const list = document.createElement('ol');
+			list.className = 'ai-schematic-action-ops';
+			for (let index = 0; index < Math.min(operationList.length, 12); index++) {
+				const item = document.createElement('li');
+				item.textContent = pbAiSchematicOperationLabel(operationList[index], index);
+				list.append(item);
+			}
+			card.append(list);
+			if (operationList.length > 12) {
+				const more = document.createElement('div');
+				more.className = 'ai-schematic-action-more';
+				more.textContent = `…其余 ${operationList.length - 12} 项`;
+				card.append(more);
+			}
+		}
+		const warnings = document.createElement('div');
+		warnings.className = 'ai-schematic-action-warnings';
+		warnings.hidden = true;
+		card.append(warnings);
+		const actions = document.createElement('div');
+		actions.className = 'ai-schematic-action-actions';
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'ai-schematic-action-apply';
+		button.textContent = isModify ? '应用修改' : '生成到原理图';
+		button.title = isModify ? '确认后把 Agent 计划的操作写入当前原理图' : '确认后把当前流程图中的已绑定器件生成到当前原理图页';
+		button.dataset.aiSchematicAction = kind;
+		button.addEventListener('click', () => { void pbAiApplySchematicAction(button, warnings, action); });
+		actions.append(button);
+		card.append(actions);
+		body.append(card);
+		if (pbAiBusy)
+			button.disabled = true;
+	}
+
+	async function pbAiApplySchematicAction(button, warningsElement, action) {
+		if (!pbAiContextAllowsSchematicEdit()) {
+			notify('请先切换到「完全权限」上下文后再执行原理图动作。');
+			return;
+		}
+		if (String(action?.action ?? '').trim() === 'modify') {
+			await pbAiApplySchematicModify(button, warningsElement, action);
+			return;
+		}
+		if (pbAiBusy) {
+			notify('请等待当前对话回复完成后再生成原理图。');
+			return;
+		}
+		if (pbBusy) {
+			notify('请等待当前 EDA 操作完成后再生成原理图。');
+			return;
+		}
+		const graph = pbGraph();
+		const bindable = graph.nodes.filter(node => node.binding?.name && node.binding?.libraryUuid);
+		if (!bindable.length) {
+			if (warningsElement) {
+				warningsElement.hidden = false;
+				warningsElement.classList.add('error');
+				warningsElement.textContent = '当前流程图没有已绑定器件（需 binding.name + binding.libraryUuid）的节点，无法生成到原理图。';
+			}
+			notify('当前流程图没有已绑定器件的节点');
+			return;
+		}
+		const confirmed = await pbConfirmAction(
+			`将把当前流程图中 ${bindable.length} 个已绑定器件的节点生成到当前原理图页。\n\n会新增器件、输入/输出/地网络标记与短导线；未绑定器件的节点会跳过，已有原理图图元不会被删除或改写。\n\n继续？`,
+			'电源预算 · Agent 原理图',
+			'生成到原理图',
+			'取消',
+		);
+		if (!confirmed)
+			return;
+		const originalText = button.textContent;
+		button.disabled = true;
+		button.textContent = '生成中…';
+		try {
+			const result = await pbGenerate();
+			if (result) {
+				if (warningsElement) {
+					warningsElement.hidden = true;
+					warningsElement.classList.remove('error');
+				}
+				button.textContent = '重新生成';
+				button.title = '再次将当前流程图的已绑定器件生成到原理图';
+				notify(`已生成到原理图：新增 ${(result.created || []).length} 个器件，跳过 ${(result.skipped || []).length} 个节点`);
+			}
+			else {
+				if (warningsElement) {
+					warningsElement.hidden = false;
+					warningsElement.classList.add('error');
+					warningsElement.textContent = '生成未完成，请查看 EDA 编辑器日志中的具体原因。';
+				}
+				button.textContent = originalText;
+			}
+		}
+		catch (error) {
+			if (warningsElement) {
+				warningsElement.hidden = false;
+				warningsElement.classList.add('error');
+				warningsElement.textContent = `生成失败：${String(error?.message || error)}`;
+			}
+			button.textContent = originalText;
+		}
+		finally {
+			button.disabled = false;
+		}
+	}
+
+	async function pbAiApplySchematicModify(button, warningsElement, action) {
+		if (pbAiBusy) {
+			notify('请等待当前对话回复完成后再修改原理图。');
+			return;
+		}
+		if (pbBusy) {
+			notify('请等待当前 EDA 操作完成后再修改原理图。');
+			return;
+		}
+		const operations = Array.isArray(action?.operations) ? action.operations : [];
+		if (!operations.length) {
+			if (warningsElement) {
+				warningsElement.hidden = false;
+				warningsElement.classList.add('error');
+				warningsElement.textContent = 'Agent 原理图修改动作缺少 operations。';
+			}
+			return;
+		}
+		const preview = operations.slice(0, 10).map((operation, index) => `${index + 1}. ${pbAiSchematicOperationLabel(operation, index)}`).join('\n')
+			+ (operations.length > 10 ? `\n…其余 ${operations.length - 10} 项` : '');
+		const confirmed = await pbConfirmAction(
+			`Agent 请求对当前原理图执行 ${operations.length} 项修改：\n\n${preview}\n\n操作会直接写入当前原理图的源数据。删除组件/导线或修改位号可能影响已有连接与绑定；操作逐项执行，任一项失败会停止后续操作。\n\n继续？`,
+			'电源预算 · Agent 原理图',
+			'应用修改',
+			'取消',
+		);
+		if (!confirmed)
+			return;
+		const originalText = button.textContent;
+		button.disabled = true;
+		button.textContent = '应用中…';
+		try {
+			const result = await pbRequest('applySchematicOperations', { operations }, 120000);
+			if (!result || typeof result !== 'object')
+				throw new Error('原理图修改服务没有返回结果');
+			const applied = Number(result?.applied) || 0;
+			const failed = Number(result?.failed) || 0;
+			const operationWarnings = Array.isArray(result?.warnings) ? result.warnings : [];
+			if (result && result.ok) {
+				if (warningsElement) {
+					warningsElement.hidden = false;
+					warningsElement.classList.remove('error');
+					warningsElement.classList.add('info');
+					warningsElement.textContent = `已应用 ${applied} 项原理图修改。${operationWarnings.length ? `\n${operationWarnings.join('\n')}` : ''}`;
+				}
+				button.textContent = '已应用';
+				button.dataset.aiSchematicDone = '1';
+				button.disabled = true;
+				notify(`已应用 ${applied} 项原理图修改`);
+				pbLog(`Agent 已修改原理图：应用 ${applied} 项操作`);
+				for (const warning of operationWarnings)
+					pbLog(`原理图修改提示：${warning}`);
+				pbScheduleBindingValidation(120);
+			}
+			else {
+				const errors = (Array.isArray(result?.results) ? result.results : [])
+					.filter(item => !item.ok)
+					.map(item => `第 ${Number(item.index) + 1} 项：${item.error || '失败'}`);
+				const detail = [...errors, ...operationWarnings].join('\n');
+				if (warningsElement) {
+					warningsElement.hidden = false;
+					warningsElement.classList.add('error');
+					warningsElement.classList.remove('info');
+					warningsElement.textContent = `已应用 ${applied} 项，${failed} 项失败。${detail ? `\n${detail}` : ''}`;
+				}
+				if (applied > 0) {
+					button.textContent = '部分应用';
+					button.dataset.aiSchematicDone = '1';
+					button.disabled = true;
+					pbScheduleBindingValidation(120);
+				}
+				else {
+					button.textContent = originalText;
+				}
+				notify(applied > 0 ? `原理图修改部分完成：应用 ${applied} 项，失败 ${failed} 项` : '原理图修改失败');
+				pbLog(`Agent 原理图修改结果：应用 ${applied} 项，失败 ${failed} 项${detail ? `；${detail.replace(/\n/g, ' | ')}` : ''}`);
+			}
+		}
+		catch (error) {
+			if (warningsElement) {
+				warningsElement.hidden = false;
+				warningsElement.classList.add('error');
+				warningsElement.classList.remove('info');
+				warningsElement.textContent = `原理图修改失败：${String(error?.message || error)}`;
+			}
+			button.textContent = originalText;
+			notify(`原理图修改失败：${String(error?.message || error)}`);
+		}
+		finally {
+			if (button.dataset.aiSchematicDone !== '1')
+				button.disabled = false;
 		}
 	}
 
@@ -3910,7 +4320,7 @@
 
 	function pbAiSelectedContextType() {
 		const selectedContext = document.querySelector('#ai-context-select')?.value || pbAiContextType;
-		return Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, selectedContext) ? selectedContext : 'flow';
+		return pbAiNormalizeContextType(selectedContext);
 	}
 
 	function pbAiUpdateChatActions() {
@@ -3924,7 +4334,11 @@
 			button.disabled = pbAiBusy || pbAiEditingIndex !== null || !pbAiConfig.configured;
 		});
 		document.querySelectorAll('#chat-messages .ai-flow-proposal-apply').forEach((button) => {
-			button.disabled = pbAiBusy;
+			button.disabled = pbAiBusy || !pbAiContextAllowsFlowEdit();
+		});
+		document.querySelectorAll('#chat-messages .ai-schematic-action-apply').forEach((button) => {
+			button.disabled = button.dataset.aiSchematicDone === '1'
+				|| pbAiBusy || pbBusy || !pbAiConfig.configured || !pbAiContextAllowsSchematicEdit();
 		});
 		document.querySelectorAll('#chat-messages .ai-question-card:not(.answered)').forEach((card) => {
 			card.querySelectorAll('input, button').forEach((control) => {
@@ -4083,12 +4497,13 @@
 	}
 
 	function pbAiSetContextType(contextType) {
-		const type = Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, contextType) ? contextType : 'flow';
+		const type = pbAiNormalizeContextType(contextType);
 		pbAiContextType = type;
 		const select = document.querySelector('#ai-context-select');
 		if (select)
 			select.value = type;
 		pbAiUpdateInputPlaceholder();
+		pbAiUpdateChatActions();
 	}
 
 	function pbAiRenderConversationMessages(messages) {
@@ -4122,7 +4537,7 @@
 		pbAiConversation = (record.messages || [])
 			.map(message => ({ role: message.role, content: message.content }))
 			.slice(-AI_CONVERSATION_MESSAGE_LIMIT);
-		pbAiSetContextType(record.contextType || 'flow');
+		pbAiSetContextType(record.contextType || 'agentFlow');
 		pbAiRenderConversationMessages(pbAiConversation);
 	}
 
@@ -4394,8 +4809,11 @@
 			if (time)
 				metaParts.push(time);
 			metaParts.push(`${record.messages.length} 条消息`);
-			if (record.contextType && AI_CONTEXT_LABELS[record.contextType])
-				metaParts.push(AI_CONTEXT_LABELS[record.contextType]);
+			if (record.contextType) {
+				const contextLabel = AI_CONTEXT_LABELS[pbAiNormalizeContextType(record.contextType)];
+				if (contextLabel)
+					metaParts.push(contextLabel);
+			}
 			meta.textContent = metaParts.join(' · ');
 			main.append(titleRow, meta);
 			const actions = document.createElement('div');
@@ -4552,6 +4970,7 @@
 		if (markdown && !pending && !error) {
 			pbAiAppendFlowProposal(body, text);
 			pbAiAppendQuestionCard(body, text);
+			pbAiAppendSchematicAction(body, text);
 		}
 		row.append(head, body);
 		container.append(row);
@@ -4620,7 +5039,7 @@
 			const result = await pbRequest('aiChat', {
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
-				mode: contextType === 'agentFlow' ? 'agent' : 'assistant',
+				mode: contextType === 'agentFlow' || contextType === 'fullAccess' ? 'agent' : 'assistant',
 			}, 180000);
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
 			const assistantIndex = pbAiConversation.length;
@@ -4630,6 +5049,7 @@
 				pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
 				pbAiAppendFlowProposal(pending.body, content);
 				pbAiAppendQuestionCard(pending.body, content);
+				pbAiAppendSchematicAction(pending.body, content);
 				pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
 			}
 		}
@@ -4765,9 +5185,7 @@
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
 	document.querySelector('#ai-context-select')?.addEventListener('change', (event) => {
 		const value = String(event.target?.value || '');
-		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, value))
-			pbAiContextType = value;
-		pbAiUpdateInputPlaceholder();
+		pbAiSetContextType(value);
 	});
 	document.querySelector('#ai-new-chat')?.addEventListener('click', () => void pbAiStartNewConversation());
 	document.querySelector('#ai-history-button')?.addEventListener('click', () => void pbAiOpenHistoryModal());
@@ -7638,14 +8056,14 @@
 
 	async function pbGenerate() {
 		if (pbBusy)
-			return;
+			return null;
 		const graph = pbGraph();
 		const settings = pbSettings();
 		const bindable = graph.nodes.filter(node => node.binding?.name);
 		if (!bindable.length) {
 			pbLog('没有已绑定器件的节点：先在节点属性里检索并绑定器件');
 			notify('请先为节点绑定器件');
-			return;
+			return null;
 		}
 		for (const node of bindable) {
 			if (!node.binding.gndNet)
@@ -7668,9 +8086,11 @@
 			for (const skipped of result.skipped || [])
 				pbLog(`跳过 ${skipped.nodeId}：${skipped.reason}`);
 			await pbRefreshRevision();
+			return result;
 		}
 		catch (error) {
 			pbLog(`生成失败：${error.message}`);
+			return null;
 		}
 		finally {
 			pbBusy = false;

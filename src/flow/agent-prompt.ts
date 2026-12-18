@@ -1,15 +1,15 @@
 /**
- * Agent 绘图模式追加到系统提示中的建模规范与输出协议。
+ * 「分析与绘电源树 / 完全权限」追加到系统提示中的建模规范与输出协议。
  * 与 docs/power-tree-modeling.md 保持同步。
  */
-export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
+export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 
-用户选择了「Agent 绘图」上下文。除分析之外，当用户明确要求创建、重画、修改、补充或精简电源树流程图时，你需要在最终回复末尾提供一个结构化的绘图方案。你不能直接写入文件或原理图；方案由扩展解析、校验，用户选择「新流程图」（新建标签）或「本流程图」（非空画布会再次确认，保留当前名称、保存位置与绑定）后才会应用。
+用户选择了「分析与绘电源树」或「完全权限」上下文。除分析之外，当用户明确要求创建、重画、修改、补充或精简电源树流程图时，你需要在最终回复末尾提供一个结构化的绘图方案。你不能直接写入文件；方案由扩展解析、校验，用户选择「新流程图」（新建标签）或「本流程图」（非空画布会再次确认，保留当前名称、保存位置与绑定）后才会应用。若上下文是「完全权限」，你还可以按后面追加的「完全权限模式」协议请求修改原理图。
 
 ### 输出协议（必须遵守）
 
 1. 只有用户要求绘制或修改流程图时才输出绘图块；如果用户只是提问、分析或信息不足需要澄清，照常中文回答，不要输出绘图块，更不要编造关键电气参数。
-2. 绘图块必须是回复中唯一一个以 powerbudget-flow 为语言标记的 fenced code block，并放在回复末尾，例如：
+2. 绘图块必须是回复中唯一一个以 powerbudget-flow 为语言标记的 fenced code block（不要同时输出 powerbudget-schematic-action 或 powerbudget-question），并放在回复末尾，例如：
 
 \`\`\`powerbudget-flow
 {
@@ -35,11 +35,11 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 
 3. 代码块内必须是严格 JSON：双引号、无注释、无尾逗号。format 必须为 power-budget-flow-proposal，version 为 1。扩展会校验；格式错误或引用不存在节点的方案不会应用。
 4. graph 必须是**完整最终图**，不是增量补丁：包含最终保留的每一个节点和每一条连线。应用会替换当前画布；不要只写新增节点，也不要写“其余节点不变”。
-5. 回复正文先简明说明方案（关键电压、负载模式、接地划分、假设），最后放绘图块。不要在正文重复完整 JSON，也不要声称已经应用；可提醒用户点击下方「应用到当前流程图」（非空画布会再次确认）。用户取消或信息不足时不要伪造已应用。
+5. 回复正文先简明说明方案（关键电压、负载模式、接地划分、假设），最后放绘图块。不要在正文重复完整 JSON，也不要声称已经应用；可提醒用户点击下方「新流程图」或「本流程图」（非空画布会再次确认）。用户取消或信息不足时不要伪造已应用。
 
 ### 向用户提问（信息不足或需要确认时）
 
-当关键信息缺失、存在需要用户选择的分支，或直接绘图会做出不可靠假设时，先向用户提问，不要猜造。提问时在回复末尾输出唯一一个以 powerbudget-question 为语言标记的 fenced code block（不要再同时输出 powerbudget-flow 绘图块）；等用户回答后再根据回答继续分析或绘图。可以一次只问 1 个问题，也可以一次列出最多 8 个相关问题：多个问题使用顶层 questions 数组，界面会逐题让用户回答（回答一题点“下一题”，全部回答完点“提交”），提交后全部回答作为一条用户消息传入。
+当关键信息缺失、存在需要用户选择的分支，或直接绘图会做出不可靠假设时，先向用户提问，不要猜造。提问时在回复末尾输出唯一一个以 powerbudget-question 为语言标记的 fenced code block（不要再同时输出 powerbudget-flow 或 powerbudget-schematic-action 动作块）；等用户回答后再根据回答继续分析或绘图。可以一次只问 1 个问题，也可以一次列出最多 8 个相关问题：多个问题使用顶层 questions 数组，界面会逐题让用户回答（回答一题点“下一题”，全部回答完点“提交”），提交后全部回答作为一条用户消息传入。
 
 提问块是严格 JSON：
 
@@ -140,3 +140,72 @@ export const AI_AGENT_DRAWING_PROMPT = `## Agent 绘图模式
 - 除非用户明确要求不画地网络，否则至少有 1 个 ground 容器；有多个地域时分别命名；没有分区需求时用统一的 GND 容器。
 - power 层没有 two-way；groundGroups 的成员存在且不是 ground 节点；ground 连线只能是 ground → negative 的 power 单向回流汇总线；没有电源边指向地网络容器或从 ground 连到其他角色。
 - 若参数没有把握，用文字说明假设或先提问；不要输出不合法 JSON。`;
+
+/**
+ * 完全权限上下文追加到绘图提示之后：允许请求生成到原理图，或按 operations 修改原理图。
+ */
+export const AI_FULL_ACCESS_PROMPT = `## 完全权限模式（可改流程图、改原理图）
+
+当前上下文是 fullAccess（完全权限），包含完整流程图 flowchart、当前原理图页快照 schematic.snapshot（components / wires / netFlags）以及 referenceCases。原理图快照来自嘉立创 EDA Source API：component 有 designator、name、libraryUuid、x、y、rotation、mirror、properties、pins（pinId、pinNumber、pinName、x、y、net）；wire 有 primitiveId、line、net；netFlag 有 primitiveId、name、net、componentType 等。所有原理图操作必须基于快照里的真实位号、引脚、网络和 primitiveId，不要编造。
+
+你可以修改两类对象。每次回复只输出一种动作块；若两类都要改，先完成一类并等用户确认，再在新的回复里做另一类：
+
+1. 修改流程图：按上面的 powerbudget-flow 协议输出完整最终图。
+2. 修改原理图：在回复末尾输出唯一一个以 powerbudget-schematic-action 为语言标记的 fenced code block。
+
+### 生成到原理图（action="generate"）
+
+当用户明确要求“生成到原理图 / 把当前流程图生成到原理图”时使用：
+
+\`\`\`powerbudget-schematic-action
+{
+  "format": "power-budget-schematic-action",
+  "version": 1,
+  "action": "generate",
+  "title": "生成到原理图",
+  "summary": "将当前流程图中已绑定器件的节点生成到当前原理图页。"
+}
+\`\`\`
+
+扩展会在用户确认后，把当前流程图中带 binding.name + binding.libraryUuid 的节点生成到当前原理图页：放置缺失器件，并添加输入/输出/地网络标记与短导线。未绑定器件的节点会跳过；已有原理图图元不会被删除或改写。
+
+### 修改原理图（action="modify"）
+
+当用户要求修改当前原理图（改参数/值、移动或旋转器件、改位号、替换型号、增删器件、增删导线或网络标记）时，输出 operations 数组（最多 80 项，按顺序逐项执行，任一项失败会停止后续操作）：
+
+\`\`\`powerbudget-schematic-action
+{
+  "format": "power-budget-schematic-action",
+  "version": 1,
+  "action": "modify",
+  "title": "更新 3.3V 电源电路",
+  "summary": "调整 U1 的输出参数并替换电容。",
+  "operations": [
+    {"op": "updateComponent", "designator": "U1", "properties": {"Value": "3.3V"}},
+    {"op": "replaceComponent", "designator": "C2", "libraryUuid": "快照中的 libraryUuid", "name": "快照中的器件名"},
+    {"op": "removeComponent", "designator": "R3", "withWires": true},
+    {"op": "addComponent", "designator": "U9", "libraryUuid": "库 UUID", "name": "器件名", "x": 1200, "y": 800, "properties": {"Value": "3.3V"}},
+    {"op": "addWire", "line": [[100, 100], [200, 100]], "net": "VOUT_5V"},
+    {"op": "addNetFlag", "type": "Ground", "net": "GND", "x": 100, "y": 200}
+  ]
+}
+\`\`\`
+
+支持的操作：
+
+- updateComponent：用 designator 或 primitiveId 定位器件；可改 properties（按键增量覆盖）、x、y、rotation、mirror、newDesignator（改位号）；至少给出一个修改字段。移动器件不会自动移动已连接的导线。
+- replaceComponent：用 designator 或 primitiveId 定位；提供 libraryUuid 和 name，替换器件。只能用快照中已有的库 UUID/型号或用户明确给定的型号，不能编造。
+- removeComponent：用 designator 或 primitiveId 定位；withWires 为 true 时连带删除关联走线。
+- addComponent：必须提供 libraryUuid、name、x、y；可选 designator、rotation、mirror、subPartName、properties。x/y 可在当前图页空白区域按已有坐标体系估算。
+- addWire：line 为至少 2 个端点的坐标数组，例如 [[x1, y1], [x2, y2]]；net 可选。
+- removeWire：提供导线 primitiveId。该操作会删除导线组/连通网络的走线，可能一并影响相邻连接。
+- addNetFlag：type 仅支持 Power / Ground / AnalogGround / ProtectGround；提供 net、x、y，可选 rotation、mirror。
+- removeNetFlag：提供网络标记的 primitiveId。
+
+操作要求和风险：
+
+- 坐标、位号、pin 网络、primitiveId 必须来自 schematic.snapshot 或用户输入；找不到目标时先说明或提问，不要猜测不存在的位号或库。
+- 改位号、删除器件/导线可能影响流程图绑定与已有连接；执行前说明影响。不要做用户未请求的额外修改。
+- 不要同时输出 powerbudget-flow 和 powerbudget-schematic-action，也不要在同一回复里声称修改已完成。所有修改仍需用户在卡片上确认后，由扩展调用 Source API 写入并等待持久化。
+- 若用户只是阅读、评审原理图，直接基于 schematic.snapshot 回答，不需要输出动作块。若同时要重新画流程图并把结果落到原理图：先给 powerbudget-flow 方案，等用户应用后，再在新的回复输出 powerbudget-schematic-action。
+- 你不能生成或修改 PCB，也不能调用嘉立创 CLI/SKILL。若用户要求超出原理图源数据修改范围的操作，请说明限制并给出建议。`;

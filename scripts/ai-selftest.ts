@@ -87,7 +87,7 @@ await chatWithAi({
 });
 assert(requests.length === 1, 'agent mode should make one chat request');
 const agentSystem = JSON.parse(requests[0].data).messages[0].content;
-assert(agentSystem.includes('Agent 绘图模式') && agentSystem.includes('powerbudget-flow'), 'agent mode should include the drawing protocol');
+assert(agentSystem.includes('分析与绘电源树模式') && agentSystem.includes('powerbudget-flow'), 'agent mode should include the drawing protocol');
 assert(agentSystem.includes('groundGroups') && agentSystem.includes('processLoad'), 'agent prompt should include power-tree modeling rules');
 assert(agentSystem.includes('默认强制使用地网络') && agentSystem.includes('不要画地网络'), 'agent prompt should default to using ground containers');
 assert(agentSystem.includes('地网络到负极的汇总线') && agentSystem.includes('ground → negative')
@@ -105,7 +105,27 @@ assert(JSON.stringify(JSON.parse(requests[0].data).messages).includes('帮我画
 
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'agentFlow', nodes: [] } });
-assert(JSON.parse(requests[0].data).messages[0].content.includes('Agent 绘图模式'), 'agentFlow context should activate agent drawing without an explicit mode');
+assert(JSON.parse(requests[0].data).messages[0].content.includes('分析与绘电源树模式'), 'agentFlow context should activate agent drawing without an explicit mode');
+
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '读取并修改原理图' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const fullAccessSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(fullAccessSystem.includes('完全权限模式') && fullAccessSystem.includes('powerbudget-schematic-action')
+	&& fullAccessSystem.includes('"action": "modify"') && fullAccessSystem.includes('updateComponent')
+	&& fullAccessSystem.includes('addNetFlag') && fullAccessSystem.includes('schematic.snapshot')
+	&& fullAccessSystem.includes('"operations"'),
+	'fullAccess context should include schematic read/modify protocols');
+assert(fullAccessSystem.includes('分析与绘电源树模式') && fullAccessSystem.includes('powerbudget-flow'),
+	'fullAccess should also allow flowchart proposals');
+
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'schematicFlow', flowchart: {}, schematic: {} } });
+const analysisOnlySystem = JSON.parse(requests[0].data).messages[0].content;
+assert(analysisOnlySystem.includes('电源分析') && analysisOnlySystem.includes('schematic.snapshot')
+	&& !analysisOnlySystem.includes('power-budget-flow-proposal')
+	&& !analysisOnlySystem.includes('## 完全权限模式')
+	&& !analysisOnlySystem.includes('"action": "modify"'),
+	'schematicFlow should be a read-only power-analysis context');
 
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context, mode: 'assistant' });

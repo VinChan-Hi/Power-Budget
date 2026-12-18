@@ -6,7 +6,7 @@
 2. 用户在流程图编辑器里剪枝、加叶、绑定器件；
 3. 扩展按流程图逐节点生成原理图，或从原理图回读。
 
-Agent 不需要操作画布，也不需要 DOM，只通过扩展导出函数读写流程图 JSON 即可。
+Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写流程图 JSON 与当前原理图源数据即可（0.7.0 起可读取原理图快照，并在完全权限场景下修改当前原理图）。
 
 > 0.6.0 起，电源树的角色语义、处理节点负载/滤波/PMIC 模式、地网络容器和 Agent 绘图协议见 [`docs/power-tree-modeling.md`](./power-tree-modeling.md)。`powerBudgetApplyFlow` 仍接收下面定义的标准 `FlowGraph`（不含内置 Agent 专用的 `groundGroups`/`layout` 提案字段）。
 
@@ -256,6 +256,55 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - 正极/负极/地网络节点只放网络符号。
 - 传入图缺少 `power` 时，回写已有节点会从已保存流程图补齐原规格；传入 `power` 则覆盖。
 - 传入图中的信号连线缺少 `signal` 时，按图层/端点回填已保存属性；电源层连线方向归一为单向。
+
+## 读取和修改原理图（0.7.0）
+
+### 读取：`powerBudgetReadSchematicSnapshot`
+
+读取**当前激活原理图页**的只读快照。若当前焦点不是原理图页，会按工程首个可用图页回退/报错，和 `powerBudgetCaptureSelection` 的行为一致。快照包含：
+
+- `components[]`：位号、器件名、`libraryUuid`、`symbolUuid`、坐标/旋转/镜像、`properties`、`pins[]`（`pinId`、`pinNumber`、`pinName`、`x`、`y`、`net`）；
+- `wires[]`：`primitiveId`、`line`（折线点坐标）与 `net`；
+- `netFlags[]`：`primitiveId`、`name`、`net`、坐标与旋转等；
+- `componentCount`、`wireCount`、`netFlagCount`、工程/原理图/图页标识和 `capturedAt`。
+
+```bash
+lceda-pro invoke ... --fn powerBudgetReadSchematicSnapshot
+```
+
+内置 AI 的「电源分析」/「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
+
+### 修改：`powerBudgetApplySchematicOperations`
+
+使用嘉立创 EDA 的 Source API（`sch_SourcePrimitiveComponent` / `sch_SourcePrimitiveWire`）逐项执行修改，完成后等待持久化。一次最多 80 项；遇到第一项失败会停止后续操作，并返回每项结果。
+
+```bash
+lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operations":[
+  {"op":"updateComponent","designator":"U1","properties":{"Value":"3.3V"}},
+  {"op":"removeComponent","designator":"R3","withWires":true},
+  {"op":"addWire","line":[[100,100],[200,100]],"net":"VOUT_3V3"},
+  {"op":"addNetFlag","type":"Ground","net":"GND","x":100,"y":200}
+]}'
+```
+
+支持的操作与字段（完整说明见 `docs/power-tree-modeling.md` 8.4）：
+
+| `op` | 必填/常用字段 | 说明 |
+| --- | --- | --- |
+| `updateComponent` | `designator` 或 `primitiveId`；`properties` / `x` / `y` / `rotation` / `mirror` / `newDesignator` 至少一项 | 按键增量改属性或移动/旋转/改位号；移动不会自动移动已连导线 |
+| `replaceComponent` | 定位字段 + `libraryUuid` + `name` | 替换器件型号 |
+| `removeComponent` | 定位字段；可选 `withWires` | 删除器件；可连带删除走线 |
+| `addComponent` | `libraryUuid`、`name`、`x`、`y`；可选 `designator`、`rotation`、`mirror`、`subPartName`、`properties` | 新增器件 |
+| `addWire` | `line`（至少 2 个 `[x,y]` 端点）；可选 `net` | 新增导线 |
+| `removeWire` | `primitiveId` | 删除导线组/连通网络走线 |
+| `addNetFlag` | `type`、`net`、`x`、`y`；可选 `rotation`、`mirror` | 新增网络标记；`type` 为 `Power` / `Ground` / `AnalogGround` / `ProtectGround` |
+| `removeNetFlag` | `primitiveId` | 删除网络标记 |
+
+注意：
+
+- `updateComponent` 的 `designator`/`primitiveId` 是定位字段，改位号必须用 `newDesignator`。
+- `addComponent`/`replaceComponent` 必须使用快照或用户明确给定的 `libraryUuid` 与 `name`，不能编造。
+- 外部 CLI 调用不经过编辑器的确认卡，调用方应先向用户确认，再执行修改；修改后重新读取快照或同步流程图确认结果。删除/改位号可能影响已有连接和流程图绑定。
 
 ## 回读与继续编辑
 
