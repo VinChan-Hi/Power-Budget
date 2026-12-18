@@ -138,7 +138,7 @@
 
 ### 05 · 「小车」14 节点实例（便携版）
 
-- 来自 Documents 中原「小车」文件：**14 个节点、14 条连线**（12 条 power + 2 条 signal）、4 个地容器、全部标题/描述/功率字段/状态、节点坐标与地容器位置、原连线 `geometry` 均保留；标题改为 `小车电源树（示例）`。
+- 由本地「小车」电源树实例整理：**14 个节点、14 条连线**（12 条 power + 2 条 signal）、4 个地容器、全部标题/描述/功率字段/状态、节点坐标与地容器位置、原连线 `geometry` 均保留；标题改为 `小车电源树（示例）`。
 - 已去除：`document.boardBinding`、所有节点的 `binding`（含 `circuit` / 图元 ID）、`svg`、真实 `projectId` / 原理图名等工程信息；`project` 改为示例占位。
 - 节点状态：`node-10`（电机驱动）为 `status:"complete"`，其余为 `pending`。**说明**：当前产品的状态圆点只在节点绑定原理图电路后显示；本示例去掉了全部真实绑定，所以导入后不会看到状态点（这是预期行为）。`status` 字段已保留，重新绑定后 `node-10` 会显示为「通过」。
 - 信号连线：`connection-14` 为 `主控单片机 → 电机驱动`（`one-way`，`signal:{control:"pwm", acquisition:"pwm-capture", level:3.3}`，0.6.1 起补充了 PWM 输入捕获）；`connection-15` 为 `上位机 ↔ 主控单片机`（`two-way`，`signal:{protocol:"uart"}`，UART 串口通信）。切到信号层查看。

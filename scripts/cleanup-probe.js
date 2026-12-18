@@ -2,13 +2,16 @@
 /**
  * 探测临时工程的删除语义（是否真的删除、返回 false 是否代表失败）
  */
-const ids = [
-	'4e6cc7b0b61d46d599f858b3e52a1add',
-	'0b279d3278be414e8563dbc626f80223',
-	'a4f362b59fac43a8a7cda93141677835',
-	'ba725bc52a8444bdbfe11f5834cfdc15',
-	'9583715e23bc41d79cee58e05e3b183a',
-];
+// 本地调试时才提供待清理的临时工程 UUID（逗号分隔）；不要把真实工程 ID 提交到仓库。
+// 例：globalThis.PB_CLEANUP_PROJECT_IDS = 'uuid-1,uuid-2';
+const ids = String(typeof globalThis === 'undefined' ? '' : globalThis.PB_CLEANUP_PROJECT_IDS || '')
+	.split(',')
+	.map(id => id.trim())
+	.filter(Boolean);
+if (!ids.length) {
+	console.warn('未提供 PB_CLEANUP_PROJECT_IDS，已跳过临时工程清理探测。');
+	return [];
+}
 const out = [];
 for (const id of ids) {
 	let before = null;

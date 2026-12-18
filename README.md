@@ -1,5 +1,7 @@
 # 电源预算
 
+**参赛话题：** #嘉立创EDA AI生态热身赛 #嘉立创EDA #EasyEDA
+
 嘉立创 EDA 专业版扩展工程，目标是用可读、可控的电源流程图辅助原理图设计。
 
 ## 设计目标
@@ -292,7 +294,7 @@ lceda-pro invoke --session <id> --ext-uuid 3a40c3b345894009847cca15e975a2e6 --fn
 本机 Node.js 位于 WSL（v20.20.2，满足 SDK 要求的 ≥ 20.17.0）：
 
 ```bash
-cd /mnt/c/Users/12139/Desktop/电源预算/power-budget
+cd /path/to/power-budget   # 替换为你的仓库路径
 npm install
 npm run build
 node scripts/smoke-test.mjs   # 用 mock eda 验证打包产物的导出与生成链路
