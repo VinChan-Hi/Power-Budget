@@ -3580,6 +3580,138 @@
 		};
 	}
 
+	function pbAiNormalizeSchematicTarget(raw) {
+		if (!raw || typeof raw !== 'object')
+			return null;
+		const projectId = String(raw.projectId || '').trim();
+		const pageUuid = String(raw.pageUuid || '').trim();
+		if (!projectId || !pageUuid)
+			return null;
+		return {
+			projectId,
+			boardName: String(raw.boardName || '').trim(),
+			schematicUuid: String(raw.schematicUuid || '').trim(),
+			schematicName: String(raw.schematicName || '').trim(),
+			pageUuid,
+			pageName: String(raw.pageName || '').trim(),
+		};
+	}
+
+	function pbAiSchematicTargetFromContext(context) {
+		return pbAiNormalizeSchematicTarget(context?.project || null);
+	}
+
+	function pbAiSchematicTargetLabel(target) {
+		if (!target)
+			return '当前原理图页';
+		return [target.boardName, target.schematicName, target.pageName].filter(Boolean).join(' / ')
+			|| target.schematicName || target.pageName || '当前原理图页';
+	}
+
+	function pbAiSchematicTargetScope(target) {
+		if (!target?.projectId)
+			return null;
+		const boardName = String(target.boardName || '').trim();
+		const schematicUuid = String(target.schematicUuid || '').trim();
+		if (!boardName && !schematicUuid)
+			return null;
+		return {
+			projectId: target.projectId,
+			boardName,
+			...(boardName ? {} : { schematicUuid }),
+		};
+	}
+
+	function pbAiSchematicTargetMatchesCurrentFlow(target) {
+		const current = activeDocument?.boardBinding;
+		if (!current)
+			return true;
+		const targetBinding = pbBoardBindingFromContext({
+			projectId: target.projectId,
+			boardName: target.boardName,
+			schematicUuid: target.schematicUuid,
+			schematicName: target.schematicName,
+		});
+		return Boolean(targetBinding && pbBoardBindingMatches(current, targetBinding));
+	}
+
+	function pbAiActionCircuitRefs() {
+		return (pbGraph().nodes || [])
+			.filter(node => node.binding && node.binding.circuit && typeof node.binding.circuit === 'object')
+			.map(node => ({ nodeId: node.id, circuit: node.binding.circuit }));
+	}
+
+	function pbAiCurrentContextSnapshot() {
+		return pbContext && typeof pbContext === 'object' ? { ...pbContext } : null;
+	}
+
+	async function pbAiEnsureSchematicActionPage(rawTarget) {
+		const target = pbAiNormalizeSchematicTarget(rawTarget);
+		if (target && !pbAiSchematicTargetMatchesCurrentFlow(target))
+			return { ok: false, error: '这条回复基于其他流程图的板子；当前流程图已切换板子。请切回原流程图，或重新生成回复后再执行。' };
+		let params = null;
+		if (target) {
+			const targetScope = pbAiSchematicTargetScope(target);
+			if (targetScope)
+				params = { scope: targetScope, targetPageUuid: target.pageUuid, refs: [] };
+			else if (pbCurrentDocumentBoardScope())
+				params = { scope: pbCurrentDocumentBoardScope(), targetPageUuid: target.pageUuid, refs: [] };
+		}
+		if (!params) {
+			const scope = pbCurrentDocumentBoardScope();
+			if (!scope) {
+				if (target && String(pbContext?.pageUuid || '') !== target.pageUuid)
+					return { ok: false, error: `当前仍停留在其他原理图页；请切到「${pbAiSchematicTargetLabel(target)}」后重试。` };
+				return { ok: true, context: target || null, target: target || null, legacy: true };
+			}
+			params = { scope, refs: pbAiActionCircuitRefs() };
+		}
+		let result;
+		try {
+			result = await pbRequest('openFlowchartBoardSchematic', params, 60000);
+		}
+		catch (error) {
+			return { ok: false, error: `切换原理图失败：${String(error?.message || error)}` };
+		}
+		if (!result || typeof result !== 'object' || typeof result.opened !== 'boolean') {
+			// 兼容没有该桥接方法的旧版测试桩/宿主：只有当前页已匹配回复目标时才继续。
+			if (target) {
+				if (String(pbContext?.pageUuid || '') !== target.pageUuid)
+					return { ok: false, error: `当前仍停留在其他原理图页；请切到「${pbAiSchematicTargetLabel(target)}」后重试。` };
+				return { ok: true, context: target, target, legacy: true };
+			}
+			return { ok: true, context: pbAiCurrentContextSnapshot(), target: null, legacy: true };
+		}
+		if (!result.opened)
+			return { ok: false, error: String(result.reason || '无法切换到流程图对应的原理图页。') };
+		if (result.switched && result.context) {
+			pbApplyBoardContext(result.context);
+			const label = pbAiSchematicTargetLabel(result.target || target || result.context);
+			pbLog(`AI 原理图动作已切换到对应图页：${label}`);
+			notify(`已切换到对应原理图：${label}`);
+		}
+		return {
+			ok: true,
+			context: result.context || target || pbAiCurrentContextSnapshot(),
+			target: result.target || target || null,
+			switched: Boolean(result.switched),
+		};
+	}
+
+	async function pbAiPrepareSchematicActionTarget(target, warningsElement) {
+		const ensured = await pbAiEnsureSchematicActionPage(target);
+		if (ensured.ok)
+			return ensured;
+		if (warningsElement) {
+			warningsElement.hidden = false;
+			warningsElement.classList.add('error');
+			warningsElement.classList.remove('info');
+			warningsElement.textContent = ensured.error;
+		}
+		notify(ensured.error || '无法切换到对应原理图');
+		return ensured;
+	}
+
 	function pbAiCircuitOnCurrentPage(circuit) {
 		if (!circuit || !pbContext)
 			return false;
@@ -5114,7 +5246,7 @@
 		}
 	}
 
-	function pbAiAppendSchematicAction(body, content) {
+	function pbAiAppendSchematicAction(body, content, target = null) {
 		if (!body)
 			return;
 		body.querySelector('.ai-schematic-action')?.remove();
@@ -5136,6 +5268,8 @@
 			return;
 		}
 		const action = extracted.action;
+		const actionTarget = pbAiNormalizeSchematicTarget(target);
+		const targetText = actionTarget ? `「${pbAiSchematicTargetLabel(actionTarget)}」` : '当前原理图页';
 		const kind = String(action.action ?? '').trim();
 		let operationList = [];
 		if (kind === 'modify') {
@@ -5180,8 +5314,8 @@
 		const meta = document.createElement('div');
 		meta.className = 'ai-schematic-action-meta';
 		meta.textContent = isModify
-			? `完全权限动作 · 将直接修改当前原理图页（${operationList.length} 项操作，应用前需确认）`
-			: '完全权限动作 · 将当前流程图的已绑定器件生成到当前原理图页（新增器件、网络标记与短导线）';
+			? `完全权限动作 · 将直接修改${targetText}（${operationList.length} 项操作，应用前需确认）`
+			: `完全权限动作 · 将当前流程图的已绑定器件生成到${targetText}（新增器件、网络标记与短导线）`;
 		card.append(meta);
 		if (isModify) {
 			const list = document.createElement('ol');
@@ -5209,9 +5343,11 @@
 		button.type = 'button';
 		button.className = 'ai-schematic-action-apply';
 		button.textContent = isModify ? '应用修改' : '生成到原理图';
-		button.title = isModify ? '确认后把 Agent 计划的操作写入当前原理图' : '确认后把当前流程图中的已绑定器件生成到当前原理图页';
+		button.title = isModify ? `确认后把 Agent 计划的操作写入${targetText}` : `确认后把当前流程图中的已绑定器件生成到${targetText}`;
 		button.dataset.aiSchematicAction = kind;
-		button.addEventListener('click', () => { void pbAiApplySchematicAction(button, warnings, action); });
+		if (actionTarget)
+			button.dataset.aiSchematicTargetPage = actionTarget.pageUuid;
+		button.addEventListener('click', () => { void pbAiApplySchematicAction(button, warnings, action, actionTarget); });
 		actions.append(button);
 		card.append(actions);
 		body.append(card);
@@ -5219,7 +5355,7 @@
 			button.disabled = true;
 	}
 
-	async function pbAiApplySchematicAction(button, warningsElement, action) {
+	async function pbAiApplySchematicAction(button, warningsElement, action, target = null) {
 		if (!pbAiContextAllowsSchematicEdit()) {
 			notify('请先切换到「完全权限」上下文后再执行原理图动作。');
 			return;
@@ -5234,7 +5370,7 @@
 			return;
 		}
 		if (kind === 'modify') {
-			await pbAiApplySchematicModify(button, warningsElement, action);
+			await pbAiApplySchematicModify(button, warningsElement, action, target);
 			return;
 		}
 		if (pbAiBusy) {
@@ -5256,19 +5392,26 @@
 			notify('当前流程图没有已绑定器件的节点');
 			return;
 		}
+		const prepared = await pbAiPrepareSchematicActionTarget(target, warningsElement);
+		if (!prepared.ok)
+			return;
+		const targetLabel = pbAiSchematicTargetLabel(prepared.target || target || prepared.context);
 		const confirmed = await pbConfirmAction(
-			`将把当前流程图中 ${bindable.length} 个已绑定器件的节点生成到当前原理图页。\n\n会新增器件、输入/输出/地网络标记与短导线；未绑定器件的节点会跳过，已有原理图图元不会被删除或改写。\n\n继续？`,
+			`将把当前流程图中 ${bindable.length} 个已绑定器件的节点生成到「${targetLabel}」。\n\n会新增器件、输入/输出/地网络标记与短导线；未绑定器件的节点会跳过，已有原理图图元不会被删除或改写。\n\n继续？`,
 			'电源预算 · Agent 原理图',
 			'生成到原理图',
 			'取消',
 		);
 		if (!confirmed)
 			return;
+		const ensured = await pbAiPrepareSchematicActionTarget(target || prepared.target, warningsElement);
+		if (!ensured.ok)
+			return;
 		const originalText = button.textContent;
 		button.disabled = true;
 		button.textContent = '生成中…';
 		try {
-			const result = await pbGenerate();
+			const result = await pbGenerate(ensured.context || prepared.context || null);
 			if (result) {
 				if (warningsElement) {
 					warningsElement.hidden = true;
@@ -5300,7 +5443,7 @@
 		}
 	}
 
-	async function pbAiApplySchematicModify(button, warningsElement, action) {
+	async function pbAiApplySchematicModify(button, warningsElement, action, target = null) {
 		if (pbAiBusy) {
 			notify('请等待当前对话回复完成后再修改原理图。');
 			return;
@@ -5320,19 +5463,30 @@
 		}
 		const preview = operations.slice(0, 10).map((operation, index) => `${index + 1}. ${pbAiSchematicOperationLabel(operation, index)}`).join('\n')
 			+ (operations.length > 10 ? `\n…其余 ${operations.length - 10} 项` : '');
+		const prepared = await pbAiPrepareSchematicActionTarget(target, warningsElement);
+		if (!prepared.ok)
+			return;
+		const targetLabel = pbAiSchematicTargetLabel(prepared.target || target || prepared.context);
 		const confirmed = await pbConfirmAction(
-			`Agent 请求对当前原理图执行 ${operations.length} 项修改：\n\n${preview}\n\n操作会直接写入当前原理图的源数据。删除组件/导线或修改位号可能影响已有连接与绑定；操作逐项执行，任一项失败会停止后续操作。\n\n继续？`,
+			`Agent 请求对「${targetLabel}」执行 ${operations.length} 项修改：\n\n${preview}\n\n操作会直接写入该原理图的源数据。删除组件/导线或修改位号可能影响已有连接与绑定；操作逐项执行，任一项失败会停止后续操作。\n\n继续？`,
 			'电源预算 · Agent 原理图',
 			'应用修改',
 			'取消',
 		);
 		if (!confirmed)
 			return;
+		const ensured = await pbAiPrepareSchematicActionTarget(target || prepared.target, warningsElement);
+		if (!ensured.ok)
+			return;
 		const originalText = button.textContent;
 		button.disabled = true;
 		button.textContent = '应用中…';
 		try {
-			const result = await pbRequest('applySchematicOperations', { operations }, 120000);
+			const context = ensured.context || prepared.context || null;
+			const result = await pbRequest('applySchematicOperations', {
+				operations,
+				...(context ? { context } : {}),
+			}, 120000);
 			if (!result || typeof result !== 'object')
 				throw new Error('原理图修改服务没有返回结果');
 			const applied = Number(result?.applied) || 0;
@@ -5892,7 +6046,7 @@
 			if (message.role === 'user')
 				pbAiAppendUserMessage(message.content, index);
 			else if (message.role === 'assistant') {
-				const assistant = pbAiAppendAssistantMessage(message.content, { markdown: true });
+				const assistant = pbAiAppendAssistantMessage(message.content, { markdown: true, schematicTarget: message.schematicTarget || null });
 				if (assistant) {
 					if (list.slice(index + 1).some(item => item && item.role === 'user'))
 						assistant.body.querySelectorAll('.ai-question-card').forEach(card => pbAiSetQuestionAnswered(card));
@@ -5910,7 +6064,10 @@
 		pbAiCancelEditing();
 		pbAiActiveConversationId = record.id;
 		pbAiConversation = (record.messages || [])
-			.map(message => ({ role: message.role, content: message.content }))
+			.map((message) => {
+				const target = pbAiNormalizeSchematicTarget(message.schematicTarget);
+				return { role: message.role, content: message.content, ...(target ? { schematicTarget: target } : {}) };
+			})
 			.slice(-AI_CONVERSATION_MESSAGE_LIMIT);
 		pbAiSetContextType(record.contextType || 'agentFlow');
 		pbAiRenderConversationMessages(pbAiConversation);
@@ -5957,7 +6114,11 @@
 		record.contextType = pbAiContextType;
 		record.messages = pbAiConversation
 			.slice(-AI_CONVERSATION_MESSAGE_LIMIT)
-			.map(message => ({ role: message.role, content: message.content }));
+			.map(message => ({
+				role: message.role,
+				content: message.content,
+				...(message.schematicTarget ? { schematicTarget: message.schematicTarget } : {}),
+			}));
 		pbAiSortHistory();
 		try {
 			const saved = await pbRequest('aiSaveHistory', { projectId, conversations: pbAiHistory });
@@ -6318,7 +6479,7 @@
 		pbAiScrollToBottom();
 	}
 
-	function pbAiAppendAssistantMessage(text, { pending = false, error = false, markdown = false } = {}) {
+	function pbAiAppendAssistantMessage(text, { pending = false, error = false, markdown = false, schematicTarget = null } = {}) {
 		const container = document.querySelector('#chat-messages');
 		if (!container)
 			return null;
@@ -6345,7 +6506,7 @@
 		if (markdown && !pending && !error) {
 			pbAiAppendFlowProposal(body, text);
 			pbAiAppendQuestionCard(body, text);
-			pbAiAppendSchematicAction(body, text);
+			pbAiAppendSchematicAction(body, text, schematicTarget);
 		}
 		row.append(head, body);
 		container.append(row);
@@ -6408,6 +6569,7 @@
 			context = null;
 			pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
 		}
+		const schematicTarget = pbAiSchematicTargetFromContext(context);
 		if (pending)
 			pending.textElement.textContent = '正在请求模型（需要时会自动查元件库/联网，可能稍久）…';
 		try {
@@ -6418,13 +6580,13 @@
 			}, AI_CHAT_TIMEOUT_MS);
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
 			const assistantIndex = pbAiConversation.length;
-			pbAiConversation.push({ role: 'assistant', content });
+			pbAiConversation.push({ role: 'assistant', content, ...(schematicTarget ? { schematicTarget } : {}) });
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
 				pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
 				pbAiAppendFlowProposal(pending.body, content);
 				pbAiAppendQuestionCard(pending.body, content);
-				pbAiAppendSchematicAction(pending.body, content);
+				pbAiAppendSchematicAction(pending.body, content, schematicTarget);
 				pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
 			}
 		}
@@ -9445,7 +9607,7 @@
 		}
 	}
 
-	async function pbGenerate() {
+	async function pbGenerate(targetContext = null) {
 		if (pbBusy)
 			return null;
 		const graph = pbGraph();
@@ -9463,7 +9625,10 @@
 		pbBusy = true;
 		pbLog(`正在生成 ${bindable.length} 个器件…`);
 		try {
-			const result = await pbRequest('generate', { graph });
+			const result = await pbRequest('generate', {
+				graph,
+				...(targetContext ? { context: targetContext } : {}),
+			});
 			for (const created of result.created || []) {
 				const node = pbNode(created.nodeId);
 				if (node)

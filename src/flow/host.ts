@@ -6,7 +6,7 @@
  * 1. 同源直连：IFrame 直接调用 window.parent.powerBudgetHost.invoke(...)
  * 2. postMessage：跨源时的请求/响应通道
  */
-import type { FlowGraph } from './types';
+import type { FlowGraph, SchematicContext } from './types';
 import extensionConfig from '../../extension.json' with { type: 'json' };
 import {
 	adaptAiSkill,
@@ -259,7 +259,10 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			const graph = params?.graph as FlowGraph | undefined;
 			if (!graph || !Array.isArray(graph.nodes))
 				throw new Error('缺少流程图数据');
-			const context = await getContext();
+			const targetContext = params?.context && typeof params.context === 'object' && !Array.isArray(params.context)
+				? params.context as SchematicContext
+				: undefined;
+			const context = targetContext ?? await getContext();
 			return generateFromFlow(graph, context);
 		}
 
@@ -468,7 +471,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return readSchematicSnapshot();
 
 		case 'applySchematicOperations':
-			return applySchematicOperations(params?.operations);
+			return applySchematicOperations(
+				params?.operations,
+				params?.context && typeof params.context === 'object' && !Array.isArray(params.context)
+					? params.context as SchematicContext
+					: undefined,
+			);
 
 		case 'openSchematic': {
 			const context = await getContext();

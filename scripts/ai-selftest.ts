@@ -373,12 +373,24 @@ const conversation = {
 	contextType: 'schematicFlow',
 	messages: [
 		{ role: 'user', content: '检查预算' },
-		{ role: 'assistant', content: '**结论**' },
+		{
+			role: 'assistant',
+			content: '**结论**',
+			schematicTarget: {
+				projectId: 'project-a',
+				boardName: 'A板',
+				schematicUuid: 'sch-a',
+				schematicName: 'SchematicA',
+				pageUuid: 'page-a',
+				pageName: 'P1',
+			},
+		},
 	],
 };
 const historySaved = await saveAiHistory({ projectId: 'project-a', conversations: [conversation] });
 assert(historySaved.length === 1 && historySaved[0].messages.length === 2, 'history should be saved');
 assert(historySaved[0].contextType === 'schematicFlow', 'history context type should be preserved');
+assert(historySaved[0].messages[1].schematicTarget?.pageUuid === 'page-a', 'history message schematic target should be preserved');
 const historyRead = getAiHistory({ projectId: 'project-a' });
 assert(historyRead.length === 1 && historyRead[0].title === '测试历史对话', 'history should be read back');
 assert(historyRead[0].messages[1].content === '**结论**', 'history message content should be preserved');
@@ -814,5 +826,23 @@ const externalAskBody = JSON.parse(requests[0].data);
 assert(externalAskBody.messages[0].content.includes('完全权限模式')
 	&& externalAskBody.messages[1].content === '电源树预算怎么检查？',
 	'external askAssistant should run in fullAccess context');
+
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({
+	messages: [
+		{ role: 'user', content: '继续' },
+		{
+			role: 'assistant',
+			content: '上一条回复',
+			schematicTarget: { projectId: 'project-a', pageUuid: 'page-a', boardName: 'A板' },
+		},
+	],
+	context: { contextType: 'agentFlow', nodes: [] },
+	mode: 'agent',
+});
+const chatWithTargetMetadata = JSON.parse(requests[0].data);
+assert(!Object.prototype.hasOwnProperty.call(chatWithTargetMetadata.messages[2], 'schematicTarget'),
+	'UI schematicTarget metadata must not be sent to the Chat Completions API');
 
 console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError, historyMissingProjectError }, null, 2));

@@ -70,6 +70,17 @@ export interface AiUserProfile {
 export interface AiChatMessage {
 	role: 'user' | 'assistant';
 	content: string;
+	schematicTarget?: AiMessageSchematicTarget;
+}
+
+/** AI 回复生成时所基于的原理图页；用于点击「生成到原理图/应用修改」时切回对应图页。 */
+export interface AiMessageSchematicTarget {
+	projectId: string;
+	boardName?: string;
+	schematicUuid?: string;
+	schematicName?: string;
+	pageUuid: string;
+	pageName?: string;
 }
 
 export interface AiChatParams {
@@ -82,6 +93,7 @@ export interface AiChatParams {
 export interface AiConversationMessage {
 	role: 'user' | 'assistant';
 	content: string;
+	schematicTarget?: AiMessageSchematicTarget;
 }
 
 export interface AiConversationRecord {
@@ -811,7 +823,7 @@ function normalizeConversationList(input: unknown): AiConversationRecord[] {
 		const id = String(data.id ?? '').trim();
 		if (!id || records.some(record => record.id === id))
 			continue;
-		const messages = normalizeMessages(data.messages).slice(-AI_HISTORY_MAX_MESSAGES);
+		const messages = normalizeMessages(data.messages, { preserveSchematicTarget: true }).slice(-AI_HISTORY_MAX_MESSAGES);
 		if (!messages.length)
 			continue;
 		const createdAt = typeof data.createdAt === 'string' && !Number.isNaN(Date.parse(data.createdAt))
@@ -880,7 +892,31 @@ function chatCompletionsUrl(baseUrl: string): string {
 	return `${path}/chat/completions${suffix}`;
 }
 
-function normalizeMessages(input: unknown): AiChatMessage[] {
+function normalizeMessageSchematicTarget(input: unknown): AiMessageSchematicTarget | undefined {
+	if (!input || typeof input !== 'object')
+		return undefined;
+	const data = input as any;
+	const projectId = String(data.projectId ?? '').trim().slice(0, 200);
+	const pageUuid = String(data.pageUuid ?? '').trim().slice(0, 200);
+	if (!projectId || !pageUuid)
+		return undefined;
+	const target: AiMessageSchematicTarget = { projectId, pageUuid };
+	const boardName = String(data.boardName ?? '').trim().slice(0, 200);
+	const schematicUuid = String(data.schematicUuid ?? '').trim().slice(0, 200);
+	const schematicName = String(data.schematicName ?? '').trim().slice(0, 300);
+	const pageName = String(data.pageName ?? '').trim().slice(0, 300);
+	if (boardName)
+		target.boardName = boardName;
+	if (schematicUuid)
+		target.schematicUuid = schematicUuid;
+	if (schematicName)
+		target.schematicName = schematicName;
+	if (pageName)
+		target.pageName = pageName;
+	return target;
+}
+
+function normalizeMessages(input: unknown, options: { preserveSchematicTarget?: boolean } = {}): AiChatMessage[] {
 	if (!Array.isArray(input))
 		return [];
 	const messages: AiChatMessage[] = [];
@@ -891,7 +927,10 @@ function normalizeMessages(input: unknown): AiChatMessage[] {
 		const content = (item as any).content;
 		if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim())
 			continue;
-		messages.push({ role, content });
+		const schematicTarget = options.preserveSchematicTarget
+			? normalizeMessageSchematicTarget((item as any).schematicTarget)
+			: undefined;
+		messages.push({ role, content, ...(schematicTarget ? { schematicTarget } : {}) });
 	}
 	return messages;
 }

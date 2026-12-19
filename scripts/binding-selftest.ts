@@ -230,6 +230,22 @@ function assert(condition: unknown, message: string): asserts condition {
 	assert(fallbackBoundPage.opened && fallbackBoundPage.switched && fallbackBoundPage.target?.pageUuid === 'page-a'
 		&& opened[opened.length - 1] === 'page-a', 'fallback to the first page of the bound board when no node page is known');
 
+	// AI 回复记录的目标页优先：即使当前页已有节点绑定，也切回该回复对应的页。
+	activeDocumentUuid = 'page-a';
+	opened.length = 0;
+	const explicitReplyTarget = await openFlowchartBoardSchematic({
+		scope: scopeA,
+		refs: [{ nodeId: 'a', circuit: okCircuit }],
+		targetPageUuid: 'page-a2',
+	});
+	assert(explicitReplyTarget.opened && explicitReplyTarget.switched && explicitReplyTarget.target?.pageUuid === 'page-a2'
+		&& opened[opened.length - 1] === 'page-a2', 'explicit reply target page must take priority over current/auto target');
+
+	opened.length = 0;
+	const outOfScopeTarget = await openFlowchartBoardSchematic({ scope: scopeA, targetPageUuid: 'page-b', refs: [] });
+	assert(!outOfScopeTarget.opened && !outOfScopeTarget.switched && opened.length === 0 && Boolean(outOfScopeTarget.reason),
+		'an explicit target outside the bound board scope must not open another board');
+
 	// 独立原理图绑定（无 boardName）也可以按 schematicUuid 切换。
 	activeDocumentUuid = 'page-b';
 	opened.length = 0;

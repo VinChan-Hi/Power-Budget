@@ -1,4 +1,4 @@
-# 电源树建模规范（0.10.3）
+# 电源树建模规范（0.10.4）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -309,6 +309,13 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - **目标页**：当前页在绑定板子内且已有节点电路绑定（或无任何节点绑定信息）→ 保留当前页；否则选节点电路绑定最多的图页；没有节点绑定信息 → 绑定板子的第一页。Board 绑定与独立原理图绑定（`schematicUuid`）都支持，不会跨板子回退。
 - **上下文**：`schematic.schematicTarget`（`pageUuid/schematicName/pageName/boardName/switched`）记录目标页与是否切换；`schematic.schematicTargetError` 记录未能切换的原因。`分析与绘电源树` 只发送流程图，不读取原理图，也不会切换图页。
 - 代码入口：`src/flow/engine.ts` 的 `openFlowchartBoardSchematic`；宿主桥接方法同名；编辑器在 `pbAiSchematicContext` 中调用。
+
+### 8.10 Agent 原理图动作的目标图页与写入保护（0.10.4）
+
+- **回复记录目标页**：AI 回复生成后，助手消息携带当次上下文的目标图页 `schematicTarget`（`projectId/boardName/schematicUuid/schematicName/pageUuid/pageName`），并随对话历史保存；该元数据不会发送给 Chat Completions API。
+- **点击动作先切回**：`生成到原理图`、生成成功后的 `重新生成`、`应用修改` 在弹出确认框前调用 `openFlowchartBoardSchematic({ scope, targetPageUuid, refs: [] })`，先立即切回回复对应的图页；确认后、真正写入前再确保一次目标页。卡片说明和确认框显示目标页名称。
+- **宿主使用目标上下文**：生成请求传 `{ graph, context }`，修改请求传 `{ operations, context }`；宿主 `generateFromFlow(graph, context)` / `applySchematicOperations(operations, context)` 使用目标 `SchematicContext`，不依赖用户当前停留的图页。
+- **安全边界**：若当前流程图已切换到其他板子、目标页已不存在、工程不匹配或无法切换，动作会被阻止并提示，避免跨板子写入；旧历史回复没有目标元数据时，按当前流程图绑定/节点绑定重新定位；未绑定板子时保持旧的当前页行为。
 
 ## 9. 示例
 

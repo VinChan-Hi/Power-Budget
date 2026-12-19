@@ -1419,15 +1419,18 @@ export interface FlowchartBoardSchematicResult {
  * 在读取原理图上下文前，将当前图页切换到流程图所绑定板子的原理图。
  *
  * 目标页优先级：
- * 1. 当前页已在绑定板子内，且当前页有节点电路绑定（或无任何电路绑定）时，保留当前页；
- * 2. 否则优先打开节点电路绑定最多的图页；
- * 3. 没有节点电路绑定信息时，打开绑定板子的第一张图页。
+ * 1. 传入 targetPageUuid（AI 回复记录的图页）时，优先打开该页（仍必须属于绑定范围）；
+ * 2. 否则当前页已在绑定板子内，且当前页有节点电路绑定（或无任何电路绑定）时，保留当前页；
+ * 3. 否则优先打开节点电路绑定最多的图页；
+ * 4. 没有节点电路绑定信息时，打开绑定板子的第一张图页。
  *
  * 作用域由流程图文档的 boardBinding 转换而来；不会跨板子解析。
  */
 export async function openFlowchartBoardSchematic(options: {
 	scope?: CircuitBoardScope;
 	refs?: unknown;
+	/** 明确指定的目标页（例如 AI 回复生成时所基于的原理图页）；必须位于 scope 内 */
+	targetPageUuid?: string;
 } = {}): Promise<FlowchartBoardSchematicResult> {
 	const scope = options.scope;
 	if (!scope || (!String(scope.boardName || '').trim() && !String(scope.schematicUuid || '').trim()))
@@ -1446,6 +1449,12 @@ export async function openFlowchartBoardSchematic(options: {
 	}
 	if (!candidates.length)
 		return { opened: false, switched: false, reason: '流程图绑定的板子或原理图在当前工程中不存在，无法切换。' };
+	const explicitPageUuid = String(options.targetPageUuid || '').trim();
+	const explicitTarget = explicitPageUuid
+		? candidates.find(item => item.context.pageUuid === explicitPageUuid)
+		: undefined;
+	if (explicitPageUuid && !explicitTarget)
+		return { opened: false, switched: false, reason: '回复时对应的原理图页已不存在，或不属于当前流程图绑定的板子，无法切换。' };
 	let current: SchematicContext | undefined;
 	try {
 		current = await getContext();
@@ -1454,40 +1463,44 @@ export async function openFlowchartBoardSchematic(options: {
 		current = undefined;
 	}
 	const boundPageCounts = new Map<string, number>();
-	const candidateByPageUuid = new Map(candidates.map(candidate => [candidate.context.pageUuid, candidate]));
-	for (const ref of Array.isArray(options.refs) ? options.refs : []) {
-		const circuit = ref && typeof ref === 'object' ? ((ref as any).circuit ?? ref) : undefined;
-		if (!circuit || typeof circuit !== 'object')
-			continue;
-		const direct = circuit.pageUuid ? candidateByPageUuid.get(String(circuit.pageUuid)) : undefined;
-		let resolvedPageUuid = direct?.context.pageUuid || '';
-		if (!resolvedPageUuid) {
-			const resolved = await resolveProjectPage({
-				pageUuid: circuit.pageUuid,
-				schematicUuid: circuit.schematicUuid,
-				schematicName: circuit.schematicName,
-				pageName: circuit.pageName,
-			}, scope);
-			resolvedPageUuid = resolved?.pageUuid || '';
+	if (!explicitTarget) {
+		const candidateByPageUuid = new Map(candidates.map(candidate => [candidate.context.pageUuid, candidate]));
+		for (const ref of Array.isArray(options.refs) ? options.refs : []) {
+			const circuit = ref && typeof ref === 'object' ? ((ref as any).circuit ?? ref) : undefined;
+			if (!circuit || typeof circuit !== 'object')
+				continue;
+			const direct = circuit.pageUuid ? candidateByPageUuid.get(String(circuit.pageUuid)) : undefined;
+			let resolvedPageUuid = direct?.context.pageUuid || '';
+			if (!resolvedPageUuid) {
+				const resolved = await resolveProjectPage({
+					pageUuid: circuit.pageUuid,
+					schematicUuid: circuit.schematicUuid,
+					schematicName: circuit.schematicName,
+					pageName: circuit.pageName,
+				}, scope);
+				resolvedPageUuid = resolved?.pageUuid || '';
+			}
+			if (resolvedPageUuid)
+				boundPageCounts.set(resolvedPageUuid, (boundPageCounts.get(resolvedPageUuid) || 0) + 1);
 		}
-		if (resolvedPageUuid)
-			boundPageCounts.set(resolvedPageUuid, (boundPageCounts.get(resolvedPageUuid) || 0) + 1);
 	}
-	let target = candidates[0];
-	for (const candidate of candidates) {
-		if ((boundPageCounts.get(candidate.context.pageUuid) || 0) > (boundPageCounts.get(target.context.pageUuid) || 0))
-			target = candidate;
-	}
-	const boardName = String(scope.boardName || '').trim();
-	const currentInScope = Boolean(current && current.projectId === projectId && (
-		boardName ? current.boardName === boardName : Boolean(scope.schematicUuid) && current.schematicUuid === scope.schematicUuid
-	));
-	if (current && currentInScope) {
-		const currentBoundCount = boundPageCounts.get(current.pageUuid) || 0;
-		if (currentBoundCount > 0 || boundPageCounts.size === 0) {
-			const currentCandidate = candidates.find(item => item.context.pageUuid === current?.pageUuid);
-			if (currentCandidate)
-				target = currentCandidate;
+	let target = explicitTarget || candidates[0];
+	if (!explicitTarget) {
+		for (const candidate of candidates) {
+			if ((boundPageCounts.get(candidate.context.pageUuid) || 0) > (boundPageCounts.get(target.context.pageUuid) || 0))
+				target = candidate;
+		}
+		const boardName = String(scope.boardName || '').trim();
+		const currentInScope = Boolean(current && current.projectId === projectId && (
+			boardName ? current.boardName === boardName : Boolean(scope.schematicUuid) && current.schematicUuid === scope.schematicUuid
+		));
+		if (current && currentInScope) {
+			const currentBoundCount = boundPageCounts.get(current.pageUuid) || 0;
+			if (currentBoundCount > 0 || boundPageCounts.size === 0) {
+				const currentCandidate = candidates.find(item => item.context.pageUuid === current?.pageUuid);
+				if (currentCandidate)
+					target = currentCandidate;
+			}
 		}
 	}
 	const targetInfo = {
@@ -1931,13 +1944,13 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
  * 完全权限模式下执行受控的原理图修改操作。
  * 使用 SCH_SourcePrimitiveComponent / SCH_SourcePrimitiveWire 的 Source API，并在写入后等待持久化。
  */
-export async function applySchematicOperations(operationsInput: unknown): Promise<SchematicOperationsResult> {
+export async function applySchematicOperations(operationsInput: unknown, contextOverride?: SchematicContext): Promise<SchematicOperationsResult> {
 	const operations = Array.isArray(operationsInput) ? operationsInput : [];
 	if (!operations.length)
 		throw new Error('没有要执行的原理图修改操作');
 	if (operations.length > 80)
 		throw new Error('一次最多执行 80 项原理图修改操作');
-	const context = await getContext();
+	const context = contextOverride ?? await getContext();
 	const identity = {
 		projectId: context.projectId,
 		schematicName: context.schematicName,
