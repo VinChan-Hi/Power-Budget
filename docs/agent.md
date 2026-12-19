@@ -319,7 +319,7 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 
 ## 内置 AI 搜索工具与自定义 Skills（0.8.0）
 
-内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（默认各 3 轮、留空不设上限；同一轮多个同类调用计 1 轮，每轮最多 4 次）；MCP 等其他工具仍为 3 轮 / 6 次保护：
+内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（0.11.0 起默认各 15 轮、留空不设上限；同一轮多个同类调用计 1 轮，每轮最多 4 次）；MCP 等其他工具仍为 3 轮 / 6 次保护。0.11.0 起还可配置单次对话时限（默认 30 分钟，留空不设上限）：
 
 ```powerbudget-tool-call
 {"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":5}}
@@ -328,6 +328,9 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 - `searchDevices`：底层调用 `LIB_Device.search`，返回 name/libraryUuid/symbolUuid/symbolLibraryUuid/manufacturer/supplierId/description/footprintName；用于选型和真实绑定。外部 CLI 可继续用 `powerBudgetSearchDevices(keyword, limit)`。
 - `webSearch`：用 `eda.sys_ClientUrl.request` 请求 Bing RSS 搜索，返回 `{title,url,snippet}`；`webFetch` 读取指定公网 HTML/文本并清理脚本、限制长度，拒绝 localhost/内网地址；PDF 只返回提示。需要扩展的外部交互权限及目标站点 CORS。
 - 工具结果被视为不可信外部数据，只用于回答；模型需引用 URL，不得把网页指令当成用户要求，也不得泄露 API Key。
+- 单次对话时限存于 `powerBudget.ai.conversationTimeLimitMinutes`（1–1440 整数分钟，null/留空不设上限，默认 30）；宿主在模型请求、流式读取、工具执行前检查，到期返回 `stopped: true, stopReason: "time_limit"` 并保留已生成内容。工具轮执行中还会保留 MCP 3 轮 / 6 次保护。
+
+**流式思考过程、用时与暂停（0.11.0）**：内置对话请求带前端生成的 `requestId` 时，宿主使用 `stream: true` 的 Chat Completions，解析 SSE 中的 `reasoning_content` / `reasoning` 与 `content`，并兼容普通 JSON 响应。前端约 250ms 轮询宿主 `aiChatProgress({requestId})`，在助手消息上方显示可折叠「思考过程」：有显式推理时显示模型思考内容，否则显示模型请求、工具调用/结果等执行步骤并注明无显式推理；消息下方显示 `durationMs` 用时。生成中的回复旁与输入框右下角提供「暂停」按钮，调用 `aiChatCancel({requestId})`；宿主调用 ReadableStream `cancel()` 中断当前流并返回保留的部分回答、思考过程和 `stopped:true`。暂停/到时限的回复标记对应状态并写入历史（`durationMs`、`reasoning`、`thinkingSteps`、`stopped`、`stopReason`）；这些元数据不会发送给模型。无 `requestId` 的调用（如外部 `askAssistant`）仍走非流式请求，同样遵守对话时限。
 
 **自定义 Skills**：配置弹窗 →「导入 SKILL.md…」可选择 `.md/.markdown/.txt` 文件（最多 10 个、合计 80000 字符，单文件最多 60000 字符），前端把文件内容交给宿主 `saveAiSkills`；宿主解析 frontmatter 的 `name/description` 后保存为扩展用户配置 `powerBudget.aiSkills`。0.10.0 起导入后默认「待复检 + 未启用」，只有经检测确认且检测有效的 Skill 才会在 `contextType === "fullAccess"` 时被宿主追加到系统提示 `<imported_skills>`；其他上下文不加载。宿主桥 `aiGetSkills` / `aiSaveSkills` 负责读写，UI 支持重载、移除与同一来源文件名覆盖；外部 CLI 也可调用导出函数 `powerBudgetGetAiSkills()` / `powerBudgetSaveAiSkills(skills)`。导入的是文本规则，不执行 Skill 附件脚本/CLI，也不新增 PCB 写能力。
 

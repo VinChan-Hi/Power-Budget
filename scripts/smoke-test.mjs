@@ -765,6 +765,15 @@ if (!iframeHtml.includes('id="ai-device-search-rounds"') || !iframeHtml.includes
 	|| !aiSource.includes('deviceSearchRounds') || !aiSource.includes('webAccessRounds')
 	|| !aiSource.includes('AI_TOOL_OTHER_MAX_ROUNDS'))
 	failures.push('缺少 0.10.7 搜索轮数配置或工具循环配额实现');
+if (!iframeHtml.includes('id="ai-conversation-time-limit"') || !iframeHtml.includes('id="ai-stop-generation"')
+	|| !iframeEditor.includes('pbAiStopGeneration') || !iframeEditor.includes('aiChatProgress')
+	|| !iframeEditor.includes('aiChatCancel') || !iframeEditor.includes('ai-thinking')
+	|| !iframeEditor.includes('pbAiFormatDuration') || !iframeEditor.includes('pbAiFinalizeStoppedReply')
+	|| !aiSource.includes('requestAiCompletionStreaming') || !aiSource.includes('getAiChatProgress')
+	|| !aiSource.includes('cancelAiChatGeneration') || !aiSource.includes('conversationTimeLimitMinutes')
+	|| !aiSource.includes('AI_DEFAULT_SEARCH_ROUNDS = 15') || !aiSource.includes('finishStopped')
+	|| !hostSource.includes("case 'aiChatProgress'") || !hostSource.includes("case 'aiChatCancel'"))
+	failures.push('缺少 0.11.0 搜索轮数默认值、单次对话时限或流式思考过程/暂停生成实现');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

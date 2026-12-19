@@ -209,7 +209,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.7</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.11.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -264,6 +264,7 @@
 							<span>AI 建议仅供参考，请核对电气规格</span>
 							<div class="chat-compose-actions">
 								<button class="ai-compose-action" id="ai-copy-conversation-button" type="button" title="复制完整会话（保留 Markdown 格式）" disabled>复制会话</button>
+								<button class="ai-compose-action ai-stop-button" id="ai-stop-generation" type="button" hidden title="暂停当前生成并保留思考过程">暂停</button>
 								<button type="submit" class="send-button" aria-label="发送" disabled>发送</button>
 							</div>
 						</div>
@@ -321,12 +322,13 @@
 							<label class="ai-capability-option"><input type="checkbox" id="ai-capability-web-access" data-ai-capability="webAccess" /><span><strong>联网搜索与网页读取</strong><small>webSearch / webFetch，用于查数据手册与公开资料</small></span></label>
 						</div>
 						<div class="ai-search-rounds">
-							<div class="ai-capability-heading ai-capability-heading-spaced"><strong>搜索轮数</strong><span class="ai-capability-hint">留空 = 不设上限 · 每轮最多 4 次工具调用</span></div>
+							<div class="ai-capability-heading ai-capability-heading-spaced"><strong>搜索轮数与对话时限</strong><span class="ai-capability-hint">留空 = 不设上限</span></div>
 							<div class="ai-search-rounds-grid">
 								<label class="form-field"><span>元件库搜索轮数</span><input id="ai-device-search-rounds" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="不设上限" /></label>
 								<label class="form-field"><span>联网搜索轮数</span><input id="ai-web-search-rounds" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="不设上限" /></label>
 							</div>
-							<div class="pb-power-hint">轮数按模型发起的一轮工具调用计算：同一轮的多个同类搜索只算 1 轮，每轮最多 4 次调用。留空表示不限制该类搜索轮数（仍受单次对话 10 分钟安全时长保护）；默认各 3 轮。MCP 等其他工具仍受 3 轮 / 6 次保护。</div>
+							<div class="ai-time-limit-field"><label class="form-field"><span>单次对话时限（分钟）</span><input id="ai-conversation-time-limit" type="number" min="1" max="1440" step="1" inputmode="numeric" placeholder="不设上限" /></label></div>
+							<div class="pb-power-hint">搜索轮数按模型发起的一轮工具调用计算：同一轮的多个同类搜索只算 1 轮，每轮最多 4 次调用。默认各 15 轮；留空表示不限制该类搜索轮数。单次对话时限默认 30 分钟；留空表示不设上限（仍可随时暂停生成）。MCP 等其他工具仍受 3 轮 / 6 次保护。</div>
 						</div>
 					</div>
 					<div class="ai-skill-config">

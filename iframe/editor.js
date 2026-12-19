@@ -62,7 +62,8 @@
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
 	const AI_DEFAULT_MCP_URL = 'http://127.0.0.1:3030';
-	const AI_DEFAULT_SEARCH_ROUNDS = 3;
+	const AI_DEFAULT_SEARCH_ROUNDS = 15;
+	const AI_DEFAULT_CONVERSATION_MINUTES = 30;
 	const AI_DEFAULT_CAPABILITIES = {
 		deviceSearch: true,
 		webAccess: true,
@@ -149,6 +150,19 @@
 			webAccess: pbAiNormalizeSearchRoundLimit(raw.webAccess),
 		};
 	}
+	function pbAiNormalizeConversationTimeLimit(value, fallback = AI_DEFAULT_CONVERSATION_MINUTES) {
+		if (value === undefined)
+			return fallback;
+		if (value === null)
+			return null;
+		const text = String(value).trim();
+		if (!text)
+			return null;
+		const num = Number(text);
+		if (!Number.isFinite(num) || num < 1 || num > 1440 || Math.floor(num) !== num)
+			return fallback;
+		return Math.floor(num);
+	}
 	function pbAiNormalizeMcpConfig(value) {
 		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 		return {
@@ -189,6 +203,7 @@
 		capabilities: { ...AI_DEFAULT_CAPABILITIES },
 		mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
 		searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
+		conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
 	};
 	let pbAiCapabilityDraft = { ...AI_DEFAULT_CAPABILITIES };
 	let pbAiConversation = [];
@@ -204,6 +219,8 @@
 	let pbAiEditDraft = '';
 	let pbAiUserDisplayName = '用户';
 	let pbAiBusy = false;
+	let pbAiGeneration = null;
+	let pbAiStopPending = false;
 	let pbAiConfigSaving = false;
 	let pbAiSkills = [];
 	let pbAiSkillsLoading = false;
@@ -2742,6 +2759,7 @@
 				capabilities: pbAiNormalizeCapabilities(config?.capabilities),
 				mcp: pbAiNormalizeMcpConfig(config?.mcp),
 				searchRoundLimits: pbAiNormalizeSearchRoundLimits(config?.searchRoundLimits),
+				conversationTimeLimitMinutes: pbAiNormalizeConversationTimeLimit(config?.conversationTimeLimitMinutes),
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
@@ -2753,6 +2771,7 @@
 				capabilities: { ...AI_DEFAULT_CAPABILITIES },
 				mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
 				searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
+				conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
 			};
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
@@ -3720,6 +3739,11 @@
 			deviceSearchRoundsInput.value = searchRoundLimits.deviceSearch === null ? '' : String(searchRoundLimits.deviceSearch);
 		if (webSearchRoundsInput)
 			webSearchRoundsInput.value = searchRoundLimits.webAccess === null ? '' : String(searchRoundLimits.webAccess);
+		const conversationTimeLimitInput = document.querySelector('#ai-conversation-time-limit');
+		if (conversationTimeLimitInput) {
+			const minutes = pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes);
+			conversationTimeLimitInput.value = minutes === null ? '' : String(minutes);
+		}
 		if (error) {
 			error.hidden = true;
 			error.textContent = '';
@@ -3763,6 +3787,7 @@
 		const mcpTokenInput = document.querySelector('#ai-mcp-token');
 		const deviceSearchRoundsInput = document.querySelector('#ai-device-search-rounds');
 		const webSearchRoundsInput = document.querySelector('#ai-web-search-rounds');
+		const conversationTimeLimitInput = document.querySelector('#ai-conversation-time-limit');
 		const baseUrl = baseInput?.value.trim() || '';
 		const apiKey = keyInput?.value.trim() || '';
 		const model = modelInput?.value.trim() || '';
@@ -3784,6 +3809,17 @@
 		};
 		const deviceSearchRounds = parseSearchRound(deviceSearchRoundsInput, pbAiConfig.searchRoundLimits?.deviceSearch ?? AI_DEFAULT_SEARCH_ROUNDS);
 		const webSearchRounds = parseSearchRound(webSearchRoundsInput, pbAiConfig.searchRoundLimits?.webAccess ?? AI_DEFAULT_SEARCH_ROUNDS);
+		const conversationTimeLimit = (() => {
+			if (!conversationTimeLimitInput)
+				return { ok: true, value: pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes) };
+			const text = conversationTimeLimitInput.value.trim();
+			if (!text)
+				return { ok: true, value: null };
+			const num = Number(text);
+			if (!Number.isFinite(num) || num < 1 || num > 1440 || Math.floor(num) !== num)
+				return { ok: false, value: null };
+			return { ok: true, value: num };
+		})();
 		pbAiConfigError('');
 		if (!apiKey && !pbAiConfig.hasApiKey) {
 			pbAiConfigError('请填写 API Key');
@@ -3805,10 +3841,16 @@
 			(deviceSearchRounds.ok ? webSearchRoundsInput : deviceSearchRoundsInput)?.focus();
 			return;
 		}
+		if (!conversationTimeLimit.ok) {
+			pbAiConfigError('单次对话时限需为 1–1440 的整数分钟；留空表示不设上限');
+			conversationTimeLimitInput?.focus();
+			return;
+		}
 		const searchRoundLimits = {
 			deviceSearch: deviceSearchRounds.value,
 			webAccess: webSearchRounds.value,
 		};
+		const conversationTimeLimitMinutes = conversationTimeLimit.value;
 		pbAiConfigSaving = true;
 		const submit = document.querySelector('#ai-config-form button[type="submit"]');
 		if (submit) {
@@ -3819,7 +3861,7 @@
 			const previousCapsKey = JSON.stringify(pbAiNormalizeCapabilities(pbAiConfig.capabilities));
 			const previousMcpEnabled = Boolean(pbAiConfig.mcp?.enabled);
 			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
-			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits });
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes });
 			const savedCapabilities = pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities);
 			const savedMcp = pbAiNormalizeMcpConfig(saved?.mcp ?? {
 				enabled: mcp.enabled,
@@ -3827,6 +3869,7 @@
 				hasToken: Boolean(mcp.token || pbAiConfig.mcp?.hasToken),
 			});
 			const savedSearchRoundLimits = pbAiNormalizeSearchRoundLimits(saved?.searchRoundLimits ?? searchRoundLimits);
+			const savedConversationTimeLimit = pbAiNormalizeConversationTimeLimit(saved?.conversationTimeLimitMinutes ?? conversationTimeLimitMinutes);
 			pbAiConfig = {
 				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(saved?.model || model || AI_DEFAULT_MODEL),
@@ -3835,6 +3878,7 @@
 				capabilities: savedCapabilities,
 				mcp: savedMcp,
 				searchRoundLimits: savedSearchRoundLimits,
+				conversationTimeLimitMinutes: savedConversationTimeLimit,
 			};
 			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
 			if (JSON.stringify(savedCapabilities) !== previousCapsKey || savedMcp.enabled !== previousMcpEnabled)
@@ -6182,6 +6226,7 @@
 				control.disabled = pbAiBusy || !pbAiConfig.configured;
 			});
 		});
+		pbAiSyncStopUi();
 	}
 
 	function pbAiCurrentUserDisplayName() {
@@ -6354,7 +6399,11 @@
 			if (message.role === 'user')
 				pbAiAppendUserMessage(message.content, index);
 			else if (message.role === 'assistant') {
-				const assistant = pbAiAppendAssistantMessage(message.content, { markdown: true, schematicTarget: message.schematicTarget || null });
+				const assistant = pbAiAppendAssistantMessage(message.content, {
+					markdown: true,
+					schematicTarget: message.schematicTarget || null,
+					...pbAiNormalizeReplyMeta(message),
+				});
 				if (assistant) {
 					if (list.slice(index + 1).some(item => item && item.role === 'user'))
 						assistant.body.querySelectorAll('.ai-question-card').forEach(card => pbAiSetQuestionAnswered(card));
@@ -6374,7 +6423,8 @@
 		pbAiConversation = (record.messages || [])
 			.map((message) => {
 				const target = pbAiNormalizeSchematicTarget(message.schematicTarget);
-				return { role: message.role, content: message.content, ...(target ? { schematicTarget: target } : {}) };
+				const meta = message.role === 'assistant' ? pbAiNormalizeReplyMeta(message) : {};
+				return { role: message.role, content: message.content, ...(target ? { schematicTarget: target } : {}), ...meta };
 			})
 			.slice(-AI_CONVERSATION_MESSAGE_LIMIT);
 		pbAiSetContextType(record.contextType || 'agentFlow');
@@ -6426,6 +6476,7 @@
 				role: message.role,
 				content: message.content,
 				...(message.schematicTarget ? { schematicTarget: message.schematicTarget } : {}),
+				...(message.role === 'assistant' ? pbAiNormalizeReplyMeta(message) : {}),
 			}));
 		pbAiSortHistory();
 		try {
@@ -6787,7 +6838,207 @@
 		pbAiScrollToBottom();
 	}
 
-	function pbAiAppendAssistantMessage(text, { pending = false, error = false, markdown = false, schematicTarget = null } = {}) {
+	function pbAiFormatDuration(ms) {
+		const total = Math.max(0, Math.round(Number(ms) || 0));
+		if (total < 1000)
+			return `${total} 毫秒`;
+		const seconds = total / 1000;
+		if (seconds < 60)
+			return `${seconds.toFixed(seconds < 10 ? 1 : 0)} 秒`;
+		const minutes = Math.floor(seconds / 60);
+		const rest = Math.round(seconds % 60);
+		return `${minutes} 分 ${rest} 秒`;
+	}
+
+	function pbAiFormatStepClock(at) {
+		const ms = Math.max(0, Number(at) || 0);
+		const totalSeconds = Math.floor(ms / 1000);
+		const minutes = Math.floor(totalSeconds / 60);
+		const seconds = totalSeconds % 60;
+		return `${minutes}:${String(seconds).padStart(2, '0')}`;
+	}
+
+	function pbAiNormalizeThinkingSteps(value) {
+		if (!Array.isArray(value))
+			return [];
+		const steps = [];
+		for (const item of value) {
+			if (!item || typeof item !== 'object')
+				continue;
+			const text = String(item.text || '').trim();
+			if (!text)
+				continue;
+			const at = Number(item.at);
+			steps.push({
+				...(Number.isFinite(at) && at >= 0 ? { at: Math.round(at) } : {}),
+				...(item.kind ? { kind: String(item.kind) } : {}),
+				text,
+				...(item.ok === false || item.ok === true ? { ok: item.ok } : {}),
+			});
+			if (steps.length >= 80)
+				break;
+		}
+		return steps;
+	}
+
+	function pbAiNormalizeReplyMeta(message) {
+		const meta = {};
+		const duration = Number(message?.durationMs);
+		if (Number.isFinite(duration) && duration >= 0)
+			meta.durationMs = Math.round(duration);
+		const reasoning = String(message?.reasoning || '').trim();
+		if (reasoning)
+			meta.reasoning = reasoning;
+		const thinkingSteps = pbAiNormalizeThinkingSteps(message?.thinkingSteps);
+		if (thinkingSteps.length)
+			meta.thinkingSteps = thinkingSteps;
+		if (message?.stopped === true) {
+			meta.stopped = true;
+			if (message?.stopReason)
+				meta.stopReason = String(message.stopReason);
+		}
+		return meta;
+	}
+
+	function pbAiProgressVisibleText(text) {
+		let visible = String(text || '');
+		visible = visible.replace(/```(?:powerbudget-tool-call|power-budget-tool-call)[^\n]*\n[\s\S]*?```/g, '');
+		const unclosed = visible.search(/```(?:powerbudget-tool-call|power-budget-tool-call)[^\n]*\n/);
+		if (unclosed >= 0)
+			visible = visible.slice(0, unclosed);
+		return visible.trim();
+	}
+
+	function pbAiCreateThinkingPanel() {
+		const details = document.createElement('details');
+		details.className = 'ai-thinking';
+		const summary = document.createElement('summary');
+		const title = document.createElement('span');
+		title.className = 'ai-thinking-title';
+		title.textContent = '思考过程';
+		const summaryStatus = document.createElement('span');
+		summaryStatus.className = 'ai-thinking-status';
+		summaryStatus.textContent = '正在准备…';
+		summary.append(title, summaryStatus);
+		const content = document.createElement('div');
+		content.className = 'ai-thinking-body';
+		const current = document.createElement('div');
+		current.className = 'ai-thinking-current';
+		const note = document.createElement('div');
+		note.className = 'ai-thinking-note';
+		note.textContent = '当前模型未返回显式推理内容；以下展示执行阶段与工具调用过程。';
+		note.hidden = true;
+		const reasoning = document.createElement('pre');
+		reasoning.className = 'ai-thinking-reasoning';
+		reasoning.hidden = true;
+		const steps = document.createElement('ol');
+		steps.className = 'ai-thinking-steps';
+		content.append(current, note, reasoning, steps);
+		details.append(summary, content);
+		return { details, summaryStatus, current, note, reasoning, steps };
+	}
+
+	function pbAiUpdateThinkingPanel(panel, { status = '', reasoning = '', steps = [], note = '' } = {}) {
+		if (!panel)
+			return;
+		const statusText = String(status || '').trim();
+		panel.current.textContent = statusText;
+		panel.current.hidden = !statusText;
+		panel.summaryStatus.textContent = statusText || '思考过程';
+		const reasoningText = String(reasoning || '').trim();
+		panel.reasoning.hidden = !reasoningText;
+		panel.reasoning.textContent = reasoningText;
+		const list = Array.isArray(steps) ? steps : [];
+		panel.steps.textContent = '';
+		for (const step of list) {
+			const item = document.createElement('li');
+			if (step && step.ok === false)
+				item.classList.add('is-error');
+			if (step && Number.isFinite(Number(step.at))) {
+				const time = document.createElement('span');
+				time.className = 'ai-thinking-step-time';
+				time.textContent = pbAiFormatStepClock(step.at);
+				item.append(time);
+			}
+			const text = document.createElement('span');
+			text.textContent = String(step?.text || '');
+			item.append(text);
+			panel.steps.append(item);
+		}
+		panel.note.hidden = Boolean(reasoningText) || !list.length;
+		if (note)
+			panel.note.textContent = note;
+	}
+
+	function pbAiCreateReplyMeta() {
+		const meta = document.createElement('div');
+		meta.className = 'assistant-message-meta';
+		meta.hidden = true;
+		const duration = document.createElement('span');
+		duration.className = 'ai-reply-duration';
+		const stop = document.createElement('button');
+		stop.type = 'button';
+		stop.className = 'ai-reply-stop';
+		stop.textContent = '暂停';
+		stop.title = '暂停当前生成并保留思考过程';
+		stop.hidden = true;
+		meta.append(duration, stop);
+		return { meta, duration, stop };
+	}
+
+	function pbAiUpdateReplyMeta(metaInfo, { durationMs = null, pending = false, stopped = false, stopReason = '' } = {}) {
+		if (!metaInfo)
+			return;
+		const hasDuration = durationMs !== null && Number.isFinite(Number(durationMs));
+		if (pending) {
+			metaInfo.meta.hidden = false;
+			metaInfo.duration.textContent = `已用时 ${pbAiFormatDuration(durationMs || 0)}`;
+			metaInfo.stop.hidden = false;
+			const stopping = Boolean(pbAiGeneration?.stopRequested || pbAiStopPending);
+			metaInfo.stop.disabled = stopping;
+			metaInfo.stop.textContent = stopping ? '正在暂停…' : '暂停';
+			return;
+		}
+		metaInfo.stop.hidden = true;
+		if (!hasDuration && !stopped) {
+			metaInfo.meta.hidden = true;
+			metaInfo.duration.textContent = '';
+			return;
+		}
+		const prefix = stopped
+			? (stopReason === 'time_limit' ? '达到时限' : '已暂停')
+			: '';
+		metaInfo.meta.hidden = false;
+		metaInfo.duration.textContent = `${prefix ? `${prefix} · ` : ''}${hasDuration ? `用时 ${pbAiFormatDuration(durationMs)}` : ''}`;
+	}
+
+	function pbAiSyncStopUi() {
+		const stopping = Boolean(pbAiGeneration?.stopRequested || pbAiStopPending);
+		const composerButton = document.querySelector('#ai-stop-generation');
+		if (composerButton) {
+			composerButton.hidden = !pbAiBusy;
+			composerButton.disabled = stopping;
+			composerButton.textContent = stopping ? '正在暂停…' : '暂停';
+		}
+		document.querySelectorAll('#chat-messages .ai-reply-stop').forEach((button) => {
+			if (!pbAiGeneration?.pending)
+				return;
+			button.disabled = stopping;
+			button.textContent = stopping ? '正在暂停…' : '暂停';
+		});
+	}
+
+	function pbAiAppendAssistantMessage(text, {
+		pending = false,
+		error = false,
+		markdown = false,
+		schematicTarget = null,
+		durationMs = null,
+		reasoning = '',
+		thinkingSteps = [],
+		stopped = false,
+		stopReason = '',
+	} = {}) {
 		const container = document.querySelector('#chat-messages');
 		if (!container)
 			return null;
@@ -6807,6 +7058,21 @@
 		head.append(avatar, label);
 		const body = document.createElement('div');
 		body.className = 'assistant-message-body';
+		const normalizedSteps = pbAiNormalizeThinkingSteps(thinkingSteps);
+		let thinking = null;
+		if (pending || reasoning || normalizedSteps.length || stopped) {
+			thinking = pbAiCreateThinkingPanel();
+			thinking.details.open = Boolean(pending);
+			const finalStatus = stopped
+				? (stopReason === 'time_limit' ? '达到单次对话时限' : '已暂停生成')
+				: '已完成';
+			pbAiUpdateThinkingPanel(thinking, {
+				status: pending ? '正在准备上下文…' : finalStatus,
+				reasoning,
+				steps: normalizedSteps,
+			});
+			body.append(thinking.details);
+		}
 		const textElement = document.createElement('div');
 		textElement.className = 'ai-message-text';
 		pbAiSetAssistantContent(textElement, markdown ? pbAiAssistantDisplayContent(text) : text, { markdown });
@@ -6816,10 +7082,15 @@
 			pbAiAppendQuestionCard(body, text);
 			pbAiAppendSchematicAction(body, text, schematicTarget);
 		}
+		const metaInfo = pbAiCreateReplyMeta();
 		row.append(head, body);
+		if (pending || durationMs !== null || stopped || reasoning || normalizedSteps.length) {
+			pbAiUpdateReplyMeta(metaInfo, { durationMs, pending, stopped, stopReason });
+			row.append(metaInfo.meta);
+		}
 		container.append(row);
 		pbAiScrollToBottom();
-		return { row, textElement, body };
+		return { row, textElement, body, thinking, meta: metaInfo };
 	}
 
 	function pbAiAppendAssistantRegenerate(row, index) {
@@ -6841,6 +7112,7 @@
 	}
 
 	async function pbAiBeginReplyRequest() {
+		pbAiStopPending = false;
 		pbAiBusy = true;
 		pbRenderAiConfigState();
 		try {
@@ -6849,6 +7121,7 @@
 		}
 		catch (error) {
 			pbAiBusy = false;
+			pbAiStopPending = false;
 			pbRenderAiConfigState();
 			pbLog(`预算助手项目历史准备失败：${String(error?.message || error)}`);
 			notify(`无法载入当前工程的历史对话：${String(error?.message || error)}`);
@@ -6856,11 +7129,157 @@
 		}
 		if (!pbAiHistoryProjectId) {
 			pbAiBusy = false;
+			pbAiStopPending = false;
 			pbRenderAiConfigState();
 			pbAiAppendAssistantMessage('无法确定当前 EDA 工程，无法保存本次对话。请先打开一个工程。', { error: true });
 			return '';
 		}
 		return pbAiHistoryProjectId;
+	}
+
+	function pbAiChatRequestTimeoutMs() {
+		const limit = pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes);
+		if (limit === null)
+			return 24 * 60 * 60 * 1000;
+		return Math.max(AI_CHAT_TIMEOUT_MS, Math.round(limit * 60000) + 60000);
+	}
+
+	function pbAiNewRequestId() {
+		return `ai-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+	}
+
+	function pbAiStopPolling(generation) {
+		if (!generation)
+			return;
+		generation.finished = true;
+		if (generation.pollTimer) {
+			window.clearTimeout(generation.pollTimer);
+			generation.pollTimer = 0;
+		}
+		if (pbAiGeneration === generation)
+			pbAiGeneration = null;
+		pbAiSyncStopUi();
+	}
+
+	async function pbAiFinalizeStoppedReply(generation, reason = 'user', result = null) {
+		if (!generation || generation.finalized)
+			return;
+		generation.finalized = true;
+		generation.finished = true;
+		if (generation.pollTimer) {
+			window.clearTimeout(generation.pollTimer);
+			generation.pollTimer = 0;
+		}
+		const limit = pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes);
+		const fallback = reason === 'time_limit'
+			? (limit === null ? '已达到本次对话时限，已停止生成。' : `已达到单次对话时限（${limit} 分钟），已停止生成。`)
+			: '已暂停生成。已保留当前思考过程，可以继续提问或点击「重新生成」。';
+		const partial = pbAiProgressVisibleText(result?.content || generation.lastProgress?.content || '');
+		const content = partial || fallback;
+		const durationMs = Math.max(0, Number(result?.durationMs) || (Date.now() - generation.startedAt));
+		const reasoning = String(result?.reasoning || generation.lastProgress?.reasoning || '').trim();
+		const thinkingSteps = pbAiNormalizeThinkingSteps(result?.thinkingSteps || generation.lastProgress?.steps || []);
+		const schematicTarget = generation.schematicTarget || null;
+		const assistantIndex = pbAiConversation.length;
+		pbAiConversation.push({
+			role: 'assistant',
+			content,
+			...(schematicTarget ? { schematicTarget } : {}),
+			durationMs,
+			...(reasoning ? { reasoning } : {}),
+			...(thinkingSteps.length ? { thinkingSteps } : {}),
+			stopped: true,
+			stopReason: reason,
+		});
+		const pending = generation.pending;
+		if (pending) {
+			pending.row.classList.remove('ai-pending');
+			pending.row.classList.remove('ai-error');
+			pending.row.classList.add('ai-paused');
+			pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
+			if (pending.thinking) {
+				pbAiUpdateThinkingPanel(pending.thinking, {
+					status: reason === 'time_limit' ? '达到单次对话时限' : '已暂停生成',
+					reasoning,
+					steps: thinkingSteps,
+				});
+				pending.thinking.details.open = true;
+			}
+			pbAiUpdateReplyMeta(pending.meta, { durationMs, stopped: true, stopReason: reason });
+			pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
+		}
+	}
+
+	function pbAiApplyProgressToPending(generation, progress) {
+		const pending = generation?.pending;
+		if (!pending || !progress)
+			return;
+		const elapsed = Math.max(0, Number(progress.elapsedMs) || (Date.now() - generation.startedAt));
+		if (pending.meta)
+			pbAiUpdateReplyMeta(pending.meta, { durationMs: elapsed, pending: true });
+		const status = String(progress.status || '');
+		if (pending.thinking) {
+			pbAiUpdateThinkingPanel(pending.thinking, {
+				status,
+				reasoning: String(progress.reasoning || ''),
+				steps: pbAiNormalizeThinkingSteps(progress.steps),
+			});
+		}
+		const visible = pbAiProgressVisibleText(progress.content);
+		pending.textElement.textContent = visible || status || '正在生成…';
+		pending.textElement.classList.remove('ai-markdown');
+	}
+
+	async function pbAiPollGeneration(generation) {
+		if (!generation || generation.finished || pbAiGeneration !== generation)
+			return;
+		try {
+			const progress = await pbRequest('aiChatProgress', { requestId: generation.requestId }, 10000);
+			if (generation.finished || pbAiGeneration !== generation)
+				return;
+			if (progress && typeof progress === 'object'
+				&& (progress.phase || progress.status || Number.isFinite(Number(progress.elapsedMs)))) {
+				generation.lastProgress = progress;
+				pbAiApplyProgressToPending(generation, progress);
+			}
+		}
+		catch {
+			// 进度轮询失败不打断正式请求；下一次轮询会继续尝试。
+		}
+		if (!generation.finished && pbAiGeneration === generation)
+			generation.pollTimer = window.setTimeout(() => void pbAiPollGeneration(generation), 250);
+	}
+
+	async function pbAiStopGeneration() {
+		if (!pbAiBusy)
+			return;
+		const generation = pbAiGeneration;
+		if (!generation) {
+			pbAiStopPending = true;
+			pbAiSyncStopUi();
+			return;
+		}
+		if (generation.finished || generation.stopRequested)
+			return;
+		generation.stopRequested = true;
+		pbAiStopPending = false;
+		pbAiSyncStopUi();
+		if (generation.pending?.thinking)
+			pbAiUpdateThinkingPanel(generation.pending.thinking, {
+				status: '正在暂停…',
+				reasoning: String(generation.lastProgress?.reasoning || ''),
+				steps: pbAiNormalizeThinkingSteps(generation.lastProgress?.steps),
+			});
+		if (generation.pending?.meta)
+			pbAiUpdateReplyMeta(generation.pending.meta, { durationMs: Date.now() - generation.startedAt, pending: true });
+		if (generation.requestStarted) {
+			try {
+				await pbRequest('aiChatCancel', { requestId: generation.requestId }, 10000);
+			}
+			catch (error) {
+				pbLog(`暂停生成请求失败：${String(error?.message || error)}`);
+			}
+		}
 	}
 
 	async function pbAiRequestAssistantReply({ projectId, contextType, clearInput = true }) {
@@ -6869,44 +7288,121 @@
 			input.value = '';
 		pbAiContextType = contextType;
 		const pending = pbAiAppendAssistantMessage('正在准备上下文…', { pending: true });
+		const generation = {
+			requestId: pbAiNewRequestId(),
+			startedAt: Date.now(),
+			stopRequested: false,
+			finished: false,
+			pollTimer: 0,
+			lastProgress: null,
+			pending,
+			schematicTarget: null,
+			requestStarted: false,
+		};
+		pbAiGeneration = generation;
+		if (pbAiStopPending) {
+			generation.stopRequested = true;
+			pbAiStopPending = false;
+		}
+		pbAiSyncStopUi();
 		let context = null;
+		let schematicTarget = null;
 		try {
-			context = await pbCollectAiContext(contextType);
-		}
-		catch (error) {
-			context = null;
-			pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
-		}
-		const schematicTarget = pbAiSchematicTargetFromContext(context);
-		if (pending)
-			pending.textElement.textContent = '正在请求模型（需要时会自动查元件库/联网，可能稍久）…';
-		try {
+			if (generation.stopRequested) {
+				await pbAiFinalizeStoppedReply(generation, 'user');
+				return;
+			}
+			try {
+				context = await pbCollectAiContext(contextType);
+			}
+			catch (error) {
+				context = null;
+				pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
+			}
+			schematicTarget = pbAiSchematicTargetFromContext(context);
+			generation.schematicTarget = schematicTarget;
+			if (generation.stopRequested) {
+				await pbAiFinalizeStoppedReply(generation, 'user');
+				return;
+			}
+			if (pending) {
+				pending.textElement.textContent = '正在请求模型（需要时会自动查元件库/联网，可能稍久）…';
+				if (pending.thinking) {
+					pbAiUpdateThinkingPanel(pending.thinking, {
+						status: '正在请求模型…',
+						reasoning: String(generation.lastProgress?.reasoning || ''),
+						steps: pbAiNormalizeThinkingSteps(generation.lastProgress?.steps),
+					});
+				}
+			}
+			generation.pollTimer = window.setTimeout(() => void pbAiPollGeneration(generation), 100);
+			generation.requestStarted = true;
 			const result = await pbRequest('aiChat', {
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
 				mode: contextType === 'agentFlow' || contextType === 'fullAccess' ? 'agent' : 'assistant',
-			}, AI_CHAT_TIMEOUT_MS);
+				requestId: generation.requestId,
+			}, pbAiChatRequestTimeoutMs());
+			generation.finished = true;
+			if (generation.pollTimer) {
+				window.clearTimeout(generation.pollTimer);
+				generation.pollTimer = 0;
+			}
+			const stopped = result?.stopped === true || generation.stopRequested;
+			if (stopped) {
+				const reason = result?.stopReason === 'time_limit' ? 'time_limit' : 'user';
+				await pbAiFinalizeStoppedReply(generation, reason, result);
+				return;
+			}
 			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
+			const durationMs = Math.max(0, Number(result?.durationMs) || (Date.now() - generation.startedAt));
+			const reasoning = String(result?.reasoning || generation.lastProgress?.reasoning || '').trim();
+			const thinkingSteps = pbAiNormalizeThinkingSteps(result?.thinkingSteps || generation.lastProgress?.steps || []);
 			const assistantIndex = pbAiConversation.length;
-			pbAiConversation.push({ role: 'assistant', content, ...(schematicTarget ? { schematicTarget } : {}) });
+			pbAiConversation.push({
+				role: 'assistant',
+				content,
+				...(schematicTarget ? { schematicTarget } : {}),
+				durationMs,
+				...(reasoning ? { reasoning } : {}),
+				...(thinkingSteps.length ? { thinkingSteps } : {}),
+			});
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
+				pending.row.classList.remove('ai-error');
 				pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
 				pbAiAppendFlowProposal(pending.body, content);
 				pbAiAppendQuestionCard(pending.body, content);
 				pbAiAppendSchematicAction(pending.body, content, schematicTarget);
+				if (pending.thinking) {
+					pbAiUpdateThinkingPanel(pending.thinking, {
+						status: '已完成',
+						reasoning,
+						steps: thinkingSteps,
+					});
+				}
+				pbAiUpdateReplyMeta(pending.meta, { durationMs });
 				pbAiAppendAssistantRegenerate(pending.row, assistantIndex);
 			}
 		}
 		catch (error) {
+			if (generation.stopRequested) {
+				await pbAiFinalizeStoppedReply(generation, 'user');
+				pbLog(`预算助手请求已暂停：${String(error?.message || error)}`);
+				return;
+			}
 			if (pending) {
 				pending.row.classList.remove('ai-pending');
 				pending.row.classList.add('ai-error');
 				pbAiSetAssistantContent(pending.textElement, `请求失败：${String(error?.message || error)}`);
+				if (pending.thinking)
+					pbAiUpdateThinkingPanel(pending.thinking, { status: '请求失败' });
+				pbAiUpdateReplyMeta(pending.meta, { durationMs: Date.now() - generation.startedAt });
 			}
 			pbLog(`预算助手请求失败：${String(error?.message || error)}`);
 		}
 		finally {
+			pbAiStopPolling(generation);
 			try {
 				await pbAiPersistActiveConversation(projectId);
 			}
@@ -6915,6 +7411,7 @@
 			}
 			pbAiBusy = false;
 			pbRenderAiConfigState();
+			pbAiSyncStopUi();
 			input?.focus();
 			pbAiScrollToBottom();
 		}
@@ -7059,8 +7556,14 @@
 		void pbAiHandleHistoryAction(button.dataset.aiHistoryAction, button.dataset.aiHistoryId);
 	});
 	document.querySelector('#ai-copy-conversation-button')?.addEventListener('click', () => void pbAiCopyConversationMarkdown());
+	document.querySelector('#ai-stop-generation')?.addEventListener('click', () => void pbAiStopGeneration());
 	document.querySelector('#ai-edit-cancel')?.addEventListener('click', () => pbAiCancelEditing());
 	document.querySelector('#chat-messages')?.addEventListener('click', (event) => {
+		const stopButton = event.target.closest?.('.ai-reply-stop');
+		if (stopButton && !stopButton.disabled) {
+			void pbAiStopGeneration();
+			return;
+		}
 		const editButton = event.target.closest?.('.user-message-edit');
 		if (editButton && !editButton.disabled && !pbAiBusy) {
 			const index = Number(editButton.dataset.aiMessageIndex);

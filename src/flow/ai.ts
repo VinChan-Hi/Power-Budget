@@ -29,6 +29,7 @@ const AI_HISTORY_MAX_MESSAGES = 100;
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-flash';
 const AI_TIMEOUT_MS = 120000;
+const AI_STREAM_IDLE_TIMEOUT_MS = 120000;
 const AI_SKILLS_KEY = 'powerBudget.aiSkills';
 const AI_SKILLS_MAX_COUNT = 10;
 const AI_SKILL_MAX_CHARS = 60000;
@@ -36,9 +37,10 @@ const AI_SKILLS_MAX_TOTAL_CHARS = 80000;
 const AI_TOOL_MAX_CALLS_PER_ROUND = 4;
 const AI_TOOL_OTHER_MAX_ROUNDS = 3;
 const AI_TOOL_OTHER_MAX_CALLS = 6;
-const AI_DEFAULT_SEARCH_ROUNDS = 3;
+const AI_DEFAULT_SEARCH_ROUNDS = 15;
 const AI_SEARCH_ROUND_MAX = 999;
-const AI_TOOL_MAX_DURATION_MS = 10 * 60 * 1000;
+const AI_DEFAULT_CONVERSATION_MINUTES = 30;
+const AI_CONVERSATION_MINUTES_MAX = 1440;
 
 interface StoredAiConfig {
 	baseUrl?: string;
@@ -47,6 +49,7 @@ interface StoredAiConfig {
 	capabilities?: unknown;
 	mcp?: unknown;
 	searchRoundLimits?: unknown;
+	conversationTimeLimitMinutes?: unknown;
 }
 
 export interface AiCapabilities {
@@ -65,6 +68,7 @@ export interface AiPublicConfig {
 	capabilities: AiCapabilities;
 	mcp: AiMcpPublicConfig;
 	searchRoundLimits: AiSearchRoundLimits;
+	conversationTimeLimitMinutes: number | null;
 }
 
 /** 搜索轮数上限；null 表示不设上限。轮次按模型发起的一轮工具调用计算。 */
@@ -78,10 +82,49 @@ export interface AiUserProfile {
 	offline: boolean;
 }
 
+export interface AiThinkingStep {
+	/** 相对本次回复开始的毫秒数 */
+	at?: number;
+	kind?: string;
+	text: string;
+	ok?: boolean;
+}
+
+export interface AiChatProgress {
+	requestId: string;
+	phase: string;
+	status: string;
+	content: string;
+	reasoning: string;
+	steps: AiThinkingStep[];
+	startedAt: number;
+	elapsedMs: number;
+	round: number;
+	model?: string;
+	updatedAt: number;
+}
+
+export interface AiChatResult {
+	content: string;
+	model: string;
+	usage?: unknown;
+	toolTrace?: AiToolTrace[];
+	reasoning?: string;
+	thinkingSteps?: AiThinkingStep[];
+	durationMs?: number;
+	stopped?: boolean;
+	stopReason?: 'user' | 'time_limit' | string;
+}
+
 export interface AiChatMessage {
 	role: 'user' | 'assistant';
 	content: string;
 	schematicTarget?: AiMessageSchematicTarget;
+	durationMs?: number;
+	reasoning?: string;
+	thinkingSteps?: AiThinkingStep[];
+	stopped?: boolean;
+	stopReason?: string;
 }
 
 /** AI 回复生成时所基于的原理图页；用于点击「生成到原理图/应用修改」时切回对应图页。 */
@@ -99,12 +142,19 @@ export interface AiChatParams {
 	context?: unknown;
 	/** agent 为 Agent 绘图模式；其余为普通分析对话 */
 	mode?: string;
+	/** 前端为本次生成分配的 ID，用于轮询思考进度和暂停生成 */
+	requestId?: string;
 }
 
 export interface AiConversationMessage {
 	role: 'user' | 'assistant';
 	content: string;
 	schematicTarget?: AiMessageSchematicTarget;
+	durationMs?: number;
+	reasoning?: string;
+	thinkingSteps?: AiThinkingStep[];
+	stopped?: boolean;
+	stopReason?: string;
 }
 
 export interface AiConversationRecord {
@@ -229,7 +279,7 @@ function normalizeStoredSearchRoundLimit(raw: unknown, fallback: number | null):
 	return Math.floor(num);
 }
 
-/** 读取存储/公开配置中的搜索轮数；缺省默认各 3 轮，null 表示不设上限。 */
+/** 读取存储/公开配置中的搜索轮数；缺省默认各 15 轮，null 表示不设上限。 */
 export function normalizeAiSearchRoundLimits(value: unknown): AiSearchRoundLimits {
 	let raw = value;
 	if (typeof raw === 'string') {
@@ -272,6 +322,39 @@ function parseAiSearchRoundLimitsForSave(value: unknown, fallback: AiSearchRound
 	};
 }
 
+function normalizeStoredConversationTimeLimit(raw: unknown, fallback: number | null): number | null {
+	if (raw === undefined)
+		return fallback;
+	if (raw === null)
+		return null;
+	const text = String(raw).trim();
+	if (!text)
+		return null;
+	const num = Number(text);
+	if (!Number.isFinite(num) || num < 1 || num > AI_CONVERSATION_MINUTES_MAX || Math.floor(num) !== num)
+		return fallback;
+	return Math.floor(num);
+}
+
+/** 单次对话时间上限（分钟）；缺省 30 分钟，null 表示不设上限。 */
+export function normalizeAiConversationTimeLimit(value: unknown): number | null {
+	return normalizeStoredConversationTimeLimit(value, AI_DEFAULT_CONVERSATION_MINUTES);
+}
+
+function parseAiConversationTimeLimitForSave(value: unknown, fallback: number | null): number | null {
+	if (value === undefined)
+		return fallback;
+	if (value === null)
+		return null;
+	const text = String(value).trim();
+	if (!text)
+		return null;
+	const num = Number(text);
+	if (!Number.isFinite(num) || num < 1 || num > AI_CONVERSATION_MINUTES_MAX || Math.floor(num) !== num)
+		throw new Error(`单次对话时限需为 1–${AI_CONVERSATION_MINUTES_MAX} 的整数分钟；留空表示不设上限`);
+	return num;
+}
+
 export function getAiCapabilities(): AiCapabilities {
 	return normalizeAiCapabilities(readStoredConfig().capabilities);
 }
@@ -294,6 +377,7 @@ function publicConfig(stored: StoredAiConfig): AiPublicConfig {
 		capabilities: normalizeAiCapabilities(stored.capabilities),
 		mcp: publicAiMcpConfig(normalizeAiMcpConfig(stored.mcp)),
 		searchRoundLimits: normalizeAiSearchRoundLimits(stored.searchRoundLimits),
+		conversationTimeLimitMinutes: normalizeAiConversationTimeLimit(stored.conversationTimeLimitMinutes),
 	};
 }
 
@@ -326,7 +410,7 @@ export function getAiUserProfile(): AiUserProfile {
 	};
 }
 
-export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown; searchRoundLimits?: unknown } = {}): Promise<AiPublicConfig> {
+export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown; searchRoundLimits?: unknown; conversationTimeLimitMinutes?: unknown } = {}): Promise<AiPublicConfig> {
 	const existing = readStoredConfig();
 	const baseUrl = normalizeBaseUrl(params.baseUrl ?? existing.baseUrl);
 	const model = String(params.model ?? existing.model ?? '').trim() || DEFAULT_MODEL;
@@ -350,7 +434,9 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 	const searchRoundLimits = params.searchRoundLimits !== undefined
 		? parseAiSearchRoundLimitsForSave(params.searchRoundLimits, previousSearchRoundLimits)
 		: previousSearchRoundLimits;
-	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp, searchRoundLimits };
+	const previousConversationTimeLimit = normalizeAiConversationTimeLimit(existing.conversationTimeLimitMinutes);
+	const conversationTimeLimitMinutes = parseAiConversationTimeLimitForSave(params.conversationTimeLimitMinutes, previousConversationTimeLimit);
+	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes };
 	try {
 		const ok = await E().sys_Storage.setExtensionUserConfig(AI_CONFIG_KEY, next);
 		if (ok === false)
@@ -368,6 +454,83 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 		}
 	}
 	return publicConfig(next);
+}
+
+interface AiChatJob extends AiChatProgress {
+	cancelled: boolean;
+	cancelStream?: () => void;
+	finishedAt?: number;
+}
+
+const aiChatJobs = new Map<string, AiChatJob>();
+const aiChatPendingCancels = new Set<string>();
+
+/** 轮询当前 AI 生成进度（内容、思考内容、步骤、耗时）；供 iframe 显示思考过程与用时。 */
+export function getAiChatProgress(requestId: unknown): AiChatProgress | null {
+	const id = String(requestId ?? '').trim();
+	if (!id)
+		return null;
+	const job = aiChatJobs.get(id);
+	if (!job)
+		return null;
+	return {
+		requestId: job.requestId,
+		phase: job.phase,
+		status: job.status,
+		content: job.content,
+		reasoning: job.reasoning,
+		steps: job.steps.map(step => ({ ...step })),
+		startedAt: job.startedAt,
+		elapsedMs: Math.max(0, Date.now() - job.startedAt),
+		round: job.round,
+		...(job.model ? { model: job.model } : {}),
+		updatedAt: job.updatedAt,
+	};
+}
+
+/** 请求暂停当前生成；正在读取流时立即 cancel ReadableStream，宿主会返回已保留的部分内容。 */
+export function cancelAiChatGeneration(requestId: unknown): boolean {
+	const id = String(requestId ?? '').trim();
+	if (!id)
+		return false;
+	const job = aiChatJobs.get(id);
+	if (!job) {
+		aiChatPendingCancels.add(id);
+		const expireTimer: any = setTimeout(() => aiChatPendingCancels.delete(id), 5 * 60 * 1000);
+		expireTimer?.unref?.();
+		return true;
+	}
+	if (job.finishedAt)
+		return false;
+	job.cancelled = true;
+	job.status = '正在暂停…';
+	job.updatedAt = Date.now();
+	try {
+		job.cancelStream?.();
+	}
+	catch {
+		// 取消流失败时仍由轮询逻辑检查 cancelled。
+	}
+	return true;
+}
+
+function patchAiChatJob(job: AiChatJob | null, patch: Partial<AiChatJob>): void {
+	if (!job)
+		return;
+	Object.assign(job, patch);
+	job.updatedAt = Date.now();
+}
+
+function pushAiProgressStep(job: AiChatJob | null, step: AiThinkingStep): void {
+	if (!job)
+		return;
+	job.steps.push({
+		...step,
+		at: step.at ?? Math.max(0, Date.now() - job.startedAt),
+	});
+	if (job.steps.length > 80)
+		job.steps.splice(0, job.steps.length - 80);
+	job.updatedAt = Date.now();
 }
 
 function textScalar(value: string): string {
@@ -896,7 +1059,7 @@ function normalizeConversationList(input: unknown): AiConversationRecord[] {
 		const id = String(data.id ?? '').trim();
 		if (!id || records.some(record => record.id === id))
 			continue;
-		const messages = normalizeMessages(data.messages, { preserveSchematicTarget: true }).slice(-AI_HISTORY_MAX_MESSAGES);
+		const messages = normalizeMessages(data.messages, { preserveSchematicTarget: true, preserveReplyMeta: true }).slice(-AI_HISTORY_MAX_MESSAGES);
 		if (!messages.length)
 			continue;
 		const createdAt = typeof data.createdAt === 'string' && !Number.isNaN(Date.parse(data.createdAt))
@@ -989,7 +1152,32 @@ function normalizeMessageSchematicTarget(input: unknown): AiMessageSchematicTarg
 	return target;
 }
 
-function normalizeMessages(input: unknown, options: { preserveSchematicTarget?: boolean } = {}): AiChatMessage[] {
+function normalizeThinkingSteps(value: unknown): AiThinkingStep[] {
+	if (!Array.isArray(value))
+		return [];
+	const steps: AiThinkingStep[] = [];
+	for (const item of value) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const data = item as any;
+		const text = typeof data.text === 'string' ? data.text.trim().slice(0, 800) : '';
+		if (!text)
+			continue;
+		const at = Number(data.at);
+		const kind = typeof data.kind === 'string' ? data.kind.trim().slice(0, 32) : '';
+		steps.push({
+			...(Number.isFinite(at) && at >= 0 ? { at: Math.round(at) } : {}),
+			...(kind ? { kind } : {}),
+			text,
+			...(typeof data.ok === 'boolean' ? { ok: data.ok } : {}),
+		});
+		if (steps.length >= 80)
+			break;
+	}
+	return steps;
+}
+
+function normalizeMessages(input: unknown, options: { preserveSchematicTarget?: boolean; preserveReplyMeta?: boolean } = {}): AiChatMessage[] {
 	if (!Array.isArray(input))
 		return [];
 	const messages: AiChatMessage[] = [];
@@ -1003,7 +1191,24 @@ function normalizeMessages(input: unknown, options: { preserveSchematicTarget?: 
 		const schematicTarget = options.preserveSchematicTarget
 			? normalizeMessageSchematicTarget((item as any).schematicTarget)
 			: undefined;
-		messages.push({ role, content, ...(schematicTarget ? { schematicTarget } : {}) });
+		const meta: Partial<AiChatMessage> = {};
+		if (options.preserveReplyMeta && role === 'assistant') {
+			const durationMs = Number((item as any).durationMs);
+			if (Number.isFinite(durationMs) && durationMs >= 0)
+				meta.durationMs = Math.round(durationMs);
+			const reasoning = typeof (item as any).reasoning === 'string' ? (item as any).reasoning.trim().slice(0, 12000) : '';
+			if (reasoning)
+				meta.reasoning = reasoning;
+			const thinkingSteps = normalizeThinkingSteps((item as any).thinkingSteps);
+			if (thinkingSteps.length)
+				meta.thinkingSteps = thinkingSteps;
+			if ((item as any).stopped === true)
+				meta.stopped = true;
+			const stopReason = typeof (item as any).stopReason === 'string' ? (item as any).stopReason.trim().slice(0, 40) : '';
+			if (stopReason)
+				meta.stopReason = stopReason;
+		}
+		messages.push({ role, content, ...(schematicTarget ? { schematicTarget } : {}), ...meta });
 	}
 	return messages;
 }
@@ -1037,17 +1242,43 @@ function extractContent(data: any): string {
 	return '';
 }
 
+function extractReasoning(data: any): string {
+	const message = data?.choices?.[0]?.message;
+	const raw = message?.reasoning_content ?? message?.reasoning ?? data?.reasoning_content;
+	if (typeof raw === 'string')
+		return raw.trim();
+	if (Array.isArray(raw)) {
+		return raw
+			.map((part: any) => typeof part === 'string' ? part : String(part?.text ?? part?.content ?? ''))
+			.join('')
+			.trim();
+	}
+	return '';
+}
+
+function streamTextFromValue(value: unknown): string {
+	if (typeof value === 'string')
+		return value;
+	if (Array.isArray(value)) {
+		return value
+			.map((part: any) => typeof part === 'string' ? part : String(part?.text ?? part?.content ?? ''))
+			.join('');
+	}
+	return '';
+}
+
 async function requestAiCompletion(
 	clientUrl: any,
 	endpoint: string,
 	apiKey: string,
 	model: string,
 	messages: Array<{ role: string; content: string }>,
-): Promise<{ content: string; model: string; usage?: unknown }> {
+	timeoutMs = AI_TIMEOUT_MS,
+): Promise<{ content: string; model: string; usage?: unknown; reasoning?: string }> {
 	const requestBody = { model, messages };
 	let timer: any;
 	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error('请求超时（120 秒）')), AI_TIMEOUT_MS);
+		timer = setTimeout(() => reject(new Error(`请求超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒）`)), timeoutMs);
 	});
 	let response: any;
 	try {
@@ -1095,11 +1326,302 @@ async function requestAiCompletion(
 	const content = extractContent(data);
 	if (!content)
 		throw new Error('AI 接口没有返回文本内容');
+	const reasoning = extractReasoning(data);
 	return {
 		content,
 		model: typeof data.model === 'string' && data.model ? data.model : model,
 		usage: data.usage,
+		...(reasoning ? { reasoning } : {}),
 	};
+}
+
+/**
+ * 流式 Chat Completions：实时累积 reasoning_content / content 到 job，供 iframe 轮询显示思考过程。
+ * 支持 mid-stream 取消（reader.cancel）和单次对话时限；超时/暂停时返回已生成的部分内容。
+ */
+async function requestAiCompletionStreaming(
+	clientUrl: any,
+	endpoint: string,
+	apiKey: string,
+	model: string,
+	messages: Array<{ role: string; content: string }>,
+	options: { job: AiChatJob; deadlineAt: number | null },
+): Promise<{ content: string; reasoning: string; model: string; usage?: unknown; stopped?: boolean; stopReason?: 'user' | 'time_limit' }> {
+	const job = options.job;
+	const initialTimeoutMs = options.deadlineAt === null
+		? AI_TIMEOUT_MS
+		: Math.max(1000, Math.min(AI_TIMEOUT_MS, options.deadlineAt - Date.now()));
+	let response: any;
+	let initialTimer: any;
+	try {
+		response = await Promise.race([
+			clientUrl.request(endpoint, 'POST', JSON.stringify({ model, messages, stream: true }), {
+				headers: {
+					'Content-Type': 'application/json',
+					'Accept': 'text/event-stream, application/json',
+					'Authorization': `Bearer ${apiKey}`,
+				},
+			}),
+			new Promise<never>((_, reject) => {
+				initialTimer = setTimeout(() => reject(new Error('AI 请求连接超时')), initialTimeoutMs);
+			}),
+		]);
+	}
+	catch (error) {
+		if (options.deadlineAt !== null && Date.now() >= options.deadlineAt)
+			return { content: '', reasoning: job.reasoning, model, stopped: true, stopReason: 'time_limit' };
+		const message = String((error as any)?.message || error);
+		throw new Error(`AI 请求失败：${message}。请检查 API 地址、网络及扩展的外部交互权限；目标 API 需要允许跨域（CORS）。`);
+	}
+	finally {
+		clearTimeout(initialTimer);
+	}
+	const status = Number(response?.status) || undefined;
+	const responseOk = response?.ok === true || (response?.ok === undefined && status !== undefined && status >= 200 && status < 300);
+	if (!responseOk) {
+		let text = '';
+		try {
+			text = await response.text();
+		}
+		catch {
+			text = '';
+		}
+		const detail = extractErrorMessage(text, status ? `HTTP ${status}` : '未知错误');
+		throw new Error(`AI 接口返回错误${status ? `（${status}）` : ''}：${detail}`);
+	}
+	const body = response?.body;
+	if (!body || typeof body.getReader !== 'function') {
+		// 兼容忽略 stream:true 的 OpenAI 兼容接口：按普通 JSON 响应解析。
+		let text = '';
+		try {
+			text = await response.text();
+		}
+		catch (error) {
+			throw new Error(`读取 AI 响应失败：${String((error as any)?.message || error)}`);
+		}
+		let data: any = null;
+		try {
+			data = text ? JSON.parse(text) : null;
+		}
+		catch {
+			data = null;
+		}
+		if (!data || (data.error && !Array.isArray(data.choices))) {
+			const detail = extractErrorMessage(text, status ? `HTTP ${status}` : '未知错误');
+			throw new Error(`AI 接口返回错误：${detail}`);
+		}
+		const content = extractContent(data);
+		const reasoning = `${job.reasoning || ''}${extractReasoning(data)}`;
+		const modelName = typeof data.model === 'string' && data.model ? data.model : model;
+		patchAiChatJob(job, { content, reasoning, model: modelName, phase: 'content', status: '模型返回回答' });
+		pushAiProgressStep(job, { kind: 'content', text: '模型返回回答' });
+		if (!content && !reasoning)
+			throw new Error('AI 接口没有返回文本内容');
+		return { content, reasoning, model: modelName, usage: data.usage };
+	}
+	const reader = body.getReader();
+	job.cancelStream = () => {
+		try {
+			void reader.cancel();
+		}
+		catch {
+			// 已结束的流无需再次取消
+		}
+	};
+	const cancelReader = async () => {
+		try {
+			await reader.cancel();
+		}
+		catch {
+			// 忽略取消时的流错误
+		}
+	};
+	if (job.cancelled) {
+		await cancelReader();
+		return { content: job.content || '', reasoning: job.reasoning, model, stopped: true, stopReason: 'user' };
+	}
+	const decoder = new TextDecoder();
+	let buffer = '';
+	let rawBody = '';
+	let dataLines: string[] = [];
+	let content = '';
+	let reasoning = job.reasoning || '';
+	let usage: unknown;
+	let modelName = model;
+	let sawReasoning = false;
+	let sawContent = false;
+	let done = false;
+	const dispatchEvent = (payload: string) => {
+		if (payload === '[DONE]') {
+			done = true;
+			return;
+		}
+		let data: any;
+		try {
+			data = JSON.parse(payload);
+		}
+		catch {
+			return;
+		}
+		if (data?.error && !Array.isArray(data.choices))
+			throw new Error(`AI 接口返回错误：${String(data.error?.message ?? data.error ?? '流式响应错误')}`);
+		if (typeof data?.model === 'string' && data.model) {
+			modelName = data.model;
+			job.model = data.model;
+		}
+		if (data?.usage)
+			usage = data.usage;
+		const choice = data?.choices?.[0];
+		const delta = choice?.delta;
+		if (delta) {
+			const reasoningDelta = typeof delta.reasoning_content === 'string'
+				? delta.reasoning_content
+				: (typeof delta.reasoning === 'string' ? delta.reasoning : '');
+			if (reasoningDelta) {
+				reasoning += reasoningDelta;
+				patchAiChatJob(job, { reasoning, phase: 'thinking', status: '模型思考中…' });
+				if (!sawReasoning) {
+					sawReasoning = true;
+					pushAiProgressStep(job, { kind: 'reasoning', text: '模型开始输出思考过程' });
+				}
+			}
+			const contentDelta = streamTextFromValue(delta.content);
+			if (contentDelta) {
+				content += contentDelta;
+				patchAiChatJob(job, { content, phase: 'content', status: '正在生成回答…' });
+				if (!sawContent) {
+					sawContent = true;
+					pushAiProgressStep(job, { kind: 'content', text: '模型开始输出回答' });
+				}
+			}
+			return;
+		}
+		if (choice?.message) {
+			const c = extractContent(data);
+			const r = extractReasoning(data);
+			if (r)
+				reasoning += r;
+			if (c)
+				content += c;
+			patchAiChatJob(job, { content, reasoning, phase: 'content', status: '模型返回回答' });
+		}
+	};
+	const processLine = (line: string) => {
+		if (line === '') {
+			if (dataLines.length) {
+				const payload = dataLines.join('\n');
+				dataLines = [];
+				dispatchEvent(payload);
+			}
+			return;
+		}
+		if (line.startsWith(':'))
+			return;
+		if (line.startsWith('data:'))
+			dataLines.push(line.slice(5).replace(/^ /, ''));
+	};
+	const readNext = async (): Promise<{ done: boolean; value?: any }> => {
+		const remainingDeadline = options.deadlineAt === null ? Infinity : options.deadlineAt - Date.now();
+		if (remainingDeadline <= 0) {
+			const error: any = new Error('已达到单次对话时间上限');
+			error.__streamStop = 'time_limit';
+			throw error;
+		}
+		const waitMs = Math.max(1, Math.min(remainingDeadline, AI_STREAM_IDLE_TIMEOUT_MS));
+		let timer: any;
+		try {
+			return await Promise.race([
+				reader.read(),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => {
+						const expired = options.deadlineAt !== null && Date.now() >= options.deadlineAt;
+						const error: any = new Error(expired ? '已达到单次对话时间上限' : 'AI 流空闲超时');
+						error.__streamStop = expired ? 'time_limit' : 'idle';
+						reject(error);
+					}, waitMs);
+				}),
+			]);
+		}
+		finally {
+			clearTimeout(timer);
+		}
+	};
+	try {
+		while (true) {
+			if (done)
+				break;
+			if (job.cancelled) {
+				await cancelReader();
+				return { content, reasoning, model: modelName, usage, stopped: true, stopReason: 'user' };
+			}
+			const chunk = await readNext();
+			if (chunk.done)
+				break;
+			const chunkText = decoder.decode(chunk.value, { stream: true });
+			buffer += chunkText;
+			rawBody += chunkText;
+			while (true) {
+				const newlineIndex = buffer.indexOf('\n');
+				if (newlineIndex < 0)
+					break;
+				let line = buffer.slice(0, newlineIndex);
+				buffer = buffer.slice(newlineIndex + 1);
+				line = line.replace(/\r$/, '');
+				processLine(line);
+				if (done)
+					break;
+			}
+		}
+		if (!done) {
+			buffer += decoder.decode();
+			for (const line of buffer.split('\n'))
+				processLine(line.replace(/\r$/, ''));
+			processLine('');
+		}
+	}
+	catch (error: any) {
+		const stop = error?.__streamStop;
+		await cancelReader();
+		if (job.cancelled || stop === 'time_limit')
+			return { content, reasoning, model: modelName, usage, stopped: true, stopReason: stop === 'time_limit' ? 'time_limit' : 'user' };
+		if (stop === 'idle')
+			throw new Error('AI 请求超时（120 秒无新数据）');
+		throw error;
+	}
+	finally {
+		job.cancelStream = undefined;
+	}
+	if (job.cancelled)
+		return { content, reasoning, model: modelName, usage, stopped: true, stopReason: 'user' };
+	if (!done && dataLines.length) {
+		dispatchEvent(dataLines.join('\n'));
+	}
+	let finalContent = content.trim();
+	let finalReasoning = reasoning.trim();
+	if (!finalContent && !finalReasoning && !done) {
+		// 个别代理忽略 stream:true，但仍返回普通 JSON 且带 ReadableStream body。
+		let data: any = null;
+		try {
+			data = rawBody ? JSON.parse(rawBody) : null;
+		}
+		catch {
+			data = null;
+		}
+		if (data?.error && !Array.isArray(data.choices))
+			throw new Error(`AI 接口返回错误：${String(data.error?.message ?? data.error ?? '未知错误')}`);
+		if (data && Array.isArray(data.choices)) {
+			finalContent = extractContent(data);
+			finalReasoning = `${finalReasoning}${extractReasoning(data)}`.trim();
+			if (typeof data.model === 'string' && data.model)
+				modelName = data.model;
+			if (data.usage)
+				usage = data.usage;
+		}
+	}
+	if (!finalContent && !finalReasoning)
+		throw new Error('AI 接口没有返回文本内容');
+	patchAiChatJob(job, { content: finalContent, reasoning: finalReasoning, model: modelName });
+	return { content: finalContent, reasoning: finalReasoning, model: modelName, usage };
 }
 
 function buildCapabilityStatusPrompt(capabilities: AiCapabilities, mcpEnabled = false): string {
@@ -1225,7 +1747,21 @@ function filterDisabledSchematicActionBlocks(content: string, capabilities: AiCa
 	return `${cleaned.trim()}\n\n（当前配置已关闭对应的原理图 Agent 能力，相关动作块已被忽略；如需使用请在「配置 → Skills」中启用。）`.trim();
 }
 
-export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: string; model: string; usage?: unknown; toolTrace?: AiToolTrace[] }> {
+function describeAiToolProgressCall(call: { tool: string; arguments?: Record<string, unknown> }): string {
+	const name = String(call?.tool || '工具').trim() || '工具';
+	const args = call?.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+	let detail = '';
+	for (const key of ['keyword', 'query', 'url', 'path', 'code']) {
+		const value = args[key];
+		if (typeof value === 'string' && value.trim()) {
+			detail = value.trim().replace(/\s+/g, ' ').slice(0, 80);
+			break;
+		}
+	}
+	return detail ? `${name}（${detail}）` : name;
+}
+
+export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResult> {
 	const stored = readStoredConfig();
 	const config = publicConfig(stored);
 	if (!config.configured)
@@ -1236,6 +1772,36 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 	const clientUrl = E()?.sys_ClientUrl;
 	if (!clientUrl || typeof clientUrl.request !== 'function')
 		throw new Error('当前 EDA 版本不支持网络请求');
+
+	const startedAt = Date.now();
+	const timeLimitMinutes = normalizeAiConversationTimeLimit(stored.conversationTimeLimitMinutes);
+	const deadlineAt = timeLimitMinutes === null ? null : startedAt + timeLimitMinutes * 60000;
+	const requestId = String(params.requestId || '').trim();
+	let job: AiChatJob | null = null;
+	if (requestId) {
+		job = {
+			requestId,
+			phase: 'starting',
+			status: '正在准备请求…',
+			content: '',
+			reasoning: '',
+			steps: [],
+			startedAt,
+			elapsedMs: 0,
+			round: 0,
+			updatedAt: startedAt,
+			cancelled: false,
+		};
+		aiChatJobs.set(requestId, job);
+		if (aiChatPendingCancels.delete(requestId))
+			job.cancelled = true;
+		pushAiProgressStep(job, { kind: 'status', text: '开始处理本次对话' });
+		const cleanupTimer: any = setTimeout(() => {
+			if (aiChatJobs.get(requestId) === job)
+				aiChatJobs.delete(requestId);
+		}, 2 * 60 * 60 * 1000);
+		cleanupTimer?.unref?.();
+	}
 
 	const capabilities = config.capabilities;
 	const mcpConfig = normalizeAiMcpConfig(stored.mcp);
@@ -1280,6 +1846,9 @@ ${budgetLines.join('\n')}
 - 达到上限后不要再调用该类工具，应基于已有结果给出最终中文回答。`);
 		}
 	}
+	systemParts.push(`## 单次对话时限
+- ${timeLimitMinutes === null ? '不设上限，但用户可以随时暂停生成' : `${timeLimitMinutes} 分钟；到时自动停止生成并保留已生成内容`}。
+- 请合理规划搜索与回答长度，避免不必要地耗尽时间。`);
 	if (agentMode)
 		systemParts.push(AI_AGENT_DRAWING_PROMPT);
 	if (fullAccessMode)
@@ -1299,35 +1868,141 @@ ${budgetLines.join('\n')}
 	];
 	const toolTrace: AiToolTrace[] = [];
 	const finalize = (content: string) => filterDisabledSchematicActionBlocks(content, capabilities);
-	const startedAt = Date.now();
 	let deviceSearchRounds = 0;
 	let webAccessRounds = 0;
 	let otherToolRounds = 0;
 	let otherToolCalls = 0;
 	let formatErrorRetries = 0;
+	let modelRound = 0;
+
+	const finishNormal = (
+		content: string,
+		completion: { model?: string; usage?: unknown; reasoning?: string },
+		options: { error?: boolean } = {},
+	): AiChatResult => {
+		const visible = finalize(content);
+		const durationMs = Math.max(0, Date.now() - startedAt);
+		const reasoning = String(job?.reasoning || completion.reasoning || '').trim();
+		if (job) {
+			patchAiChatJob(job, {
+				content: visible,
+				phase: options.error ? 'error' : 'done',
+				status: options.error ? '生成回答时出现问题' : '已完成',
+				model: completion.model || job.model || config.model,
+				finishedAt: Date.now(),
+			});
+			if (!options.error)
+				pushAiProgressStep(job, { kind: 'done', text: '完成回答' });
+		}
+		return {
+			content: visible,
+			model: completion.model || config.model,
+			...(completion.usage !== undefined ? { usage: completion.usage } : {}),
+			...(toolTrace.length ? { toolTrace } : {}),
+			...(reasoning ? { reasoning } : {}),
+			...(job?.steps.length ? { thinkingSteps: job.steps.map(step => ({ ...step })) } : {}),
+			durationMs,
+		};
+	};
+
+	const finishStopped = (
+		reason: 'user' | 'time_limit',
+		completion: { model?: string; usage?: unknown; content?: string } = {},
+	): AiChatResult => {
+		const raw = String(job?.content || completion.content || '').trim();
+		const cleaned = extractAiToolCalls(raw).cleanText.trim() || raw;
+		const limitNotice = timeLimitMinutes === null
+			? '已达到本次对话时限，已停止生成。'
+			: `已达到单次对话时限（${timeLimitMinutes} 分钟），已停止生成。`;
+		const notice = reason === 'time_limit'
+			? limitNotice
+			: '已暂停生成。已保留当前思考过程，可以继续提问或点击「重新生成」。';
+		const visible = finalize(cleaned || notice);
+		const durationMs = Math.max(0, Date.now() - startedAt);
+		const status = reason === 'time_limit' ? '已达到单次对话时限，已停止生成' : '已暂停生成';
+		if (job) {
+			patchAiChatJob(job, {
+				content: visible,
+				phase: reason === 'time_limit' ? 'time-limit' : 'paused',
+				status,
+				model: completion.model || job.model || config.model,
+				finishedAt: Date.now(),
+			});
+			if (job.steps[job.steps.length - 1]?.text !== status)
+				pushAiProgressStep(job, { kind: reason === 'time_limit' ? 'time-limit' : 'paused', text: status });
+		}
+		return {
+			content: visible,
+			model: completion.model || job?.model || config.model,
+			...(completion.usage !== undefined ? { usage: completion.usage } : {}),
+			...(toolTrace.length ? { toolTrace } : {}),
+			...(job?.reasoning ? { reasoning: job.reasoning } : {}),
+			...(job?.steps.length ? { thinkingSteps: job.steps.map(step => ({ ...step })) } : {}),
+			durationMs,
+			stopped: true,
+			stopReason: reason,
+		};
+	};
+
+	const runModelRound = async (): Promise<{
+		content: string;
+		model: string;
+		usage?: unknown;
+		reasoning?: string;
+		stopped?: boolean;
+		stopReason?: 'user' | 'time_limit';
+	}> => {
+		if (job?.cancelled)
+			return { content: job.content, model: job.model || config.model, reasoning: job.reasoning, stopped: true, stopReason: 'user' };
+		if (deadlineAt !== null && Date.now() >= deadlineAt)
+			return { content: job?.content || '', model: job?.model || config.model, reasoning: job?.reasoning || '', stopped: true, stopReason: 'time_limit' };
+		modelRound++;
+		if (job) {
+			patchAiChatJob(job, { content: '', round: modelRound, phase: 'thinking', status: '正在等待模型响应…' });
+			pushAiProgressStep(job, { kind: 'model', text: `第 ${modelRound} 轮：请求模型` });
+			try {
+				return await requestAiCompletionStreaming(clientUrl, endpoint, apiKey, config.model, workingMessages, { job, deadlineAt });
+			}
+			catch (error) {
+				if (job.cancelled)
+					return { content: job.content, model: job.model || config.model, reasoning: job.reasoning, stopped: true, stopReason: 'user' };
+				if (deadlineAt !== null && Date.now() >= deadlineAt)
+					return { content: job.content, model: job.model || config.model, reasoning: job.reasoning, stopped: true, stopReason: 'time_limit' };
+				throw error;
+			}
+		}
+		const timeoutMs = deadlineAt === null ? AI_TIMEOUT_MS : Math.max(1000, deadlineAt - Date.now());
+		try {
+			const result = await requestAiCompletion(clientUrl, endpoint, apiKey, config.model, workingMessages, timeoutMs);
+			return { ...result, reasoning: result.reasoning || '' };
+		}
+		catch (error) {
+			if (deadlineAt !== null && Date.now() >= deadlineAt)
+				return { content: '', model: config.model, stopped: true, stopReason: 'time_limit' };
+			throw error;
+		}
+	};
 
 	for (;;) {
-		if (Date.now() - startedAt > AI_TOOL_MAX_DURATION_MS) {
-			return {
-				content: finalize('工具调用已超过本次对话的安全时长上限。请缩小搜索范围或减少搜索后重试。'),
-				model: config.model,
-				...(toolTrace.length ? { toolTrace } : {}),
-			};
-		}
-		const completion = await requestAiCompletion(clientUrl, endpoint, apiKey, config.model, workingMessages);
+		const completion = await runModelRound();
+		if (completion.stopped)
+			return finishStopped(completion.stopReason === 'time_limit' ? 'time_limit' : 'user', completion);
 		const extracted = extractAiToolCalls(completion.content);
 		if (!extracted.calls.length) {
-			if (!extracted.errors.length) {
-				return {
-					content: finalize(extracted.cleanText || completion.content),
-					model: completion.model,
-					usage: completion.usage,
-					...(toolTrace.length ? { toolTrace } : {}),
-				};
+			if (!extracted.errors.length)
+				return finishNormal(extracted.cleanText || completion.content, completion);
+			if (formatErrorRetries >= 3) {
+				if (job) {
+					patchAiChatJob(job, { phase: 'error', status: '工具调用格式有误', finishedAt: Date.now() });
+					pushAiProgressStep(job, { kind: 'error', text: '工具调用格式有误，已停止重试' });
+				}
+				return finishNormal(extracted.cleanText || `工具调用格式有误：${extracted.errors.join('；')}`, completion, { error: true });
 			}
-			if (formatErrorRetries >= 3)
-				return { content: finalize(extracted.cleanText || `工具调用格式有误：${extracted.errors.join('；')}`), model: completion.model, usage: completion.usage, ...(toolTrace.length ? { toolTrace } : {}) };
 			formatErrorRetries++;
+			if (job) {
+				patchAiChatJob(job, { content: completion.content, phase: 'thinking', status: '工具调用格式有误，正在重试…' });
+				pushAiProgressStep(job, { kind: 'status', text: '工具调用格式有误，正在重试' });
+			}
 			workingMessages.push({ role: 'assistant', content: completion.content });
 			workingMessages.push({
 				role: 'user',
@@ -1363,13 +2038,24 @@ ${budgetLines.join('\n')}
 		const calls = decisions.filter(item => !item.blockedMessage).map(item => item.call);
 		if (!calls.length) {
 			const blockedMessages = [...new Set(decisions.map(item => item.blockedMessage).filter(Boolean))];
+			if (job) {
+				patchAiChatJob(job, { content: extracted.cleanText || '', phase: 'tool', status: '工具调用预算已达上限，正在收尾回答…' });
+				pushAiProgressStep(job, { kind: 'status', text: '工具调用预算已达上限，正在基于已有结果收尾' });
+			}
 			workingMessages.push({
 				role: 'user',
 				content: `${blockedMessages.join(' ')} 请不要再调用工具，直接基于已有工具结果和上下文给出最终中文回答。`,
 			});
-			const finalCompletion = await requestAiCompletion(clientUrl, endpoint, apiKey, config.model, workingMessages);
+			const finalCompletion = await runModelRound();
+			if (finalCompletion.stopped)
+				return finishStopped(finalCompletion.stopReason === 'time_limit' ? 'time_limit' : 'user', finalCompletion);
 			const finalExtracted = extractAiToolCalls(finalCompletion.content);
-			return { content: finalize(finalExtracted.cleanText || finalCompletion.content), model: finalCompletion.model, usage: finalCompletion.usage, ...(toolTrace.length ? { toolTrace } : {}) };
+			return finishNormal(finalExtracted.cleanText || finalCompletion.content, finalCompletion);
+		}
+		if (job) {
+			patchAiChatJob(job, { content: extracted.cleanText || '', phase: 'tool', status: '模型请求调用工具…' });
+			if (extracted.cleanText.trim())
+				pushAiProgressStep(job, { kind: 'content', text: `模型说明：${extracted.cleanText.trim().slice(0, 120)}` });
 		}
 		const usedCategories = new Set(calls.map(call => classifyAiToolBudgetGroup(call.tool)));
 		if (usedCategories.has('deviceSearch'))
@@ -1383,8 +2069,17 @@ ${budgetLines.join('\n')}
 			if (decision.blockedMessage) {
 				const blockedTrace: AiToolTrace = { tool: decision.call.tool, ok: false, error: decision.blockedMessage };
 				toolTrace.push(blockedTrace);
+				if (job)
+					pushAiProgressStep(job, { kind: 'tool-result', text: `${decision.call.tool} 未执行：${decision.blockedMessage.slice(0, 100)}`, ok: false });
 				workingMessages.push({ role: 'user', content: buildAiToolResultMessage(blockedTrace) });
 				continue;
+			}
+			if (job?.cancelled || (deadlineAt !== null && Date.now() >= deadlineAt))
+				break;
+			const label = describeAiToolProgressCall(decision.call);
+			if (job) {
+				patchAiChatJob(job, { phase: 'tool', status: `正在调用工具：${label}` });
+				pushAiProgressStep(job, { kind: 'tool', text: `调用 ${label}` });
 			}
 			const trace = await executeAiToolCall(decision.call, clientUrl, {
 				deviceSearch: capabilities.deviceSearch,
@@ -1394,6 +2089,14 @@ ${budgetLines.join('\n')}
 				confirmMcp: confirmMcpHostAction,
 			});
 			toolTrace.push(trace);
+			if (job) {
+				const summary = String(trace.summary || trace.error || (trace.ok ? '完成' : '失败')).replace(/\s+/g, ' ').slice(0, 200);
+				pushAiProgressStep(job, { kind: 'tool-result', text: `${trace.tool} → ${summary}`, ok: trace.ok });
+				patchAiChatJob(job, {
+					phase: 'tool',
+					status: trace.ok ? `工具完成：${trace.tool}` : `工具失败：${trace.tool}`,
+				});
+			}
 			workingMessages.push({ role: 'user', content: buildAiToolResultMessage(trace) });
 		}
 	}

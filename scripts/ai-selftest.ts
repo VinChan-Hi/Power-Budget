@@ -1,4 +1,4 @@
-import { adaptAiSkill, analyzeAiSkill, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
+import { adaptAiSkill, analyzeAiSkill, cancelAiChatGeneration, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiChatProgress, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 import { registerPowerBudgetExternalApi } from '../src/flow/external-api';
 
 const storage = new Map<string, any>();
@@ -73,8 +73,9 @@ assert(initial.configured === false && initial.hasApiKey === false, 'initial con
 assert(initial.baseUrl === 'https://api.deepseek.com', 'default base url should be DeepSeek');
 assert(initial.model === 'deepseek-flash', 'default model should be deepseek-flash');
 assert(!('apiKey' in initial), 'public config must not expose apiKey');
-assert(initial.searchRoundLimits.deviceSearch === 3 && initial.searchRoundLimits.webAccess === 3,
-	'search round limits should default to 3 per search category');
+assert(initial.searchRoundLimits.deviceSearch === 15 && initial.searchRoundLimits.webAccess === 15,
+	'search round limits should default to 15 per search category');
+assert(initial.conversationTimeLimitMinutes === 30, 'conversation time limit should default to 30 minutes');
 
 const saved = await saveAiConfig({ baseUrl: 'https://example.test/v1/', apiKey: 'sk-test', model: 'model-a' });
 assert(saved.configured && saved.hasApiKey, 'saved config should be configured');
@@ -360,7 +361,7 @@ assert(unlimitedSearchChat.content.includes('不设上限') && unlimitedSearchCh
 assert(JSON.parse(requests[0].data).messages[0].content.includes('元件库搜索：不设上限'),
 	'system prompt should say device search is unlimited');
 edaForSearchLimit.lib_Device.search = originalDeviceSearch;
-await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 3, webAccess: 3 } });
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 15, webAccess: 15 } });
 
 // webSearch → Bing RSS → webFetch → 网页正文；底层都走 sys_ClientUrl.request。
 let webRound = 0;
@@ -433,7 +434,7 @@ assert(!limitedWebChat.toolTrace.some(trace => trace.tool === 'webFetch'),
 	'webFetch should be blocked when webAccess rounds are exhausted');
 assert(JSON.parse(requests[0].data).messages[0].content.includes('联网搜索与网页读取：1 轮'),
 	'system prompt should describe the configured web search round budget');
-await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 3, webAccess: 3 } });
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 15, webAccess: 15 } });
 
 responder = async () => ({
 	ok: false,
@@ -945,5 +946,264 @@ await chatWithAi({
 const chatWithTargetMetadata = JSON.parse(requests[0].data);
 assert(!Object.prototype.hasOwnProperty.call(chatWithTargetMetadata.messages[2], 'schematicTarget'),
 	'UI schematicTarget metadata must not be sent to the Chat Completions API');
+
+// 0.11.0：单次对话时限、流式思考过程、暂停生成与历史元数据。
+const streamEncoder = new TextEncoder();
+const sseFrame = (payload: any) => `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
+const unlimitedTimeConfig = await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', conversationTimeLimitMinutes: null });
+assert(unlimitedTimeConfig.conversationTimeLimitMinutes === null, 'conversation time limit null should mean unlimited');
+let invalidTimeLimitError = '';
+try {
+	await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', conversationTimeLimitMinutes: 0 });
+}
+catch (error) {
+	invalidTimeLimitError = String((error as any)?.message || error);
+}
+assert(invalidTimeLimitError.includes('留空'), 'invalid conversation time limit should be rejected');
+await saveAiConfig({
+	apiKey: 'sk-test',
+	model: 'model-b',
+	capabilities: {},
+	searchRoundLimits: { deviceSearch: 15, webAccess: 15 },
+	conversationTimeLimitMinutes: 30,
+});
+
+// 流式回答：reasoning_content + content 实时进入进度，结束后返回用时/步骤/思考内容。
+const basicStreamId = 'stream-basic-1';
+const basicChunks = [
+	sseFrame({ model: 'stream-model', choices: [{ delta: { reasoning_content: '先分析电源树。' } }] }),
+	sseFrame({ model: 'stream-model', choices: [{ delta: { reasoning_content: '再核对预算。' } }] }),
+	sseFrame({ model: 'stream-model', choices: [{ delta: { content: '流式回答' } }] }),
+	sseFrame({ model: 'stream-model', choices: [{ delta: { content: '完成。' } }] }),
+	sseFrame({ model: 'stream-model', choices: [{ delta: {}, finish_reason: 'stop' }], usage: { total_tokens: 42 } }),
+	sseFrame('[DONE]'),
+];
+let basicReadIndex = 0;
+let basicProgressObserved = false;
+responder = async () => ({
+	ok: true,
+	status: 200,
+	body: {
+		getReader: () => ({
+			read: async () => {
+				if (basicReadIndex >= basicChunks.length)
+					return { done: true };
+				if (basicReadIndex > 0) {
+					const progress = getAiChatProgress(basicStreamId);
+					if (progress?.reasoning.includes('先分析电源树'))
+						basicProgressObserved = true;
+				}
+				return { done: false, value: streamEncoder.encode(basicChunks[basicReadIndex++]) };
+			},
+			cancel: async () => {},
+		}),
+	},
+});
+requests.length = 0;
+const basicStreamChat = await chatWithAi({
+	messages: [{ role: 'user', content: '流式分析电源树' }],
+	context: { contextType: 'agentFlow', nodes: [] },
+	mode: 'agent',
+	requestId: basicStreamId,
+});
+assert(basicStreamChat.content === '流式回答完成。' && basicStreamChat.reasoning === '先分析电源树。再核对预算。'
+	&& basicStreamChat.stopped !== true && (basicStreamChat.durationMs || 0) >= 0,
+	'streaming chat should return accumulated content, reasoning and duration');
+assert(Boolean(basicStreamChat.thinkingSteps?.some(step => step.kind === 'reasoning'))
+	&& Boolean(basicStreamChat.thinkingSteps?.some(step => step.kind === 'content'))
+	&& Boolean(basicStreamChat.thinkingSteps?.some(step => step.kind === 'done')),
+	'streaming chat should expose thinking steps for reasoning/content/completion');
+assert(basicProgressObserved, 'live progress should expose reasoning while streaming');
+const basicProgress = getAiChatProgress(basicStreamId);
+assert(basicProgress?.phase === 'done' && basicProgress.content === '流式回答完成。'
+	&& basicProgress.reasoning === '先分析电源树。再核对预算。'
+	&& basicProgress.steps.some(step => step.kind === 'done'),
+	'final progress should retain content, reasoning and steps');
+const basicRequestBody = JSON.parse(requests[0].data);
+assert(basicRequestBody.stream === true && !('requestId' in basicRequestBody)
+	&& basicRequestBody.messages[0].content.includes('## 单次对话时限')
+	&& basicRequestBody.messages[0].content.includes('30 分钟'),
+	'streaming request should set stream:true, keep requestId out of model messages and describe time limit');
+
+// 流式工具轮：工具调用块跨 SSE 分片仍能被识别，执行后继续流式回答。
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: { deviceSearch: true }, searchRoundLimits: { deviceSearch: 15, webAccess: 15 }, conversationTimeLimitMinutes: 30 });
+const streamToolId = 'stream-tool-1';
+let streamToolRound = 0;
+responder = async () => {
+	streamToolRound++;
+	const chunks = streamToolRound === 1
+		? [
+				sseFrame({ choices: [{ delta: { reasoning_content: '需要搜索 TPS55288。' } }] }),
+				sseFrame({ choices: [{ delta: { content: '先查元件库。\n```powerbudget-tool-call\n' } }] }),
+				sseFrame({ choices: [{ delta: { content: `${JSON.stringify({ tool: 'searchDevices', arguments: { keyword: 'TPS55288', limit: 2 } })}\n\`\`\`` } }] }),
+				sseFrame('[DONE]'),
+			]
+		: [
+				sseFrame({ choices: [{ delta: { content: '流式搜索已完成。' } }] }),
+				sseFrame('[DONE]'),
+			];
+	let index = 0;
+	return {
+		ok: true,
+		status: 200,
+		body: {
+			getReader: () => ({
+				read: async () => index < chunks.length ? { done: false, value: streamEncoder.encode(chunks[index++]) } : { done: true },
+				cancel: async () => {},
+			}),
+		},
+	};
+};
+requests.length = 0;
+const streamToolChat = await chatWithAi({
+	messages: [{ role: 'user', content: '流式查 TPS55288' }],
+	context: { contextType: 'agentFlow', nodes: [] },
+	mode: 'agent',
+	requestId: streamToolId,
+});
+assert(streamToolChat.content === '流式搜索已完成。' && streamToolChat.toolTrace?.length === 1
+	&& streamToolChat.toolTrace[0].tool === 'searchDevices' && streamToolChat.toolTrace[0].ok,
+	'streamed tool-call block should execute and continue to final streamed answer');
+assert(Boolean(streamToolChat.thinkingSteps?.some(step => step.kind === 'tool'))
+	&& Boolean(streamToolChat.thinkingSteps?.some(step => step.kind === 'tool-result'))
+	&& streamToolChat.thinkingSteps?.filter(step => step.kind === 'model').length === 2,
+	'streaming tool loop should record model/tool/tool-result steps');
+assert(requests.length === 2, 'streaming tool loop should make two AI requests');
+const streamToolProgress = getAiChatProgress(streamToolId);
+assert(streamToolProgress?.phase === 'done' && streamToolProgress.content === '流式搜索已完成。'
+	&& streamToolProgress.steps.some(step => step.kind === 'tool-result'), 'tool progress should finish with tool result steps');
+
+// 暂停生成：mid-stream cancel 保留部分内容/思考过程并返回 paused。
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {}, searchRoundLimits: { deviceSearch: 15, webAccess: 15 }, conversationTimeLimitMinutes: 30 });
+const cancelId = 'stream-cancel-1';
+let cancelReadCalls = 0;
+let cancelReaderCalled = false;
+let cancelPendingResolve: ((value: any) => void) | null = null;
+let cancelApiResult = false;
+responder = async () => ({
+	ok: true,
+	status: 200,
+	body: {
+		getReader: () => ({
+			read: async () => {
+				cancelReadCalls++;
+				if (cancelReadCalls === 1)
+					return { done: false, value: streamEncoder.encode(sseFrame({ choices: [{ delta: { reasoning_content: '先想步骤。' } }] })) };
+				if (cancelReadCalls === 2)
+					return { done: false, value: streamEncoder.encode(sseFrame({ choices: [{ delta: { content: '部分回答' } }] })) };
+				return await new Promise(resolve => { cancelPendingResolve = resolve; });
+			},
+			cancel: async () => {
+				cancelReaderCalled = true;
+				cancelPendingResolve?.({ done: true });
+			},
+		}),
+	},
+});
+const cancelTimer = setTimeout(() => { cancelApiResult = cancelAiChatGeneration(cancelId); }, 30);
+const cancelledChat = await chatWithAi({
+	messages: [{ role: 'user', content: '暂停测试' }],
+	context: { contextType: 'agentFlow', nodes: [] },
+	mode: 'agent',
+	requestId: cancelId,
+});
+clearTimeout(cancelTimer);
+assert(cancelApiResult && cancelReaderCalled, 'cancel should find the job and cancel the stream reader');
+assert(cancelledChat.stopped === true && cancelledChat.stopReason === 'user' && cancelledChat.content.includes('部分回答')
+	&& String(cancelledChat.reasoning || '').includes('先想步骤'), 'pause should preserve partial content and reasoning');
+assert(cancelledChat.thinkingSteps?.some(step => step.kind === 'paused'), 'paused result should include paused step');
+assert(getAiChatProgress(cancelId)?.phase === 'paused' && getAiChatProgress(cancelId)?.content.includes('部分回答'),
+	'cancelled progress should expose paused state and partial content');
+
+// 单次对话时限：默认 30 分钟；设置 1 分钟流式生成时到点停止并保留部分内容。
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {}, searchRoundLimits: { deviceSearch: 15, webAccess: 15 }, conversationTimeLimitMinutes: 1 });
+const realDateNow = Date.now;
+const timeLimitId = 'stream-timelimit-1';
+let timeLimitReadCalls = 0;
+responder = async () => ({
+	ok: true,
+	status: 200,
+	body: {
+		getReader: () => ({
+			read: async () => {
+				timeLimitReadCalls++;
+				if (timeLimitReadCalls === 1)
+					return { done: false, value: streamEncoder.encode(sseFrame({ choices: [{ delta: { content: '超时前的部分' } }] })) };
+				if (timeLimitReadCalls === 2) {
+					Date.now = () => realDateNow() + 70000;
+					return { done: false, value: streamEncoder.encode(sseFrame({ choices: [{ delta: { content: '仍在输出' } }] })) };
+				}
+				return { done: true };
+			},
+			cancel: async () => {},
+		}),
+	},
+});
+let timeLimitChat: any;
+try {
+	timeLimitChat = await chatWithAi({
+		messages: [{ role: 'user', content: '时限测试' }],
+		context: { contextType: 'agentFlow', nodes: [] },
+		mode: 'agent',
+		requestId: timeLimitId,
+	});
+}
+finally {
+	Date.now = realDateNow;
+}
+assert(timeLimitChat.stopped === true && timeLimitChat.stopReason === 'time_limit'
+	&& timeLimitChat.content.includes('超时前的部分') && (timeLimitChat.durationMs || 0) >= 60000,
+	'conversation time limit should stop streaming and retain partial content/duration');
+assert(getAiChatProgress(timeLimitId)?.phase === 'time-limit' && getAiChatProgress(timeLimitId)?.status.includes('时限'),
+	'time limit progress should expose time-limit phase/status');
+
+// 历史元数据：时长、思考内容、步骤与暂停状态随历史保存，但绝不发送给模型。
+const metaHistorySaved = await saveAiHistory({
+	projectId: 'history-meta-project',
+	conversations: [{
+		id: 'conv-meta',
+		title: '元数据测试',
+		createdAt: '2026-12-19T00:00:00.000Z',
+		updatedAt: '2026-12-19T00:01:00.000Z',
+		messages: [{
+			role: 'assistant',
+			content: '历史回复',
+			durationMs: 1234,
+			reasoning: '历史思考',
+			thinkingSteps: [{ at: 10, kind: 'model', text: '第 1 轮' }],
+			stopped: true,
+			stopReason: 'user',
+		}],
+	}],
+});
+const metaHistoryRead = getAiHistory({ projectId: 'history-meta-project' });
+assert(metaHistorySaved[0]?.messages[0]?.durationMs === 1234 && metaHistoryRead[0]?.messages[0]?.reasoning === '历史思考'
+	&& metaHistoryRead[0]?.messages[0]?.thinkingSteps?.[0]?.text === '第 1 轮' && metaHistoryRead[0]?.messages[0]?.stopped === true,
+	'AI history should preserve reply duration/thinking/stopped metadata');
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({
+	messages: [
+		{ role: 'user', content: '继续' },
+		{
+			role: 'assistant',
+			content: '上一条回复',
+			durationMs: 99,
+			reasoning: '不能发送的内部思考',
+			thinkingSteps: [{ text: '不能发送的步骤' }],
+			stopped: true,
+			stopReason: 'user',
+		},
+	],
+	context: { contextType: 'agentFlow', nodes: [] },
+});
+const strippedMetaBody = JSON.parse(requests[0].data);
+assert(!Object.prototype.hasOwnProperty.call(strippedMetaBody.messages[2], 'durationMs')
+	&& !Object.prototype.hasOwnProperty.call(strippedMetaBody.messages[2], 'reasoning')
+	&& !Object.prototype.hasOwnProperty.call(strippedMetaBody.messages[2], 'thinkingSteps')
+	&& !Object.prototype.hasOwnProperty.call(strippedMetaBody.messages[2], 'stopped')
+	&& !Object.prototype.hasOwnProperty.call(strippedMetaBody.messages[2], 'stopReason'),
+	'reply metadata must be stripped before sending messages to the model');
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {}, searchRoundLimits: { deviceSearch: 15, webAccess: 15 }, conversationTimeLimitMinutes: 30 });
 
 console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError, historyMissingProjectError }, null, 2));

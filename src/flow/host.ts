@@ -11,9 +11,11 @@ import extensionConfig from '../../extension.json' with { type: 'json' };
 import {
 	adaptAiSkill,
 	analyzeAiSkill,
+	cancelAiChatGeneration,
 	chatWithAi,
 	confirmAiSkill,
 	disableAiSkill,
+	getAiChatProgress,
 	getAiConfig,
 	getAiHistory,
 	getAiSkills,
@@ -433,6 +435,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'aiChat':
 			return chatWithAi(params ?? {});
+
+		case 'aiChatProgress':
+			return getAiChatProgress(params?.requestId);
+
+		case 'aiChatCancel':
+			return cancelAiChatGeneration(params?.requestId);
 
 		case 'aiGetHistory':
 			return getAiHistory(params ?? {});
