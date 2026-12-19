@@ -22,6 +22,7 @@ const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
 const aiSkillCompatSource = fs.readFileSync(path.join(root, 'src/flow/ai-skill-compat.ts'), 'utf8');
 const mcpClientSource = fs.readFileSync(path.join(root, 'src/flow/mcp-client.ts'), 'utf8');
 const externalApiSource = fs.readFileSync(path.join(root, 'src/flow/external-api.ts'), 'utf8');
+const engineSource = fs.readFileSync(path.join(root, 'src/flow/engine.ts'), 'utf8');
 const hostSource = fs.readFileSync(path.join(root, 'src/flow/host.ts'), 'utf8');
 const agentPromptSource = fs.readFileSync(path.join(root, 'src/flow/agent-prompt.ts'), 'utf8');
 const builtinSkillSources = [
@@ -727,6 +728,12 @@ if (!iframeHtml.includes('id="ai-mcp-enabled"') || !iframeHtml.includes('id="ai-
 	|| !powerBudgetMcpSkillSource.includes('external.powerBudget.listSkills')
 	|| !powerBudgetMcpSkillSource.includes('askAssistant'))
 	failures.push('缺少 0.10.1 嘉立创 MCP HTTP 客户端桥接、external.powerBudget API 或 Skill 读取适配');
+if (!engineSource.includes('export async function openFlowchartBoardSchematic')
+	|| !engineSource.includes('boundPageCounts') || !hostSource.includes("case 'openFlowchartBoardSchematic'")
+	|| !iframeEditor.includes("pbRequest('openFlowchartBoardSchematic'")
+	|| !iframeEditor.includes('project: schematic.project || base.project')
+	|| !iframeEditor.includes('schematicTarget:') || !iframeEditor.includes('schematicTargetError:'))
+	failures.push('缺少 0.10.3 AI 对话读取前切换流程图绑定板子原理图的逻辑');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

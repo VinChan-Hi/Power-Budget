@@ -1,4 +1,4 @@
-# 电源树建模规范（0.10.2）
+# 电源树建模规范（0.10.3）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -301,6 +301,14 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - **内置助手**：`askAssistant({question,...})` 需在配置中填好 Chat Completions API；自动按 fullAccess 回答，默认携带当前流程图与原理图快照，不创建历史、不执行回答里的动作块。
 - **内置助手的嘉立创 MCP 桥接**：配置「嘉立创 MCP HTTP（仅完全权限）」启用地址/Token；对应本机 `lceda-pro --mcp http`。只有完全权限上下文加载 `lceda-pro.help/discover/call`，读类命令直接执行，写入/控制类经宿主确认。其他上下文永不下发 MCP 工具。MCP 可用性已纳入 Skill 兼容性检测与能力 key，开关变化会使检测回到待复检。
 - **PCB**：通过嘉立创 MCP 原生 EDA API/CLI 完成，不属于 `powerBudget.*` 封装范围。当前 4.1.128 的 `invoke` 以 `--code` 异步函数体调用；旧 `--fn powerBudget...` 示例已不适用。
+
+### 8.9 AI 原理图上下文自动定位到流程图绑定板子（0.10.3）
+
+- **问题**：流程图文档绑定的是某个板子（`document.boardBinding`），但用户可能当前打开另一个流程图/另一块板子的原理图；旧版 AI 只读取当前激活图页，导致分析错板子，绑定节点也为空。
+- **行为**：`仅电源分析` 与 `完全权限` 在读取原理图上下文前，调用宿主 `openFlowchartBoardSchematic`，按 `boardBinding` 限定板子范围并打开目标页，再采集 `status`、`captureSelection`、`readSchematicSnapshot`；随后发送的上下文 `project` 与 `schematic.snapshot` 都是目标图页。
+- **目标页**：当前页在绑定板子内且已有节点电路绑定（或无任何节点绑定信息）→ 保留当前页；否则选节点电路绑定最多的图页；没有节点绑定信息 → 绑定板子的第一页。Board 绑定与独立原理图绑定（`schematicUuid`）都支持，不会跨板子回退。
+- **上下文**：`schematic.schematicTarget`（`pageUuid/schematicName/pageName/boardName/switched`）记录目标页与是否切换；`schematic.schematicTargetError` 记录未能切换的原因。`分析与绘电源树` 只发送流程图，不读取原理图，也不会切换图页。
+- 代码入口：`src/flow/engine.ts` 的 `openFlowchartBoardSchematic`；宿主桥接方法同名；编辑器在 `pbAiSchematicContext` 中调用。
 
 ## 9. 示例
 

@@ -1,4 +1,4 @@
-import { captureSelection, focusCircuit, getContext, validateCircuitBindings } from '../src/flow/engine';
+import { captureSelection, focusCircuit, getContext, openFlowchartBoardSchematic, validateCircuitBindings } from '../src/flow/engine';
 
 const projectId = 'project-a';
 const project = {
@@ -12,7 +12,7 @@ const project = {
 				uuid: 'sch-a',
 				name: 'SchematicA',
 				parentBoardName: 'A板',
-				page: [{ uuid: 'page-a', name: 'P1' }],
+				page: [{ uuid: 'page-a', name: 'P1' }, { uuid: 'page-a2', name: 'P2' }],
 			},
 		},
 		{
@@ -50,6 +50,7 @@ const selectedDesignators = ['U1', 'R1'];
 	dmt_EditorControl: {
 		openDocument: async (uuid: string) => {
 			opened.push(uuid);
+			activeDocumentUuid = uuid;
 			return `tab-${uuid}`;
 		},
 		waitForDocumentReady: async () => true,
@@ -188,6 +189,61 @@ function assert(condition: unknown, message: string): asserts condition {
 
 	const focusedB = await focusCircuit(['prim-b1'], { ...foreignCircuit, scope: scopeB });
 	assert(focusedB === true && opened[opened.length - 1] === 'page-b', 'focus should open a page inside the bound board');
+
+	// AI 读取原理图前：当前在另一块板的原理图时，应打开流程图绑定板子的页面。
+	activeDocumentUuid = 'page-b';
+	opened.length = 0;
+	const switchedToBound = await openFlowchartBoardSchematic({
+		scope: scopeA,
+		refs: [{ nodeId: 'a', circuit: okCircuit }, { nodeId: 'a2', circuit: { ...okCircuit, pageUuid: 'page-a2', pageName: 'P2' } }],
+	});
+	assert(switchedToBound.opened && switchedToBound.switched && switchedToBound.context?.boardName === 'A板'
+		&& switchedToBound.target?.pageUuid === 'page-a' && opened[opened.length - 1] === 'page-a',
+		'opening AI context should switch from another board to the flowchart bound board/page');
+
+	// 同一板子内当前页没有节点电路绑定时，切到节点绑定的目标页。
+	activeDocumentUuid = 'page-a';
+	opened.length = 0;
+	const switchedWithinBoundBoard = await openFlowchartBoardSchematic({
+		scope: scopeA,
+		refs: [{ nodeId: 'a2', circuit: { ...okCircuit, pageUuid: 'page-a2', pageName: 'P2' } }],
+	});
+	assert(switchedWithinBoundBoard.opened && switchedWithinBoundBoard.switched
+		&& switchedWithinBoundBoard.target?.pageUuid === 'page-a2' && opened[opened.length - 1] === 'page-a2',
+		'switch to the node-bound page when the current page is in the bound board but has no bound nodes');
+
+	// 当前页已在绑定板子且有节点绑定：保留当前页，不重复打开。
+	activeDocumentUuid = 'page-a2';
+	opened.length = 0;
+	const keptCurrentBoundPage = await openFlowchartBoardSchematic({
+		scope: scopeA,
+		refs: [{ nodeId: 'a2', circuit: { ...okCircuit, pageUuid: 'page-a2', pageName: 'P2' } }],
+	});
+	assert(keptCurrentBoundPage.opened && !keptCurrentBoundPage.switched
+		&& keptCurrentBoundPage.context?.pageUuid === 'page-a2' && opened.length === 0,
+		'keep the current page when it already belongs to the bound board and has bound nodes');
+
+	// 没有节点电路绑定信息：从另一块板切到绑定板子的第一个可用页。
+	activeDocumentUuid = 'page-b';
+	opened.length = 0;
+	const fallbackBoundPage = await openFlowchartBoardSchematic({ scope: scopeA, refs: [] });
+	assert(fallbackBoundPage.opened && fallbackBoundPage.switched && fallbackBoundPage.target?.pageUuid === 'page-a'
+		&& opened[opened.length - 1] === 'page-a', 'fallback to the first page of the bound board when no node page is known');
+
+	// 独立原理图绑定（无 boardName）也可以按 schematicUuid 切换。
+	activeDocumentUuid = 'page-b';
+	opened.length = 0;
+	const standalone = await openFlowchartBoardSchematic({ scope: { projectId, schematicUuid: 'sch-s' }, refs: [] });
+	assert(standalone.opened && standalone.switched && standalone.target?.pageUuid === 'page-s'
+		&& opened[opened.length - 1] === 'page-s', 'switch to an independent schematic binding by schematicUuid');
+
+	opened.length = 0;
+	const mismatchedProjectScope = await openFlowchartBoardSchematic({ scope: { projectId: 'other-project', boardName: 'A板' }, refs: [] });
+	assert(!mismatchedProjectScope.opened && !mismatchedProjectScope.switched && opened.length === 0 && Boolean(mismatchedProjectScope.reason),
+		'project mismatch must not switch schematics');
+	const missingBoard = await openFlowchartBoardSchematic({ scope: { projectId, boardName: '不存在的板' }, refs: [] });
+	assert(!missingBoard.opened && opened.length === 0 && Boolean(missingBoard.reason),
+		'missing bound board must report a reason without opening another page');
 
 	console.log('binding selftest ok');
 })().catch(error => {

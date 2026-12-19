@@ -1398,6 +1398,137 @@ export async function focusCircuit(
 	return selected;
 }
 
+export interface FlowchartBoardSchematicResult {
+	/** 是否没有异常（已经位于目标页，或已成功打开目标页） */
+	opened: boolean;
+	/** 是否发生了实际切换 */
+	switched: boolean;
+	context?: SchematicContext;
+	previous?: SchematicContext;
+	target?: {
+		pageUuid: string;
+		pageName: string;
+		schematicUuid: string;
+		schematicName: string;
+		boardName: string;
+	};
+	reason?: string;
+}
+
+/**
+ * 在读取原理图上下文前，将当前图页切换到流程图所绑定板子的原理图。
+ *
+ * 目标页优先级：
+ * 1. 当前页已在绑定板子内，且当前页有节点电路绑定（或无任何电路绑定）时，保留当前页；
+ * 2. 否则优先打开节点电路绑定最多的图页；
+ * 3. 没有节点电路绑定信息时，打开绑定板子的第一张图页。
+ *
+ * 作用域由流程图文档的 boardBinding 转换而来；不会跨板子解析。
+ */
+export async function openFlowchartBoardSchematic(options: {
+	scope?: CircuitBoardScope;
+	refs?: unknown;
+} = {}): Promise<FlowchartBoardSchematicResult> {
+	const scope = options.scope;
+	if (!scope || (!String(scope.boardName || '').trim() && !String(scope.schematicUuid || '').trim()))
+		return { opened: false, switched: false, reason: '当前流程图尚未绑定板子，保持当前原理图。' };
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	if (!info)
+		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
+	const projectId = String(info.uuid || '');
+	if (scope.projectId && String(scope.projectId) !== projectId)
+		return { opened: false, switched: false, reason: '当前 EDA 工程与流程图绑定的工程不同，无法切换原理图。' };
+	const entries = collectProjectSchematics(info).filter(entry => entryMatchesBoardScope(entry, scope));
+	const candidates: Array<{ entry: ProjectSchematicEntry; page: { uuid: string; name: string }; context: SchematicContext }> = [];
+	for (const entry of entries) {
+		for (const page of entry.pages)
+			candidates.push({ entry, page, context: contextFromPage(info, entry, page) });
+	}
+	if (!candidates.length)
+		return { opened: false, switched: false, reason: '流程图绑定的板子或原理图在当前工程中不存在，无法切换。' };
+	let current: SchematicContext | undefined;
+	try {
+		current = await getContext();
+	}
+	catch {
+		current = undefined;
+	}
+	const boundPageCounts = new Map<string, number>();
+	const candidateByPageUuid = new Map(candidates.map(candidate => [candidate.context.pageUuid, candidate]));
+	for (const ref of Array.isArray(options.refs) ? options.refs : []) {
+		const circuit = ref && typeof ref === 'object' ? ((ref as any).circuit ?? ref) : undefined;
+		if (!circuit || typeof circuit !== 'object')
+			continue;
+		const direct = circuit.pageUuid ? candidateByPageUuid.get(String(circuit.pageUuid)) : undefined;
+		let resolvedPageUuid = direct?.context.pageUuid || '';
+		if (!resolvedPageUuid) {
+			const resolved = await resolveProjectPage({
+				pageUuid: circuit.pageUuid,
+				schematicUuid: circuit.schematicUuid,
+				schematicName: circuit.schematicName,
+				pageName: circuit.pageName,
+			}, scope);
+			resolvedPageUuid = resolved?.pageUuid || '';
+		}
+		if (resolvedPageUuid)
+			boundPageCounts.set(resolvedPageUuid, (boundPageCounts.get(resolvedPageUuid) || 0) + 1);
+	}
+	let target = candidates[0];
+	for (const candidate of candidates) {
+		if ((boundPageCounts.get(candidate.context.pageUuid) || 0) > (boundPageCounts.get(target.context.pageUuid) || 0))
+			target = candidate;
+	}
+	const boardName = String(scope.boardName || '').trim();
+	const currentInScope = Boolean(current && current.projectId === projectId && (
+		boardName ? current.boardName === boardName : Boolean(scope.schematicUuid) && current.schematicUuid === scope.schematicUuid
+	));
+	if (current && currentInScope) {
+		const currentBoundCount = boundPageCounts.get(current.pageUuid) || 0;
+		if (currentBoundCount > 0 || boundPageCounts.size === 0) {
+			const currentCandidate = candidates.find(item => item.context.pageUuid === current?.pageUuid);
+			if (currentCandidate)
+				target = currentCandidate;
+		}
+	}
+	const targetInfo = {
+		pageUuid: target.context.pageUuid,
+		pageName: target.context.pageName,
+		schematicUuid: target.context.schematicUuid,
+		schematicName: target.context.schematicName,
+		boardName: target.context.boardName || '',
+	};
+	if (current?.pageUuid === target.context.pageUuid)
+		return { opened: true, switched: false, context: target.context, previous: current, target: targetInfo };
+	try {
+		const tabId = await E().dmt_EditorControl.openDocument(target.context.pageUuid);
+		if (tabId)
+			await E().dmt_EditorControl.waitForDocumentReady(tabId);
+		let actual: SchematicContext | undefined;
+		try {
+			actual = await getContext();
+		}
+		catch {
+			actual = undefined;
+		}
+		return {
+			opened: true,
+			switched: true,
+			context: actual && actual.pageUuid === target.context.pageUuid ? actual : target.context,
+			previous: current,
+			target: targetInfo,
+		};
+	}
+	catch (error) {
+		return {
+			opened: false,
+			switched: false,
+			previous: current,
+			target: targetInfo,
+			reason: `切换流程图绑定板子的原理图失败：${String((error as any)?.message || error)}`,
+		};
+	}
+}
+
 /** 对绑定的矩形区域做只读截图，供流程图面板预览 */
 export async function renderCircuitPreview(
 	bbox: CircuitBBox,

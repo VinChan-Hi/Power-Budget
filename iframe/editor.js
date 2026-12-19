@@ -3572,6 +3572,7 @@
 		return {
 			projectId: pbContext.projectId,
 			projectName: pbContext.projectName,
+			boardName: pbContext.boardName || '',
 			schematicUuid: pbContext.schematicUuid,
 			schematicName: pbContext.schematicName,
 			pageUuid: pbContext.pageUuid,
@@ -3688,6 +3689,36 @@
 	}
 
 	async function pbAiSchematicContext(data) {
+		let boardSwitch = null;
+		let boardSwitchError = '';
+		const boardScope = pbCurrentDocumentBoardScope();
+		if (boardScope) {
+			try {
+				const refs = data.nodes
+					.filter(node => node.binding && node.binding.circuit && typeof node.binding.circuit === 'object')
+					.map(node => ({ nodeId: node.id, circuit: node.binding.circuit }));
+				const switchResult = await pbRequest('openFlowchartBoardSchematic', { scope: boardScope, refs }, 60000);
+				if (switchResult?.opened) {
+					boardSwitch = switchResult;
+					if (switchResult.switched && switchResult.context) {
+						pbApplyBoardContext(switchResult.context);
+						const target = switchResult.target || {};
+						const targetLabel = [target.boardName, target.schematicName, target.pageName].filter(Boolean).join(' / ')
+							|| switchResult.context.schematicName;
+						pbLog(`AI 对话已切换到流程图绑定板子的原理图：${targetLabel}`);
+						notify(`已切换到流程图绑定板子的原理图：${targetLabel}`);
+					}
+				}
+				else if (switchResult?.reason) {
+					boardSwitchError = String(switchResult.reason);
+					pbLog(`AI 对话未切换原理图：${boardSwitchError}`);
+				}
+			}
+			catch (error) {
+				boardSwitchError = String(error?.message || error);
+				pbLog(`切换流程图绑定板子的原理图失败：${boardSwitchError}`);
+			}
+		}
 		let statusError = '';
 		try {
 			const status = await pbRequest('status');
@@ -3733,6 +3764,8 @@
 			selection,
 			...(snapshot ? { snapshot } : {}),
 			...(snapshotError ? { snapshotError } : {}),
+			...(boardSwitch ? { schematicTarget: { ...boardSwitch.target, switched: Boolean(boardSwitch.switched) } } : {}),
+			...(boardSwitchError ? { schematicTargetError: boardSwitchError } : {}),
 		};
 		if (statusError)
 			result.statusError = statusError;
@@ -3766,6 +3799,7 @@
 		const schematic = await pbAiSchematicContext(data);
 		return {
 			...base,
+			project: schematic.project || base.project,
 			schematic: {
 				selection: schematic.selection,
 				nodeCount: schematic.nodeCount,
@@ -3778,6 +3812,8 @@
 				...(schematic.snapshot ? { snapshot: schematic.snapshot } : {}),
 				...(schematic.snapshotError ? { snapshotError: schematic.snapshotError } : {}),
 				...(schematic.note ? { note: schematic.note } : {}),
+				...(schematic.schematicTarget ? { schematicTarget: schematic.schematicTarget } : {}),
+				...(schematic.schematicTargetError ? { schematicTargetError: schematic.schematicTargetError } : {}),
 			},
 		};
 	}

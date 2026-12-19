@@ -32,6 +32,7 @@ import {
 	generateFromFlow,
 	getContext,
 	getStoredFlow,
+	openFlowchartBoardSchematic,
 	readFlowFromSchematic,
 	readSchematicSnapshot,
 	renderCircuitPreview,
@@ -285,6 +286,12 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'captureSelection':
 			return captureSelection();
+
+		case 'openFlowchartBoardSchematic':
+			return openFlowchartBoardSchematic({
+				scope: params?.scope,
+				refs: params?.refs,
+			});
 
 		case 'focusCircuit':
 			return focusCircuit(Array.isArray(params?.primitiveIds) ? params.primitiveIds : [], {

@@ -69,7 +69,7 @@ export function mcpHttpEndpoint(url: string): string {
 }
 
 export function isValidAiMcpUrl(url: string): boolean {
-	return /^https?:\/\/[^\s]+$/i.test(String(url || '').trim());
+	return /^https?:\/\/\S+$/i.test(String(url || '').trim());
 }
 
 let mcpRpcId = 0;

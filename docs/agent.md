@@ -368,6 +368,10 @@ return { skills, guide, tree, result };
 - **检测联动**：完全权限且 MCP 已启用时，Skill 兼容性分析会把嘉立创 MCP / 原生 PCB 能力列为可用；MCP 开关变化会让已有检测结果失效并回到待复检。
 - 完整外部调用指南见 [`Skill/power-budget-mcp/SKILL.md`](../Skill/power-budget-mcp/SKILL.md)。旧版导出的 `powerBudget*` 函数仍保留在入口中供兼容；当前 CLI 4.1.128 报 `INVALID_ARGS: code must be a non-empty string` 的旧 `--fn` 示例请改用 `--code` + `external.powerBudget.*`。
 
+## AI 对话读取原理图的板子自动切换（0.10.3）
+
+内置预算助手在「仅电源分析」「完全权限」中读取原理图前，会先根据当前流程图文档的 `document.boardBinding` 定位对应板子的原理图，并在当前停留在其他板子/图页时自动打开目标图页。目标页优先选择节点电路绑定最多的图页；当前页已在绑定板子且已有节点绑定（或无节点绑定信息）时保留当前页；没有节点绑定信息时使用绑定板子的第一页。独立原理图绑定按 `schematicUuid` 处理，不会跨板子解析。切换后的上下文 `project` 与 `schematic.snapshot` 都对应目标图页，并附带 `schematic.schematicTarget`（含 `switched`）或切换失败时的 `schematic.schematicTargetError`。「分析与绘电源树」只读取流程图，不触发图页切换。
+
 ## 回读与继续编辑
 
 - `powerBudgetSync`：从当前激活的原理图图页回读，重建流程图（器件、网络、拓扑）；按节点 id 保留已保存的 `power` 与 `binding.circuit` 等绑定字段，并保留两端节点仍存在的信号连线及其 `signal` 属性。
