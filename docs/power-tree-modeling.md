@@ -1,4 +1,4 @@
-# 电源树建模规范（0.11.1）
+# 电源树建模规范（0.11.2）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -358,11 +358,21 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - **Enter 查询并回填确认**：在「核心器件」或「供应商编号」输入型号/编号列表后按 Enter，前端逐个请求 `search`（`LIB_Device.search`）。带 C 编号时优先按编号精确匹配；否则按型号精确匹配（仅一条候选也可采用）。查询成功后把规范名称写入「核心器件」、供应商编号写入「供应商编号」，不立即新建/修改原理图，供用户确认；未匹配项单独提示。单件查询沿用原绑定行为（写 `binding` 并回填）；多件时会清理 `coreImports` 中已不匹配的旧项。
 - **底部状态圆点 + 按钮**：原「· 已接入 EDA · 流程图快照自动保存」改为 `#flow-import-dot` 圆点与 `#flow-import-button`「导入到原理图」。圆点状态按流程图中选用了核心器件的节点计算：无核心器件=灰色；有任一项未导入=黄色；全部所选核心器件已导入=绿色。按钮在无核心器件时禁用，否则可点击。
 - **导入逻辑**：`importCoreComponentsToSchematic`（host `importCoreComponents`）按 `coreComponent`/`supplierId` 解析：
-  - 已有 `coreImports` 中带 `primitiveId` 的项跳过；主 `binding` 已带 `primitiveId` 或已绑电路且与核心器件匹配时也跳过；
+  - 已有 `coreImports` 中带 `primitiveId` 的项跳过；0.11.2 起不再直接相信 `binding.primitiveId`：先枚举实际原理图器件（`sch_PrimitiveComponent.getAll('part', true)`），只有该图元真实存在、或找到带 `PowerBudgetCoreImportNodeId` 的导入器件时才作为 `existing` 返回并回填 `coreImports`；失效旧标记忽略并重新导入。
   - 优先使用 `coreImports`/`binding` 的 libraryUuid，否则按供应商编号精确搜索、再按型号搜索真实库器件；
   - 在当前原理图页按节点位置近似摆放（每节点多器件排成小网格，不自动连线）；新建器件写入自定义属性 `PowerBudgetCoreImportNodeId`/`Name`/`Supplier`（不写 `PowerBudgetNodeId`，避免被回读同步误当作节点主器件）；
   - 返回 `created`/`skipped`/`warnings`；前端将成功项写入 `node.coreImports`（含 designator/primitiveId/schematic/page），匹配到主器件时更新 `binding.designator`、`binding.primitiveId`，并保存流程图快照。重复点击不会重复导入。
 - **Agent 节点选型**：`AI_AGENT_DRAWING_PROMPT` 新增「器件选型」小节：先 `searchDevices` 查真实器件，再在完整 `powerbudget-flow` 中为每节点填 `coreComponent`（真实 name，多个 `;` 分隔）、同顺序 `supplierId` 与 `description`；不编造 binding，保留未改动字段，不因选型清空原绑定/参数。用户应用「本流程图」后，圆点变黄，可直接点击「导入到原理图」。
+
+### 8.16 导入误判修复：旧 primitiveId 与实际器件核对（0.11.2）
+
+- 问题：旧 `binding.primitiveId` 可能是更换器件前遗留的生成标记（对应图元已不存在）。0.11.1 把 `binding.primitiveId` / `binding.circuit` 当作已导入依据，导致节点显示「核心器件已生成到原理图」且底部变绿，但实际未放置新器件；多节点导入时只生成其他节点。
+- 修复：
+  - `pbNodeCoreParts` 的已导入状态只来自 `node.coreImports` 带 `primitiveId` 的记录以及导入返回的 `existing`；不再用 `binding.primitiveId` / `binding.circuit` 直接判绿。
+  - `importCoreComponentsToSchematic` 在解析前读取全工程实际器件（`sch_PrimitiveComponent.getAll('part', true)`）；若存在 `PowerBudgetCoreImportNodeId == node.id` 且名称/供应商匹配的图元，或匹配主 binding 的 `primitiveId` 图元真实存在，则写入 `existing`（含实际位号/primitiveId），不重复放置；前端把 `existing` 回填进 `coreImports` 并保存。
+  - 失效的旧 `binding.primitiveId` 不匹配任何实际图元，会被忽略并重新创建；返回 `created` 后前端写入新 `coreImports` 并更新绑定。
+  - 器件改变时清理旧 `primitiveId`：`pbApplyLibraryItemToNode` 在 `name`/`libraryUuid` 改变时删除旧值；Agent flow 的 `pbAgentMergeBinding` 在 device 改变时也删除旧值。节点字段/多件查询更新核心器件时，旧绑定若不匹配新器件不会作为已导入依据。
+  - 导入 UI 同时处理 `created` 与 `existing`，通知文案区分「新建」「确认已有」「跳过」；即使没有新建器件、只补齐 `existing`，也会保存快照并更新底部圆点为绿色。
 
 ## 9. 示例
 

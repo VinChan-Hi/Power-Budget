@@ -271,6 +271,22 @@ export interface ImportCoreComponentsResult {
 		pageName?: string;
 		importedAt: string;
 	}>;
+	/** 经实际原理图器件核对已在图中、但缺少 coreImports 记录的项；前端会回填 coreImports，不重复放置 */
+	existing: Array<{
+		nodeId: string;
+		name: string;
+		supplierId?: string;
+		libraryUuid?: string;
+		symbolUuid?: string;
+		symbolLibraryUuid?: string;
+		designator?: string;
+		primitiveId: string;
+		schematicUuid?: string;
+		schematicName?: string;
+		pageUuid?: string;
+		pageName?: string;
+		importedAt?: string;
+	}>;
 	skipped: Array<{ nodeId: string; name?: string; supplierId?: string; reason: string }>;
 	warnings: string[];
 }

@@ -338,6 +338,8 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 
 **自定义 Skill 兼容性检测与适配（0.10.0）**：导入的 Skill 默认「待复检 + 未启用」；宿主桥新增 `aiAnalyzeSkill`（兼容性检测）、`aiAdaptSkill`（帮我修改，可返回 questions 或 adapted）、`aiConfirmSkill`（确认启用，`mode:"force"` 方可强行确认不兼容 Skill）、`aiDisableSkill`、`aiReplaceSkill`（重新上传覆盖）、`aiRestoreSkillOriginal`（恢复原文）。状态为 `待复检 / 兼容 / 部分兼容 / 不兼容`；检测结果绑定当前能力开关与正文哈希，任一变化即过期并停用。适配后回到待复检并自动复检；仅已确认且检测有效的自定义 Skill 会注入 `fullAccess` 的 `<imported_skills>`。检测/适配只调用已配置的 Chat Completions API 分析文本，不启用工具、不执行 Skill 附件/CLI/PCB；Skill 正文会发送给该 API。
 
+**导入核对与旧标记（0.11.2）**：`coreImports` 是已导入的显式记录；旧 `binding.primitiveId` 只有对应实际图元存在时才会通过 `existing` 回填 `coreImports`，失效的旧标记会被忽略并重新导入。器件改变（元件库/查询/Agent binding 合并）时清理旧 `primitiveId`；导入同时返回 `created` / `existing` / `skipped`。
+
 **节点选型与底部「导入到原理图」（0.11.1）**：节点 `coreComponent` 和 `supplierId` 支持 `;` 分隔多个值（最多 40 个、字段 600 字符）。在任一输入框按 Enter 会逐个查询嘉立创库并把规范名称、供应商编号回填确认；未匹配项单独提示。底部状态圆点：灰色=尚未选核心器件，黄色=有核心器件待导入，绿色=所有节点选中的核心器件均已生成到原理图；点击「导入到原理图」调用 `importCoreComponents`，按供应商编号/型号解析并放置待导入器件（不自动连线；已导入项跳过；记录 `node.coreImports` 与 designator/primitiveId，成功后保存快照）。Agent 收到器件选型请求时，先用 searchDevices 查真实器件，再在完整 powerbudget-flow 中填写每节点 coreComponent（多个 `;` 分隔）、同顺序 supplierId 和 description；不编造 binding，保留未改动字段，用户点击「本流程图」应用后再导入。
 
 ## 外部 Agent / MCP 接入（0.10.1）

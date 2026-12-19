@@ -2457,20 +2457,53 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 
 /**
  * 将节点选用的核心器件导入当前原理图（按供应商编号/型号解析真实库器件，仅放置器件，不自动走线）。
- * 幂等：coreImports 已记录 primitiveId，或主 binding 已生成过时跳过。
+ * 幂等：仅当 coreImports 已记录该器件的 primitiveId 时跳过。旧 binding.primitiveId 可能是
+ * 换器件前遗留的生成标记，不能据此跳过新选用的核心器件。
  */
 export async function importCoreComponentsToSchematic(
 	graph: FlowGraph,
 	ctx?: SchematicContext,
 ): Promise<ImportCoreComponentsResult> {
 	const context = ctx ?? await getContext();
-	const result: ImportCoreComponentsResult = { created: [], skipped: [], warnings: [] };
+	const result: ImportCoreComponentsResult = { created: [], existing: [], skipped: [], warnings: [] };
 	if (!Array.isArray(graph?.nodes) || !graph.nodes.length)
 		throw new Error('流程图里没有节点，先添加节点再导入核心器件');
 	const page = await readSchematicPageGeometry();
 	const placement = buildFlowSchematicPlacement(graph.nodes, page);
 	if (page.source === 'default')
 		result.warnings.push('未能读取当前原理图图框尺寸，已按 A4 默认图框安全区放置。');
+
+	// 核对实际原理图器件：旧 binding.primitiveId 可能是换器件前遗留的失效标记；
+	// 只有器件仍真实存在，或能找到之前导入留下的 PowerBudgetCoreImport 属性时，才算已导入。
+	const actualComponentIds = new Set<string>();
+	const actualDesignators = new Map<string, string>();
+	const actualCoreImports: Array<{ nodeId: string; name: string; supplierId: string; primitiveId: string; designator: string }> = [];
+	try {
+		const allParts: any[] = await E().sch_PrimitiveComponent?.getAll?.('part', true) || [];
+		for (const component of allParts) {
+			const primitiveId = String(component?.getState_PrimitiveId?.() || '').trim();
+			if (!primitiveId || actualComponentIds.has(primitiveId))
+				continue;
+			actualComponentIds.add(primitiveId);
+			const designator = String(component?.getState_Designator?.() || '').trim();
+			actualDesignators.set(primitiveId, designator);
+			const props = otherProps(component);
+			const nodeId = String(props.PowerBudgetCoreImportNodeId || '').trim();
+			if (!nodeId)
+				continue;
+			actualCoreImports.push({
+				nodeId,
+				name: String(props.PowerBudgetCoreImportName || '').trim(),
+				supplierId: normalizeCoreSupplierId(props.PowerBudgetCoreImportSupplier),
+				primitiveId,
+				designator,
+			});
+		}
+	}
+	catch {
+		// 无法枚举当前工程器件时退回只按 coreImports 判断，不阻断导入。
+	}
+	const claimedExistingPrimitives = new Set<string>();
 
 	interface PendingCore {
 		node: FlowNode;
@@ -2489,14 +2522,53 @@ export async function importCoreComponentsToSchematic(
 			continue;
 		const imports = normalizeCoreImports(node.coreImports) || [];
 		const binding = node.binding;
-		const bindingAlreadyImported = bindingMatchesCoreSeed(binding, { name: binding?.name, supplierId: binding?.supplierId })
-			&& Boolean(binding?.primitiveId || (Array.isArray(binding?.circuit?.primitiveIds) && binding.circuit.primitiveIds.length));
 		for (const seed of seeds) {
 			const existing = imports.find(entry => coreImportMatches(entry, seed));
 			if (existing?.primitiveId)
 				continue;
-			if (!existing && bindingAlreadyImported && bindingMatchesCoreSeed(binding, seed))
+			const actualCore = actualCoreImports.find(part => part.nodeId === node.id
+				&& !claimedExistingPrimitives.has(part.primitiveId)
+				&& (coreNameKey(part.name) === coreNameKey(seed.name)
+					|| (part.supplierId && part.supplierId === normalizeCoreSupplierId(seed.supplierId))));
+			if (actualCore) {
+				claimedExistingPrimitives.add(actualCore.primitiveId);
+				const bindingMatch = bindingMatchesCoreSeed(binding, seed);
+				result.existing.push({
+					nodeId: node.id,
+					name: actualCore.name || seed.name || binding?.name || '',
+					supplierId: actualCore.supplierId || normalizeCoreSupplierId(seed.supplierId) || undefined,
+					...(existing?.libraryUuid || (bindingMatch && binding?.libraryUuid) ? { libraryUuid: existing?.libraryUuid || binding?.libraryUuid } : {}),
+					...(existing?.symbolUuid || (bindingMatch && binding?.symbolUuid) ? { symbolUuid: existing?.symbolUuid || binding?.symbolUuid } : {}),
+					...(existing?.symbolLibraryUuid || (bindingMatch && binding?.symbolLibraryUuid) ? { symbolLibraryUuid: existing?.symbolLibraryUuid || binding?.symbolLibraryUuid } : {}),
+					designator: actualCore.designator || existing?.designator || undefined,
+					primitiveId: actualCore.primitiveId,
+					...(context.schematicUuid ? { schematicUuid: context.schematicUuid } : {}),
+					...(context.schematicName ? { schematicName: context.schematicName } : {}),
+					...(context.pageUuid ? { pageUuid: context.pageUuid } : {}),
+					...(context.pageName ? { pageName: context.pageName } : {}),
+					importedAt: new Date().toISOString(),
+				});
 				continue;
+			}
+			if (!existing && bindingMatchesCoreSeed(binding, seed) && binding?.primitiveId && actualComponentIds.has(binding.primitiveId)) {
+				claimedExistingPrimitives.add(binding.primitiveId);
+				result.existing.push({
+					nodeId: node.id,
+					name: binding.name || seed.name || '',
+					supplierId: normalizeCoreSupplierId(binding.supplierId || seed.supplierId) || undefined,
+					...(binding.libraryUuid ? { libraryUuid: binding.libraryUuid } : {}),
+					...(binding.symbolUuid ? { symbolUuid: binding.symbolUuid } : {}),
+					...(binding.symbolLibraryUuid ? { symbolLibraryUuid: binding.symbolLibraryUuid } : {}),
+					designator: actualDesignators.get(binding.primitiveId) || binding.designator || undefined,
+					primitiveId: binding.primitiveId,
+					...(context.schematicUuid ? { schematicUuid: context.schematicUuid } : {}),
+					...(context.schematicName ? { schematicName: context.schematicName } : {}),
+					...(context.pageUuid ? { pageUuid: context.pageUuid } : {}),
+					...(context.pageName ? { pageName: context.pageName } : {}),
+					importedAt: new Date().toISOString(),
+				});
+				continue;
+			}
 			let resolved: {
 				name: string;
 				supplierId?: string;

@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.11.2
+
+- **修复「2 个节点都有新核心器件，导入却只生成 1 个」**：旧 `binding.primitiveId`（换器件前遗留、对应图元已不存在）此前被当成已导入，导致同时误判绿色状态并跳过该节点。现在导入落点只信任 `coreImports` 中显式记录的 `primitiveId`；`binding.primitiveId` 仅在对应实际图元确实存在时才会回填 `coreImports` 并跳过。
+- **导入前枚举实际原理图器件核对**：`importCoreComponentsToSchematic` 读取全工程 `sch_PrimitiveComponent.getAll('part', true)`，识别既有主绑定图元与 `PowerBudgetCoreImportNodeId` 标记；返回 `existing` 项并前端回填 `coreImports`（保留位号/primitiveId），不重复放置；失效旧标记忽略并重新创建待导入器件。
+- **更换器件时清理旧生成标记**：元件库结果点击、按编号/型号单件查询、Agent flow 的 binding 合并等路径在器件的 `name`/`libraryUuid` 改变时清除旧 `primitiveId`，避免新器件被误认为已生成。
+- 更新核心器件导入 selftest（失效旧 primitive 重导、真实已存在项回填不重复、actual core import 属性核对）与 UI 回归测试（含初始失效标记场景）；README、Agent/建模文档与 smoke 检查同步到 0.11.2。
+
 ## 0.11.1
 
 - **一个节点支持多个核心器件**：「核心器件」「供应商编号」支持用 `;`（含全角 `；`）分隔多个型号/C 编号，名称与编号按位置对应；字段上限提升到 600 字符，最多 40 个。

@@ -34,6 +34,20 @@ const libraryDevices = [
 		},
 	},
 	sch_SourceDocument: { waitForPersistReady: async () => true },
+	sch_PrimitiveComponent: {
+		getAll: async (componentType: string, allPages?: boolean) => {
+			if (componentType !== 'part' || allPages !== true)
+				return [];
+			return [
+				{ getState_PrimitiveId: () => 'prim-current-valid', getState_Designator: () => 'U7', getState_OtherProperty: () => ({}) },
+				{
+					getState_PrimitiveId: () => 'prim-actual-core',
+					getState_Designator: () => 'U8',
+					getState_OtherProperty: () => ({ PowerBudgetCoreImportNodeId: 'preCore', PowerBudgetCoreImportName: 'ME3121AM6G', PowerBudgetCoreImportSupplier: 'C700001' }),
+				},
+			];
+		},
+	},
 };
 
 const context = { projectId: 'p1', projectName: '测试工程', schematicUuid: 'sch1', schematicName: 'S1', pageUuid: 'page1', pageName: 'P1' };
@@ -52,6 +66,8 @@ const graph = normalizeGraph({
 		{ id: 'buck', role: 'convert', title: '3.3V', x: 300, y: 200, width: 135, height: 45, coreComponent: 'ME3121AM6G' },
 		{ id: 'bad', role: 'process', title: '未知节点', x: 100, y: 300, width: 135, height: 60, coreComponent: 'NOT-A-REAL-PART' },
 		{ id: 'bound', role: 'process', title: '已生成节点', x: 500, y: 300, width: 135, height: 60, binding: { name: 'OLD-PART', libraryUuid: 'lib-old', primitiveId: 'prim-old' } },
+		{ id: 'valid', role: 'process', title: '真实已生成节点', x: 700, y: 100, width: 135, height: 60, coreComponent: 'VALID-PART', binding: { name: 'VALID-PART', libraryUuid: 'lib-valid', primitiveId: 'prim-current-valid', designator: 'U7' } },
+		{ id: 'preCore', role: 'process', title: '已有核心导入节点', x: 700, y: 300, width: 135, height: 60, coreComponent: 'ME3121AM6G', supplierId: 'C700001' },
 		{ id: 'long', role: 'process', title: '长列表', x: 500, y: 100, width: 135, height: 60, coreComponent: longNames, supplierId: longSuppliers },
 	],
 	edges: [],
@@ -65,17 +81,24 @@ assert(graph.nodes.find(node => node.id === 'long')!.coreComponent!.length > 200
 assert(graph.nodes.find(node => node.id === 'bound')!.binding?.primitiveId === 'prim-old', 'binding primitiveId should be preserved');
 
 const first = await importCoreComponentsToSchematic(graph, context);
-assert(first.created.length === 2, `expected 2 created components, got ${first.created.length} (${JSON.stringify(first.skipped)})`);
+assert(first.created.length === 3, `expected 3 created components, got ${first.created.length} (${JSON.stringify(first.skipped)})`);
 assert(first.created.some(item => item.nodeId === 'mcu' && item.name === 'STM32G431CBT6' && item.supplierId === 'C529355' && item.designator === 'U1' && item.primitiveId === 'prim-created-U1'),
 	'mcu pending STM32 should be resolved by supplierId and placed');
 assert(first.created.some(item => item.nodeId === 'buck' && item.name === 'ME3121AM6G' && item.supplierId === 'C700001' && item.designator === 'U2'),
 	'buck part without supplierId should be resolved by name and placed');
 assert(!first.created.some(item => item.nodeId === 'mcu' && item.name === 'AMS1117-3.3'), 'already imported AMS part must be skipped');
-assert(!first.created.some(item => item.nodeId === 'bound'), 'imported primary binding must be skipped');
+assert(first.created.some(item => item.nodeId === 'bound' && item.name === 'OLD-PART'),
+	'stale binding.primitiveId without a coreImports record must not skip the newly selected core device');
+assert(first.existing.some(item => item.nodeId === 'valid' && item.primitiveId === 'prim-current-valid' && item.designator === 'U7'),
+	'verified existing binding component should be reported as existing, not duplicated');
+assert(first.existing.some(item => item.nodeId === 'preCore' && item.primitiveId === 'prim-actual-core' && item.name === 'ME3121AM6G'),
+	'actual PowerBudgetCoreImport component should be reported as existing when coreImports is missing');
+assert(!first.created.some(item => item.nodeId === 'valid' || item.nodeId === 'preCore'),
+	'verified existing components must not be created again');
 assert(first.skipped.some(item => item.nodeId === 'bad'), 'unknown part should be reported as skipped');
 assert(searches.includes('C529355') && searches.includes('ME3121AM6G') && !searches.includes('C2891839'),
 	'import should search by supplierId for pending parts and skip already imported ones');
-assert(added.length === 2 && added.every(options => !Object.prototype.hasOwnProperty.call(options.properties || {}, 'PowerBudgetNodeId')
+assert(added.length === 3 && added.every(options => !Object.prototype.hasOwnProperty.call(options.properties || {}, 'PowerBudgetNodeId')
 	&& options.properties?.PowerBudgetCoreImportNodeId), 'imported components should be tagged as core imports, not main flow nodes');
 assert(added.every(options => Number.isFinite(options.x) && Number.isFinite(options.y)), 'placed positions should be finite');
 assert(first.warnings.some(text => text.includes('未自动连接')), 'import should warn that pins are not auto-wired');

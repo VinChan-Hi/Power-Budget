@@ -783,8 +783,12 @@ if (!iframeHtml.includes('id="flow-import-button"') || !iframeHtml.includes('id=
 	|| !engineSource.includes('importCoreComponentsToSchematic') || !engineSource.includes('coreSeedsFromNode')
 	|| !engineSource.includes('coreImports') || !hostSource.includes("case 'importCoreComponents'")
 	|| !agentPromptSource.includes('器件选型：为节点填写核心器件')
-	|| !iframeHtml.includes('<span class="footer-shortcut">0.11.1</span>'))
+	|| !iframeHtml.includes('<span class="footer-shortcut">0.11.2</span>'))
 	failures.push('缺少 0.11.1 多核心器件查询/保存或底部导入到原理图/Agent 选型实现');
+if (!engineSource.includes('actualCoreImports') || !engineSource.includes("getAll?.('part', true)")
+	|| !engineSource.includes('result.existing.push') || !iframeEditor.includes('result?.existing')
+	|| !iframeEditor.includes('deviceChanged') || !iframeEditor.includes('const imported = Boolean(entry?.primitiveId)'))
+	failures.push('缺少 0.11.2 旧 primitiveId 核对/回填 coreImports 修复');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

@@ -1731,7 +1731,9 @@
 			const name = entry?.name || seed.name || (bindingMatch ? String(binding.name || '') : '') || seed.supplierId || '未命名器件';
 			const supplierId = entry?.supplierId || seed.supplierId || (bindingMatch ? bindingSupplier : '') || '';
 			const lib = entry || (bindingMatch ? binding : null);
-			const imported = Boolean(entry?.primitiveId) || (bindingMatch && Boolean(binding.primitiveId || binding.circuit?.primitiveIds?.length));
+			// 只信任本次核心器件导入（coreImports）的显式记录：旧 binding.primitiveId 可能是
+			// 换器件前遗留的生成标记，不能据此把新器件误判为已导入而跳过。
+			const imported = Boolean(entry?.primitiveId);
 			return {
 				name,
 				supplierId,
@@ -1821,10 +1823,11 @@
 			const graph = pbGraph();
 			const result = await pbRequest('importCoreComponents', { graph }, 600000);
 			const created = Array.isArray(result?.created) ? result.created : [];
+			const existing = Array.isArray(result?.existing) ? result.existing : [];
 			const skipped = Array.isArray(result?.skipped) ? result.skipped : [];
 			const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
 			const updatedNodeIds = new Set();
-			for (const item of created) {
+			for (const item of [...existing, ...created]) {
 				if (!item?.nodeId)
 					continue;
 				const node = pbNode(item.nodeId);
@@ -1859,12 +1862,15 @@
 				const label = [item.supplierId, item.name, item.nodeId].filter(Boolean).join(' · ');
 				pbLog(`跳过核心器件 ${label}：${item.reason || '未知原因'}`);
 			}
-			if (created.length) {
+			if (created.length || existing.length) {
 				const target = pbContext ? `（${pbContext.schematicName || ''}/${pbContext.pageName || ''}）` : '';
-				pbLog(`核心器件导入完成：新建 ${created.length} 个器件${target}，跳过 ${skipped.length} 个`);
-				notify(skipped.length
-					? `已导入 ${created.length} 个核心器件，${skipped.length} 个未导入`
-					: `已导入 ${created.length} 个核心器件到原理图`);
+				pbLog(`核心器件导入完成：新建 ${created.length} 个器件${target}，确认已有 ${existing.length} 个，跳过 ${skipped.length} 个`);
+				if (!created.length)
+					notify(`已核对：${existing.length} 个核心器件已在原理图中${skipped.length ? `，${skipped.length} 个未导入` : ''}`);
+				else
+					notify(skipped.length
+						? `已导入 ${created.length} 个核心器件${existing.length ? `，确认已有 ${existing.length} 个` : ''}，${skipped.length} 个未导入`
+						: `已导入 ${created.length} 个核心器件到原理图${existing.length ? `，确认已有 ${existing.length} 个` : ''}`);
 				try {
 					const latest = pbGraph();
 					const projectId = latest?.meta?.projectId || pbContext?.projectId || '';
@@ -5512,6 +5518,8 @@
 		const merged = base && typeof base === 'object' && !Array.isArray(base)
 			? JSON.parse(JSON.stringify(base))
 			: {};
+		const previousName = String(merged.name || '').trim();
+		const previousLibrary = String(merged.libraryUuid || '').trim();
 		if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming))
 			return merged;
 		for (const [key, value] of Object.entries(incoming)) {
@@ -5523,6 +5531,8 @@
 				continue;
 			merged[key] = JSON.parse(JSON.stringify(value));
 		}
+		if (String(merged.name || '').trim() !== previousName || String(merged.libraryUuid || '').trim() !== previousLibrary)
+			delete merged.primitiveId;
 		return merged;
 	}
 
@@ -10327,6 +10337,10 @@
 			return false;
 		const binding = pbBindingOf(node);
 		const supplierId = pbNormalizeSupplierId(item.supplierId || pbNodeSupplierId(node));
+		const deviceChanged = Boolean(
+			(binding.name && String(binding.name).trim() !== String(item.name || '').trim())
+			|| (binding.libraryUuid && String(binding.libraryUuid).trim() !== String(item.libraryUuid || '').trim()),
+		);
 		const next = {
 			...binding,
 			libraryUuid: item.libraryUuid,
@@ -10335,6 +10349,8 @@
 			symbolLibraryUuid: item.symbolLibraryUuid,
 			designator: binding.designator || 'U?',
 		};
+		if (deviceChanged)
+			delete next.primitiveId;
 		if (supplierId)
 			next.supplierId = supplierId;
 		else
