@@ -711,7 +711,9 @@ if (!iframeHtml.includes('id="ai-skill-modal"') || !iframeCss.includes('.ai-skil
 	|| !hostSource.includes("case 'aiConfirmSkill'") || !hostSource.includes("case 'aiReplaceSkill'"))
 	failures.push('缺少 0.10.0 Skill 兼容性检测、帮我修改/重新上传/确认Skill 或状态失效逻辑');
 if (!iframeHtml.includes('id="ai-mcp-enabled"') || !iframeHtml.includes('id="ai-mcp-url"')
-	|| !iframeHtml.includes('id="ai-mcp-token"') || !iframeEditor.includes('pbAiNormalizeMcpConfig')
+	|| !iframeHtml.includes('id="ai-mcp-token"') || !iframeHtml.includes('id="ai-mcp-details" hidden')
+	|| !iframeHtml.includes('启用嘉立创 MCP（可选功能）') || !iframeEditor.includes('pbAiSyncMcpDetails')
+	|| !iframeEditor.includes('pbAiNormalizeMcpConfig')
 	|| !iframeEditor.includes('mcp: savedMcp') || !iframeEditor.includes('AI_DEFAULT_MCP_URL')
 	|| !mcpClientSource.includes('callJlcMcpTool') || !mcpClientSource.includes('resolveJlcMcpSession')
 	|| !mcpClientSource.includes('mcpHttpEndpoint') || !aiSource.includes('confirmMcpHostAction')

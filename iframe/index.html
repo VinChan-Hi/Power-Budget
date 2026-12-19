@@ -202,7 +202,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.1</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.2</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -296,12 +296,12 @@
 					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
 					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
-					<div class="ai-capability-config ai-mcp-config">
-						<div class="ai-capability-heading"><strong>嘉立创 MCP HTTP（仅「完全权限」）</strong><span class="ai-skill-badge">可选</span></div>
-						<div class="pb-power-hint">先在终端运行 <code>lceda-pro --mcp http --port 3030 --token &lt;token&gt;</code>，再启用并填写地址/Token。启用后，内置预算助手在完全权限上下文中会多出 <code>lceda-pro.help / discover / call</code> 工具，可调用嘉立创原生 EDA / PCB 能力；其他上下文不会暴露。写入操作仍需宿主确认。</div>
-						<div class="ai-capability-options">
-							<label class="ai-capability-option"><input type="checkbox" id="ai-mcp-enabled" data-ai-mcp-field="enabled" /><span><strong>启用嘉立创 MCP 桥接</strong><small>仅「完全权限」可用；不启用时完全权限保持原有流程图/原理图能力</small></span></label>
-						</div>
+					<div class="ai-mcp-toggle">
+						<label class="ai-mcp-toggle-label"><input type="checkbox" id="ai-mcp-enabled" data-ai-mcp-field="enabled" aria-controls="ai-mcp-details" aria-expanded="false" /><span>启用嘉立创 MCP（可选功能）</span></label>
+					</div>
+					<div class="ai-mcp-details" id="ai-mcp-details" hidden>
+						<div class="ai-capability-heading"><strong>嘉立创 MCP HTTP</strong><span class="ai-skill-badge">仅「完全权限」</span></div>
+						<div class="pb-power-hint">先在终端运行 <code>lceda-pro --mcp http --port 3030 --token &lt;token&gt;</code>，再填写地址/Token。启用后，内置预算助手在「完全权限」上下文中会多出 <code>lceda-pro.help / discover / call</code> 工具，可调用嘉立创原生 EDA / PCB 能力；其他上下文不会暴露。写入操作仍需宿主确认；不启用时完全权限保持原有流程图/原理图能力。</div>
 						<label class="form-field"><span>MCP HTTP 地址</span><input id="ai-mcp-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3030" /></label>
 						<label class="form-field"><span>MCP Token（可选）</span><input id="ai-mcp-token" type="password" autocomplete="off" spellcheck="false" placeholder="已保存，留空保持不变" /></label>
 					</div>

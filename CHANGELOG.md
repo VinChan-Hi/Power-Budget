@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.10.2
+
+- **嘉立创 MCP 配置默认收起**：配置弹窗只在 API 设置下方显示一个「启用嘉立创 MCP（可选功能）」勾选项；未勾选时不再显示一大段介绍、MCP HTTP 地址和 MCP Token，不了解或不需要该功能的用户不会看到额外内容。
+- 勾选后展开完整介绍与 HTTP 地址 / MCP Token 输入；取消勾选立即收起；已启用 MCP 的配置在重新打开配置时自动展开并回填地址。
+- MCP 的实际行为、外部 API、Skills 读取与 `askAssistant` 保持不变。
+
 ## 0.10.1
 
 - **嘉立创 MCP HTTP 客户端桥接**：配置里新增可选的 MCP HTTP 地址/Token。仅「完全权限」下内置预算助手会获得 `lceda-pro.help / discover / call` 工具，通过本机 `lceda-pro --mcp http` 调用嘉立创原生 EDA / PCB 能力；其他上下文不暴露。MCP 写入/控制命令会先弹出宿主确认框。

@@ -134,6 +134,15 @@
 			hasToken: raw.hasToken === true,
 		};
 	}
+	function pbAiSyncMcpDetails() {
+		const toggle = document.querySelector('#ai-mcp-enabled');
+		const details = document.querySelector('#ai-mcp-details');
+		if (!toggle || !details)
+			return;
+		const enabled = Boolean(toggle.checked);
+		details.hidden = !enabled;
+		toggle.setAttribute('aria-expanded', enabled ? 'true' : 'false');
+	}
 	function pbAiCapabilityEnabled(key) {
 		return !pbAiConfig.capabilities || pbAiConfig.capabilities[key] !== false;
 	}
@@ -3403,6 +3412,10 @@
 
 	function pbHandleAiConfigChange(event) {
 		const target = event?.target;
+		if (target?.id === 'ai-mcp-enabled') {
+			pbAiSyncMcpDetails();
+			return;
+		}
 		const capabilityInput = target?.closest?.('input[data-ai-capability]');
 		if (!capabilityInput)
 			return;
@@ -3447,6 +3460,7 @@
 			error.hidden = true;
 			error.textContent = '';
 		}
+		pbAiSyncMcpDetails();
 		pbAiSyncCapabilityControls();
 		modal.hidden = false;
 		window.setTimeout(() => {

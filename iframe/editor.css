@@ -441,6 +441,13 @@ button { color: inherit; }
 .ai-skill-remove { flex: 0 0 auto; height: 23px; padding: 0 8px; border: 1px solid #e1a3aa; border-radius: 5px; background: var(--card-bg); color: #b24a4a; cursor: pointer; font-family: inherit; font-size: 10px; }
 .ai-skill-remove:hover { border-color: #d9536a; background: #fff3f3; }
 .ai-capability-config { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.ai-mcp-toggle { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+.ai-mcp-toggle-label { display: inline-flex; align-items: center; gap: 6px; color: #455369; cursor: pointer; font-size: 11px; font-weight: 600; }
+.ai-mcp-toggle-label input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.ai-mcp-details { margin-top: 8px; padding: 9px 10px 4px; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--card-bg); }
+.ai-mcp-details[hidden] { display: none; }
+.ai-mcp-details .pb-power-hint { margin-top: 8px; }
+.ai-mcp-details .form-field { margin-top: 10px; }
 .ai-capability-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ai-capability-heading strong { color: #455369; font-size: 11px; }
 .ai-capability-heading-spaced { margin-top: 12px; }
