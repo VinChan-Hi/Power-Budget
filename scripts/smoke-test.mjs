@@ -20,6 +20,11 @@ const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8'
 const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
 const agentPromptSource = fs.readFileSync(path.join(root, 'src/flow/agent-prompt.ts'), 'utf8');
+const builtinSkillSources = [
+	fs.readFileSync(path.join(root, 'Skill/schematic-read/SKILL.md'), 'utf8'),
+	fs.readFileSync(path.join(root, 'Skill/schematic-generate/SKILL.md'), 'utf8'),
+	fs.readFileSync(path.join(root, 'Skill/schematic-modify/SKILL.md'), 'utf8'),
+];
 const markdownBundle = fs.readFileSync(path.join(root, 'iframe/markdown-it.min.js'), 'utf8');
 const buildUtils = fs.readFileSync(path.join(root, 'build/utils.ts'), 'utf8');
 const pdfSource = fs.readFileSync(path.join(root, 'src/flow/pdf.ts'), 'utf8');
@@ -630,7 +635,7 @@ if (!code.includes('readSchematicPageGeometry') || !code.includes('buildFlowSche
 	|| !code.includes('flowCenterToSchematic') || !code.includes('schematicCenterToFlow')
 	|| !agentPromptSource.includes('辅助电源拓扑与压差') || !agentPromptSource.includes('压差 ≤ 2V')
 	|| !agentPromptSource.includes('AI_TOOL_USE_PROMPT') || !code.includes('powerbudget-tool-call')
-	|| !aiSource.includes('searchDevices') || !aiSource.includes('webSearch'))
+	|| !agentPromptSource.includes('searchDevices') || !agentPromptSource.includes('webSearch'))
 	failures.push('缺少按图框/坐标放置、LDO 压差规则或 Agent 搜索工具协议');
 if (!iframeHtml.includes('id="ai-skill-file"') || !iframeHtml.includes('id="ai-skill-list"')
 	|| !iframeEditor.includes('function pbHandleAiSkillImport') || !iframeEditor.includes('function pbRemoveAiSkill')
@@ -638,6 +643,18 @@ if (!iframeHtml.includes('id="ai-skill-file"') || !iframeHtml.includes('id="ai-s
 	|| !iframeCss.includes('.ai-skill-config') || !aiSource.includes('buildImportedSkillsPrompt')
 	|| !aiSource.includes('用户导入的自定义 Skills'))
 	failures.push('缺少配置中的自定义 Skill 导入/保存/完全权限注入');
+if (!iframeHtml.includes('ai-capability-device-search') || !iframeHtml.includes('ai-capability-web-access')
+	|| !iframeHtml.includes('核心能力') || !iframeHtml.includes('最多 10 个')
+	|| !iframeEditor.includes('AI_BUILTIN_SKILLS') || !iframeEditor.includes('function pbAiNormalizeCapabilities')
+	|| !iframeEditor.includes('function pbAiSyncCapabilityControls') || !iframeEditor.includes('function pbSetAiSkillEnabled')
+	|| !iframeEditor.includes("data-ai-capability") || !iframeEditor.includes("data-ai-skill-enabled")
+	|| !iframeCss.includes('.ai-capability-config') || !iframeCss.includes('.ai-skill-toggle')
+	|| !builtinSkillSources[0].includes('schematic.snapshot') || !builtinSkillSources[1].includes('"action": "generate"')
+	|| !builtinSkillSources[2].includes('"action": "modify"') || !aiSource.includes('getBuiltinAiSkills')
+	|| !aiSource.includes('buildAiToolUsePrompt') || !aiSource.includes('normalizeAiCapabilities')
+	|| !aiSource.includes('filterDisabledSchematicActionBlocks') || !aiSource.includes('sanitizeContextForCapabilities')
+	|| !agentPromptSource.includes('buildAiToolUsePrompt'))
+	failures.push('缺少 0.9.0 核心/可关闭能力分层、内置 Skills 文件或启停/拦截逻辑');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

@@ -171,13 +171,15 @@
 - **API 地址（Base URL）**：默认 `https://api.deepseek.com`；也可以填写完整的 `/chat/completions` 地址，或自建的 OpenAI 兼容代理地址。
 - **API Key**：必填；保存后输入框不再显示 Key，留空保存表示保持已保存的 Key。
 - **模型**：默认 `deepseek-flash`；可填写其他可用的 OpenAI 兼容模型。
-- **自定义 Skills**：可导入自己的 `SKILL.md` / Markdown / 文本规则（最多 6 个、合计 80000 字符），保存在本机扩展配置；仅在「完全权限」上下文中附加给 Agent。导入的是文本规则，不执行 Skill 附件脚本/CLI。
+- **能力与 Skills**：配置弹窗提供「核心能力（始终启用，不可关闭）」和「可关闭能力」：可关闭项为元件库搜索、联网搜索与网页读取、读取原理图的 AI 工作流、从电源树放置器件/生成原理图、修改原理图。
+- **内置 Skills**：`Skill/` 目录下的 3 个 `.md`（读取原理图、从电源树放置器件/生成原理图、修改原理图）在配置的 Skills 区显示为「内置」，可逐项启用/禁用，不占自定义 Skill 名额。
+- **自定义 Skills**：可导入自己的 `SKILL.md` / Markdown / 文本规则（最多 10 个、合计 80000 字符），保存在本机扩展配置；仅「完全权限」生效，可逐条启用/停用。导入的是文本规则，不执行 Skill 附件脚本/CLI。
 
 未配置时面板显示「使用预算助手前请先配置」，发送按钮禁用；保存配置后即可对话。0.7.0 起上下文栏只保留 3 种模式：
 
 - **分析与绘电源树**：发送完整流程图，附加电源树建模规范、绘图输出协议与 7 个内置案例 `referenceCases`；可分析，也可生成/修改当前流程图。原「流程图」和「Agent 绘图」合并至此。
-- **仅电源分析**：发送完整流程图、当前激活原理图页的 EDA 选区与绑定节点，以及当前页的只读快照 `schematic.snapshot`（器件、引脚/网络、导线、网络标记），用于阅读和分析原理图/流程图。
-- **完全权限**：在仅电源分析基础上附带 `referenceCases` 和流程图绘图能力；还可请求生成或修改当前原理图，经用户确认后写入。
+- **仅电源分析**：发送完整流程图；当「读取原理图的 AI 工作流」启用时，还发送当前激活原理图页的 EDA 选区与绑定节点，以及当前页的只读快照 `schematic.snapshot`（器件、引脚/网络、导线、网络标记），用于阅读和分析原理图/流程图。
+- **完全权限**：在仅电源分析基础上附带 `referenceCases` 和流程图绘图能力；再按已启用的可关闭能力/内置原理图 Skills 请求生成或修改当前原理图，经用户确认后写入。
 
 上下文栏右侧有 **新对话** 和 **历史** 两个按钮。打开 AI 面板时会自动定位到会话最底部，并自动打开当前 EDA 工程最近更新的会话；当前工程没有历史对话时才显示欢迎页。对话完成后会自动保存到扩展用户配置 `powerBudget.aiHistory.<工程UUID>`，历史按工程隔离，每个工程最多保留 30 条；达到上限后点击「新对话」会打开当前工程的历史列表并要求先删除至少 1 条旧对话。历史记录可以重新打开继续聊天，删除时需要二次确认；每条对话最多保存最近 100 条消息，而每次实际发给模型的消息仍为最近 24 条。打开 AI 面板期间切换 EDA 工程时，会自动切换到新工程的最近会话，历史列表也只显示当前工程。旧版本 `powerBudget.aiHistory` 未记录工程归属，升级后不再展示，避免跨工程串历史；原数据仍保留在配置中。
 
@@ -221,13 +223,21 @@ API Key 保存在扩展用户配置 `powerBudget.ai` 中，不会写入流程图
 
 `sample/` 中提供了 7 个电源树样例，可直接 **文件 → 导入流程图工程** 或通过工具栏「案例」菜单载入查看：简单 STM32 电源树、5V 电机+MCU 双支路地网络（含 PWM 控制 + PWM 输入捕获信号）、2400W AC-DC 完善版、PMIC 多路输出、小车完整示例（含 UART 双向信号）、具身智能 48V 多路降压（含 PGND/DGND/GND 地网络与 CAN 双向信号）、全 3.3V 模块统一供电（8 个负载同处 GND，演示 `GND → 负极回流` 的括号分组）。详见 [`sample/README.md`](./sample/README.md)；样例为演示数据，电流/效率/功率等示例数值需按实际器件替换。
 
+## 能力分层与内置 Skills（0.9.0）
+
+- **核心能力（始终启用，不可关闭）**：电源树建模、分析、计算与校验；结构化提问；基础安全规则、确认卡、权限检查、读回校验；流程图的连线、减枝增枝。
+- **可关闭能力**：元件库搜索；联网搜索与网页读取；读取原理图的 AI 工作流；从电源树放置器件/生成原理图；修改原理图。关闭后同时在提示词与宿主执行端生效：不提供对应工具/动作 skill、不执行被禁用动作块；关闭读取时还会从上下文中移除原理图快照。修改原理图依赖读取原理图。
+- **内置 Skills 文件**：`Skill/schematic-read/SKILL.md`、`Skill/schematic-generate/SKILL.md`、`Skill/schematic-modify/SKILL.md`，构建时内嵌并随扩展包分发；配置中可逐项启用/停用，仍由用户确认卡与 Source API 写入。
+- **自定义 Skills**：新增启用/禁用开关；禁用后不注入提示词；上限调整为 10 个（合计 80000 字符不变），同名来源重新导入会保留原启用状态。
+- 这是方案 A 的准备步骤：先把核心、可关闭能力和外部 Skill 的边界分清。外部 Skill/CLI 仍由外部 Agent 独立运行；本扩展当前不执行 Skill 附件脚本或 CLI。
+
 ## 图框自适应放置、搜索工具与自定义 Skill（0.8.0）
 
 - **按图框放置原理图**：生成时读取当前图页 `dmt_Schematic.getCurrentSchematicPageInfo().titleBlockData.Width/Height`（缺失时用 `sch_Primitive.getPrimitivesBBox` 读取图纸图元包围盒，再缺省按 A4）。EDA 原理图坐标为 10mil 单位、Y 向上；节点包围盒映射进扣除边距与标题栏后的 `usable` 安全区，器件锚点再按 `LIB_Symbol.getGeometry` 本体中心偏移校正。修复固定大坐标与上下颠倒问题；从原理图同步按同一映射反算。
 - **快照 page**：`schematic.snapshot.page` 新增 `minX/minY/maxX/maxY/width/height`、`usable`、`source`、`showTitleBlock`、`coordinateSystem: "y-up"`。完全权限提示词要求先读取 page.usable 与已有坐标，再执行 addComponent / addWire / addNetFlag，不能把器件放到图框外或标题栏上。
 - **LDO 压差规则**：仅 `Vin − Vout ≤ 2V` 时辅助电源优先 LDO；`>2V` 必须选 DC-DC buck 或其他开关拓扑（例如 7.4V→3.3V 压差 4.1V，应选 3.3V Buck）。提案校验会对标成 LDO 且压差 >2V 的节点显示建模警告，不强行阻止应用。
 - **搜索工具**：模型可输出 `powerbudget-tool-call` 块，调用 `searchDevices`（`LIB_Device.search`）、`webSearch`（通过 `eda.sys_ClientUrl.request` 读取搜索 RSS）和 `webFetch`（读取公网网页正文）。宿主执行工具后把结果作为内部消息回传，模型继续回答；最多 3 轮 / 6 次调用。提示词要求搜索真实 `libraryUuid` 后再绑定或新增器件，联网资料要引用 URL 并当作不可信外部数据。
-- **配置中的自定义 Skills**：配置弹窗提供「导入 SKILL.md…」，支持 `.md/.markdown/.txt`（最多 6 个、合计 80000 字符，`name/description` 从 frontmatter 解析）。导入后保存在 `powerBudget.aiSkills`，仅在「完全权限」上下文注入为 Skill 规则；可多选、重新导入覆盖同名来源、逐条移除。当前只导入文本规则，不执行 Skill 附件脚本/CLI，也不直接生成或修改 PCB。
+- **配置中的自定义 Skills**：配置弹窗提供「导入 SKILL.md…」，支持 `.md/.markdown/.txt`（最多 10 个、合计 80000 字符，`name/description` 从 frontmatter 解析）。导入后保存在 `powerBudget.aiSkills`，仅在「完全权限」上下文注入为 Skill 规则；可多选、重新导入覆盖同名来源、逐条启用/停用或移除。当前只导入文本规则，不执行 Skill 附件脚本/CLI，也不直接生成或修改 PCB。
 - 详细协议见 [`docs/power-tree-modeling.md`](./docs/power-tree-modeling.md) 与 [`docs/agent.md`](./docs/agent.md)。
 
 ## 案例菜单（0.6.1）
@@ -289,7 +299,7 @@ lceda-pro invoke --session <id> --ext-uuid 3a40c3b345894009847cca15e975a2e6 --fn
 
 ## 开发
 
-0.6.0 起内置预算助手增加 **Agent 绘图**（生成/修改当前流程图并需用户确认），同时提供电源树建模规范与 `sample/` 示例。0.6.1 纠正上一版误标的 `6.0.0` 为 `0.6.0`，加入「案例」下拉菜单、电机控制/输入捕获信号、具身智能 48V 多级 DC-DC 样例与中文命名的示例文件。0.6.2 修复导入流程图会覆盖当前画布的问题，改为导入独立标签槽位。0.6.3 增加 Agent 结构化提问卡片（选项 + 手动输入回答）。0.6.4 支持地网络连到负极的回流分组计算，并放开/校验 `ground → negative` 汇总线。0.6.5 增加信号层虚线、多题提问向导、新流程图/本流程图应用目标，并修复 Agent 应用后标题/路径/绑定丢失，支持基于当前图修改参数与增删支路。0.6.6 让 Agent 自动查看 7 个内置参考案例，更新欢迎页建议和输入提示，并移除应用目标下方小字。0.7.0 打开 AI 自动滚到底部，上下文精简为「分析与绘电源树 / 电源分析 / 完全权限」，Agent 可读取原理图快照并经确认后通过 Source API 修改原理图。0.7.1 将 Agent 绘图的地网络容器从强制改为建议，并清理样例 README 中不可用的截图引用。0.7.2 增加信号层方向弱约束与连线规范，补充示例 05 UART 双向和 06 CAN 双向信号。0.7.3 增加 Agent 正交避障布线：连线不再穿过节点，走线按水平/竖直折点绕行前方障碍。0.8.0 增加图框自适应生成、LDO 压差选型规则、Agent 元件库/联网搜索工具循环，以及配置中的自定义 Skill 导入。0.8.1 为开源准备版：README 顶部加入赛事话题标签，并清理文档中的本机路径、本地来源描述与临时工程 UUID；功能与 0.8.0 相同。0.8.2 将预算助手上下文项「电源分析」更名为「仅电源分析」，更明确其只读定位。构建成功后，扩展包位于 `build/dist/power-budget_v0.8.2.eext`。
+0.6.0 起内置预算助手增加 **Agent 绘图**（生成/修改当前流程图并需用户确认），同时提供电源树建模规范与 `sample/` 示例。0.6.1 纠正上一版误标的 `6.0.0` 为 `0.6.0`，加入「案例」下拉菜单、电机控制/输入捕获信号、具身智能 48V 多级 DC-DC 样例与中文命名的示例文件。0.6.2 修复导入流程图会覆盖当前画布的问题，改为导入独立标签槽位。0.6.3 增加 Agent 结构化提问卡片（选项 + 手动输入回答）。0.6.4 支持地网络连到负极的回流分组计算，并放开/校验 `ground → negative` 汇总线。0.6.5 增加信号层虚线、多题提问向导、新流程图/本流程图应用目标，并修复 Agent 应用后标题/路径/绑定丢失，支持基于当前图修改参数与增删支路。0.6.6 让 Agent 自动查看 7 个内置参考案例，更新欢迎页建议和输入提示，并移除应用目标下方小字。0.7.0 打开 AI 自动滚到底部，上下文精简为「分析与绘电源树 / 电源分析 / 完全权限」，Agent 可读取原理图快照并经确认后通过 Source API 修改原理图。0.7.1 将 Agent 绘图的地网络容器从强制改为建议，并清理样例 README 中不可用的截图引用。0.7.2 增加信号层方向弱约束与连线规范，补充示例 05 UART 双向和 06 CAN 双向信号。0.7.3 增加 Agent 正交避障布线：连线不再穿过节点，走线按水平/竖直折点绕行前方障碍。0.8.0 增加图框自适应生成、LDO 压差选型规则、Agent 元件库/联网搜索工具循环，以及配置中的自定义 Skill 导入。0.8.1 为开源准备版：README 顶部加入赛事话题标签，并清理文档中的本机路径、本地来源描述与临时工程 UUID；功能与 0.8.0 相同。0.8.2 将预算助手上下文项「电源分析」更名为「仅电源分析」，更明确其只读定位。0.9.0 增加核心/可关闭能力分层与配置开关，内置原理图读取/生成/修改 Skills 写入 `Skill/` 并支持启用/禁用；自定义 Skills 可单独启停，上限调整为 10 个。构建成功后，扩展包位于 `build/dist/power-budget_v0.9.0.eext`。
 
 本机 Node.js 位于 WSL（v20.20.2，满足 SDK 要求的 ≥ 20.17.0）：
 
@@ -298,7 +308,7 @@ cd /path/to/power-budget   # 替换为你的仓库路径
 npm install
 npm run build
 node scripts/smoke-test.mjs   # 用 mock eda 验证打包产物的导出与生成链路
-npx esbuild scripts/ai-selftest.ts --bundle --platform=node --format=esm --outfile=/tmp/ai-selftest.mjs && node /tmp/ai-selftest.mjs
+npx esbuild scripts/ai-selftest.ts --bundle --platform=node --format=esm --loader:.md=text --outfile=/tmp/ai-selftest.mjs && node /tmp/ai-selftest.mjs
 npx esbuild scripts/placement-selftest.ts --bundle --platform=node --format=esm --outfile=/tmp/placement-selftest.mjs && node /tmp/placement-selftest.mjs
 ```
 

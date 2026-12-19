@@ -59,6 +59,30 @@
 	const AI_CHAT_TIMEOUT_MS = 720000;
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
+	const AI_DEFAULT_CAPABILITIES = {
+		deviceSearch: true,
+		webAccess: true,
+		schematicRead: true,
+		schematicGenerate: true,
+		schematicModify: true,
+	};
+	const AI_BUILTIN_SKILLS = [
+		{
+			id: 'schematicRead',
+			name: '读取原理图的 AI 工作流',
+			description: '读取当前原理图快照、图框区域与已有器件/网络，用于分析、评审和定位。',
+		},
+		{
+			id: 'schematicGenerate',
+			name: '从电源树放置器件/生成原理图',
+			description: '将当前流程图中已绑定器件的节点生成到当前原理图页，放置器件并添加导线与网络标记。',
+		},
+		{
+			id: 'schematicModify',
+			name: '修改原理图',
+			description: '基于当前原理图快照，经确认后修改器件属性、位号、坐标、导线或网络标记。',
+		},
+	];
 	const AI_CONTEXT_LABELS = {
 		agentFlow: '分析与绘电源树',
 		schematicFlow: '仅电源分析',
@@ -80,7 +104,38 @@
 	function pbAiContextAllowsSchematicEdit() {
 		return pbAiContextType === 'fullAccess';
 	}
-	let pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false };
+	function pbAiNormalizeCapabilities(value) {
+		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+		const isOn = key => raw[key] !== false && raw[key] !== 'false' && raw[key] !== 0;
+		const capabilities = {
+			deviceSearch: isOn('deviceSearch'),
+			webAccess: isOn('webAccess'),
+			schematicRead: isOn('schematicRead'),
+			schematicGenerate: isOn('schematicGenerate'),
+			schematicModify: isOn('schematicModify'),
+		};
+		// 修改原理图需要读取原理图快照；读取关闭时自动关闭修改。
+		if (!capabilities.schematicRead)
+			capabilities.schematicModify = false;
+		return capabilities;
+	}
+	function pbAiCapabilityEnabled(key) {
+		return !pbAiConfig.capabilities || pbAiConfig.capabilities[key] !== false;
+	}
+	function pbAiSyncCapabilityControls() {
+		document.querySelectorAll('#ai-config-form [data-ai-capability]').forEach((input) => {
+			const key = String(input.dataset.aiCapability || '');
+			if (!(key in pbAiCapabilityDraft))
+				return;
+			const disabled = key === 'schematicModify' && !pbAiCapabilityDraft.schematicRead;
+			input.disabled = disabled;
+			input.checked = Boolean(pbAiCapabilityDraft[key]) && !disabled;
+			input.closest?.('.ai-capability-option')?.classList.toggle('is-disabled', disabled);
+			input.closest?.('.ai-skill-item')?.classList.toggle('is-disabled', !input.checked);
+		});
+	}
+	let pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false, capabilities: { ...AI_DEFAULT_CAPABILITIES } };
+	let pbAiCapabilityDraft = { ...AI_DEFAULT_CAPABILITIES };
 	let pbAiConversation = [];
 	let pbAiHistory = [];
 	let pbAiActiveConversationId = null;
@@ -2396,10 +2451,11 @@
 				model: String(config?.model || AI_DEFAULT_MODEL),
 				hasApiKey: Boolean(config?.hasApiKey),
 				configured: Boolean(config?.configured),
+				capabilities: pbAiNormalizeCapabilities(config?.capabilities),
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
-			pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false };
+			pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false, capabilities: { ...AI_DEFAULT_CAPABILITIES } };
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
 		});
@@ -2437,16 +2493,58 @@
 		if (!list)
 			return;
 		list.replaceChildren();
+		const builtinTitle = document.createElement('div');
+		builtinTitle.className = 'ai-skill-group-title';
+		builtinTitle.textContent = '内置 Skills（可停用）';
+		list.append(builtinTitle);
+		for (const skill of AI_BUILTIN_SKILLS) {
+			const item = document.createElement('div');
+			item.className = 'ai-skill-item is-builtin';
+			const main = document.createElement('div');
+			main.className = 'ai-skill-item-main';
+			const nameRow = document.createElement('div');
+			nameRow.className = 'ai-skill-name-row';
+			const name = document.createElement('div');
+			name.className = 'ai-skill-name';
+			name.textContent = skill.name;
+			name.title = name.textContent;
+			const tag = document.createElement('span');
+			tag.className = 'ai-skill-builtin-tag';
+			tag.textContent = '内置';
+			nameRow.append(name, tag);
+			const meta = document.createElement('div');
+			meta.className = 'ai-skill-meta';
+			meta.textContent = skill.description;
+			meta.title = meta.textContent;
+			main.append(nameRow, meta);
+			const toggle = document.createElement('label');
+			toggle.className = 'ai-skill-toggle';
+			toggle.title = `启用/停用内置 Skill：${skill.name}`;
+			const input = document.createElement('input');
+			input.type = 'checkbox';
+			input.dataset.aiCapability = skill.id;
+			input.setAttribute('aria-label', `启用内置 Skill：${skill.name}`);
+			const toggleText = document.createElement('span');
+			toggleText.textContent = '启用';
+			toggle.append(input, toggleText);
+			item.append(main, toggle);
+			list.append(item);
+		}
+		const customTitle = document.createElement('div');
+		customTitle.className = 'ai-skill-group-title';
+		customTitle.textContent = '我的 Skills（自定义，仅「完全权限」生效）';
+		list.append(customTitle);
 		if (!pbAiSkills.length) {
 			const empty = document.createElement('div');
 			empty.className = 'ai-skill-empty';
-			empty.textContent = '尚未导入 Skill。可导入 SKILL.md 或 Markdown 技能说明；仅在「完全权限」生效。';
+			empty.textContent = '尚未导入自定义 Skill。可导入 SKILL.md 或 Markdown 技能说明；仅在「完全权限」生效。';
 			list.append(empty);
-			return;
 		}
 		for (const skill of pbAiSkills) {
 			const item = document.createElement('div');
 			item.className = 'ai-skill-item';
+			if (skill.enabled === false)
+				item.classList.add('is-disabled');
 			const main = document.createElement('div');
 			main.className = 'ai-skill-item-main';
 			const name = document.createElement('div');
@@ -2458,15 +2556,27 @@
 			meta.textContent = [skill.source || '', `${Number(skill.chars) || String(skill.content || '').length} 字符`, skill.description || ''].filter(Boolean).join(' · ');
 			meta.title = meta.textContent;
 			main.append(name, meta);
+			const toggle = document.createElement('label');
+			toggle.className = 'ai-skill-toggle';
+			toggle.title = `启用/停用 Skill：${skill.name || skill.source || ''}`;
+			const input = document.createElement('input');
+			input.type = 'checkbox';
+			input.dataset.aiSkillEnabled = String(skill.id || '');
+			input.checked = skill.enabled !== false;
+			input.setAttribute('aria-label', `启用 Skill：${skill.name || skill.source || ''}`);
+			const toggleText = document.createElement('span');
+			toggleText.textContent = '启用';
+			toggle.append(input, toggleText);
 			const remove = document.createElement('button');
 			remove.type = 'button';
 			remove.className = 'ai-skill-remove';
 			remove.dataset.aiSkillRemove = String(skill.id || '');
 			remove.textContent = '移除';
 			remove.title = `移除 Skill：${skill.name || ''}`;
-			item.append(main, remove);
+			item.append(main, toggle, remove);
 			list.append(item);
 		}
+		pbAiSyncCapabilityControls();
 	}
 
 	async function pbLoadAiSkills() {
@@ -2495,8 +2605,8 @@
 		if (!files.length || pbAiSkillsLoading)
 			return;
 		pbAiConfigError('');
-		if (files.length + pbAiSkills.length > 6) {
-			pbAiConfigError('最多导入 6 个 Skill，请先移除不需要的条目');
+		if (files.length + pbAiSkills.length > 10) {
+			pbAiConfigError('最多导入 10 个 Skill，请先移除不需要的条目');
 			return;
 		}
 		const incoming = [];
@@ -2529,7 +2639,7 @@
 			for (const item of incoming) {
 				const index = merged.findIndex(skill => skill.source && skill.source === item.source);
 				if (index >= 0)
-					merged[index] = item;
+					merged[index] = { ...item, enabled: merged[index].enabled !== false };
 				else
 					merged.push(item);
 			}
@@ -2566,8 +2676,50 @@
 		}
 	}
 
+	async function pbSetAiSkillEnabled(id, enabled) {
+		if (pbAiSkillsLoading)
+			return;
+		const skill = pbAiSkills.find(item => String(item.id || '') === String(id || ''));
+		if (!skill)
+			return;
+		pbAiConfigError('');
+		pbAiSkillsLoading = true;
+		try {
+			const next = pbAiSkills.map(item => String(item.id || '') === String(id || '') ? { ...item, enabled: Boolean(enabled) } : item);
+			const saved = await pbRequest('aiSaveSkills', { skills: next });
+			pbAiSkills = Array.isArray(saved) ? saved : next;
+			pbRenderAiSkillList();
+			notify(`${enabled ? '已启用' : '已停用'} Skill：${skill.name || '未命名 Skill'}`);
+		}
+		catch (error) {
+			pbAiConfigError(String(error?.message || error));
+			pbRenderAiSkillList();
+		}
+		finally {
+			pbAiSkillsLoading = false;
+		}
+	}
+
+	function pbHandleAiConfigChange(event) {
+		const target = event?.target;
+		const capabilityInput = target?.closest?.('input[data-ai-capability]');
+		if (capabilityInput) {
+			const key = String(capabilityInput.dataset.aiCapability || '');
+			if (!(key in pbAiCapabilityDraft))
+				return;
+			pbAiCapabilityDraft[key] = Boolean(capabilityInput.checked);
+			pbAiCapabilityDraft = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
+			pbAiSyncCapabilityControls();
+			return;
+		}
+		const skillInput = target?.closest?.('input[data-ai-skill-enabled]');
+		if (skillInput)
+			void pbSetAiSkillEnabled(skillInput.dataset.aiSkillEnabled, Boolean(skillInput.checked));
+	}
+
 	async function pbOpenAiConfigModal() {
 		await pbLoadAiConfig();
+		pbAiCapabilityDraft = pbAiNormalizeCapabilities(pbAiConfig.capabilities);
 		await pbLoadAiSkills();
 		const modal = document.querySelector('#ai-config-modal');
 		if (!modal)
@@ -2588,6 +2740,7 @@
 			error.hidden = true;
 			error.textContent = '';
 		}
+		pbAiSyncCapabilityControls();
 		modal.hidden = false;
 		window.setTimeout(() => {
 			(pbAiConfig.hasApiKey ? model : apiKey)?.focus();
@@ -2641,13 +2794,16 @@
 			submit.textContent = '保存中…';
 		}
 		try {
-			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model });
+			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities });
 			pbAiConfig = {
 				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(saved?.model || model || AI_DEFAULT_MODEL),
 				hasApiKey: Boolean(saved?.hasApiKey),
 				configured: Boolean(saved?.configured),
+				capabilities: pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities),
 			};
+			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
 			pbRenderAiConfigState();
 			pbCloseAiConfigModal();
 			notify('预算助手配置已保存');
@@ -2843,9 +2999,8 @@
 	}
 
 	async function pbAiSchematicFlowContext(data) {
-		const schematic = await pbAiSchematicContext(data);
 		const flow = pbAiFlowContext(data);
-		return {
+		const base = {
 			contextType: 'schematicFlow',
 			contextLabel: AI_CONTEXT_LABELS.schematicFlow,
 			flowchartTitle: flow.flowchartTitle,
@@ -2860,6 +3015,12 @@
 				nodes: flow.nodes,
 				edges: flow.edges,
 			},
+		};
+		if (!pbAiCapabilityEnabled('schematicRead'))
+			return { ...base, schematic: { note: '读取原理图的 AI 工作流已在配置中关闭。' } };
+		const schematic = await pbAiSchematicContext(data);
+		return {
+			...base,
 			schematic: {
 				selection: schematic.selection,
 				nodeCount: schematic.nodeCount,
@@ -3150,6 +3311,11 @@
 			if (!marked && !formatOk)
 				continue;
 			const displayText = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+			const actionKind = String(action.action || '').trim();
+			if (actionKind === 'modify' && !pbAiCapabilityEnabled('schematicModify'))
+				return { displayText, action: null, parseError: '「修改原理图」能力已在配置中关闭，请先在「配置 → Skills」中启用。' };
+			if (actionKind === 'generate' && !pbAiCapabilityEnabled('schematicGenerate'))
+				return { displayText, action: null, parseError: '「从电源树放置器件/生成原理图」能力已在配置中关闭，请先在「配置 → Skills」中启用。' };
 			return { displayText, action, parseError: '' };
 		}
 		return { displayText: text.trim(), action: null, parseError: '' };
@@ -4277,7 +4443,16 @@
 			notify('请先切换到「完全权限」上下文后再执行原理图动作。');
 			return;
 		}
-		if (String(action?.action ?? '').trim() === 'modify') {
+		const kind = String(action?.action ?? '').trim();
+		if (kind === 'modify' && !pbAiCapabilityEnabled('schematicModify')) {
+			notify('「修改原理图」能力已在配置中关闭；请先在「配置 → Skills」中启用。');
+			return;
+		}
+		if (kind !== 'modify' && !pbAiCapabilityEnabled('schematicGenerate')) {
+			notify('「从电源树放置器件/生成原理图」能力已在配置中关闭；请先在「配置 → Skills」中启用。');
+			return;
+		}
+		if (kind === 'modify') {
 			await pbAiApplySchematicModify(button, warningsElement, action);
 			return;
 		}
@@ -5602,6 +5777,7 @@
 	document.querySelector('#ai-config-close')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-cancel')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
+	document.querySelector('#ai-config-form')?.addEventListener('change', pbHandleAiConfigChange);
 	document.querySelector('#ai-skill-file')?.addEventListener('change', (event) => void pbHandleAiSkillImport(event));
 	document.querySelector('#ai-skill-list')?.addEventListener('click', (event) => {
 		const button = event.target.closest?.('button[data-ai-skill-remove]');

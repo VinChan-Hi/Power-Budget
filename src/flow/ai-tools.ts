@@ -22,6 +22,11 @@ export interface AiToolTrace {
 	error?: string;
 }
 
+export interface AiToolRuntimeOptions {
+	deviceSearch?: boolean;
+	webAccess?: boolean;
+}
+
 export interface ExtractedAiToolCalls {
 	calls: AiToolCall[];
 	cleanText: string;
@@ -339,12 +344,14 @@ function toolArgs(argumentsInput: Record<string, unknown>): Record<string, any> 
 }
 
 /** 执行一次工具调用；错误作为结果返回给模型，由模型决定继续或向用户解释。 */
-export async function executeAiToolCall(call: AiToolCall, clientUrl: any): Promise<AiToolTrace> {
+export async function executeAiToolCall(call: AiToolCall, clientUrl: any, options: AiToolRuntimeOptions = {}): Promise<AiToolTrace> {
 	const tool = String(call?.tool || '').trim();
 	const normalized = tool.toLowerCase();
 	const args = toolArgs(call?.arguments || {});
 	try {
 		if (['searchdevices', 'lib_device.search', 'lib_device_search', 'device_search', 'search_components'].includes(normalized)) {
+			if (options.deviceSearch === false)
+				return { tool, ok: false, error: '元件库搜索能力已在配置中关闭，请在「配置 → 可关闭能力」中启用。' };
 			const keyword = String(args.keyword ?? args.query ?? '').trim();
 			if (!keyword)
 				throw new Error('searchDevices 需要 keyword');
@@ -358,6 +365,8 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any): Promi
 			};
 		}
 		if (['websearch', 'web_search', 'internet_search', 'network_search'].includes(normalized)) {
+			if (options.webAccess === false)
+				return { tool, ok: false, error: '联网搜索与网页读取能力已在配置中关闭，请在「配置 → 可关闭能力」中启用。' };
 			const query = String(args.query ?? args.q ?? '').trim();
 			if (!query)
 				throw new Error('webSearch 需要 query');
@@ -373,6 +382,8 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any): Promi
 			};
 		}
 		if (['webfetch', 'web_fetch', 'fetch_url', 'read_url'].includes(normalized)) {
+			if (options.webAccess === false)
+				return { tool, ok: false, error: '联网搜索与网页读取能力已在配置中关闭，请在「配置 → 可关闭能力」中启用。' };
 			const url = String(args.url ?? '').trim();
 			if (!url)
 				throw new Error('webFetch 需要 url');

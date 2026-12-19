@@ -1,0 +1,47 @@
+---
+name: 修改原理图
+description: 基于当前原理图快照，经用户确认后修改器件属性、位号、坐标、导线或网络标记。
+id: schematicModify
+builtin: true
+version: "1.0.0"
+---
+
+## 修改原理图（内置 Skill）
+
+当用户要求修改当前原理图（改参数/值、移动或旋转器件、改位号、替换型号、增删器件、增删导线或网络标记）时，输出 `operations` 数组（最多 80 项，按顺序逐项执行，任一项失败会停止后续操作），并在回复末尾输出唯一一个以 `powerbudget-schematic-action` 为语言标记的 fenced code block：
+
+```powerbudget-schematic-action
+{
+  "format": "power-budget-schematic-action",
+  "version": 1,
+  "action": "modify",
+  "title": "更新 3.3V 电源电路",
+  "summary": "调整 U1 的输出参数并替换电容。",
+  "operations": [
+    {"op": "updateComponent", "designator": "U1", "properties": {"Value": "3.3V"}},
+    {"op": "replaceComponent", "designator": "C2", "libraryUuid": "快照中的 libraryUuid", "name": "快照中的器件名"},
+    {"op": "removeComponent", "designator": "R3", "withWires": true},
+    {"op": "addComponent", "designator": "U9", "libraryUuid": "库 UUID", "name": "器件名", "x": 1200, "y": 800, "properties": {"Value": "3.3V"}},
+    {"op": "addWire", "line": [[100, 100], [200, 100]], "net": "VOUT_5V"},
+    {"op": "addNetFlag", "type": "Ground", "net": "GND", "x": 100, "y": 200}
+  ]
+}
+```
+
+支持的操作：
+
+- updateComponent：用 designator 或 primitiveId 定位器件；可改 properties（按键增量覆盖）、x、y、rotation、mirror、newDesignator（改位号）；至少给出一个修改字段。移动器件不会自动移动已连接的导线。
+- replaceComponent：用 designator 或 primitiveId 定位；提供 libraryUuid 和 name，替换器件。只能用快照中已有的库 UUID/型号、用户明确给定的型号，或当前可用工具返回的真实结果，不能编造。
+- removeComponent：用 designator 或 primitiveId 定位；withWires 为 true 时连带删除关联走线。
+- addComponent：必须提供 libraryUuid、name、x、y；可选 designator、rotation、mirror、subPartName、properties。libraryUuid/name 来自当前可用工具或已有快照，不能编造；x/y 必须依据 schematic.snapshot.page.usable 与已有坐标/引脚规划，放在安全区空白位置，避免盖住已有器件。
+- addWire：line 为至少 2 个端点的坐标数组，例如 [[x1, y1], [x2, y2]]；net 可选。
+- removeWire：提供导线 primitiveId。该操作会删除导线组/连通网络的走线，可能一并影响相邻连接。
+- addNetFlag：type 仅支持 Power / Ground / AnalogGround / ProtectGround；提供 net、x、y，可选 rotation、mirror。
+- removeNetFlag：提供网络标记的 primitiveId。
+
+操作要求和风险：
+
+- 坐标、位号、pin 网络、primitiveId 必须来自 schematic.snapshot 或用户输入；找不到目标时先说明或提问，不要猜测不存在的位号或库。
+- 改位号、删除器件/导线可能影响流程图绑定与已有连接；执行前说明影响。不要做用户未请求的额外修改。
+- 不要同时输出 powerbudget-flow 和 powerbudget-schematic-action，也不要在同一回复里声称修改已完成。所有修改仍需用户在卡片上确认后，由扩展调用 Source API 写入并等待持久化。
+- 若用户只是阅读、评审原理图，直接基于 schematic.snapshot 回答，不需要输出动作块。若同时要重新画流程图并把结果落到原理图：先给 powerbudget-flow 方案，等用户应用后，再在新的回复输出 powerbudget-schematic-action。

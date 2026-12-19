@@ -202,7 +202,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.8.2</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.9.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -296,9 +296,18 @@
 					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
 					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
+					<div class="ai-capability-config">
+						<div class="ai-capability-heading"><strong>核心能力</strong><span class="ai-skill-badge">始终启用 · 不可关闭</span></div>
+						<div class="ai-core-capabilities">电源树建模、分析、计算与校验 · 结构化提问 · 基础安全规则、确认卡、权限检查、读回校验 · 流程图连线、减枝增枝</div>
+						<div class="ai-capability-heading ai-capability-heading-spaced"><strong>可关闭能力</strong><span class="ai-capability-hint">关闭后 Agent 不再自动使用；手动 EDA 按钮不受影响</span></div>
+						<div class="ai-capability-options">
+							<label class="ai-capability-option"><input type="checkbox" id="ai-capability-device-search" data-ai-capability="deviceSearch" /><span><strong>元件库搜索</strong><small>searchDevices / LIB_Device.search，用于真实器件选型与绑定</small></span></label>
+							<label class="ai-capability-option"><input type="checkbox" id="ai-capability-web-access" data-ai-capability="webAccess" /><span><strong>联网搜索与网页读取</strong><small>webSearch / webFetch，用于查数据手册与公开资料</small></span></label>
+						</div>
+					</div>
 					<div class="ai-skill-config">
-						<div class="ai-skill-config-head"><div><strong>自定义 Skills</strong><span class="ai-skill-badge">仅「完全权限」生效</span></div><label class="secondary-button ai-skill-import-button" for="ai-skill-file">导入 SKILL.md…</label><input id="ai-skill-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden /></div>
-						<div class="pb-power-hint">导入自己的 SKILL.md 或 Markdown 技能说明，可一次多选同一 Skill 的参考文档。保存在本机扩展配置中，仅在「完全权限」上下文提供给 Agent；最多 6 个、合计 80000 字符。导入的是文本规则，不执行 Skill 附件脚本。</div>
+						<div class="ai-skill-config-head"><div><strong>Skills</strong><span class="ai-skill-badge">内置可停用 · 自定义仅「完全权限」</span></div><label class="secondary-button ai-skill-import-button" for="ai-skill-file">导入 SKILL.md…</label><input id="ai-skill-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden /></div>
+						<div class="pb-power-hint">内置原理图 Skills（读取 / 生成 / 修改）可在下方逐项启用或禁用。也可以导入自己的 SKILL.md 或 Markdown 技能说明，可一次多选同一 Skill 的参考文档；自定义 Skills 保存在本机扩展配置中，仅在「完全权限」上下文提供给 Agent，最多 10 个、合计 80000 字符。导入的是文本规则，不执行 Skill 附件脚本。</div>
 						<div class="ai-skill-list" id="ai-skill-list"></div>
 					</div>
 					<div class="ai-config-error" id="ai-config-error" hidden></div>

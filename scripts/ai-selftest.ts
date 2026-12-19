@@ -1,4 +1,4 @@
-import { chatWithAi, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
+import { chatWithAi, getAiCapabilities, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
@@ -355,5 +355,121 @@ catch (error) {
 	historyMissingProjectError = String((error as any).message || error);
 }
 assert(historyMissingProjectError.includes('工程标识'), 'history save should require a project id');
+
+// 0.8.3：核心/可关闭能力、内置原理图 Skills、自定义 Skill 启停与宿主侧拦截。
+const defaultCapabilities = getAiCapabilities();
+assert(defaultCapabilities.deviceSearch && defaultCapabilities.webAccess && defaultCapabilities.schematicRead
+	&& defaultCapabilities.schematicGenerate && defaultCapabilities.schematicModify,
+	'all capabilities should default to enabled');
+const dependencyCapabilities = normalizeAiCapabilities({ schematicRead: false, schematicModify: true, deviceSearch: false, webAccess: false });
+assert(dependencyCapabilities.schematicRead === false && dependencyCapabilities.schematicModify === false
+	&& dependencyCapabilities.deviceSearch === false && dependencyCapabilities.webAccess === false,
+	'capability normalization should preserve flags and enforce modify → read dependency');
+
+const cappedConfig = await saveAiConfig({
+	apiKey: 'sk-test',
+	model: 'model-b',
+	capabilities: { deviceSearch: false, webAccess: false, schematicRead: true, schematicGenerate: false, schematicModify: true },
+});
+assert(cappedConfig.capabilities.deviceSearch === false && cappedConfig.capabilities.webAccess === false
+	&& cappedConfig.capabilities.schematicGenerate === false && cappedConfig.capabilities.schematicRead === true
+	&& cappedConfig.capabilities.schematicModify === true, 'capability settings should be saved in AI config');
+const plainReply = () => Promise.resolve({
+	ok: true,
+	status: 200,
+	text: async () => JSON.stringify({ model: 'cap-model', choices: [{ message: { content: '已读取当前上下文。' } }] }),
+});
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({
+	messages: [{ role: 'user', content: '读一下原理图' }],
+	context: { contextType: 'fullAccess', flowchart: { nodes: [] }, schematic: { snapshot: { page: { width: 1000, height: 800 } } } },
+});
+const capsSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(capsSystem.includes('## 当前能力开关') && capsSystem.includes('元件库搜索：关闭')
+	&& capsSystem.includes('联网搜索与网页读取：关闭') && capsSystem.includes('从电源树放置器件/生成原理图：关闭')
+	&& capsSystem.includes('修改原理图：开启') && capsSystem.includes('读取原理图的 AI 工作流：开启'),
+	'capability status should be reflected in the system prompt');
+assert(capsSystem.includes('## 内置 Skill：读取原理图的 AI 工作流') && capsSystem.includes('## 内置 Skill：修改原理图')
+	&& !capsSystem.includes('## 内置 Skill：从电源树放置器件/生成原理图'),
+	'builtin schematic Skills should be included/excluded by capability switches');
+assert(!capsSystem.includes('**searchDevices**') && !capsSystem.includes('**webSearch**')
+	&& !capsSystem.includes('**webFetch**') && !capsSystem.includes('powerbudget-tool-call'),
+	'disabled tools should not be offered in the prompt');
+
+const generateReply = [
+	'准备生成到原理图。',
+	'```powerbudget-schematic-action',
+	JSON.stringify({ format: 'power-budget-schematic-action', version: 1, action: 'generate', title: '生成到原理图', summary: '测试' }),
+	'```',
+].join('\n');
+responder = async () => ({
+	ok: true,
+	status: 200,
+	text: async () => JSON.stringify({ model: 'cap-model', choices: [{ message: { content: generateReply } }] }),
+});
+const blockedActionChat = await chatWithAi({
+	messages: [{ role: 'user', content: '生成到原理图' }],
+	context: { contextType: 'fullAccess', flowchart: { nodes: [] }, schematic: { snapshot: {} } },
+});
+assert(!blockedActionChat.content.includes('powerbudget-schematic-action') && blockedActionChat.content.includes('相关动作块已被忽略'),
+	'disabled schematic generate action block should be filtered by host');
+
+await saveAiConfig({
+	apiKey: 'sk-test',
+	model: 'model-b',
+	capabilities: { deviceSearch: true, webAccess: true, schematicRead: false, schematicGenerate: true, schematicModify: true },
+});
+const readOffCaps = getAiCapabilities();
+assert(readOffCaps.schematicRead === false && readOffCaps.schematicModify === false && readOffCaps.schematicGenerate === true,
+	'disabling schematic read should also disable schematic modify');
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({
+	messages: [{ role: 'user', content: '分析一下' }],
+	context: { contextType: 'schematicFlow', flowchart: { nodes: [] }, schematic: { snapshot: { page: { width: 1000, height: 800 } } } },
+});
+const readOffSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(!readOffSystem.includes('## 内置 Skill：读取原理图的 AI 工作流') && !readOffSystem.includes('schematic.snapshot'),
+	'read-workflow disabled should omit read Skill and snapshot schema');
+const contextMarker = '## 当前上下文（JSON）\n';
+const contextIndex = readOffSystem.lastIndexOf(contextMarker);
+const sentContext = contextIndex >= 0 ? JSON.parse(readOffSystem.slice(contextIndex + contextMarker.length)) : null;
+assert(sentContext && !('schematic' in sentContext), 'read-workflow disabled should strip schematic context before sending');
+
+await saveAiConfig({
+	apiKey: 'sk-test',
+	model: 'model-b',
+	capabilities: { deviceSearch: false, webAccess: false, schematicRead: true, schematicGenerate: true, schematicModify: true },
+});
+let disabledToolRound = 0;
+responder = async () => {
+	disabledToolRound++;
+	const content = disabledToolRound === 1
+		? ['查询元件库。', '```powerbudget-tool-call', JSON.stringify({ tool: 'searchDevices', arguments: { keyword: 'TPS55288' } }), '```'].join('\n')
+		: '元件库搜索当前已关闭。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'cap-model', choices: [{ message: { content } }] }) };
+};
+const disabledToolChat = await chatWithAi({ messages: [{ role: 'user', content: '查一下 TPS55288' }], context: { contextType: 'schematicFlow', flowchart: {} } });
+assert(disabledToolChat.toolTrace?.[0]?.ok === false && String(disabledToolChat.toolTrace[0].error || '').includes('关闭'),
+	'disabled device search should be rejected by host tool runtime');
+
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {} });
+await saveAiSkills({
+	skills: [
+		{ source: 'enabled.md', content: '---\nname: enabled-skill\n---\nENABLED_SKILL_TOKEN' },
+		{ source: 'disabled.md', content: '---\nname: disabled-skill\n---\nDISABLED_SKILL_TOKEN', enabled: false },
+	],
+});
+const skillToggleRecords = getAiSkills();
+assert(skillToggleRecords[0]?.enabled === true && skillToggleRecords[1]?.enabled === false,
+	'custom Skills should persist enabled state');
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '用我的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const toggledSkillSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(toggledSkillSystem.includes('ENABLED_SKILL_TOKEN') && !toggledSkillSystem.includes('DISABLED_SKILL_TOKEN'),
+	'disabled custom Skill should not be injected into fullAccess prompt');
+await saveAiSkills({ skills: [] });
 
 console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError, historyMissingProjectError }, null, 2));
