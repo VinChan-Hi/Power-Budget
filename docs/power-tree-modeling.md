@@ -1,4 +1,4 @@
-# 电源树建模规范（0.11.3）
+# 电源树建模规范（0.11.4）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -231,7 +231,7 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
   { "op": "updateComponent", "designator": "U1", "properties": { "Value": "3.3V" }, "newDesignator": "U1A", "x": 1000, "y": 800, "rotation": 0, "mirror": false },
   { "op": "replaceComponent", "designator": "C2", "libraryUuid": "<库UUID>", "name": "<器件名>" },
   { "op": "removeComponent", "designator": "R3", "withWires": true },
-  { "op": "addComponent", "designator": "U9", "libraryUuid": "<库UUID>", "name": "<器件名>", "x": 1200, "y": 800, "rotation": 0, "mirror": false, "properties": { "Value": "3.3V" } },
+  { "op": "addComponent", "designator": "U9", "libraryUuid": "<库UUID>", "name": "<器件名>", "x": 1200, "y": 800, "rotation": 0, "mirror": false, "nodeId": "<对应流程图节点 id，可选>", "properties": { "Value": "3.3V" } },
   { "op": "addWire", "line": [[100, 100], [200, 100]], "net": "VOUT_5V" },
   { "op": "removeWire", "primitiveId": "<wireId>" },
   { "op": "addNetFlag", "type": "Ground", "net": "GND", "x": 100, "y": 200, "rotation": 0, "mirror": false },
@@ -240,7 +240,7 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 ```
 
 - `updateComponent` 的 `designator`/`primitiveId` 用于定位；改位号用 `newDesignator`。`properties` 按键增量覆盖，至少给出一个修改字段。
-- `addComponent` / `replaceComponent` 必须使用快照或用户明确给出的 `libraryUuid` 与 `name`，不能编造；`addWire` 的 `line` 至少两个端点；`addNetFlag.type` 只能是 `Power` / `Ground` / `AnalogGround` / `ProtectGround`。
+- `addComponent` 可选 `nodeId`（流程图节点 id）；当新增器件用于补齐某 flowchart 节点时提供，应用修改后扩展会把该器件绑定到节点并设为待检测（见 8.18）。`addComponent` / `replaceComponent` 必须使用快照或用户明确给出的 `libraryUuid` 与 `name`，不能编造；`addWire` 的 `line` 至少两个端点；`addNetFlag.type` 只能是 `Power` / `Ground` / `AnalogGround` / `ProtectGround`。
 - 修改位号、删除器件/导线可能影响已有连接和流程图绑定；`removeWire` 会删除导线组/连通网络走线。操作会先展示在确认卡，用户点击「应用修改」并确认后才写入；模型不能声称已执行。
 - 内置写操作不涉及 PCB、外部 CLI 或 Skill 附件脚本；导入的自定义 Skills 仅提供规则文本，若 Skill 要求当前没有工具的能力，应说明限制并给出人工步骤。
 
@@ -380,6 +380,15 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - 删除 UI 的 `pbRenderFlowImportFooter`、`pbImportCoreComponentsToSchematic`、`#flow-import-button` 点击监听、`saveScene` 等处的页脚刷新调用，以及相关 CSS；保存/编辑流程图不再计算或渲染导入状态，也不会从页脚发起任何 EDA 请求。原「生成到原理图」按钮保留，命中 `generateFromFlow` 后仍会记录 `coreImports` 供节点状态显示。
 - 保留 0.11.1/0.11.2 的多核心器件（`;` 分隔、Enter 查询确认）、Agent 器件选型、`coreImports`、旧 `binding.primitiveId` 实际核对修复（`existing`/`created`/`skipped`）及底层 `importCoreComponentsToSchematic` / host `importCoreComponents` 接口；该底层接口默认无 UI 入口、不会自动调用。
 - 注：EDA 输出面板的 `[easyeda-agent] connect attempt ... ports=60832` 是 EDA 自带 easyeda-agent/外部交互桥接的连接重试日志，本扩展代码未调用 easyeda-agent；若仍持续刷屏，需检查 EDA 的 easyeda-agent/MCP 外部交互设置。
+
+### 8.18 Agent「应用修改」生成器件后绑定流程图节点并设为待检测（0.11.4）
+
+- 触发路径：AI 的 `powerbudget-schematic-action`（`action: "modify"`）中 `addComponent` 操作成功经用户点「应用修改」写入原理图。
+- 节点匹配：优先使用操作里的 `nodeId`（`flowchart.nodes[].id`）；旧卡片/未写 `nodeId` 时，按 `binding.name` / `coreComponent` 的型号、`binding.libraryUuid`、`supplierId` 做唯一回退匹配（多候选或重名不猜测，提示补充 `nodeId`）。同一节点只绑定第一个主器件，其余给出提示。
+- 应用前准备：`pbAiPrepareSchematicModifyOperations` 给匹配的 `addComponent` 注入 `nodeId` 与 `PowerBudgetNodeId` / `PowerBudgetRole` / `PowerBudgetTitle`（以及已有 `PowerBudgetVin` / `PowerBudgetVout` / `PowerBudgetGnd`）属性，确认框额外列出将绑定的节点。
+- 写入后绑定：`applySchematicOperations` 的 `addComponent` 分支返回 `results[].component`（实际 `primitiveId`、`designator`、`name`、`libraryUuid`、`nodeId`），并确保 `PowerBudgetNodeId` 属性写入器件。前端 `pbAiBindAppliedSchematicComponents` 把 `designator`、`primitiveId`、`binding.circuit`（含新器件 primitiveId/位号及当前页上下文）写入对应节点，回填 `coreImports`，并把 `node.dataset.status = 'pending'`——节点右上角出现黄色「待检测」小圆点；同时保留可撤销快照，保存流程图并刷新绑定校验。
+- 回读：器件带 `PowerBudgetNodeId` 等属性，后续「从原理图回读」仍能按原节点 id 关联；已存在的绑定字段（如 `symbolUuid`、供应商编号）保留，同一器件再次应用不会重复绑定。
+- 测试：`scripts/schematic-action-selftest.ts` 覆盖新增结果/属性；UI 回归用不带 `nodeId` 的旧卡片验证能按型号回退绑定、显示 `status-badge pending` 并回填 `coreImports`。
 
 ## 9. 示例
 

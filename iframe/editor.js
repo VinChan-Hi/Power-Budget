@@ -6064,6 +6064,221 @@
 		}
 	}
 
+	function pbAiNodeTitle(node) {
+		if (!node)
+			return '';
+		return String(node.dataset?.title || node.querySelector?.('.node-title, .network-label')?.textContent || node.dataset?.nodeId || '').trim();
+	}
+
+	/** 给 Agent 的 addComponent 匹配对应流程图节点；优先显式 nodeId，其次按 binding/core 型号、libraryUuid、供应商编号匹配。 */
+	function pbAiMatchAddComponentNode(nodes, operation, claimedNodeIds) {
+		const name = String(operation?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+		const libraryUuid = String(operation?.libraryUuid || '').trim();
+		const supplierId = pbNormalizeSupplierId(operation?.supplierId || '');
+		const designator = String(operation?.designator || '').trim();
+		const candidates = (nodes || []).filter((node) => {
+			if (!node || claimedNodeIds.has(node.id))
+				return false;
+			const binding = node.binding || {};
+			const names = [binding.name, ...pbSplitCoreValues(node.coreComponent)]
+				.map(value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase())
+				.filter(Boolean);
+			const ids = [pbNormalizeSupplierId(binding.supplierId || ''), ...pbSplitCoreValues(node.supplierId).map(pbNormalizeSupplierId)]
+				.filter(Boolean);
+			return Boolean(
+				(name && names.includes(name))
+				|| (libraryUuid && String(binding.libraryUuid || '').trim() === libraryUuid)
+				|| (supplierId && ids.includes(supplierId)),
+			);
+		});
+		let matches = candidates;
+		if (matches.length > 1 && designator && designator !== 'U?')
+			matches = matches.filter(node => String(node.binding?.designator || '').trim() === designator);
+		if (matches.length > 1)
+			matches = matches.filter(node => !node.binding?.primitiveId && !node.binding?.circuit);
+		return matches.length === 1
+			? { node: matches[0], ambiguousIds: [] }
+			: { node: null, ambiguousIds: matches.map(node => node.id) };
+	}
+
+	/**
+	 * 应用修改前，给需要绑定流程图节点的 addComponent 注入 nodeId 与 PowerBudget* 属性；
+	 * 当前 Agent 卡片里没有 nodeId 也能按 binding/core 型号回退匹配。每个节点最多绑定一个主器件。
+	 */
+	function pbAiPrepareSchematicModifyOperations(rawOperations) {
+		const graph = pbGraph();
+		const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+		const claimedNodeIds = new Set();
+		const nodeIdByIndex = {};
+		const warnings = [];
+		const operations = rawOperations.map((raw, index) => {
+			const operation = raw && typeof raw === 'object' && !Array.isArray(raw)
+				? JSON.parse(JSON.stringify(raw))
+				: raw;
+			if (!operation || operation.op !== 'addComponent')
+				return operation;
+			const explicitNodeId = String(operation.nodeId ?? operation.properties?.PowerBudgetNodeId ?? '').trim();
+			let node = explicitNodeId ? nodes.find(item => item.id === explicitNodeId) : null;
+			if (!node) {
+				const match = pbAiMatchAddComponentNode(nodes, operation, claimedNodeIds);
+				if (match.node) {
+					node = match.node;
+				}
+				else if (match.ambiguousIds.length) {
+					warnings.push(`第 ${index + 1} 项新增器件匹配到多个流程图节点（${match.ambiguousIds.join('、')}），未自动绑定；请在 addComponent 中补充 nodeId。`);
+				}
+				else if (explicitNodeId) {
+					warnings.push(`第 ${index + 1} 项新增器件指定的流程图节点「${explicitNodeId}」不存在，未绑定。`);
+				}
+				else {
+					warnings.push(`第 ${index + 1} 项新增器件 ${operation.designator || operation.name || ''} 未匹配到流程图节点，未绑定。`);
+				}
+			}
+			if (node && claimedNodeIds.has(node.id)) {
+				warnings.push(`第 ${index + 1} 项新增器件对应的流程图节点「${pbAiNodeTitle(pbNode(node.id)) || node.id}」已被前一项绑定，未重复绑定。`);
+				node = null;
+			}
+			if (!node) {
+				delete operation.nodeId;
+				if (operation.properties && typeof operation.properties === 'object' && !Array.isArray(operation.properties))
+					delete operation.properties.PowerBudgetNodeId;
+				return operation;
+			}
+			claimedNodeIds.add(node.id);
+			nodeIdByIndex[index] = node.id;
+			const binding = node.binding || {};
+			const properties = operation.properties && typeof operation.properties === 'object' && !Array.isArray(operation.properties)
+				? { ...operation.properties }
+				: {};
+			properties.PowerBudgetNodeId = node.id;
+			properties.PowerBudgetRole = node.role || 'process';
+			properties.PowerBudgetTitle = pbAiNodeTitle(pbNode(node.id)) || node.title || '';
+			if (binding.vin)
+				properties.PowerBudgetVin = String(binding.vin);
+			if (binding.vout)
+				properties.PowerBudgetVout = String(binding.vout);
+			if (binding.gndNet)
+				properties.PowerBudgetGnd = String(binding.gndNet);
+			operation.nodeId = node.id;
+			operation.properties = properties;
+			return operation;
+		});
+		return { operations, nodeIdByIndex, warnings };
+	}
+
+	/** 将已应用的 addComponent 结果绑定到流程图节点，写入 designator/primitiveId 并设为待检测（黄色圆点）。 */
+	function pbAiBindAppliedSchematicComponents(result, nodeIdByIndex, context) {
+		const operationResults = Array.isArray(result?.results) ? result.results : [];
+		const candidates = [];
+		const warnings = [];
+		const seenNodes = new Set();
+		for (const item of operationResults) {
+			if (!item?.ok || !item.component)
+				continue;
+			const component = item.component;
+			if (!component.primitiveId) {
+				warnings.push(`第 ${Number(item.index) + 1} 项新增器件没有返回 primitiveId，未绑定流程图节点。`);
+				continue;
+			}
+			const nodeId = String(component.nodeId || nodeIdByIndex?.[item.index] || '').trim();
+			const node = nodeId ? pbNode(nodeId) : null;
+			if (!node) {
+				warnings.push(`第 ${Number(item.index) + 1} 项新增器件 ${component.designator || component.name || ''} 未找到对应流程图节点，未绑定。`);
+				continue;
+			}
+			if (seenNodes.has(nodeId)) {
+				warnings.push(`第 ${Number(item.index) + 1} 项新增器件 ${component.designator || component.name || ''} 指向的流程图节点已绑定过器件，未重复绑定。`);
+				continue;
+			}
+			seenNodes.add(nodeId);
+			candidates.push({ item, node, component });
+		}
+		if (!candidates.length)
+			return { bound: [], warnings };
+		const bound = [];
+		let snapshotTaken = false;
+		for (const { item, node, component } of candidates) {
+			const binding = pbBindingOf(node);
+			const name = String(component.name || '').trim();
+			const libraryUuid = String(component.libraryUuid || '').trim();
+			const designator = String(component.designator || binding.designator || '').trim() || 'U?';
+			const deviceChanged = Boolean(
+				(name && binding.name && name !== binding.name)
+				|| (libraryUuid && binding.libraryUuid && libraryUuid !== binding.libraryUuid),
+			);
+			const next = {
+				...binding,
+				...(name ? { name } : {}),
+				...(libraryUuid ? { libraryUuid } : {}),
+				designator,
+				primitiveId: component.primitiveId,
+			};
+			if (deviceChanged) {
+				delete next.circuit;
+				delete next.supplierId;
+				delete next.statusAutoFailed;
+			}
+			else {
+				delete next.statusAutoFailed;
+			}
+			// 新器件写入节点电路关联，节点才会显示状态圆点，也便于后续校验/定位；
+			// 同一节点的主绑定改为这次新生成的器件。
+			next.circuit = {
+				primitiveIds: [component.primitiveId],
+				designators: [designator],
+				frames: [],
+				count: 1,
+				...(context?.projectId ? { projectId: context.projectId } : {}),
+				...(context?.boardName ? { boardName: context.boardName } : {}),
+				...(context?.schematicUuid ? { schematicUuid: context.schematicUuid } : {}),
+				schematicName: context?.schematicName || '',
+				...(context?.pageUuid ? { pageUuid: context.pageUuid } : {}),
+				pageName: context?.pageName || '',
+				capturedAt: new Date().toISOString(),
+			};
+			if (!snapshotTaken) {
+				snapshot();
+				snapshotTaken = true;
+			}
+			pbSetBinding(node, next);
+			node.dataset.status = 'pending';
+			delete node.dataset.bindingIssue;
+			delete node.dataset.bindingIssueMissing;
+			if (!pbNodeCoreComponent(node) && name)
+				node.dataset.coreComponent = name.slice(0, 300);
+			pbStoreCoreImport(node, {
+				name: name || binding.name,
+				supplierId: next.supplierId || '',
+				libraryUuid: libraryUuid || binding.libraryUuid,
+				symbolUuid: binding.symbolUuid,
+				symbolLibraryUuid: binding.symbolLibraryUuid,
+				designator,
+				primitiveId: component.primitiveId,
+				...(context?.schematicUuid ? { schematicUuid: context.schematicUuid } : {}),
+				...(context?.schematicName ? { schematicName: context.schematicName } : {}),
+				...(context?.pageUuid ? { pageUuid: context.pageUuid } : {}),
+				...(context?.pageName ? { pageName: context.pageName } : {}),
+				importedAt: new Date().toISOString(),
+			});
+			pbSyncStatusBadge(node);
+			bound.push({
+				nodeId: node.dataset.nodeId,
+				title: pbAiNodeTitle(node),
+				designator,
+				name: name || binding.name || '',
+				primitiveId: component.primitiveId,
+			});
+		}
+		saveScene();
+		pbSyncAllStatusBadges();
+		pbMarkDirty();
+		if (selectedNodeId && bound.some(item => item.nodeId === selectedNodeId)) {
+			pbRenderBindingFields();
+			pbRenderNodeInfoFields();
+		}
+		return { bound, warnings };
+	}
+
 	async function pbAiApplySchematicModify(button, warningsElement, action, target = null) {
 		if (pbAiBusy) {
 			notify('请等待当前对话回复完成后再修改原理图。');
@@ -6073,8 +6288,8 @@
 			notify('请等待当前 EDA 操作完成后再修改原理图。');
 			return;
 		}
-		const operations = Array.isArray(action?.operations) ? action.operations : [];
-		if (!operations.length) {
+		const rawOperations = Array.isArray(action?.operations) ? action.operations : [];
+		if (!rawOperations.length) {
 			if (warningsElement) {
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
@@ -6082,14 +6297,21 @@
 			}
 			return;
 		}
+		const preparedBindings = pbAiPrepareSchematicModifyOperations(rawOperations);
+		const operations = preparedBindings.operations;
 		const preview = operations.slice(0, 10).map((operation, index) => `${index + 1}. ${pbAiSchematicOperationLabel(operation, index)}`).join('\n')
 			+ (operations.length > 10 ? `\n…其余 ${operations.length - 10} 项` : '');
+		const bindNotes = Object.entries(preparedBindings.nodeIdByIndex).map(([index, nodeId]) => {
+			const title = pbAiNodeTitle(pbNode(nodeId)) || nodeId;
+			return `第 ${Number(index) + 1} 项会绑定流程图节点「${title}」并设为待检测`;
+		});
+		const bindWarnings = preparedBindings.warnings.length ? `\n\n绑定提示：\n${preparedBindings.warnings.join('\n')}` : '';
 		const prepared = await pbAiPrepareSchematicActionTarget(target, warningsElement);
 		if (!prepared.ok)
 			return;
 		const targetLabel = pbAiSchematicTargetLabel(prepared.target || target || prepared.context);
 		const confirmed = await pbConfirmAction(
-			`Agent 请求对「${targetLabel}」执行 ${operations.length} 项修改：\n\n${preview}\n\n操作会直接写入该原理图的源数据。删除组件/导线或修改位号可能影响已有连接与绑定；操作逐项执行，任一项失败会停止后续操作。\n\n继续？`,
+			`Agent 请求对「${targetLabel}」执行 ${operations.length} 项修改：\n\n${preview}${bindNotes.length ? `\n\n${bindNotes.join('\n')}` : ''}${bindWarnings}\n\n操作会直接写入该原理图的源数据。删除组件/导线或修改位号可能影响已有连接与绑定；操作逐项执行，任一项失败会停止后续操作。\n\n继续？`,
 			'电源预算 · Agent 原理图',
 			'应用修改',
 			'取消',
@@ -6113,19 +6335,26 @@
 			const applied = Number(result?.applied) || 0;
 			const failed = Number(result?.failed) || 0;
 			const operationWarnings = Array.isArray(result?.warnings) ? result.warnings : [];
+			const bindingResult = applied > 0
+				? pbAiBindAppliedSchematicComponents(result, preparedBindings.nodeIdByIndex, context)
+				: { bound: [], warnings: [] };
+			const bindingWarnings = [...preparedBindings.warnings, ...bindingResult.warnings];
+			const boundSummary = bindingResult.bound.length
+				? `已绑定流程图节点：${bindingResult.bound.map(item => `${item.title || item.nodeId}（${item.designator}，待检测）`).join('、')}。`
+				: '';
 			if (result && result.ok) {
 				if (warningsElement) {
 					warningsElement.hidden = false;
 					warningsElement.classList.remove('error');
 					warningsElement.classList.add('info');
-					warningsElement.textContent = `已应用 ${applied} 项原理图修改。${operationWarnings.length ? `\n${operationWarnings.join('\n')}` : ''}`;
+					warningsElement.textContent = `已应用 ${applied} 项原理图修改。${boundSummary}${[...operationWarnings, ...bindingWarnings].length ? `\n${[...operationWarnings, ...bindingWarnings].join('\n')}` : ''}`;
 				}
 				button.textContent = '已应用';
 				button.dataset.aiSchematicDone = '1';
 				button.disabled = true;
-				notify(`已应用 ${applied} 项原理图修改`);
-				pbLog(`Agent 已修改原理图：应用 ${applied} 项操作`);
-				for (const warning of operationWarnings)
+				notify(`已应用 ${applied} 项原理图修改${bindingResult.bound.length ? `，已绑定 ${bindingResult.bound.length} 个流程图节点为待检测` : ''}`);
+				pbLog(`Agent 已修改原理图：应用 ${applied} 项操作${bindingResult.bound.length ? `，绑定 ${bindingResult.bound.length} 个节点为待检测` : ''}`);
+				for (const warning of [...operationWarnings, ...bindingWarnings])
 					pbLog(`原理图修改提示：${warning}`);
 				pbScheduleBindingValidation(120);
 			}
@@ -6133,12 +6362,12 @@
 				const errors = (Array.isArray(result?.results) ? result.results : [])
 					.filter(item => !item.ok)
 					.map(item => `第 ${Number(item.index) + 1} 项：${item.error || '失败'}`);
-				const detail = [...errors, ...operationWarnings].join('\n');
+				const detail = [...errors, ...operationWarnings, ...bindingWarnings].join('\n');
 				if (warningsElement) {
 					warningsElement.hidden = false;
 					warningsElement.classList.add('error');
 					warningsElement.classList.remove('info');
-					warningsElement.textContent = `已应用 ${applied} 项，${failed} 项失败。${detail ? `\n${detail}` : ''}`;
+					warningsElement.textContent = `已应用 ${applied} 项，${failed} 项失败。${boundSummary}${detail ? `\n${detail}` : ''}`;
 				}
 				if (applied > 0) {
 					button.textContent = '部分应用';
@@ -6149,7 +6378,7 @@
 				else {
 					button.textContent = originalText;
 				}
-				notify(applied > 0 ? `原理图修改部分完成：应用 ${applied} 项，失败 ${failed} 项` : '原理图修改失败');
+				notify(applied > 0 ? `原理图修改部分完成：应用 ${applied} 项，失败 ${failed} 项${bindingResult.bound.length ? `，绑定 ${bindingResult.bound.length} 个节点为待检测` : ''}` : '原理图修改失败');
 				pbLog(`Agent 原理图修改结果：应用 ${applied} 项，失败 ${failed} 项${detail ? `；${detail.replace(/\n/g, ' | ')}` : ''}`);
 			}
 		}

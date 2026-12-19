@@ -305,7 +305,7 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 | `updateComponent` | `designator` 或 `primitiveId`；`properties` / `x` / `y` / `rotation` / `mirror` / `newDesignator` 至少一项 | 按键增量改属性或移动/旋转/改位号；移动不会自动移动已连导线 |
 | `replaceComponent` | 定位字段 + `libraryUuid` + `name` | 替换器件型号 |
 | `removeComponent` | 定位字段；可选 `withWires` | 删除器件；可连带删除走线 |
-| `addComponent` | `libraryUuid`、`name`、`x`、`y`；可选 `designator`、`rotation`、`mirror`、`subPartName`、`properties` | 新增器件 |
+| `addComponent` | `libraryUuid`、`name`、`x`、`y`；可选 `designator`、`rotation`、`mirror`、`subPartName`、`properties`、`nodeId` | 新增器件；`nodeId` 为对应流程图节点 id，应用后自动绑定并设为待检测（0.11.4） |
 | `addWire` | `line`（至少 2 个 `[x,y]` 端点）；可选 `net` | 新增导线 |
 | `removeWire` | `primitiveId` | 删除导线组/连通网络走线 |
 | `addNetFlag` | `type`、`net`、`x`、`y`；可选 `rotation`、`mirror` | 新增网络标记；`type` 为 `Power` / `Ground` / `AnalogGround` / `ProtectGround` |
@@ -337,6 +337,8 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 **能力开关与内置 Skills（0.9.0）**：核心能力（电源树建模/分析/计算/校验、结构化提问、安全确认与读回校验、流程图连线/增减枝）始终启用；元件库搜索、联网搜索与网页读取、读取/生成/修改原理图可通过配置关闭。关闭某能力后宿主会同步去掉对应工具提示/动作 Skills、拒绝工具调用并过滤动作块；关闭读取时还会剥离 schematic 上下文（发送给模型前）。修改原理图依赖读取原理图。内置原理图 Skills 源文件为 `Skill/schematic-read/SKILL.md`、`Skill/schematic-generate/SKILL.md`、`Skill/schematic-modify/SKILL.md`，配置中与自定义 Skills 一起可见并可启用/禁用；自定义 Skills 也有 `enabled` 开关，上限 10 个。
 
 **自定义 Skill 兼容性检测与适配（0.10.0）**：导入的 Skill 默认「待复检 + 未启用」；宿主桥新增 `aiAnalyzeSkill`（兼容性检测）、`aiAdaptSkill`（帮我修改，可返回 questions 或 adapted）、`aiConfirmSkill`（确认启用，`mode:"force"` 方可强行确认不兼容 Skill）、`aiDisableSkill`、`aiReplaceSkill`（重新上传覆盖）、`aiRestoreSkillOriginal`（恢复原文）。状态为 `待复检 / 兼容 / 部分兼容 / 不兼容`；检测结果绑定当前能力开关与正文哈希，任一变化即过期并停用。适配后回到待复检并自动复检；仅已确认且检测有效的自定义 Skill 会注入 `fullAccess` 的 `<imported_skills>`。检测/适配只调用已配置的 Chat Completions API 分析文本，不启用工具、不执行 Skill 附件/CLI/PCB；Skill 正文会发送给该 API。
+
+**0.11.4 应用修改后绑定节点与待检测**：`modify` 的 `addComponent` 若带 `nodeId`（或可按 binding/core 型号、libraryUuid、供应商编号唯一匹配到流程图节点），用户点击「应用修改」成功后，`applySchematicOperations` 会在 `results[].component` 返回实际 `primitiveId/designator/nodeId`；前端把新器件写入该节点 `binding.designator`、`binding.primitiveId`、`binding.circuit`，回填 `coreImports`，在器件属性写入 `PowerBudgetNodeId`/`PowerBudgetRole`/`PowerBudgetTitle` 等回读字段，并把节点设为 `pending`（黄色待检测圆点）。Agent 的 `AI_FULL_ACCESS_PROMPT` 与 `schematic-modify` Skill 已要求为流程图节点新增器件时带 `nodeId`；旧卡片无 `nodeId` 时按型号回退匹配。
 
 **0.11.3 页脚入口移除**：底部状态圆点与「导入到原理图」按钮、对应 UI 函数/监听/样式已移除并恢复旧页脚；`coreImports` 与旧 `binding.primitiveId` 核对修复、`importCoreComponents` 底层接口保留但不自动调用。
 

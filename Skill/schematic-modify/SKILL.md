@@ -21,7 +21,7 @@ version: "1.0.0"
     {"op": "updateComponent", "designator": "U1", "properties": {"Value": "3.3V"}},
     {"op": "replaceComponent", "designator": "C2", "libraryUuid": "快照中的 libraryUuid", "name": "快照中的器件名"},
     {"op": "removeComponent", "designator": "R3", "withWires": true},
-    {"op": "addComponent", "designator": "U9", "libraryUuid": "库 UUID", "name": "器件名", "x": 1200, "y": 800, "properties": {"Value": "3.3V"}},
+    {"op": "addComponent", "designator": "U9", "libraryUuid": "库 UUID", "name": "器件名", "x": 1200, "y": 800, "nodeId": "对应流程图节点 id", "properties": {"Value": "3.3V"}},
     {"op": "addWire", "line": [[100, 100], [200, 100]], "net": "VOUT_5V"},
     {"op": "addNetFlag", "type": "Ground", "net": "GND", "x": 100, "y": 200}
   ]
@@ -33,7 +33,8 @@ version: "1.0.0"
 - updateComponent：用 designator 或 primitiveId 定位器件；可改 properties（按键增量覆盖）、x、y、rotation、mirror、newDesignator（改位号）；至少给出一个修改字段。移动器件不会自动移动已连接的导线。
 - replaceComponent：用 designator 或 primitiveId 定位；提供 libraryUuid 和 name，替换器件。只能用快照中已有的库 UUID/型号、用户明确给定的型号，或当前可用工具返回的真实结果，不能编造。
 - removeComponent：用 designator 或 primitiveId 定位；withWires 为 true 时连带删除关联走线。
-- addComponent：必须提供 libraryUuid、name、x、y；可选 designator、rotation、mirror、subPartName、properties。libraryUuid/name 来自当前可用工具或已有快照，不能编造；x/y 必须依据 schematic.snapshot.page.usable 与已有坐标/引脚规划，放在安全区空白位置，避免盖住已有器件。
+- addComponent：必须提供 libraryUuid、name、x、y；可选 designator、rotation、mirror、subPartName、properties、nodeId。libraryUuid/name 来自当前可用工具或已有快照，不能编造；x/y 必须依据 schematic.snapshot.page.usable 与已有坐标/引脚规划，放在安全区空白位置，避免盖住已有器件。
+  - **新增器件用于流程图节点的绑定器件时（例如补齐流程图里尚未生成/生成失败的核心器件），请提供该节点的 `"nodeId"`**（来自流程图 `flowchart.nodes[].id`，不是位号）；扩展在用户点击「应用修改」后会把新器件绑定到该节点（写入 designator/primitiveId/PowerBudgetNodeId 等），并把节点状态设为「待检测」（黄色圆点）。不属于某流程图节点的新增器件不要写 nodeId。没有 nodeId 时扩展会按 binding/core 型号回退匹配，但重名器件可能无法自动绑定。
 - addWire：line 为至少 2 个端点的坐标数组，例如 [[x1, y1], [x2, y2]]；net 可选。
 - removeWire：提供导线 primitiveId。该操作会删除导线组/连通网络的走线，可能一并影响相邻连接。
 - addNetFlag：type 仅支持 Power / Ground / AnalogGround / ProtectGround；提供 net、x、y，可选 rotation、mirror。

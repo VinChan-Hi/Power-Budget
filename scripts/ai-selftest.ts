@@ -180,6 +180,9 @@ assert(fullAccessSystem.includes('schematic.snapshot.page') && fullAccessSystem.
 	'fullAccess prompt should require reading schematic page bounds before placing');
 assert(fullAccessSystem.includes('分析与绘电源树模式') && fullAccessSystem.includes('powerbudget-flow'),
 	'fullAccess should also allow flowchart proposals');
+assert(fullAccessSystem.includes('addComponent') && fullAccessSystem.includes('nodeId')
+	&& fullAccessSystem.includes('待检测') && fullAccessSystem.includes('PowerBudgetNodeId'),
+	'fullAccess prompt should explain addComponent nodeId binding and pending status');
 
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'schematicFlow', flowchart: {}, schematic: {} } });

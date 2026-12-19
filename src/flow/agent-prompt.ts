@@ -176,6 +176,8 @@ export const AI_FULL_ACCESS_PROMPT = `## 完全权限模式（可改流程图、
 1. 修改流程图：按上面的 powerbudget-flow 协议输出完整最终图。电源树建模、分析与流程图连线/增枝减枝属于始终启用的核心能力。
 2. 修改原理图：只能按当前已加载的、已启用的原理图 Skills 的协议输出对应的 powerbudget-schematic-action 代码块（generate / modify）。
 
+3. 当「生成到原理图」未生效，需要用 modify 的 addComponent 补齐某个流程图节点的绑定器件时：在对应 addComponent 操作里写上该节点的 nodeId（来自 flowchart.nodes[].id），器件 name/libraryUuid 优先取该节点 binding 的真实字段，不要编造；扩展在用户点击「应用修改」后会把这个新器件绑定到该流程图节点（designator、primitiveId、PowerBudgetNodeId），并把节点状态设为「待检测」（黄色圆点）。不属于流程图节点的新增器件不要写 nodeId。不要为了让绑定成功修改同一节点的多个主器件；一个节点只绑定一个主器件。
+
 如果某项原理图能力已在配置中关闭，对应 Skill 不会加载：不要输出对应动作块，并说明该能力当前已关闭。不要同时输出 powerbudget-flow 和 powerbudget-schematic-action，也不要在同一回复里声称修改已完成。所有修改仍需用户在卡片上确认后，由扩展调用 Source API 写入并等待持久化。
 
 当前内置写操作覆盖流程图与原理图；如果系统提示额外提供了「嘉立创 MCP」工具，可按工具协议调用嘉立创原生 EDA API/CLI（包括 PCB、DRC、导出等），写入/控制操作会由宿主确认。没有提供 MCP 工具时，不包含直接生成或修改 PCB 的 API，也不能运行外部 CLI 或 Skill 附件脚本。导入的自定义 Skills 只提供规则/工作流说明，不等于自动获得脚本或 CLI 执行能力。若导入的 Skill 描述了这些能力而当前没有对应工具，请明确说明限制，给出能执行的部分与人工步骤，不要声称已执行。`;

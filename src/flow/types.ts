@@ -380,6 +380,14 @@ export interface SchematicOperationResult {
 	op: string;
 	ok: boolean;
 	error?: string;
+	/** addComponent 成功时返回实际生成的器件，供前端绑定流程图节点。 */
+	component?: {
+		nodeId?: string;
+		name: string;
+		libraryUuid: string;
+		designator?: string;
+		primitiveId: string;
+	};
 }
 
 export interface SchematicOperationsResult {

@@ -2144,6 +2144,7 @@ export async function applySchematicOperations(operationsInput: unknown, context
 		const raw = operations[index];
 		const operation = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as any : null;
 		const kind = String(operation?.op ?? '').trim();
+		let createdComponent: NonNullable<SchematicOperationResult['component']> | undefined;
 		try {
 			if (!operation || !kind)
 				throw new Error('操作缺少 op');
@@ -2209,6 +2210,7 @@ export async function applySchematicOperations(operationsInput: unknown, context
 				const y = numberValue(operation.y);
 				if (!libraryUuid || !name || x === undefined || y === undefined)
 					throw new Error('addComponent 需要 libraryUuid、name、x、y');
+				const nodeId = String(operation.nodeId ?? operation.properties?.PowerBudgetNodeId ?? '').trim();
 				const options: any = { ...identity, libraryUuid, name, x, y };
 				if (operation.designator !== undefined && String(operation.designator).trim())
 					options.designator = String(operation.designator).trim();
@@ -2222,13 +2224,27 @@ export async function applySchematicOperations(operationsInput: unknown, context
 					options.mirror = Boolean(operation.mirror);
 				if (operation.subPartName !== undefined && String(operation.subPartName).trim())
 					options.subPartName = String(operation.subPartName).trim();
+				let properties: Record<string, string> = {};
 				if (operation.properties !== undefined) {
-					const properties = propertiesValue(operation.properties);
-					if (!properties)
+					const parsedProperties = propertiesValue(operation.properties);
+					if (!parsedProperties)
 						throw new Error('properties 必须是对象');
-					options.properties = properties;
+					properties = parsedProperties;
 				}
-				unwrap(await E().sch_SourcePrimitiveComponent.add(options));
+				if (nodeId)
+					properties[PROP.nodeId] = nodeId;
+				if (Object.keys(properties).length)
+					options.properties = properties;
+				const added = unwrap<any>(await E().sch_SourcePrimitiveComponent.add(options));
+				const addedPrimitiveId = String(added?.primitiveId || '').trim();
+				const addedDesignator = String(added?.designator || options.designator || '').trim();
+				createdComponent = {
+					...(nodeId ? { nodeId } : {}),
+					name,
+					libraryUuid,
+					...(addedDesignator ? { designator: addedDesignator } : {}),
+					primitiveId: addedPrimitiveId,
+				};
 			}
 			else if (kind === 'addWire') {
 				const line = lineValue(operation.line);
@@ -2275,7 +2291,7 @@ export async function applySchematicOperations(operationsInput: unknown, context
 			else {
 				throw new Error(`不支持的原理图操作：${kind}`);
 			}
-			results.push({ index, op: kind, ok: true });
+			results.push({ index, op: kind, ok: true, ...(createdComponent ? { component: createdComponent } : {}) });
 			applied++;
 		}
 		catch (error) {

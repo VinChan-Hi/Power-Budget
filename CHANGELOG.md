@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.11.4
+
+- **Agent「应用修改」后自动绑定流程图节点并设为待检测**：`modify` 的 `addComponent` 成功后，按 `nodeId`（显式或扩展回退匹配）将实际生成的器件写入对应节点 `binding.designator` / `binding.primitiveId` / `binding.circuit`，回填 `coreImports`，并把节点状态设为 `pending`（黄色小圆点「待检测」）；即使 Agent 旧动作未写 `nodeId`，也支持按节点绑定/核心器件的型号、`libraryUuid`、供应商编号唯一匹配。同名多节点或重复指向同一节点时不猜测、不重复绑定，并在结果中提示。
+- **回读关联属性**：`addComponent` 绑定节点时，同时 inject `PowerBudgetNodeId` / `PowerBudgetRole` / `PowerBudgetTitle`（以及已有 `PowerBudgetVin` / `PowerBudgetVout` / `PowerBudgetGnd`）到新器件属性，后续从原理图回读仍能对应到原节点；`applySchematicOperations` 的 `results[].component` 返回实际 `primitiveId`、`designator`、`nodeId`、`name`、`libraryUuid`。确认框会列出将绑定的节点，结果提示会显示绑定的节点/位号及待检测状态。
+- **Agent 提示词与 Skill**：`Skill/schematic-modify/SKILL.md` 的 `addComponent` 示例和说明、`AI_FULL_ACCESS_PROMPT` 均要求给流程图节点补齐器件时填写 `nodeId`，并说明应用后扩展会完成绑定与待检测状态。
+- 新增 `scripts/schematic-action-selftest.ts`，覆盖 `addComponent` 的 `nodeId`/`PowerBudgetNodeId` 属性与 `results[].component` 返回；更新 AI prompt selftest、smoke 检查与 UI 回归测试（无 `nodeId` 的旧卡片也能按型号匹配、绑定 designator/primitiveId/circuit 并显示黄色 pending 圆点）。
+
 ## 0.11.3
 
 - **移除底部状态圆点与「导入到原理图」按钮**，恢复页脚为「· 已接入 EDA · 流程图快照自动保存」；同时删除 `pbRenderFlowImportFooter`、`pbImportCoreComponentsToSchematic`、页脚按钮点击监听、页脚状态更新调用及相关 CSS。保存流程图不再刷新页脚状态，也不会从页脚再发起任何 EDA 请求。
