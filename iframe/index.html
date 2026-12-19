@@ -157,6 +157,12 @@
 							<div class="section-title">电源特性 <span class="section-rule"></span></div>
 							<div id="pb-power-panel" class="pb-power-panel"></div>
 						</div>
+						<div class="property-section" id="pb-node-info-section">
+							<div class="section-title">节点说明 <span class="section-rule"></span></div>
+							<label class="form-field"><span>核心器件</span><input id="node-core-component" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="例如：TPS55288RPMRQ1 / ME3121AM6G" /></label>
+							<label class="form-field"><span>描述</span><textarea id="node-description-input" rows="3" maxlength="200" placeholder="补充节点功能、器件方案或设计备注"></textarea></label>
+							<div class="pb-power-hint node-binding-status" id="node-binding-status"></div>
+						</div>
 						<div class="property-section">
 							<div class="section-title">关联电路 <span class="section-rule"></span></div>
 							<div class="circuit-info" id="pb-circuit-info">未关联</div>
@@ -202,7 +208,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.4</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.5</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -278,7 +284,7 @@
 				<form class="settings-modal" id="text-form" role="dialog" aria-modal="true" aria-labelledby="text-modal-title">
 					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET</span><h2 id="text-modal-title">输入文字</h2></div><button class="icon-button" id="cancel-text-close" type="button" aria-label="取消">×</button></div>
 					<label class="form-field text-prompt-field"><span id="text-input-label">文字内容</span><input id="text-input" maxlength="80" autocomplete="off" /></label>
-					<label class="form-field text-prompt-field" id="text-description-field" hidden><span>描述（可留空）</span><input id="text-description" maxlength="120" autocomplete="off" /></label>
+					<label class="form-field text-prompt-field" id="text-description-field" hidden><span>描述（可留空）</span><input id="text-description" maxlength="200" autocomplete="off" /></label>
 					<div class="modal-actions"><button class="secondary-button" id="cancel-text" type="button">取消</button><button class="primary-button" type="submit">确定</button></div>
 				</form>
 			</div>

@@ -594,10 +594,13 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 		else {
 			position = schematicToFlow(anchorX, anchorY);
 		}
+		const savedNode = storedNodes.get(nodeId);
 		nodes.push({
 			id: nodeId,
 			role,
 			title: props[PROP.title] || component.getState_Designator() || ROLE_LABEL[role],
+			...(savedNode && typeof savedNode.description === 'string' ? { description: savedNode.description } : {}),
+			...(savedNode && typeof savedNode.coreComponent === 'string' ? { coreComponent: savedNode.coreComponent } : {}),
 			x: position.x,
 			y: position.y,
 			binding,
@@ -1000,6 +1003,7 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			x: Math.round(clamp(x, 0, 1920 - 135)),
 			y: Math.round(clamp(y, 0, 1244 - 90)),
 			description: typeof nodeRaw?.description === 'string' ? nodeRaw.description.slice(0, 200) : undefined,
+			coreComponent: typeof nodeRaw?.coreComponent === 'string' ? nodeRaw.coreComponent.trim().slice(0, 200) || undefined : undefined,
 			width: Number.isFinite(Number(nodeRaw?.width)) ? Number(nodeRaw.width) : undefined,
 			height: Number.isFinite(Number(nodeRaw?.height)) ? Number(nodeRaw.height) : undefined,
 			status: nodeRaw?.status ? String(nodeRaw.status) : 'pending',

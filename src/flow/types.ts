@@ -87,6 +87,8 @@ export interface FlowNode {
 	title: string;
 	/** 节点第二行说明（器件型号或功能备注） */
 	description?: string;
+	/** 用户手动维护的核心器件/选型记录；与 EDA 元件库 binding 分开，不代替真实库绑定 */
+	coreComponent?: string;
 	x: number;
 	y: number;
 	width?: number;

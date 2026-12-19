@@ -24,6 +24,7 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
       "role": "positive",       // positive | convert | process | ground | negative
       "title": "24V 电池",       // 显示名
       "description": "DC 24 V / 5 A", // 可选：节点第二行说明（器件型号或功能备注）
+      "coreComponent": "ME3121AM6G", // 可选：用户填写核心器件/选型记录；仅文本，不替代 binding
       "x": 60,                  // 0-1040，流程图坐标（px）
       "y": 80,                  // 0-680
       "width": 105,             // 可选，默认由 role 决定
@@ -74,7 +75,7 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 规则：
 
 - `role` 必须是五种之一；`positive` / `negative` / `ground` 不需要器件，生成时只放网络符号。
-- `convert` / `process` 只有 `binding.name` + `binding.libraryUuid` 同时存在才会放置器件，否则跳过。
+- `convert` / `process` 只有 `binding.name` + `binding.libraryUuid` 同时存在才会放置器件，否则跳过。`coreComponent`（核心器件）与 `description`（描述）只是文本记录与 AI 参考，不参与生成判断，不能代替 EDA 元件库绑定。
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
 - 0.6.0 起坐标限制到当前画布（逻辑尺寸 1920×1244，并给节点宽高留边）；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。`description` 会随 `powerBudgetApplyFlow` 保留。
 - 0.4.2 起，编辑器面板只读显示节点名称、类型与自动识别的所在地网络（`位于：...`）；位号、器件、输入/输出网络、参考地输入框已移除。`binding` 字段仍保留并参与导出、生成与回读，Agent 可直接写入；`位于` 由节点与地网络容器的位置实时计算，不写入数据。

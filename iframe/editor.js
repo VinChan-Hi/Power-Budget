@@ -51,6 +51,7 @@
 	const selectedNodeIds = new Set();
 	let selectedConnectionId = null;
 	let inspectorMode = 'tree';
+	let pbNodeInfoUndoRecorded = false;
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
 	const AI_REQUEST_MESSAGE_LIMIT = 24;
@@ -657,6 +658,7 @@
 			selectedNodeType.textContent = nodeTypeLabel(selectedNode.dataset.node);
 			pbRenderNodeLocation();
 			pbRenderNodeDescription();
+			pbRenderNodeInfoFields();
 		}
 		if (selectedConnection) {
 			const fromNode = diagram.querySelector(`.flow-node[data-node-id="${selectedConnection.dataset.from}"]`);
@@ -1530,6 +1532,123 @@
 		if (typeof stored === 'string' && stored.trim())
 			return stored.trim();
 		return (node.querySelector('.node-meta')?.textContent || '').trim();
+	}
+
+	function pbNodeCoreComponent(node) {
+		if (!node)
+			return '';
+		return String(node.dataset.coreComponent || '').trim();
+	}
+
+	function pbRenderNodeBindingStatus() {
+		const status = document.querySelector('#node-binding-status');
+		if (!status)
+			return;
+		const node = selectedNodeId ? pbNode(selectedNodeId) : null;
+		if (!node) {
+			status.textContent = '';
+			status.hidden = true;
+			status.classList.remove('is-bound');
+			return;
+		}
+		const binding = pbBindingOf(node);
+		const name = String(binding.name || '').trim();
+		const libraryUuid = String(binding.libraryUuid || '').trim();
+		const designator = String(binding.designator || '').trim();
+		const coreComponent = pbNodeCoreComponent(node);
+		let text = '';
+		if (name && libraryUuid) {
+			text = `已绑定 EDA 元件库：${designator ? `${designator} · ` : ''}${name}（可用于生成原理图）`;
+			if (coreComponent && coreComponent !== name)
+				text += `；「核心器件」当前为手动备注，生成原理图仍使用已绑定器件。`;
+		}
+		else if (name) {
+			text = `已填写器件名「${name}」，但尚未完成 EDA 元件库绑定；生成原理图前请在下方「元件库检索」点击具体器件。`;
+		}
+		else {
+			text = '尚未绑定 EDA 元件库器件；生成原理图前请在下方「元件库检索」搜索并点击具体器件。「核心器件」和「描述」用于记录与 AI 分析，不会代替真实库绑定。';
+		}
+		status.textContent = text;
+		status.hidden = false;
+		status.classList.toggle('is-bound', Boolean(name && libraryUuid));
+	}
+
+	function pbRenderNodeInfoFields() {
+		const node = selectedNodeId ? pbNode(selectedNodeId) : null;
+		const coreInput = document.querySelector('#node-core-component');
+		const descriptionInput = document.querySelector('#node-description-input');
+		if (coreInput)
+			coreInput.value = node ? pbNodeCoreComponent(node) : '';
+		if (descriptionInput)
+			descriptionInput.value = node ? pbNodeDescription(node) : '';
+		pbRenderNodeBindingStatus();
+	}
+
+	function pbBeginNodeInfoEdit() {
+		if (pbNodeInfoUndoRecorded)
+			return;
+		snapshot();
+		pbNodeInfoUndoRecorded = true;
+	}
+
+	function pbHandleNodeCoreComponentInput(input) {
+		const node = pbNode(selectedNodeId);
+		if (!node || !input)
+			return;
+		const value = String(input.value || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+		if (value === pbNodeCoreComponent(node))
+			return;
+		pbBeginNodeInfoEdit();
+		if (value)
+			node.dataset.coreComponent = value;
+		else
+			delete node.dataset.coreComponent;
+		saveScene();
+		pbMarkDirty();
+	}
+
+	function pbHandleNodeDescriptionInput(input) {
+		const node = pbNode(selectedNodeId);
+		if (!node || !input)
+			return;
+		const value = String(input.value || '').slice(0, 200);
+		if (value === pbNodeDescription(node))
+			return;
+		pbBeginNodeInfoEdit();
+		node.dataset.description = value;
+		pbApplyNodeDescription(node, value);
+		pbRenderNodeDescription();
+		saveScene();
+		pbMarkDirty();
+	}
+
+	function pbCommitNodeInfoEdit(input) {
+		const node = pbNode(selectedNodeId);
+		if (!node || !input) {
+			pbNodeInfoUndoRecorded = false;
+			return;
+		}
+		const value = String(input.value || '').trim().slice(0, 200);
+		input.value = value;
+		if (input.id === 'node-core-component') {
+			if (value !== pbNodeCoreComponent(node)) {
+				if (value)
+					node.dataset.coreComponent = value;
+				else
+					delete node.dataset.coreComponent;
+				saveScene();
+				pbMarkDirty();
+			}
+		}
+		else if (input.id === 'node-description-input' && value !== pbNodeDescription(node)) {
+			node.dataset.description = value;
+			pbApplyNodeDescription(node, value);
+			pbRenderNodeDescription();
+			saveScene();
+			pbMarkDirty();
+		}
+		pbNodeInfoUndoRecorded = false;
+		pbRenderNodeBindingStatus();
 	}
 
 	function pbApplyNodeDescription(node, description) {
@@ -3728,6 +3847,7 @@
 			role: node.role,
 			title: node.title,
 			description: node.description || '',
+			...(node.coreComponent ? { coreComponent: node.coreComponent } : {}),
 			status: node.status,
 			position: { x: node.x, y: node.y, width: node.width, height: node.height },
 			power: node.power,
@@ -3971,6 +4091,8 @@
 			};
 			if (node.description)
 				entry.description = String(node.description);
+			if (node.coreComponent)
+				entry.coreComponent = String(node.coreComponent);
 			if (node.power && typeof node.power === 'object' && Object.keys(node.power).length)
 				entry.power = JSON.parse(JSON.stringify(node.power));
 			return entry;
@@ -4831,6 +4953,10 @@
 				? String(raw.description || '').trim()
 				: (sameExisting ? String(sameExisting.description || '').trim() : '');
 			description = description.slice(0, 200);
+			let coreComponent = raw.coreComponent !== undefined
+				? String(raw.coreComponent || '').trim()
+				: (sameExisting ? String(sameExisting.coreComponent || '').trim() : '');
+			coreComponent = coreComponent.slice(0, 200);
 			const rawWidth = pbAgentFiniteNumber(raw.width);
 			const rawHeight = pbAgentFiniteNumber(raw.height);
 			const width = Math.max(15, Math.min(900, rawWidth !== undefined ? rawWidth : (sameExisting?.width || defaults.width)));
@@ -4889,6 +5015,8 @@
 				&& Number(sameExisting.width) === Number(width)
 				&& Number(sameExisting.height) === Number(height));
 			const node = { id, role, title, description, x, y, width, height, status };
+			if (coreComponent)
+				node.coreComponent = coreComponent;
 			if (power && Object.keys(power).length)
 				node.power = power;
 			if (binding && Object.keys(binding).length)
@@ -5387,9 +5515,9 @@
 			if (warningsElement) {
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
-				warningsElement.textContent = '当前流程图没有已绑定器件（需 binding.name + binding.libraryUuid）的节点，无法生成到原理图。';
+				warningsElement.textContent = '当前流程图没有已绑定到 EDA 元件库的节点，无法生成到原理图。请在节点右侧「元件库检索」搜索并点击具体器件；「核心器件」和「描述」仅用于记录与 AI 分析，不会代替库绑定。';
 			}
-			notify('当前流程图没有已绑定器件的节点');
+			notify('当前流程图没有已绑定 EDA 元件库的节点');
 			return;
 		}
 		const prepared = await pbAiPrepareSchematicActionTarget(target, warningsElement);
@@ -8780,11 +8908,13 @@
 	function pbGraph() {
 		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')].map((node) => {
 			const matrix = node.transform.baseVal.consolidate()?.matrix;
+			const coreComponent = pbNodeCoreComponent(node);
 			return {
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
 				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
 				description: pbNodeDescription(node),
+				...(coreComponent ? { coreComponent } : {}),
 				x: Math.round(matrix?.e || 0),
 				y: Math.round(matrix?.f || 0),
 				width: Number(node.dataset.width) || undefined,
@@ -8877,6 +9007,10 @@
 			group.innerHTML = restoredSvg || definition.shape;
 			const description = node.description !== undefined ? node.description : pbNodeDescription(group);
 			group.dataset.description = String(description || '');
+			// 老数据只有 binding.name 时回填为核心器件，让节点选型在面板中可见；不覆盖已手动填写的值。
+			const coreComponent = String(node.coreComponent || node.binding?.name || '').trim().slice(0, 200);
+			if (coreComponent)
+				group.dataset.coreComponent = coreComponent;
 
 			if (node.role === 'ground') {
 				const box = group.querySelector('.network-box');
@@ -9020,6 +9154,7 @@
 			info.textContent = '未关联：在原理图里选中一段电路或矩形框后点「读取 EDA 当前选区」';
 		}
 		pbRenderCircuitPreview(circuit);
+		pbRenderNodeBindingStatus();
 	}
 
 	function pbCircuitSummary(circuit) {
@@ -9107,7 +9242,11 @@
 					symbolLibraryUuid: item.symbolLibraryUuid,
 					designator: binding.designator || 'U?',
 				});
+				node.dataset.coreComponent = String(item.name || '').trim().slice(0, 200);
+				saveScene();
+				pbMarkDirty();
 				pbRenderBindingFields();
+				pbRenderNodeInfoFields();
 				pbLog(`节点已绑定器件：${item.name}`);
 			});
 			pbResults.append(button);
@@ -11016,6 +11155,28 @@
 	powerInspectorPanel?.addEventListener('change', pbPowerPanelChange);
 	powerInspectorPanel?.addEventListener('click', pbPowerPanelClick);
 	powerInspectorPanel?.addEventListener('keydown', pbPowerPanelKeydown);
+	const nodeCoreComponentInput = document.querySelector('#node-core-component');
+	const nodeDescriptionInput = document.querySelector('#node-description-input');
+	for (const input of [nodeCoreComponentInput, nodeDescriptionInput]) {
+		input?.addEventListener('focus', () => {
+			pbNodeInfoUndoRecorded = false;
+		});
+		input?.addEventListener('change', (event) => {
+			pbCommitNodeInfoEdit(event.target);
+		});
+	}
+	nodeCoreComponentInput?.addEventListener('input', (event) => {
+		pbHandleNodeCoreComponentInput(event.target);
+	});
+	nodeCoreComponentInput?.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			event.target.blur();
+		}
+	});
+	nodeDescriptionInput?.addEventListener('input', (event) => {
+		pbHandleNodeDescriptionInput(event.target);
+	});
 	const signalInspectorPanel = document.querySelector('#pb-signal-panel');
 	signalInspectorPanel?.addEventListener('change', pbSignalPanelChange);
 	signalInspectorPanel?.addEventListener('keydown', pbSignalPanelKeydown);

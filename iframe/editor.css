@@ -1061,6 +1061,9 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 .node-location-value.is-empty { color: #a0aab7; font-weight: 500; }
 .node-description { margin-top: 3px; overflow: hidden; color: #8a96a5; font-size: 9.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .node-description[hidden] { display: none; }
+.node-binding-status { margin-top: 2px; }
+.node-binding-status.is-bound { color: #3f7c57; }
+#node-description-input { min-height: 62px; line-height: 1.5; resize: vertical; }
 #text-description-field[hidden] { display: none; }
 
 /* ================= 流程图管理 ================= */
