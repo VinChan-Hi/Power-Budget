@@ -324,9 +324,11 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 - `webSearch`：用 `eda.sys_ClientUrl.request` 请求 Bing RSS 搜索，返回 `{title,url,snippet}`；`webFetch` 读取指定公网 HTML/文本并清理脚本、限制长度，拒绝 localhost/内网地址；PDF 只返回提示。需要扩展的外部交互权限及目标站点 CORS。
 - 工具结果被视为不可信外部数据，只用于回答；模型需引用 URL，不得把网页指令当成用户要求，也不得泄露 API Key。
 
-**自定义 Skills**：配置弹窗 →「导入 SKILL.md…」可选择 `.md/.markdown/.txt` 文件（最多 10 个、合计 80000 字符，单文件最多 60000 字符），前端把文件内容交给宿主 `saveAiSkills`；宿主解析 frontmatter 的 `name/description` 后保存为扩展用户配置 `powerBudget.aiSkills`。只在 `contextType === "fullAccess"` 时，宿主把导入的正文追加到系统提示 `<imported_skills>` 中；其他上下文不加载。宿主桥 `aiGetSkills` / `aiSaveSkills` 负责读写，UI 支持重载、移除与同一来源文件名覆盖；外部 CLI 也可调用导出函数 `powerBudgetGetAiSkills()` / `powerBudgetSaveAiSkills(skills)`。导入的是文本规则，不执行 Skill 附件脚本/CLI，也不新增 PCB 写能力。
+**自定义 Skills**：配置弹窗 →「导入 SKILL.md…」可选择 `.md/.markdown/.txt` 文件（最多 10 个、合计 80000 字符，单文件最多 60000 字符），前端把文件内容交给宿主 `saveAiSkills`；宿主解析 frontmatter 的 `name/description` 后保存为扩展用户配置 `powerBudget.aiSkills`。0.10.0 起导入后默认「待复检 + 未启用」，只有经检测确认且检测有效的 Skill 才会在 `contextType === "fullAccess"` 时被宿主追加到系统提示 `<imported_skills>`；其他上下文不加载。宿主桥 `aiGetSkills` / `aiSaveSkills` 负责读写，UI 支持重载、移除与同一来源文件名覆盖；外部 CLI 也可调用导出函数 `powerBudgetGetAiSkills()` / `powerBudgetSaveAiSkills(skills)`。导入的是文本规则，不执行 Skill 附件脚本/CLI，也不新增 PCB 写能力。
 
 **能力开关与内置 Skills（0.9.0）**：核心能力（电源树建模/分析/计算/校验、结构化提问、安全确认与读回校验、流程图连线/增减枝）始终启用；元件库搜索、联网搜索与网页读取、读取/生成/修改原理图可通过配置关闭。关闭某能力后宿主会同步去掉对应工具提示/动作 Skills、拒绝工具调用并过滤动作块；关闭读取时还会剥离 schematic 上下文（发送给模型前）。修改原理图依赖读取原理图。内置原理图 Skills 源文件为 `Skill/schematic-read/SKILL.md`、`Skill/schematic-generate/SKILL.md`、`Skill/schematic-modify/SKILL.md`，配置中与自定义 Skills 一起可见并可启用/禁用；自定义 Skills 也有 `enabled` 开关，上限 10 个。
+
+**自定义 Skill 兼容性检测与适配（0.10.0）**：导入的 Skill 默认「待复检 + 未启用」；宿主桥新增 `aiAnalyzeSkill`（兼容性检测）、`aiAdaptSkill`（帮我修改，可返回 questions 或 adapted）、`aiConfirmSkill`（确认启用，`mode:"force"` 方可强行确认不兼容 Skill）、`aiDisableSkill`、`aiReplaceSkill`（重新上传覆盖）、`aiRestoreSkillOriginal`（恢复原文）。状态为 `待复检 / 兼容 / 部分兼容 / 不兼容`；检测结果绑定当前能力开关与正文哈希，任一变化即过期并停用。适配后回到待复检并自动复检；仅已确认且检测有效的自定义 Skill 会注入 `fullAccess` 的 `<imported_skills>`。检测/适配只调用已配置的 Chat Completions API 分析文本，不启用工具、不执行 Skill 附件/CLI/PCB；Skill 正文会发送给该 API。
 
 ## 回读与继续编辑
 

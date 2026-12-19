@@ -83,6 +83,12 @@
 			description: '基于当前原理图快照，经确认后修改器件属性、位号、坐标、导线或网络标记。',
 		},
 	];
+	const AI_SKILL_COMPATIBILITY_LABELS = {
+		pending: '待复检',
+		compatible: '兼容',
+		partial: '部分兼容',
+		incompatible: '不兼容',
+	};
 	const AI_CONTEXT_LABELS = {
 		agentFlow: '分析与绘电源树',
 		schematicFlow: '仅电源分析',
@@ -152,6 +158,8 @@
 	let pbAiConfigSaving = false;
 	let pbAiSkills = [];
 	let pbAiSkillsLoading = false;
+	let pbAiSkillBusy = null;
+	let pbAiSkillAdaptFlow = null;
 	let pbAiContextType = 'agentFlow';
 	let pbAiReferenceCasesPromise = null;
 	let pbAiMarkdownRenderer = null;
@@ -2488,6 +2496,221 @@
 		pbAiUpdateChatActions();
 	}
 
+	function pbAiSkillStatus(skill) {
+		const status = String(skill?.compatibilityStatus || '').trim();
+		return Object.prototype.hasOwnProperty.call(AI_SKILL_COMPATIBILITY_LABELS, status) ? status : 'pending';
+	}
+	function pbAiSkillStatusLabel(skill) {
+		return AI_SKILL_COMPATIBILITY_LABELS[pbAiSkillStatus(skill)];
+	}
+	function pbAiSkillFind(id) {
+		return pbAiSkills.find(item => String(item?.id || '') === String(id || ''));
+	}
+	function pbAiSkillReplaceInList(updated) {
+		if (!updated)
+			return;
+		const index = pbAiSkills.findIndex(item => String(item?.id || '') === String(updated.id || ''));
+		if (index >= 0)
+			pbAiSkills[index] = updated;
+		else
+			pbAiSkills.push(updated);
+		pbRenderAiSkillList();
+	}
+	function pbAiSkillSetBusy(id, action) {
+		pbAiSkillBusy = id ? { id: String(id), action: String(action || '') } : null;
+		pbRenderAiSkillList();
+	}
+	function pbAiSkillHasAdaptedContent(skill) {
+		return Boolean(skill && typeof skill.originalContent === 'string'
+			&& skill.originalContent && skill.originalContent !== skill.content);
+	}
+	function pbAiSkillIssueListNode(skill) {
+		const issues = Array.isArray(skill?.compatibilityIssues) ? skill.compatibilityIssues : [];
+		if (!issues.length)
+			return null;
+		const list = document.createElement('ul');
+		list.className = 'ai-skill-issues';
+		for (const issue of issues) {
+			const item = document.createElement('li');
+			if (issue?.severity === 'blocker')
+				item.classList.add('is-blocker');
+			const tag = document.createElement('span');
+			tag.className = 'ai-skill-issue-tag';
+			tag.textContent = issue?.severity === 'blocker' ? '冲突' : '隐患';
+			const title = document.createElement('span');
+			title.className = 'ai-skill-issue-title';
+			title.textContent = String(issue?.title || '问题');
+			item.append(tag, title);
+			if (issue?.detail) {
+				const detail = document.createElement('div');
+				detail.className = 'ai-skill-issue-detail';
+				detail.textContent = String(issue.detail);
+				item.append(detail);
+			}
+			list.append(item);
+		}
+		return list;
+	}
+	function pbAiSkillDetectionNode(skill) {
+		const status = pbAiSkillStatus(skill);
+		const box = document.createElement('div');
+		box.className = 'ai-skill-detection';
+		if (status === 'pending') {
+			const error = String(skill?.compatibilityError || '').trim();
+			box.classList.toggle('is-error', Boolean(error));
+			const hint = document.createElement('div');
+			hint.className = error ? 'ai-skill-summary' : 'ai-skill-detection-hint';
+			hint.textContent = error || '待复检：请先运行检测，确认这份 Skill 与当前预算助手能力兼容并确认后才会启用。';
+			box.append(hint);
+			return box;
+		}
+		const summary = document.createElement('div');
+		summary.className = 'ai-skill-summary';
+		summary.textContent = String(skill?.compatibilitySummary || '（未提供检测总结）');
+		box.append(summary);
+		const issues = pbAiSkillIssueListNode(skill);
+		if (issues)
+			box.append(issues);
+		if (skill?.confirmationMode === 'forced' || skill?.confirmedFromStatus === 'incompatible') {
+			const forcedNote = document.createElement('div');
+			forcedNote.className = 'ai-skill-adapt-note';
+			forcedNote.textContent = '你已强行确认此 Skill；原检测为「不兼容」，当前按「部分兼容」显示。';
+			box.append(forcedNote);
+		}
+		if (skill?.compatibilityError) {
+			const error = document.createElement('div');
+			error.className = 'ai-skill-adapt-note';
+			error.style.color = '#b24a4a';
+			error.textContent = String(skill.compatibilityError);
+			box.append(error);
+		}
+		return box;
+	}
+	function pbAiSkillAdaptNoteNode(skill) {
+		if (!skill?.adaptationSummary && !pbAiSkillHasAdaptedContent(skill))
+			return null;
+		const note = document.createElement('div');
+		note.className = 'ai-skill-adapt-note';
+		note.textContent = skill.adaptationSummary
+			? `最近一次适配：${skill.adaptationSummary}`
+			: '当前内容已经过预算助手适配；原始版本仍保留。';
+		return note;
+	}
+	function pbAiSkillActionButton(label, action, id, options = {}) {
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'ai-skill-action';
+		if (options.primary)
+			button.classList.add('is-primary');
+		if (options.danger)
+			button.classList.add('is-danger');
+		button.textContent = label;
+		button.dataset.aiSkillAction = action;
+		button.dataset.aiSkillId = String(id || '');
+		if (options.title)
+			button.title = options.title;
+		if (options.disabled)
+			button.disabled = true;
+		return button;
+	}
+	function pbAiSkillRenderCustomItem(skill) {
+		const status = pbAiSkillStatus(skill);
+		const busy = pbAiSkillBusy;
+		const busyHere = Boolean(busy && String(busy.id) === String(skill.id));
+		const busyAny = Boolean(busy);
+		const item = document.createElement('div');
+		item.className = 'ai-skill-item ai-skill-custom';
+		item.dataset.aiSkillId = String(skill.id || '');
+		if (busyHere)
+			item.classList.add('is-busy');
+		const head = document.createElement('div');
+		head.className = 'ai-skill-head';
+		const main = document.createElement('div');
+		main.className = 'ai-skill-item-main';
+		const name = document.createElement('div');
+		name.className = 'ai-skill-name';
+		name.textContent = skill.name || '未命名 Skill';
+		name.title = name.textContent;
+		const meta = document.createElement('div');
+		meta.className = 'ai-skill-meta';
+		meta.textContent = [skill.source || '', `${Number(skill.chars) || String(skill.content || '').length} 字符`, skill.description || ''].filter(Boolean).join(' · ');
+		meta.title = meta.textContent;
+		main.append(name, meta);
+		const flags = document.createElement('div');
+		flags.className = 'ai-skill-flags';
+		const statusBadge = document.createElement('span');
+		statusBadge.className = `ai-skill-status is-${status}`;
+		statusBadge.textContent = pbAiSkillStatusLabel(skill);
+		const enabledBadge = document.createElement('span');
+		enabledBadge.className = `ai-skill-enabled-badge${skill.enabled ? ' is-on' : ''}`;
+		enabledBadge.textContent = skill.enabled ? '已启用' : '未启用';
+		flags.append(statusBadge, enabledBadge);
+		head.append(main, flags);
+		const detection = pbAiSkillDetectionNode(skill);
+		const adaptNote = pbAiSkillAdaptNoteNode(skill);
+		const actions = document.createElement('div');
+		actions.className = 'ai-skill-actions';
+		if (status === 'pending') {
+			const analyzeLabel = busyHere && busy.action === 'analyze' ? '检测中…' : '运行检测';
+			actions.append(pbAiSkillActionButton(analyzeLabel, 'analyze', skill.id, {
+				primary: true,
+				disabled: busyAny,
+				title: '对照当前预算助手能力检测这份 Skill 的兼容性',
+			}));
+		}
+		else {
+			const adaptLabel = busyHere && busy.action === 'adapt' ? '修改中…' : '帮我修改（手输要求）';
+			actions.append(pbAiSkillActionButton(adaptLabel, 'adapt', skill.id, {
+				disabled: busyAny,
+				title: '输入修改要求，让预算助手按当前 Agent 能力修改 Skill',
+			}));
+			const reuploadLabel = busyHere && busy.action === 'reupload' ? '上传中…' : '重新上传';
+			actions.append(pbAiSkillActionButton(reuploadLabel, 'reupload', skill.id, {
+				disabled: busyAny,
+				title: '根据检测指出的问题修改后重新上传并覆盖当前 Skill',
+			}));
+			const confirmLabel = busyHere && busy.action === 'confirm' ? '确认中…' : '确认Skill';
+			actions.append(pbAiSkillActionButton(confirmLabel, 'confirm', skill.id, {
+				primary: true,
+				disabled: busyAny || Boolean(skill.enabled),
+				title: skill.enabled ? '已确认并启用' : '确认并启用这个 Skill',
+			}));
+			if (skill.enabled) {
+				const disableLabel = busyHere && busy.action === 'disable' ? '停用中…' : '停用';
+				actions.append(pbAiSkillActionButton(disableLabel, 'disable', skill.id, {
+					disabled: busyAny,
+					title: '停用此 Skill（保留检测结果，之后可再次确认启用）',
+				}));
+			}
+			if (pbAiSkillHasAdaptedContent(skill)) {
+				actions.append(pbAiSkillActionButton('查看差异', 'diff', skill.id, {
+					disabled: busyAny,
+					title: '查看导入原文与当前适配版本的差异',
+				}));
+				actions.append(pbAiSkillActionButton('恢复原文', 'restore', skill.id, {
+					disabled: busyAny,
+					danger: true,
+					title: '放弃适配版本，恢复导入时的原文',
+				}));
+			}
+		}
+		const spacer = document.createElement('span');
+		spacer.className = 'ai-skill-action-spacer';
+		actions.append(spacer);
+		const remove = pbAiSkillActionButton('移除', 'remove', skill.id, {
+			disabled: busyAny,
+			danger: true,
+			title: `移除 Skill：${skill.name || ''}`,
+		});
+		remove.classList.add('ai-skill-remove');
+		actions.append(remove);
+		item.append(head, detection);
+		if (adaptNote)
+			item.append(adaptNote);
+		item.append(actions);
+		return item;
+	}
+
 	function pbRenderAiSkillList() {
 		const list = document.querySelector('#ai-skill-list');
 		if (!list)
@@ -2532,50 +2755,16 @@
 		}
 		const customTitle = document.createElement('div');
 		customTitle.className = 'ai-skill-group-title';
-		customTitle.textContent = '我的 Skills（自定义，仅「完全权限」生效）';
+		customTitle.textContent = '我的 Skills（自定义，仅「完全权限」生效；待复检不能启用）';
 		list.append(customTitle);
 		if (!pbAiSkills.length) {
 			const empty = document.createElement('div');
 			empty.className = 'ai-skill-empty';
-			empty.textContent = '尚未导入自定义 Skill。可导入 SKILL.md 或 Markdown 技能说明；仅在「完全权限」生效。';
+			empty.textContent = '尚未导入自定义 Skill。导入后先为「待复检」，运行检测并确认后才会交给预算助手。';
 			list.append(empty);
 		}
-		for (const skill of pbAiSkills) {
-			const item = document.createElement('div');
-			item.className = 'ai-skill-item';
-			if (skill.enabled === false)
-				item.classList.add('is-disabled');
-			const main = document.createElement('div');
-			main.className = 'ai-skill-item-main';
-			const name = document.createElement('div');
-			name.className = 'ai-skill-name';
-			name.textContent = skill.name || '未命名 Skill';
-			name.title = name.textContent;
-			const meta = document.createElement('div');
-			meta.className = 'ai-skill-meta';
-			meta.textContent = [skill.source || '', `${Number(skill.chars) || String(skill.content || '').length} 字符`, skill.description || ''].filter(Boolean).join(' · ');
-			meta.title = meta.textContent;
-			main.append(name, meta);
-			const toggle = document.createElement('label');
-			toggle.className = 'ai-skill-toggle';
-			toggle.title = `启用/停用 Skill：${skill.name || skill.source || ''}`;
-			const input = document.createElement('input');
-			input.type = 'checkbox';
-			input.dataset.aiSkillEnabled = String(skill.id || '');
-			input.checked = skill.enabled !== false;
-			input.setAttribute('aria-label', `启用 Skill：${skill.name || skill.source || ''}`);
-			const toggleText = document.createElement('span');
-			toggleText.textContent = '启用';
-			toggle.append(input, toggleText);
-			const remove = document.createElement('button');
-			remove.type = 'button';
-			remove.className = 'ai-skill-remove';
-			remove.dataset.aiSkillRemove = String(skill.id || '');
-			remove.textContent = '移除';
-			remove.title = `移除 Skill：${skill.name || ''}`;
-			item.append(main, toggle, remove);
-			list.append(item);
-		}
+		for (const skill of pbAiSkills)
+			list.append(pbAiSkillRenderCustomItem(skill));
 		pbAiSyncCapabilityControls();
 	}
 
@@ -2602,7 +2791,7 @@
 		const files = [...(input?.files || [])];
 		if (input)
 			input.value = '';
-		if (!files.length || pbAiSkillsLoading)
+		if (!files.length || pbAiSkillsLoading || pbAiSkillBusy)
 			return;
 		pbAiConfigError('');
 		if (files.length + pbAiSkills.length > 10) {
@@ -2639,14 +2828,14 @@
 			for (const item of incoming) {
 				const index = merged.findIndex(skill => skill.source && skill.source === item.source);
 				if (index >= 0)
-					merged[index] = { ...item, enabled: merged[index].enabled !== false };
+					merged[index] = item;
 				else
 					merged.push(item);
 			}
 			const saved = await pbRequest('aiSaveSkills', { skills: merged });
 			pbAiSkills = Array.isArray(saved) ? saved : [];
 			pbRenderAiSkillList();
-			notify(`已导入 ${incoming.length} 个 Skill（仅「完全权限」生效）`);
+			notify(`已导入 ${incoming.length} 个 Skill；当前为待复检，请运行检测后再确认启用。`);
 		}
 		catch (error) {
 			pbAiConfigError(String(error?.message || error));
@@ -2657,14 +2846,16 @@
 	}
 
 	async function pbRemoveAiSkill(id) {
-		const skill = pbAiSkills.find(item => String(item.id || '') === String(id || ''));
-		if (!skill || pbAiSkillsLoading)
+		const skill = pbAiSkillFind(id);
+		if (!skill || pbAiSkillsLoading || pbAiSkillBusy)
 			return;
 		pbAiConfigError('');
 		pbAiSkillsLoading = true;
 		try {
 			const saved = await pbRequest('aiSaveSkills', { skills: pbAiSkills.filter(item => String(item.id || '') !== String(id || '')) });
 			pbAiSkills = Array.isArray(saved) ? saved : [];
+			if (pbAiSkillAdaptFlow && String(pbAiSkillAdaptFlow.id) === String(id || ''))
+				pbAiSkillAdaptFlow = null;
 			pbRenderAiSkillList();
 			notify(`已移除 Skill：${skill.name || '未命名 Skill'}`);
 		}
@@ -2676,47 +2867,528 @@
 		}
 	}
 
-	async function pbSetAiSkillEnabled(id, enabled) {
-		if (pbAiSkillsLoading)
+	function pbAiSkillDialogError(message) {
+		const error = document.querySelector('#ai-skill-modal-error');
+		if (!error)
 			return;
-		const skill = pbAiSkills.find(item => String(item.id || '') === String(id || ''));
-		if (!skill)
+		error.textContent = String(message || '');
+		error.hidden = !message;
+	}
+
+	function pbAiSkillDialogClose() {
+		const modal = document.querySelector('#ai-skill-modal');
+		if (!modal)
 			return;
-		pbAiConfigError('');
-		pbAiSkillsLoading = true;
+		modal.hidden = true;
+		pbAiSkillAdaptFlow = null;
+		const title = document.querySelector('#ai-skill-modal-title');
+		const body = document.querySelector('#ai-skill-modal-body');
+		const actions = document.querySelector('#ai-skill-modal-actions');
+		if (title)
+			title.textContent = 'Skill';
+		body?.replaceChildren();
+		actions?.replaceChildren();
+		pbAiSkillDialogError('');
+	}
+
+	function pbAiSkillOpenDialog({ title, buildBody, actions }) {
+		const modal = document.querySelector('#ai-skill-modal');
+		const titleNode = document.querySelector('#ai-skill-modal-title');
+		const body = document.querySelector('#ai-skill-modal-body');
+		const actionsNode = document.querySelector('#ai-skill-modal-actions');
+		if (!modal || !titleNode || !body || !actionsNode)
+			return;
+		titleNode.textContent = String(title || 'Skill');
+		body.replaceChildren();
+		actionsNode.replaceChildren();
+		pbAiSkillDialogError('');
+		if (typeof buildBody === 'function')
+			buildBody(body);
+		for (const action of actions || []) {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = action.primary ? 'primary-button' : 'secondary-button';
+			button.textContent = action.label;
+			if (action.title)
+				button.title = action.title;
+			if (action.disabled)
+				button.disabled = true;
+			button.addEventListener('click', () => {
+				Promise.resolve(action.onClick?.(button)).catch((error) => {
+					pbAiSkillDialogError(String(error?.message || error));
+				});
+			});
+			actionsNode.append(button);
+		}
+		modal.hidden = false;
+		window.setTimeout(() => {
+			(body.querySelector('textarea, input[type="file"]') || actionsNode.querySelector('button'))?.focus?.();
+		}, 0);
+	}
+
+	function pbAiSkillAppendDetectionSection(body, skill, heading = '当前检测结果') {
+		const section = document.createElement('div');
+		section.className = 'ai-skill-dialog-section';
+		const title = document.createElement('h4');
+		title.textContent = heading;
+		section.append(title, pbAiSkillDetectionNode(skill));
+		body.append(section);
+	}
+
+	function pbAiSkillOpenMessageDialog(title, message) {
+		pbAiSkillOpenDialog({
+			title,
+			buildBody(body) {
+				const text = document.createElement('p');
+				text.textContent = String(message || '');
+				body.append(text);
+			},
+			actions: [{ label: '知道了', primary: true, onClick: pbAiSkillDialogClose }],
+		});
+	}
+
+	function pbAiSkillOpenErrorDialog(title, message) {
+		pbAiSkillOpenMessageDialog(title, message);
+	}
+
+	async function pbAiSkillRunAnalysis(id, options = {}) {
+		if (pbAiSkillBusy || !pbAiSkillFind(id))
+			return null;
+		pbAiSkillSetBusy(id, 'analyze');
 		try {
-			const next = pbAiSkills.map(item => String(item.id || '') === String(id || '') ? { ...item, enabled: Boolean(enabled) } : item);
-			const saved = await pbRequest('aiSaveSkills', { skills: next });
-			pbAiSkills = Array.isArray(saved) ? saved : next;
-			pbRenderAiSkillList();
-			notify(`${enabled ? '已启用' : '已停用'} Skill：${skill.name || '未命名 Skill'}`);
+			const updated = await pbRequest('aiAnalyzeSkill', { id: String(id) }, 300000);
+			pbAiSkillReplaceInList(updated);
+			if (!options.quiet)
+				notify(`检测完成：${pbAiSkillStatusLabel(updated)}`);
+			return updated;
 		}
 		catch (error) {
-			pbAiConfigError(String(error?.message || error));
-			pbRenderAiSkillList();
+			const target = pbAiSkillFind(id);
+			if (target)
+				target.compatibilityError = String(error?.message || error);
+			pbAiSkillSetBusy('', '');
+			notify(`检测失败：${String(error?.message || error)}`);
+			return null;
 		}
 		finally {
-			pbAiSkillsLoading = false;
+			if (pbAiSkillBusy && String(pbAiSkillBusy.id) === String(id) && pbAiSkillBusy.action === 'analyze')
+				pbAiSkillSetBusy('', '');
+		}
+	}
+
+	async function pbAiSkillConfirmRequest(id, mode) {
+		if (pbAiSkillBusy)
+			return;
+		pbAiSkillSetBusy(id, 'confirm');
+		try {
+			const updated = await pbRequest('aiConfirmSkill', { id: String(id), mode: String(mode || '') }, 60000);
+			pbAiSkillReplaceInList(updated);
+			if (updated?.confirmationMode === 'forced')
+				notify('已强行确认并启用 Skill（按部分兼容显示）');
+			else if (pbAiSkillStatus(updated) === 'partial')
+				notify('已忽略隐患并确认启用 Skill（部分兼容）');
+			else
+				notify('已确认并启用 Skill');
+		}
+		catch (error) {
+			pbAiSkillSetBusy('', '');
+			pbAiSkillOpenErrorDialog('确认 Skill 失败', String(error?.message || error));
+		}
+		finally {
+			pbAiSkillSetBusy('', '');
+		}
+	}
+
+	function pbAiSkillOpenConfirmDialog(id) {
+		const skill = pbAiSkillFind(id);
+		if (!skill)
+			return;
+		const status = pbAiSkillStatus(skill);
+		if (status === 'pending') {
+			notify('待复检的 Skill 不能启用，请先运行检测。');
+			return;
+		}
+		const incompatible = status === 'incompatible';
+		const partial = status === 'partial';
+		pbAiSkillOpenDialog({
+			title: '确认Skill',
+			buildBody(body) {
+				pbAiSkillAppendDetectionSection(body, skill, incompatible ? '检测结果：不兼容' : partial ? '检测结果：部分兼容' : '检测结果：兼容');
+				const text = document.createElement('p');
+				if (incompatible)
+					text.textContent = '检测为不兼容：核心步骤可能依赖当前预算助手无法执行的能力。如果影响可接受，可强行确认；确认后将按「部分兼容」显示并启用，相关步骤可能仍需人工或外部 Agent 完成。';
+				else if (partial)
+					text.textContent = '检测为部分兼容：以下小隐患可以忽略并确认启用，也可以先让预算助手按当前 Agent 能力修改 Skill。';
+				else
+					text.textContent = '预算助手判断这份 Skill 与当前能力兼容。确认后会将它交给预算助手，仅在「完全权限」上下文中生效；需要时也可继续让我修改。';
+				body.append(text);
+			},
+			actions: [
+				{ label: '取消', onClick: pbAiSkillDialogClose },
+				...((incompatible || partial) ? [{
+					label: '让 Agent 修改',
+					onClick() {
+						pbAiSkillDialogClose();
+						pbAiSkillOpenAdaptDialog(id, incompatible
+							? '请根据检测指出的不兼容问题修复 Skill，保留原 Skill 的核心目标、安全要求与用户确认要求，并适配当前预算助手的实际能力。'
+							: '请根据检测指出的小隐患修正 Skill，保留原 Skill 的核心目标、安全要求与用户确认要求，并适配当前预算助手的实际能力。');
+					},
+				}] : []),
+				{
+					label: incompatible ? '仍然强行确认' : partial ? '忽略并确认' : '确认启用',
+					primary: true,
+					onClick() {
+						pbAiSkillDialogClose();
+						void pbAiSkillConfirmRequest(id, incompatible ? 'force' : partial ? 'partial' : 'compatible');
+					},
+				},
+			],
+		});
+	}
+
+	function pbAiSkillOpenAdaptDialog(id, prefill = '') {
+		const skill = pbAiSkillFind(id);
+		if (!skill)
+			return;
+		pbAiSkillOpenDialog({
+			title: `帮我修改 Skill：${skill.name || '未命名 Skill'}`,
+			buildBody(body) {
+				if (pbAiSkillStatus(skill) !== 'pending')
+					pbAiSkillAppendDetectionSection(body, skill, '上次检测结果');
+				const hint = document.createElement('p');
+				hint.textContent = '可以手动输入修改要求；留空时，预算助手会按上次检测结果与当前能力做接口适配。修改过程中如有必要，预算助手会先向你提问；修改完成后会自动重新检测。';
+				body.append(hint);
+				const label = document.createElement('label');
+				label.className = 'ai-skill-question';
+				label.textContent = '修改要求（可手输，可留空）';
+				const textarea = document.createElement('textarea');
+				textarea.id = 'ai-skill-adapt-instruction';
+				textarea.rows = 4;
+				textarea.placeholder = '例如：把无法执行的 CLI/脚本步骤改成人工步骤；保留原有保护阈值；不要生成 PCB。';
+				textarea.value = String(prefill || '');
+				label.append(textarea);
+				body.append(label);
+			},
+			actions: [
+				{ label: '取消', onClick: pbAiSkillDialogClose },
+				{
+					label: '开始修改',
+					primary: true,
+					onClick() {
+						const value = String(document.querySelector('#ai-skill-adapt-instruction')?.value || '').trim();
+						if (value.length > 4000)
+							throw new Error('修改要求不能超过 4000 字符');
+						pbAiSkillDialogClose();
+						void pbAiSkillStartAdapt(id, value, [], 0);
+					},
+				},
+			],
+		});
+	}
+
+	function pbAiSkillOpenQuestionsDialog(questions) {
+		const flow = pbAiSkillAdaptFlow;
+		if (!flow || !questions?.length)
+			return;
+		pbAiSkillOpenDialog({
+			title: '预算助手需要确认',
+			buildBody(body) {
+				const hint = document.createElement('p');
+				hint.textContent = '预算助手在修改前需要确认以下信息。请回答后继续；也可以取消本次修改，Skill 不会被改动。';
+				body.append(hint);
+				questions.forEach((question, index) => {
+					const label = document.createElement('label');
+					label.className = 'ai-skill-question';
+					label.textContent = question;
+					const textarea = document.createElement('textarea');
+					textarea.dataset.aiSkillAnswer = String(index);
+					textarea.rows = 2;
+					textarea.placeholder = '填写你的回答…';
+					label.append(textarea);
+					body.append(label);
+				});
+			},
+			actions: [
+				{
+					label: '取消',
+					onClick() {
+						pbAiSkillAdaptFlow = null;
+						pbAiSkillDialogClose();
+					},
+				},
+				{
+					label: '提交回答',
+					primary: true,
+					onClick() {
+						const answers = [...document.querySelectorAll('#ai-skill-modal textarea[data-ai-skill-answer]')]
+							.map(item => String(item.value || '').trim());
+						if (answers.some(answer => !answer))
+							throw new Error('请回答所有问题，或点击取消结束本次修改。');
+						if (flow.rounds >= 4)
+							throw new Error('预算助手已追问多轮；请点击取消后重新描述修改要求。');
+						const nextClarifications = [
+							...flow.clarifications,
+							...questions.map((question, index) => ({ question, answer: answers[index] })),
+						];
+						pbAiSkillDialogClose();
+						void pbAiSkillStartAdapt(flow.id, flow.instruction, nextClarifications, flow.rounds + 1);
+					},
+				},
+			],
+		});
+	}
+
+	async function pbAiSkillStartAdapt(id, instruction, clarifications, rounds) {
+		if (pbAiSkillBusy)
+			return;
+		pbAiSkillAdaptFlow = null;
+		pbAiSkillSetBusy(id, 'adapt');
+		try {
+			const result = await pbRequest('aiAdaptSkill', {
+				id: String(id),
+				instruction: String(instruction || ''),
+				clarifications: Array.isArray(clarifications) ? clarifications : [],
+			}, 360000);
+			if (result?.kind === 'questions') {
+				pbAiSkillAdaptFlow = {
+					id: String(id),
+					instruction: String(instruction || ''),
+					clarifications: Array.isArray(clarifications) ? clarifications : [],
+					rounds: Number(rounds) || 0,
+				};
+				pbAiSkillSetBusy('', '');
+				pbAiSkillOpenQuestionsDialog(result.questions || []);
+				return;
+			}
+			if (result?.kind === 'adapted' && result.skill) {
+				pbAiSkillReplaceInList(result.skill);
+				pbAiSkillSetBusy('', '');
+				notify('预算助手已完成修改，正在重新检测…');
+				const updated = await pbAiSkillRunAnalysis(id, { quiet: true });
+				if (updated)
+					notify(`预算助手已修改 Skill；复检结果：${pbAiSkillStatusLabel(updated)}`);
+				return;
+			}
+			throw new Error('预算助手返回了无法识别的修改结果。');
+		}
+		catch (error) {
+			pbAiSkillSetBusy('', '');
+			pbAiSkillOpenErrorDialog('修改 Skill 失败', String(error?.message || error));
+		}
+		finally {
+			if (pbAiSkillBusy && String(pbAiSkillBusy.id) === String(id) && pbAiSkillBusy.action === 'adapt')
+				pbAiSkillSetBusy('', '');
+		}
+	}
+
+	function pbAiSkillOpenReuploadDialog(id) {
+		const skill = pbAiSkillFind(id);
+		if (!skill)
+			return;
+		pbAiSkillOpenDialog({
+			title: '重新上传 Skill',
+			buildBody(body) {
+				if (pbAiSkillStatus(skill) !== 'pending')
+					pbAiSkillAppendDetectionSection(body, skill, '当前检测指出的冲突 / 需要修改的部分');
+				const hint = document.createElement('p');
+				hint.textContent = '请先根据检测结论修正你的 SKILL.md，再选择新文件。上传后会覆盖当前 Skill、清空旧检测结果，并自动重新运行检测；旧适配版本不会保留。';
+				body.append(hint);
+				const current = document.createElement('p');
+				current.textContent = `当前来源：${skill.source || '—'}`;
+				body.append(current);
+				const label = document.createElement('label');
+				label.className = 'ai-skill-upload-field';
+				label.textContent = '选择新的 SKILL.md / Markdown / 文本文件';
+				const input = document.createElement('input');
+				input.type = 'file';
+				input.id = 'ai-skill-reupload-file';
+				input.accept = '.md,.markdown,.txt,text/markdown,text/plain';
+				input.addEventListener('change', () => pbAiSkillDialogError(''));
+				label.append(input);
+				body.append(label);
+			},
+			actions: [
+				{ label: '取消', onClick: pbAiSkillDialogClose },
+				{
+					label: '重新上传并检测',
+					primary: true,
+					async onClick() {
+						const input = document.querySelector('#ai-skill-reupload-file');
+						const file = input?.files?.[0];
+						if (!file) {
+							throw new Error('请先选择一个 SKILL.md / Markdown 文件。');
+						}
+						if (!/\.(?:md|markdown|txt)$/i.test(file.name))
+							throw new Error(`只支持 .md / .markdown / .txt 文件：${file.name}`);
+						if (file.size > 240000)
+							throw new Error(`文件「${file.name}」过大（上限 60000 字符），请精简后再上传`);
+						const content = await file.text();
+						if (!content.trim())
+							throw new Error(`文件「${file.name}」没有内容`);
+						pbAiSkillDialogClose();
+						void pbAiSkillReplaceRequest(id, file.name, content);
+					},
+				},
+			],
+		});
+	}
+
+	async function pbAiSkillReplaceRequest(id, source, content) {
+		if (pbAiSkillBusy)
+			return;
+		pbAiSkillSetBusy(id, 'reupload');
+		try {
+			const updated = await pbRequest('aiReplaceSkill', { id: String(id), source: String(source || ''), content: String(content || '') }, 60000);
+			pbAiSkillReplaceInList(updated);
+			pbAiSkillSetBusy('', '');
+			notify('已重新上传 Skill，正在重新检测…');
+			const detected = await pbAiSkillRunAnalysis(id, { quiet: true });
+			if (detected)
+				notify(`Skill 已重新上传并检测：${pbAiSkillStatusLabel(detected)}`);
+		}
+		catch (error) {
+			pbAiSkillSetBusy('', '');
+			pbAiSkillOpenErrorDialog('重新上传失败', String(error?.message || error));
+		}
+		finally {
+			if (pbAiSkillBusy && String(pbAiSkillBusy.id) === String(id) && pbAiSkillBusy.action === 'reupload')
+				pbAiSkillSetBusy('', '');
+		}
+	}
+
+	async function pbAiSkillDisableRequest(id) {
+		if (pbAiSkillBusy)
+			return;
+		pbAiSkillSetBusy(id, 'disable');
+		try {
+			const updated = await pbRequest('aiDisableSkill', { id: String(id) }, 60000);
+			pbAiSkillReplaceInList(updated);
+			notify('已停用 Skill（检测结果保留）');
+		}
+		catch (error) {
+			pbAiSkillSetBusy('', '');
+			pbAiSkillOpenErrorDialog('停用 Skill 失败', String(error?.message || error));
+		}
+		finally {
+			pbAiSkillSetBusy('', '');
+		}
+	}
+
+	function pbAiSkillOpenDiffDialog(id) {
+		const skill = pbAiSkillFind(id);
+		if (!skill || !pbAiSkillHasAdaptedContent(skill)) {
+			notify('当前 Skill 没有适配版本可比较。');
+			return;
+		}
+		pbAiSkillOpenDialog({
+			title: `Skill 差异：${skill.name || '未命名 Skill'}`,
+			buildBody(body) {
+				const hint = document.createElement('p');
+				hint.textContent = '左侧为导入时的原文，右侧为预算助手适配后的当前正文。适配只做接口对齐，不代表已经实际执行过 Skill。';
+				body.append(hint);
+				const grid = document.createElement('div');
+				grid.className = 'ai-skill-diff-grid';
+				for (const [label, text] of [['导入原文', skill.originalContent], ['当前适配版本', skill.content]]) {
+					const box = document.createElement('div');
+					box.className = 'ai-skill-diff-box';
+					const heading = document.createElement('h4');
+					heading.textContent = label;
+					const pre = document.createElement('pre');
+					pre.className = 'ai-skill-diff-pre';
+					pre.textContent = String(text || '');
+					box.append(heading, pre);
+					grid.append(box);
+				}
+				body.append(grid);
+			},
+			actions: [
+				{ label: '关闭', onClick: pbAiSkillDialogClose },
+				{
+					label: '恢复原文',
+					onClick() {
+						pbAiSkillDialogClose();
+						void pbAiSkillRestoreRequest(id);
+					},
+				},
+			],
+		});
+	}
+
+	async function pbAiSkillRestoreRequest(id) {
+		const skill = pbAiSkillFind(id);
+		if (!skill || !pbAiSkillHasAdaptedContent(skill))
+			return;
+		const confirmed = await pbConfirmAction(
+			`恢复导入时的原文？\n\n将丢弃当前适配版本「${skill.name || '未命名 Skill'}」，恢复后需要重新运行检测。`,
+			'电源预算 · 恢复 Skill 原文',
+			'恢复原文',
+			'取消',
+		);
+		if (!confirmed || pbAiSkillBusy)
+			return;
+		pbAiSkillSetBusy(id, 'restore');
+		try {
+			const updated = await pbRequest('aiRestoreSkillOriginal', { id: String(id) }, 60000);
+			pbAiSkillReplaceInList(updated);
+			pbAiSkillSetBusy('', '');
+			notify('已恢复导入原文，正在重新检测…');
+			const detected = await pbAiSkillRunAnalysis(id, { quiet: true });
+			if (detected)
+				notify(`已恢复原文并重新检测：${pbAiSkillStatusLabel(detected)}`);
+		}
+		catch (error) {
+			pbAiSkillSetBusy('', '');
+			pbAiSkillOpenErrorDialog('恢复原文失败', String(error?.message || error));
+		}
+		finally {
+			if (pbAiSkillBusy && String(pbAiSkillBusy.id) === String(id) && pbAiSkillBusy.action === 'restore')
+				pbAiSkillSetBusy('', '');
+		}
+	}
+
+	async function pbAiSkillHandleAction(action, id) {
+		switch (String(action || '')) {
+			case 'analyze':
+				await pbAiSkillRunAnalysis(id);
+				break;
+			case 'adapt':
+				pbAiSkillOpenAdaptDialog(id);
+				break;
+			case 'reupload':
+				pbAiSkillOpenReuploadDialog(id);
+				break;
+			case 'confirm':
+				pbAiSkillOpenConfirmDialog(id);
+				break;
+			case 'disable':
+				await pbAiSkillDisableRequest(id);
+				break;
+			case 'diff':
+				pbAiSkillOpenDiffDialog(id);
+				break;
+			case 'restore':
+				await pbAiSkillRestoreRequest(id);
+				break;
+			case 'remove':
+				await pbRemoveAiSkill(id);
+				break;
+			default:
+				break;
 		}
 	}
 
 	function pbHandleAiConfigChange(event) {
 		const target = event?.target;
 		const capabilityInput = target?.closest?.('input[data-ai-capability]');
-		if (capabilityInput) {
-			const key = String(capabilityInput.dataset.aiCapability || '');
-			if (!(key in pbAiCapabilityDraft))
-				return;
-			pbAiCapabilityDraft[key] = Boolean(capabilityInput.checked);
-			pbAiCapabilityDraft = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
-			pbAiSyncCapabilityControls();
+		if (!capabilityInput)
 			return;
-		}
-		const skillInput = target?.closest?.('input[data-ai-skill-enabled]');
-		if (skillInput)
-			void pbSetAiSkillEnabled(skillInput.dataset.aiSkillEnabled, Boolean(skillInput.checked));
+		const key = String(capabilityInput.dataset.aiCapability || '');
+		if (!(key in pbAiCapabilityDraft))
+			return;
+		pbAiCapabilityDraft[key] = Boolean(capabilityInput.checked);
+		pbAiCapabilityDraft = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
+		pbAiSyncCapabilityControls();
 	}
-
 	async function pbOpenAiConfigModal() {
 		await pbLoadAiConfig();
 		pbAiCapabilityDraft = pbAiNormalizeCapabilities(pbAiConfig.capabilities);
@@ -2794,16 +3466,20 @@
 			submit.textContent = '保存中…';
 		}
 		try {
+			const previousCapsKey = JSON.stringify(pbAiNormalizeCapabilities(pbAiConfig.capabilities));
 			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
 			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities });
+			const savedCapabilities = pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities);
 			pbAiConfig = {
 				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(saved?.model || model || AI_DEFAULT_MODEL),
 				hasApiKey: Boolean(saved?.hasApiKey),
 				configured: Boolean(saved?.configured),
-				capabilities: pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities),
+				capabilities: savedCapabilities,
 			};
 			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
+			if (JSON.stringify(savedCapabilities) !== previousCapsKey)
+				await pbLoadAiSkills();
 			pbRenderAiConfigState();
 			pbCloseAiConfigModal();
 			notify('预算助手配置已保存');
@@ -5780,9 +6456,18 @@
 	document.querySelector('#ai-config-form')?.addEventListener('change', pbHandleAiConfigChange);
 	document.querySelector('#ai-skill-file')?.addEventListener('change', (event) => void pbHandleAiSkillImport(event));
 	document.querySelector('#ai-skill-list')?.addEventListener('click', (event) => {
-		const button = event.target.closest?.('button[data-ai-skill-remove]');
+		const button = event.target.closest?.('button[data-ai-skill-action]');
 		if (button)
-			void pbRemoveAiSkill(button.dataset.aiSkillRemove);
+			void pbAiSkillHandleAction(button.dataset.aiSkillAction, button.dataset.aiSkillId);
+	});
+	document.querySelector('#ai-skill-modal-close')?.addEventListener('click', pbAiSkillDialogClose);
+	document.querySelector('#ai-skill-modal')?.addEventListener('click', (event) => {
+		if (event.target === event.currentTarget)
+			pbAiSkillDialogClose();
+	});
+	document.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape' && !document.querySelector('#ai-skill-modal')?.hidden)
+			pbAiSkillDialogClose();
 	});
 	document.querySelector('#ai-context-select')?.addEventListener('change', (event) => {
 		const value = String(event.target?.value || '');

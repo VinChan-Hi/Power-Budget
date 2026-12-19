@@ -19,6 +19,8 @@ const iframeHtml = fs.readFileSync(path.join(root, 'iframe/index.html'), 'utf8')
 const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8');
 const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
+const aiSkillCompatSource = fs.readFileSync(path.join(root, 'src/flow/ai-skill-compat.ts'), 'utf8');
+const hostSource = fs.readFileSync(path.join(root, 'src/flow/host.ts'), 'utf8');
 const agentPromptSource = fs.readFileSync(path.join(root, 'src/flow/agent-prompt.ts'), 'utf8');
 const builtinSkillSources = [
 	fs.readFileSync(path.join(root, 'Skill/schematic-read/SKILL.md'), 'utf8'),
@@ -447,7 +449,9 @@ const skillBridgeSaved = await context.powerBudgetHost.invoke('aiSaveSkills', {
 });
 const skillBridgeRead = await context.powerBudgetHost.invoke('aiGetSkills');
 if (!Array.isArray(skillBridgeSaved) || skillBridgeSaved.length !== 1 || skillBridgeSaved[0].name !== 'bridge-skill'
-	|| skillBridgeSaved[0].description !== 'bridge test' || !skillBridgeRead.some(skill => skill.content.includes('Do it.')))
+	|| skillBridgeSaved[0].description !== 'bridge test' || !skillBridgeRead.some(skill => skill.content.includes('Do it.'))
+	|| skillBridgeSaved[0].compatibilityStatus !== 'pending' || skillBridgeSaved[0].enabled !== false
+	|| skillBridgeSaved[0].originalContent !== skillBridgeSaved[0].content)
 	failures.push('宿主 aiSaveSkills/aiGetSkills 桥接或 Skill frontmatter 解析失败');
 await context.powerBudgetHost.invoke('aiSaveSkills', { skills: [] });
 
@@ -578,7 +582,9 @@ if (!iframeEditor.includes('function pbLoadAiConfig') || !iframeEditor.includes(
 	failures.push('缺少预算助手对话逻辑');
 if (!code.includes('aiGetConfig') || !code.includes('aiSaveConfig') || !code.includes('aiChat')
 	|| !code.includes('aiGetHistory') || !code.includes('aiSaveHistory') || !code.includes('aiGetUserProfile')
-	|| !code.includes('aiGetSkills') || !code.includes('aiSaveSkills'))
+	|| !code.includes('aiGetSkills') || !code.includes('aiSaveSkills')
+	|| !code.includes('aiAnalyzeSkill') || !code.includes('aiAdaptSkill') || !code.includes('aiConfirmSkill')
+	|| !code.includes('aiDisableSkill') || !code.includes('aiReplaceSkill') || !code.includes('aiRestoreSkillOriginal'))
 	failures.push('宿主缺少预算助手接口');
 const aiCodeWithoutComments = aiSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 if (aiCodeWithoutComments.includes('globalThis'))
@@ -646,8 +652,8 @@ if (!iframeHtml.includes('id="ai-skill-file"') || !iframeHtml.includes('id="ai-s
 if (!iframeHtml.includes('ai-capability-device-search') || !iframeHtml.includes('ai-capability-web-access')
 	|| !iframeHtml.includes('核心能力') || !iframeHtml.includes('最多 10 个')
 	|| !iframeEditor.includes('AI_BUILTIN_SKILLS') || !iframeEditor.includes('function pbAiNormalizeCapabilities')
-	|| !iframeEditor.includes('function pbAiSyncCapabilityControls') || !iframeEditor.includes('function pbSetAiSkillEnabled')
-	|| !iframeEditor.includes("data-ai-capability") || !iframeEditor.includes("data-ai-skill-enabled")
+	|| !iframeEditor.includes('function pbAiSyncCapabilityControls') || !iframeEditor.includes('function pbAiSkillHandleAction')
+	|| !iframeEditor.includes("data-ai-capability") || !iframeEditor.includes("data-ai-skill-action")
 	|| !iframeCss.includes('.ai-capability-config') || !iframeCss.includes('.ai-skill-toggle')
 	|| !builtinSkillSources[0].includes('schematic.snapshot') || !builtinSkillSources[1].includes('"action": "generate"')
 	|| !builtinSkillSources[2].includes('"action": "modify"') || !aiSource.includes('getBuiltinAiSkills')
@@ -655,6 +661,28 @@ if (!iframeHtml.includes('ai-capability-device-search') || !iframeHtml.includes(
 	|| !aiSource.includes('filterDisabledSchematicActionBlocks') || !aiSource.includes('sanitizeContextForCapabilities')
 	|| !agentPromptSource.includes('buildAiToolUsePrompt'))
 	failures.push('缺少 0.9.0 核心/可关闭能力分层、内置 Skills 文件或启停/拦截逻辑');
+if (!iframeHtml.includes('id="ai-skill-modal"') || !iframeCss.includes('.ai-skill-status.is-incompatible')
+	|| !iframeEditor.includes('AI_SKILL_COMPATIBILITY_LABELS') || !iframeEditor.includes('待复检')
+	|| !iframeEditor.includes('运行检测') || !iframeEditor.includes('帮我修改（手输要求）')
+	|| !iframeEditor.includes('重新上传') || !iframeEditor.includes('确认Skill')
+	|| !iframeEditor.includes('仍然强行确认') || !iframeEditor.includes('忽略并确认')
+	|| !iframeEditor.includes('function pbAiSkillOpenQuestionsDialog')
+	|| !iframeEditor.includes('function pbAiSkillOpenReuploadDialog')
+	|| !iframeEditor.includes('function pbAiSkillOpenDiffDialog')
+	|| !iframeEditor.includes('function pbAiSkillStartAdapt')
+	|| !aiSource.includes('export async function analyzeAiSkill')
+	|| !aiSource.includes('export async function adaptAiSkill')
+	|| !aiSource.includes('export async function confirmAiSkill')
+	|| !aiSource.includes('export async function replaceAiSkill')
+	|| !aiSource.includes('export async function restoreAiSkillOriginal')
+	|| !aiSource.includes('getUsableAiSkills') || !aiSource.includes('invalidateAiSkillChecksOnCapabilityChange')
+	|| !aiSkillCompatSource.includes('buildAiSkillAnalysisMessages')
+	|| !aiSkillCompatSource.includes('buildAiSkillAdaptMessages')
+	|| !aiSkillCompatSource.includes('parseAiSkillAnalysisResponse')
+	|| !aiSkillCompatSource.includes('parseAiSkillAdaptResponse')
+	|| !hostSource.includes("case 'aiAnalyzeSkill'") || !hostSource.includes("case 'aiAdaptSkill'")
+	|| !hostSource.includes("case 'aiConfirmSkill'") || !hostSource.includes("case 'aiReplaceSkill'"))
+	failures.push('缺少 0.10.0 Skill 兼容性检测、帮我修改/重新上传/确认Skill 或状态失效逻辑');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

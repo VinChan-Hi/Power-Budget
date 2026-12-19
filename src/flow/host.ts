@@ -8,7 +8,22 @@
  */
 import type { FlowGraph } from './types';
 import extensionConfig from '../../extension.json' with { type: 'json' };
-import { chatWithAi, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, saveAiConfig, saveAiHistory, saveAiSkills } from './ai';
+import {
+	adaptAiSkill,
+	analyzeAiSkill,
+	chatWithAi,
+	confirmAiSkill,
+	disableAiSkill,
+	getAiConfig,
+	getAiHistory,
+	getAiSkills,
+	getAiUserProfile,
+	replaceAiSkill,
+	restoreAiSkillOriginal,
+	saveAiConfig,
+	saveAiHistory,
+	saveAiSkills,
+} from './ai';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -420,6 +435,24 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'aiSaveSkills':
 			return saveAiSkills(params ?? {});
+
+		case 'aiAnalyzeSkill':
+			return analyzeAiSkill(params ?? {});
+
+		case 'aiAdaptSkill':
+			return adaptAiSkill(params ?? {});
+
+		case 'aiConfirmSkill':
+			return confirmAiSkill(params ?? {});
+
+		case 'aiDisableSkill':
+			return disableAiSkill(params ?? {});
+
+		case 'aiReplaceSkill':
+			return replaceAiSkill(params ?? {});
+
+		case 'aiRestoreSkillOriginal':
+			return restoreAiSkillOriginal(params ?? {});
 
 		case 'getFlowSamples':
 			return listFlowSamples();

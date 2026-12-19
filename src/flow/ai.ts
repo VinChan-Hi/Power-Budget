@@ -4,9 +4,18 @@
  * API Key 只保存在扩展用户配置中，不返回给 iframe；所有模型请求在本文件内发起。
  * EDA 扩展上下文禁用了全局 fetch，这里必须使用 sys_ClientUrl.request。
  */
+import type { AiSkillClarification, AiSkillCompatibilityStatus, AiSkillIssue } from './ai-skill-compat';
 import type { AiToolTrace } from './ai-tools';
 import type { BuiltinAiSkill } from './builtin-skills';
 import { AI_AGENT_DRAWING_PROMPT, AI_FULL_ACCESS_PROMPT, buildAiToolUsePrompt } from './agent-prompt';
+import {
+	aiSkillCapabilityKey,
+	buildAiSkillAdaptMessages,
+	buildAiSkillAnalysisMessages,
+	hashAiSkillContent,
+	parseAiSkillAdaptResponse,
+	parseAiSkillAnalysisResponse,
+} from './ai-skill-compat';
 import { buildAiToolResultMessage, executeAiToolCall, extractAiToolCalls } from './ai-tools';
 import { getBuiltinAiSkills } from './builtin-skills';
 
@@ -89,7 +98,24 @@ export interface AiSkillRecord {
 	chars: number;
 	importedAt: string;
 	enabled: boolean;
+	compatibilityStatus: AiSkillCompatibilityStatus;
+	compatibilitySummary: string;
+	compatibilityIssues: AiSkillIssue[];
+	compatibilityCheckedAt: string;
+	compatibilityTestedCapabilities: string;
+	compatibilityTestedContentHash: string;
+	compatibilityError: string;
+	confirmedAt: string;
+	confirmationMode: AiSkillConfirmationMode;
+	confirmedFromStatus: AiSkillCompatibilityStatus | '';
+	originalContent: string;
+	adaptedAt: string;
+	adaptationSummary: string;
 }
+
+export type AiSkillConfirmationMode = '' | 'compatible' | 'partial' | 'forced';
+
+export type AiSkillAdaptResult = { kind: 'questions'; questions: string[] } | { kind: 'adapted'; summary: string; skill: AiSkillRecord };
 
 const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行在嘉立创 EDA 专业版的「电源预算」扩展中。
 
@@ -227,6 +253,7 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 	const capabilities = params.capabilities !== undefined
 		? normalizeAiCapabilities(params.capabilities)
 		: normalizeAiCapabilities(existing.capabilities);
+	const previousCapabilities = normalizeAiCapabilities(existing.capabilities);
 	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities };
 	try {
 		const ok = await E().sys_Storage.setExtensionUserConfig(AI_CONFIG_KEY, next);
@@ -235,6 +262,14 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 	}
 	catch (error) {
 		throw new Error(`保存配置失败：${String((error as any)?.message || error)}`);
+	}
+	if (aiSkillCapabilityKey(previousCapabilities) !== aiSkillCapabilityKey(capabilities)) {
+		try {
+			await invalidateAiSkillChecksOnCapabilityChange();
+		}
+		catch {
+			// 配置已保存；Skill 的实时过期校验会在 getAiSkills / chatWithAi 中继续兜底。
+		}
 	}
 	return publicConfig(next);
 }
@@ -296,6 +331,61 @@ function parseSkillMarkdown(raw: unknown): { name: string; description: string; 
 	};
 }
 
+const AI_SKILL_COMPATIBILITY_STATUSES: AiSkillCompatibilityStatus[] = ['pending', 'compatible', 'partial', 'incompatible'];
+const AI_SKILL_CONFIRMATION_MODES: AiSkillConfirmationMode[] = ['', 'compatible', 'partial', 'forced'];
+
+function isAiSkillCompatibilityStatus(value: unknown): value is AiSkillCompatibilityStatus {
+	return AI_SKILL_COMPATIBILITY_STATUSES.includes(String(value ?? '').trim() as AiSkillCompatibilityStatus);
+}
+
+function validSkillDate(value: unknown): string {
+	const text = String(value ?? '').trim();
+	return text && !Number.isNaN(Date.parse(text)) ? text : '';
+}
+
+function normalizeStoredSkillIssues(value: unknown): AiSkillIssue[] {
+	if (!Array.isArray(value))
+		return [];
+	const issues: AiSkillIssue[] = [];
+	for (const item of value) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const data = item as Record<string, unknown>;
+		const title = String(data.title ?? '').trim().slice(0, 180);
+		if (!title)
+			continue;
+		issues.push({
+			severity: data.severity === 'blocker' ? 'blocker' : 'minor',
+			title,
+			detail: String(data.detail ?? '').trim().slice(0, 1500),
+		});
+		if (issues.length >= 12)
+			break;
+	}
+	return issues;
+}
+
+type AiSkillPendingFields = Pick<AiSkillRecord, 'enabled' | 'compatibilityStatus' | 'compatibilitySummary' | 'compatibilityIssues' | 'compatibilityCheckedAt' | 'compatibilityTestedCapabilities' | 'compatibilityTestedContentHash' | 'compatibilityError' | 'confirmedAt' | 'confirmationMode' | 'confirmedFromStatus' | 'originalContent' | 'adaptedAt' | 'adaptationSummary'>;
+
+function pendingSkillFields(content: string, originalContent = content): AiSkillPendingFields {
+	return {
+		enabled: false,
+		compatibilityStatus: 'pending',
+		compatibilitySummary: '',
+		compatibilityIssues: [],
+		compatibilityCheckedAt: '',
+		compatibilityTestedCapabilities: '',
+		compatibilityTestedContentHash: '',
+		compatibilityError: '',
+		confirmedAt: '',
+		confirmationMode: '',
+		confirmedFromStatus: '',
+		originalContent,
+		adaptedAt: '',
+		adaptationSummary: '',
+	};
+}
+
 function normalizeAiSkills(input: unknown): AiSkillRecord[] {
 	let raw = input;
 	if (typeof raw === 'string') {
@@ -324,9 +414,15 @@ function normalizeAiSkills(input: unknown): AiSkillRecord[] {
 		while (ids.has(id))
 			id += 'x';
 		ids.add(id);
-		const importedAt = typeof data.importedAt === 'string' && !Number.isNaN(Date.parse(data.importedAt))
-			? data.importedAt
-			: new Date().toISOString();
+		const importedAt = validSkillDate(data.importedAt) || new Date().toISOString();
+		const statusRaw = String(data.compatibilityStatus ?? '').trim();
+		const compatibilityStatus = isAiSkillCompatibilityStatus(statusRaw) ? statusRaw : 'pending';
+		const enabledFlag = data.enabled !== false && data.enabled !== 'false' && data.enabled !== 0;
+		const originalContent = typeof data.originalContent === 'string' && data.originalContent.trim()
+			? data.originalContent
+			: parsed.content;
+		const confirmationModeRaw = String(data.confirmationMode ?? '').trim() as AiSkillConfirmationMode;
+		const confirmedFromRaw = String(data.confirmedFromStatus ?? '').trim();
 		records.push({
 			id,
 			name,
@@ -335,29 +431,66 @@ function normalizeAiSkills(input: unknown): AiSkillRecord[] {
 			source,
 			chars: parsed.content.length,
 			importedAt,
-			enabled: data.enabled !== false && data.enabled !== 'false' && data.enabled !== 0,
+			enabled: (compatibilityStatus === 'compatible' || compatibilityStatus === 'partial') && enabledFlag,
+			compatibilityStatus,
+			compatibilitySummary: String(data.compatibilitySummary ?? '').trim().slice(0, 3000),
+			compatibilityIssues: normalizeStoredSkillIssues(data.compatibilityIssues),
+			compatibilityCheckedAt: validSkillDate(data.compatibilityCheckedAt),
+			compatibilityTestedCapabilities: String(data.compatibilityTestedCapabilities ?? '').trim().slice(0, 40),
+			compatibilityTestedContentHash: String(data.compatibilityTestedContentHash ?? '').trim().slice(0, 80),
+			compatibilityError: String(data.compatibilityError ?? '').trim().slice(0, 1200),
+			confirmedAt: validSkillDate(data.confirmedAt),
+			confirmationMode: AI_SKILL_CONFIRMATION_MODES.includes(confirmationModeRaw) ? confirmationModeRaw : '',
+			confirmedFromStatus: isAiSkillCompatibilityStatus(confirmedFromRaw) ? confirmedFromRaw : '',
+			originalContent,
+			adaptedAt: validSkillDate(data.adaptedAt),
+			adaptationSummary: String(data.adaptationSummary ?? '').trim().slice(0, 2000),
 		});
 	}
 	return records;
 }
 
+/** 读取 Skill，并把能力开关或内容已变化的旧检测结果实时视为「待复检」。 */
 export function getAiSkills(): AiSkillRecord[] {
+	let records: AiSkillRecord[] = [];
 	try {
-		return normalizeAiSkills(E()?.sys_Storage?.getExtensionUserConfig?.(AI_SKILLS_KEY));
+		records = normalizeAiSkills(E()?.sys_Storage?.getExtensionUserConfig?.(AI_SKILLS_KEY));
 	}
 	catch {
 		return [];
 	}
+	const capabilities = normalizeAiCapabilities(readStoredConfig().capabilities);
+	const capabilitiesKey = aiSkillCapabilityKey(capabilities);
+	return records.map((skill) => {
+		if (skill.compatibilityStatus === 'pending')
+			return skill;
+		const fresh = skill.compatibilityTestedCapabilities === capabilitiesKey
+			&& skill.compatibilityTestedContentHash === hashAiSkillContent(skill.content);
+		if (fresh)
+			return skill;
+		return {
+			...skill,
+			enabled: false,
+			compatibilityStatus: 'pending',
+			compatibilitySummary: '',
+			compatibilityIssues: [],
+			compatibilityCheckedAt: '',
+			compatibilityTestedCapabilities: '',
+			compatibilityTestedContentHash: '',
+			compatibilityError: '能力开关或 Skill 内容已变化，请重新运行检测。',
+			confirmedAt: '',
+			confirmationMode: '',
+			confirmedFromStatus: '',
+		};
+	});
 }
 
-export async function saveAiSkills(params: { skills?: unknown } = {}): Promise<AiSkillRecord[]> {
-	if (!Array.isArray(params.skills))
-		throw new Error('skills 必须是数组');
-	if (params.skills.length > AI_SKILLS_MAX_COUNT)
+async function writeAiSkillRecords(records: AiSkillRecord[]): Promise<AiSkillRecord[]> {
+	if (records.length > AI_SKILLS_MAX_COUNT)
 		throw new Error(`最多导入 ${AI_SKILLS_MAX_COUNT} 个 Skill`);
-	const records = normalizeAiSkills(params.skills);
+	const normalized = normalizeAiSkills(records);
 	let totalChars = 0;
-	for (const skill of records) {
+	for (const skill of normalized) {
 		if (skill.chars > AI_SKILL_MAX_CHARS)
 			throw new Error(`Skill「${skill.name}」超过 ${AI_SKILL_MAX_CHARS} 字符，请精简后再导入`);
 		totalChars += skill.chars;
@@ -365,14 +498,265 @@ export async function saveAiSkills(params: { skills?: unknown } = {}): Promise<A
 	if (totalChars > AI_SKILLS_MAX_TOTAL_CHARS)
 		throw new Error(`已导入 Skill 合计超过 ${AI_SKILLS_MAX_TOTAL_CHARS} 字符，请移除部分内容后再导入`);
 	try {
-		const ok = await E().sys_Storage.setExtensionUserConfig(AI_SKILLS_KEY, records);
+		const ok = await E().sys_Storage.setExtensionUserConfig(AI_SKILLS_KEY, normalized);
 		if (ok === false)
 			throw new Error('写入扩展配置失败');
 	}
 	catch (error) {
 		throw new Error(`保存 Skill 失败：${String((error as any)?.message || error)}`);
 	}
-	return records;
+	return normalized;
+}
+
+/** 能力开关变化后，所有基于旧能力快照的检测结果都需要重新检测。 */
+async function invalidateAiSkillChecksOnCapabilityChange(): Promise<void> {
+	const records = getAiSkills();
+	if (!records.length)
+		return;
+	const next = records.map(skill => ({
+		...skill,
+		...pendingSkillFields(skill.content, skill.originalContent || skill.content),
+		adaptedAt: skill.adaptedAt,
+		adaptationSummary: skill.adaptationSummary,
+		compatibilityError: '能力开关已变化，请重新运行检测。',
+	}));
+	await writeAiSkillRecords(next);
+}
+
+/**
+ * 保存导入/移除后的 Skill 列表。
+ * - 新导入或正文发生变化的条目一律回到「待复检 + 未启用」；
+ * - 正文未变的条目保留原检测/确认状态，避免仅仅移除另一个 Skill 就重置已检测结果。
+ */
+export async function saveAiSkills(params: { skills?: unknown } = {}): Promise<AiSkillRecord[]> {
+	if (!Array.isArray(params.skills))
+		throw new Error('skills 必须是数组');
+	if (params.skills.length > AI_SKILLS_MAX_COUNT)
+		throw new Error(`最多导入 ${AI_SKILLS_MAX_COUNT} 个 Skill`);
+	const prior = getAiSkills();
+	const incoming = normalizeAiSkills(params.skills);
+	const next: AiSkillRecord[] = [];
+	for (const record of incoming) {
+		const priorRecord = prior.find(skill => skill.id === record.id)
+			|| prior.find(skill => Boolean(skill.source && record.source && skill.source === record.source));
+		if (priorRecord && priorRecord.content === record.content) {
+			next.push(priorRecord);
+			continue;
+		}
+		next.push({
+			...record,
+			...pendingSkillFields(record.content),
+			id: priorRecord?.id || record.id,
+			importedAt: priorRecord?.importedAt || record.importedAt,
+		});
+	}
+	return await writeAiSkillRecords(next);
+}
+
+function getConfiguredAiRuntime(): { stored: StoredAiConfig; config: AiPublicConfig; clientUrl: any; capabilities: AiCapabilities } {
+	const stored = readStoredConfig();
+	const config = publicConfig(stored);
+	if (!config.configured)
+		throw new Error('使用此功能前请先配置预算助手 API');
+	const clientUrl = E()?.sys_ClientUrl;
+	if (!clientUrl || typeof clientUrl.request !== 'function')
+		throw new Error('当前 EDA 版本不支持网络请求');
+	return { stored, config, clientUrl, capabilities: config.capabilities };
+}
+
+function findAiSkillIndex(records: AiSkillRecord[], id: unknown): number {
+	const text = String(id ?? '').trim();
+	if (!text)
+		throw new Error('缺少 Skill id');
+	const index = records.findIndex(skill => skill.id === text);
+	if (index < 0)
+		throw new Error('找不到要操作的 Skill，请重新打开配置');
+	return index;
+}
+
+function getUsableAiSkills(capabilities: AiCapabilities): AiSkillRecord[] {
+	const key = aiSkillCapabilityKey(capabilities);
+	return getAiSkills().filter(skill => skill.enabled
+		&& (skill.compatibilityStatus === 'compatible' || skill.compatibilityStatus === 'partial')
+		&& skill.compatibilityTestedCapabilities === key
+		&& skill.compatibilityTestedContentHash === hashAiSkillContent(skill.content));
+}
+
+/** 运行一次 Skill 兼容性检测；返回已保存的新检测状态。检测成功本身不会启用 Skill。 */
+export async function analyzeAiSkill(params: { id?: unknown } = {}): Promise<AiSkillRecord> {
+	const runtime = getConfiguredAiRuntime();
+	const records = getAiSkills();
+	const index = findAiSkillIndex(records, params.id);
+	const skill = records[index];
+	const messages = buildAiSkillAnalysisMessages({
+		name: skill.name,
+		description: skill.description,
+		source: skill.source,
+		content: skill.content,
+	}, runtime.capabilities);
+	const endpoint = chatCompletionsUrl(runtime.config.baseUrl);
+	const apiKey = String(runtime.stored.apiKey || '').trim();
+	const completion = await requestAiCompletion(runtime.clientUrl, endpoint, apiKey, runtime.config.model, messages);
+	const analysis = parseAiSkillAnalysisResponse(completion.content);
+	const updated: AiSkillRecord = {
+		...skill,
+		...pendingSkillFields(skill.content, skill.originalContent || skill.content),
+		compatibilityStatus: analysis.status,
+		compatibilitySummary: analysis.summary,
+		compatibilityIssues: analysis.issues,
+		compatibilityCheckedAt: new Date().toISOString(),
+		compatibilityTestedCapabilities: aiSkillCapabilityKey(runtime.capabilities),
+		compatibilityTestedContentHash: hashAiSkillContent(skill.content),
+		// 上一次已适配的摘要保留，便于用户知道当前内容来自哪次修改。
+		adaptedAt: skill.adaptedAt,
+		adaptationSummary: skill.adaptationSummary,
+	};
+	records[index] = updated;
+	const saved = await writeAiSkillRecords(records);
+	return saved.find(item => item.id === skill.id) || updated;
+}
+
+/**
+ * 调用预算助手按当前 Agent 能力修改 Skill。
+ * 可能返回需要用户回答的问题（此时不修改存储），或返回已保存的适配版本（回到待复检）。
+ */
+export async function adaptAiSkill(params: { id?: unknown; instruction?: unknown; clarifications?: unknown } = {}): Promise<AiSkillAdaptResult> {
+	const runtime = getConfiguredAiRuntime();
+	const records = getAiSkills();
+	const index = findAiSkillIndex(records, params.id);
+	const skill = records[index];
+	const instruction = String(params.instruction ?? '').trim();
+	if (instruction.length > 4000)
+		throw new Error('修改要求过长（最多 4000 字符）');
+	const analysis = skill.compatibilityStatus === 'pending'
+		? null
+		: { status: skill.compatibilityStatus, summary: skill.compatibilitySummary, issues: skill.compatibilityIssues };
+	const messages = buildAiSkillAdaptMessages({
+		skill: { name: skill.name, description: skill.description, source: skill.source, content: skill.content },
+		capabilities: runtime.capabilities,
+		instruction,
+		analysis,
+		clarifications: (Array.isArray(params.clarifications) ? params.clarifications : []) as AiSkillClarification[],
+	});
+	const endpoint = chatCompletionsUrl(runtime.config.baseUrl);
+	const apiKey = String(runtime.stored.apiKey || '').trim();
+	const completion = await requestAiCompletion(runtime.clientUrl, endpoint, apiKey, runtime.config.model, messages);
+	const reply = parseAiSkillAdaptResponse(completion.content);
+	if (reply.kind === 'questions')
+		return reply;
+	if (reply.content.length > AI_SKILL_MAX_CHARS)
+		throw new Error(`适配后的 Skill 超过 ${AI_SKILL_MAX_CHARS} 字符，未保存。请缩小修改范围后重试`);
+	const updated: AiSkillRecord = {
+		...skill,
+		...pendingSkillFields(reply.content, skill.originalContent || skill.content),
+		content: reply.content,
+		chars: reply.content.length,
+		adaptedAt: new Date().toISOString(),
+		adaptationSummary: reply.summary,
+	};
+	records[index] = updated;
+	const saved = await writeAiSkillRecords(records);
+	return { kind: 'adapted', summary: reply.summary, skill: saved.find(item => item.id === skill.id) || updated };
+}
+
+/**
+ * 用户确认启用 Skill。待复检状态不允许启用；
+ * 不兼容的 Skill 只有显式 mode="force" 才能强行确认，确认后按「部分兼容」展示。
+ */
+export async function confirmAiSkill(params: { id?: unknown; mode?: unknown } = {}): Promise<AiSkillRecord> {
+	const mode = String(params.mode ?? '').trim();
+	const records = getAiSkills();
+	const index = findAiSkillIndex(records, params.id);
+	const skill = records[index];
+	if (skill.compatibilityStatus === 'pending')
+		throw new Error('待复检的 Skill 不能直接启用，请先运行检测');
+	const capabilitiesKey = aiSkillCapabilityKey(normalizeAiCapabilities(readStoredConfig().capabilities));
+	if (skill.compatibilityTestedCapabilities !== capabilitiesKey
+		|| skill.compatibilityTestedContentHash !== hashAiSkillContent(skill.content)) {
+		throw new Error('检测结果已过期，请重新运行检测');
+	}
+	let status = skill.compatibilityStatus;
+	let confirmationMode: AiSkillConfirmationMode = 'compatible';
+	let confirmedFromStatus: AiSkillCompatibilityStatus = skill.compatibilityStatus;
+	if (status === 'incompatible') {
+		if (mode !== 'force')
+			throw new Error('当前检测为不兼容；如确认影响可接受，请选择强行确认');
+		confirmationMode = 'forced';
+		confirmedFromStatus = 'incompatible';
+		status = 'partial';
+	}
+	else if (status === 'partial') {
+		confirmationMode = 'partial';
+		confirmedFromStatus = 'partial';
+	}
+	records[index] = {
+		...skill,
+		enabled: true,
+		compatibilityStatus: status,
+		confirmationMode,
+		confirmedFromStatus,
+		confirmedAt: new Date().toISOString(),
+	};
+	const saved = await writeAiSkillRecords(records);
+	return saved.find(item => item.id === skill.id) || records[index];
+}
+
+/** 停用 Skill（保留检测结果；再次启用仍需确认）。 */
+export async function disableAiSkill(params: { id?: unknown } = {}): Promise<AiSkillRecord> {
+	const records = getAiSkills();
+	const index = findAiSkillIndex(records, params.id);
+	const skill = records[index];
+	records[index] = {
+		...skill,
+		enabled: false,
+		confirmedAt: '',
+		confirmationMode: '',
+		confirmedFromStatus: '',
+	};
+	const saved = await writeAiSkillRecords(records);
+	return saved.find(item => item.id === skill.id) || records[index];
+}
+
+/** 重新上传并覆盖当前 Skill；正文和元数据以新文件为准，回到待复检。 */
+export async function replaceAiSkill(params: { id?: unknown; source?: unknown; content?: unknown } = {}): Promise<AiSkillRecord> {
+	const records = getAiSkills();
+	const index = findAiSkillIndex(records, params.id);
+	const old = records[index];
+	const parsed = parseSkillMarkdown(params.content);
+	if (!parsed.content)
+		throw new Error('新上传的 Skill 没有正文');
+	const source = String(params.source ?? '').trim().slice(0, 240) || old.source;
+	const name = (parsed.name || old.name || source.replace(/\.[^.]+$/, '') || '未命名 Skill').slice(0, 100);
+	const description = (parsed.description || old.description || '').replace(/\s+/g, ' ').slice(0, 300);
+	records[index] = {
+		...old,
+		name,
+		description,
+		source,
+		content: parsed.content,
+		chars: parsed.content.length,
+		...pendingSkillFields(parsed.content),
+	};
+	const saved = await writeAiSkillRecords(records);
+	return saved.find(item => item.id === old.id) || records[index];
+}
+
+/** 放弃适配版本，恢复导入时的原文；恢复后回到待复检。 */
+export async function restoreAiSkillOriginal(params: { id?: unknown } = {}): Promise<AiSkillRecord> {
+	const records = getAiSkills();
+	const index = findAiSkillIndex(records, params.id);
+	const skill = records[index];
+	const original = skill.originalContent || skill.content;
+	if (original === skill.content)
+		return skill;
+	records[index] = {
+		...skill,
+		content: original,
+		chars: original.length,
+		...pendingSkillFields(original),
+	};
+	const saved = await writeAiSkillRecords(records);
+	return saved.find(item => item.id === skill.id) || records[index];
 }
 
 function buildImportedSkillsPrompt(skills: AiSkillRecord[]): string {
@@ -392,7 +776,6 @@ function buildImportedSkillsPrompt(skills: AiSkillRecord[]): string {
 ${sections}
 </imported_skills>`;
 }
-
 function normalizeConversationList(input: unknown): AiConversationRecord[] {
 	let raw = input;
 	if (typeof raw === 'string') {
@@ -702,7 +1085,7 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 			contextText = '';
 		}
 	}
-	const importedSkills = fullAccessMode ? getAiSkills().filter(skill => skill.enabled !== false) : [];
+	const importedSkills = fullAccessMode ? getUsableAiSkills(capabilities) : [];
 	const builtinSkills = getEnabledBuiltinSkills(requestedContextType, capabilities);
 	const systemParts = [AI_SYSTEM_PROMPT, buildCapabilityStatusPrompt(capabilities)];
 	const toolPrompt = buildAiToolUsePrompt({

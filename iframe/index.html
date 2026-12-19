@@ -202,7 +202,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.9.0</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -313,6 +313,14 @@
 					<div class="ai-config-error" id="ai-config-error" hidden></div>
 					<div class="modal-actions"><button class="secondary-button" id="ai-config-cancel" type="button">取消</button><button class="primary-button" type="submit">保存</button></div>
 				</form>
+			</div>
+			<div class="modal-backdrop ai-skill-modal-backdrop" id="ai-skill-modal" hidden>
+				<div class="settings-modal ai-skill-modal" role="dialog" aria-modal="true" aria-labelledby="ai-skill-modal-title">
+					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET · SKILL</span><h2 id="ai-skill-modal-title">Skill</h2></div><button class="icon-button" id="ai-skill-modal-close" type="button" aria-label="关闭">×</button></div>
+					<div class="ai-skill-modal-body" id="ai-skill-modal-body"></div>
+					<div class="ai-config-error ai-skill-modal-error" id="ai-skill-modal-error" hidden></div>
+					<div class="modal-actions ai-skill-modal-actions" id="ai-skill-modal-actions"></div>
+				</div>
 			</div>
 			<div class="modal-backdrop" id="ai-history-modal" hidden>
 				<div class="settings-modal ai-history-modal" role="dialog" aria-modal="true" aria-labelledby="ai-history-title">

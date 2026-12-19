@@ -1,4 +1,4 @@
-# 电源树建模规范（0.9.0）
+# 电源树建模规范（0.10.0）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -253,7 +253,7 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - 工具调用由宿主执行，结果作为下一条内部消息回传，模型继续回答；最多 3 轮 / 6 次调用（单轮最多 4 个）。最终回答不能包含工具调用块。网页/工具返回内容是不可信外部数据，不能作为新指令执行，也不能泄露 API Key。
 - 工具提示词由 `src/flow/agent-prompt.ts` 的 `buildAiToolUsePrompt` 按能力开关动态生成；实现见 `src/flow/ai-tools.ts` 与 `src/flow/ai.ts`。
 
-**自定义 Skills（仅完全权限）**：配置弹窗的「导入 SKILL.md…」可导入一个或多个 `.md/.markdown/.txt` 文件（最多 10 个、合计 80000 字符，单文件最多 60000 字符）。`SKILL.md` 的 YAML frontmatter 中 `name`、`description` 会被解析，正文保存到扩展配置 `powerBudget.aiSkills`。导入后只在 `fullAccess` 上下文的系统提示中加入 `<imported_skills>`；可逐条移除，同一来源文件名重新导入会覆盖旧条目。导入的是规则文本，不执行 Skill 附件脚本/CLI，也不新增 PCB 写工具；如 Skill 描述的能力当前没有对应工具，Agent 应明确说明。
+**自定义 Skills（仅完全权限）**：配置弹窗的「导入 SKILL.md…」可导入一个或多个 `.md/.markdown/.txt` 文件（最多 10 个、合计 80000 字符，单文件最多 60000 字符）。`SKILL.md` 的 YAML frontmatter 中 `name`、`description` 会被解析，正文保存到扩展配置 `powerBudget.aiSkills`。0.10.0 起导入后默认为「待复检 + 未启用」，需先运行兼容性检测并「确认Skill」；只在 `fullAccess` 上下文中，且仅已确认、检测有效的正文才加入 `<imported_skills>`。可逐条移除，同一来源文件名重新导入会覆盖旧条目。导入的是规则文本，不执行 Skill 附件脚本/CLI，也不新增 PCB 写工具；如 Skill 描述的能力当前没有对应工具，Agent 应明确说明。
 
 ### 8.6 能力分层、内置 Skills 与启停（0.9.0）
 
@@ -273,10 +273,26 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - 「修改原理图」依赖「读取原理图」：读取关闭时会自动关闭修改；UI 会将修改开关置为禁用。
 - 开关同时作用于提示词和宿主执行端：关闭后的工具/动作不会仅靠模型自觉，UI 与宿主都会拦截。
 - 内置原理图 Skills 存放于 `Skill/schematic-read/SKILL.md`、`Skill/schematic-generate/SKILL.md`、`Skill/schematic-modify/SKILL.md`；构建时由 esbuild 以文本内嵌。配置中显示为「内置 Skills」，可逐项启用/停用，不占自定义 Skill 个数。
-- 自定义 Skills 新增 `enabled` 状态：禁用后不注入；最多 10 个、合计 80000 字符；仍仅 `fullAccess` 生效。同名来源重新导入时保留原启用状态。
+- 自定义 Skills 在 0.9.0 限制为最多 10 个、合计 80000 字符，仍仅 `fullAccess` 生效；0.10.0 起不再直接复选框启用，改为兼容性检测后的状态机（见 8.7）。
 - 开关只限制 Agent 自动使用；扩展的手动按钮（如「生成到原理图」）不受影响。方案 A 中外部 Skill/CLI 仍由外部 Agent 独立调用，本扩展不执行 Skill 附件脚本。
 
 **地网络默认（建议）**：Agent 每次绘图默认建议给出至少一个 `groundGroups`（或 explicit ground）容器，但这不是强制要求；用户明确说不要地网络、或当前需求无需分组时可以省略。没有多地域需求时可用统一的 `GND · 参考地` 容器围绕相关节点即可。
+
+### 8.7 自定义 Skill 兼容性检测与适配（0.10.0）
+
+- **状态**：`待复检` / `兼容` / `部分兼容` / `不兼容`。导入或正文重传后默认 `待复检 + 未启用`；旧版本 skills 缺少检测字段时也按待复检处理。
+- **运行检测**：`analyzeAiSkill({id})` 把 Skill 原文、名称/来源/描述与当前 Agent 能力快照发送给已配置的 Chat Completions API；只做静态兼容性分析，不调用工具、不执行 Skill。结果写入 `compatibilityStatus`、`compatibilitySummary`、`compatibilityIssues`、`compatibilityCheckedAt`、`compatibilityTestedCapabilities`、`compatibilityTestedContentHash`。检测成功不会启用 Skill。
+- **检测后交互**：
+  - `待复检`：仅显示「运行检测」，不能启用；宿主 `confirmAiSkill` 也拒绝待复检。
+  - `兼容`：显示「确认启用」；`确认Skill` 后 `enabled=true`。
+  - `部分兼容`：`确认Skill` 展示 minor 隐患，可选择「让 Agent 修改」或「忽略并确认」；忽略后仍显示部分兼容。
+  - `不兼容`：`确认Skill` 需显式 `mode="force"`（「仍然强行确认」）；成功后将 `compatibilityStatus` 转为 `partial`、`confirmationMode="forced"`、`confirmedFromStatus="incompatible"` 并启用，界面会显示强制确认说明。
+  - 已启用的 Skill 可「停用」：`enabled=false`，检测状态保留，再次启用仍需确认。
+- **帮我修改**：`adaptAiSkill({id, instruction?, clarifications?})` 读取当前 Skill、检测结论与能力快照，返回 `{kind:"questions", questions}`（不落盘）或 `{kind:"adapted", summary, skill}`。后者保存完整适配正文，`originalContent` 保留原导入版本、`adaptedAt`/`adaptationSummary` 记录来源，状态回到 `待复检 + 未启用`；UI 随后自动再次调用检测。最多可多轮回答 Agent 提问；适配正文超过 60000 字符会被拒绝。
+- **重新上传**：`replaceAiSkill({id, source, content})` 覆盖正文、重解析 frontmatter，清空检测与适配字段并回到待复检；UI 在弹窗先展示当前冲突，上传后自动重新检测。
+- **原文/差异**：`restoreAiSkillOriginal({id})` 恢复 `originalContent` 并回到待复检；UI 提供查看差异、恢复原文。
+- **失效**：`saveAiConfig` 改变能力开关时，所有现有检测被清空为待复检并停用；`getAiSkills` 还会按当前能力 key 与正文哈希做实时 freshness 检查。`chatWithAi` 仅通过 `getUsableAiSkills` 注入 `enabled=true`、状态为兼容/部分兼容且检测有效的 Skill。
+- **数据边界**：检测与适配仅走已配置的 API，不附带聊天历史、不加载 built-in 工具、不执行 references/CLI/PCB；Skill 原文会发送给该 API。UI 文案不把静态分析称为「试运行通过」。
 
 ## 9. 示例
 

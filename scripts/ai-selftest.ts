@@ -1,4 +1,4 @@
-import { chatWithAi, getAiCapabilities, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
+import { adaptAiSkill, analyzeAiSkill, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
@@ -166,7 +166,7 @@ requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context, mode: 'assistant' });
 assert(!JSON.parse(requests[0].data).messages[0].content.includes('power-budget-flow-proposal'), 'assistant mode should stay analysis-only');
 
-// 自定义 Skill：配置导入、解析 frontmatter、仅在完全权限注入。
+// 自定义 Skill：导入后待复检/未启用 → 检测 → 确认 → 仅在完全权限注入。
 assert(getAiSkills().length === 0, 'skills should start empty');
 const savedSkills = await saveAiSkills({
 	skills: [{
@@ -188,13 +188,54 @@ assert(savedSkills.length === 1 && savedSkills[0].name === 'power-tree-helper'
 	&& savedSkills[0].description === 'Review voltage drop and propose a safe topology.'
 	&& savedSkills[0].chars === savedSkills[0].content.length
 	&& !savedSkills[0].content.startsWith('---'), 'SKILL.md frontmatter should be parsed and stripped');
+assert(savedSkills[0].enabled === false && savedSkills[0].compatibilityStatus === 'pending'
+	&& savedSkills[0].originalContent === savedSkills[0].content, 'new Skill should be pending and disabled by default');
 assert(getAiSkills().length === 1 && getAiSkills()[0].content.includes('SEARCH_DEVICE_FOR_BINDING'), 'saved skills should load back');
+let pendingConfirmError = '';
+try {
+	await confirmAiSkill({ id: savedSkills[0].id });
+}
+catch (error) {
+	pendingConfirmError = String((error as any).message || error);
+}
+assert(pendingConfirmError.includes('待复检'), 'pending Skill must not be confirmed');
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '使用我的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const pendingSkillSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(!pendingSkillSystem.includes('<imported_skills>') && !pendingSkillSystem.includes('SEARCH_DEVICE_FOR_BINDING'),
+	'pending/unconfirmed Skill must not be injected');
+
+responder = async () => ({
+	ok: true,
+	status: 200,
+	text: async () => JSON.stringify({ model: 'mock-check', choices: [{ message: { content: JSON.stringify({
+		status: 'compatible',
+		summary: '该 Skill 是电源树压降审查流程，与当前预算助手能力兼容。',
+		issues: [],
+	}) } }] }),
+});
+requests.length = 0;
+const analyzedSkill = await analyzeAiSkill({ id: savedSkills[0].id });
+assert(analyzedSkill.compatibilityStatus === 'compatible' && analyzedSkill.enabled === false
+	&& analyzedSkill.compatibilitySummary.includes('兼容') && analyzedSkill.compatibilityIssues.length === 0,
+	'compatible detection should be stored without enabling the Skill');
+const analysisPrompt = JSON.parse(requests[0].data).messages.map((message: any) => message.content).join('\n');
+assert(analysisPrompt.includes('Skill 兼容性审查器') && analysisPrompt.includes('power-tree-helper')
+	&& analysisPrompt.includes('SEARCH_DEVICE_FOR_BINDING') && analysisPrompt.includes('元件库搜索（searchDevices'),
+	'analysis prompt should contain Skill content and the Agent capability brief');
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '使用我的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const analyzedSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(!analyzedSystem.includes('<imported_skills>'), 'detected but unconfirmed Skill must not be injected');
+const confirmedSkill = await confirmAiSkill({ id: savedSkills[0].id });
+assert(confirmedSkill.enabled === true && confirmedSkill.compatibilityStatus === 'compatible'
+	&& confirmedSkill.confirmationMode === 'compatible', 'confirming a compatible Skill should enable it');
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '使用我的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
 const skillSystem = JSON.parse(requests[0].data).messages[0].content;
 assert(skillSystem.includes('用户导入的自定义 Skills') && skillSystem.includes('<imported_skills>')
 	&& skillSystem.includes('power-tree-helper') && skillSystem.includes('SEARCH_DEVICE_FOR_BINDING')
-	&& skillSystem.includes('仅完全权限模式启用'), 'fullAccess should include imported skills in system prompt');
+	&& skillSystem.includes('仅完全权限模式启用'), 'fullAccess should include confirmed imported skills in system prompt');
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '不要使用 Skill' }], context: { contextType: 'schematicFlow' } });
 const noSkillSystem = JSON.parse(requests[0].data).messages[0].content;
@@ -455,21 +496,175 @@ assert(disabledToolChat.toolTrace?.[0]?.ok === false && String(disabledToolChat.
 	'disabled device search should be rejected by host tool runtime');
 
 await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {} });
-await saveAiSkills({
+const skillAnalysisReply = (status: string, summary: string, issues: any[] = []) => async () => ({
+	ok: true,
+	status: 200,
+	text: async () => JSON.stringify({
+		model: 'skill-check',
+		choices: [{ message: { content: JSON.stringify({ status, summary, issues }) } }],
+	}),
+});
+const skillFlowRecords = await saveAiSkills({
 	skills: [
-		{ source: 'enabled.md', content: '---\nname: enabled-skill\n---\nENABLED_SKILL_TOKEN' },
-		{ source: 'disabled.md', content: '---\nname: disabled-skill\n---\nDISABLED_SKILL_TOKEN', enabled: false },
+		{
+			source: 'partial-skill/SKILL.md',
+			content: '---\nname: partial-skill\ndescription: 需要人工步骤的 Skill\n---\n# Partial\nPARTIAL_SKILL_TOKEN\nUse unsupported CLI for one optional step.',
+		},
+		{
+			source: 'incompatible-skill/SKILL.md',
+			content: '---\nname: incompatible-skill\ndescription: 依赖外部 PCB 工具的 Skill\n---\n# Incompatible\nINCOMPATIBLE_SKILL_TOKEN\nRun the external PCB generator.',
+		},
 	],
 });
-const skillToggleRecords = getAiSkills();
-assert(skillToggleRecords[0]?.enabled === true && skillToggleRecords[1]?.enabled === false,
-	'custom Skills should persist enabled state');
+assert(skillFlowRecords.length === 2 && skillFlowRecords.every(skill => skill.enabled === false
+	&& skill.compatibilityStatus === 'pending' && skill.originalContent === skill.content),
+	'imported Skills should default to pending and disabled');
+const partialSkillId = skillFlowRecords[0].id;
+const incompatibleSkillId = skillFlowRecords[1].id;
+
+// 直接通过 saveAiSkills 伪造检测字段也不能绕过待复检。
+const forgedSkill = await saveAiSkills({
+	skills: [{ ...skillFlowRecords[0], enabled: true, compatibilityStatus: 'compatible' }, skillFlowRecords[1]],
+});
+assert(forgedSkill.length === 2 && forgedSkill[0].enabled === false && forgedSkill[0].compatibilityStatus === 'pending',
+	'saveAiSkills must not let callers enable a pending Skill by supplying fake detection fields');
+
+// partial：记录问题、确认可启用、允许停用，但检测本身不启用。
+responder = skillAnalysisReply('partial', '该 Skill 的大部分分析流程可用，但一个可选步骤依赖外部 CLI，需要人工处理。', [
+	{ severity: 'minor', title: '可选步骤依赖外部 CLI', detail: '把该步骤改成手动执行或外部 Agent 完成。' },
+]);
+const partialChecked = await analyzeAiSkill({ id: partialSkillId });
+assert(partialChecked.compatibilityStatus === 'partial' && partialChecked.enabled === false
+	&& partialChecked.compatibilityIssues.length === 1 && partialChecked.compatibilityIssues[0].title.includes('CLI')
+	&& partialChecked.compatibilitySummary.includes('人工'), 'partial detection should store summary and minor issues without enabling');
+const partialConfirmed = await confirmAiSkill({ id: partialSkillId, mode: 'partial' });
+assert(partialConfirmed.enabled === true && partialConfirmed.compatibilityStatus === 'partial'
+	&& partialConfirmed.confirmationMode === 'partial', 'partial Skill should be confirmable while remaining partial');
+const roundtripSkills = await saveAiSkills({ skills: getAiSkills() });
+assert(roundtripSkills[0].enabled === true && roundtripSkills[0].compatibilityStatus === 'partial',
+	'unchanged Skill content should preserve its detection state on save');
 responder = plainReply;
 requests.length = 0;
-await chatWithAi({ messages: [{ role: 'user', content: '用我的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
-const toggledSkillSystem = JSON.parse(requests[0].data).messages[0].content;
-assert(toggledSkillSystem.includes('ENABLED_SKILL_TOKEN') && !toggledSkillSystem.includes('DISABLED_SKILL_TOKEN'),
-	'disabled custom Skill should not be injected into fullAccess prompt');
+await chatWithAi({ messages: [{ role: 'user', content: '使用已确认 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const partialSkillSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(partialSkillSystem.includes('PARTIAL_SKILL_TOKEN') && !partialSkillSystem.includes('INCOMPATIBLE_SKILL_TOKEN'),
+	'confirmed partial Skill should be injected while the pending Skill is not');
+const partialDisabled = await disableAiSkill({ id: partialSkillId });
+assert(partialDisabled.enabled === false && partialDisabled.compatibilityStatus === 'partial',
+	'disable should keep detection state but stop injection');
+assert(getAiSkills().find(skill => skill.id === partialSkillId)?.enabled === false,
+	'disabled state should persist');
+await confirmAiSkill({ id: partialSkillId, mode: 'partial' });
+
+// incompatible：普通确认应被拒绝；force 后按 partial 展示并可启用。
+responder = skillAnalysisReply('incompatible', '该 Skill 的核心流程依赖外部 PCB 生成器，当前预算助手无法执行。', [
+	{ severity: 'blocker', title: '核心步骤依赖 PCB 生成器', detail: '当前 Agent 不能启动本地进程或写入 PCB。' },
+]);
+const incompatibleChecked = await analyzeAiSkill({ id: incompatibleSkillId });
+assert(incompatibleChecked.compatibilityStatus === 'incompatible' && incompatibleChecked.enabled === false
+	&& incompatibleChecked.compatibilityIssues.some(issue => issue.severity === 'blocker'),
+	'incompatible detection should record a blocker and not enable');
+let incompatibleConfirmError = '';
+try {
+	await confirmAiSkill({ id: incompatibleSkillId });
+}
+catch (error) {
+	incompatibleConfirmError = String((error as any).message || error);
+}
+assert(incompatibleConfirmError.includes('不兼容'), 'incompatible Skill requires explicit force confirmation');
+const incompatibleForced = await confirmAiSkill({ id: incompatibleSkillId, mode: 'force' });
+assert(incompatibleForced.enabled === true && incompatibleForced.compatibilityStatus === 'partial'
+	&& incompatibleForced.confirmationMode === 'forced' && incompatibleForced.confirmedFromStatus === 'incompatible',
+	'forced confirmation should enable the Skill and display it as partial');
+
+// 帮我修改：可能先返回问题（不改内容），回答后返回适配内容（原文保留、待复检、未启用）。
+responder = async () => ({
+	ok: true,
+	status: 200,
+	text: async () => JSON.stringify({ model: 'skill-adapter', choices: [{ message: { content: JSON.stringify({
+		status: 'needs_input',
+		questions: ['外部 PCB 生成步骤可以改为人工步骤吗？'],
+	}) } }] }),
+});
+const adaptAsked = await adaptAiSkill({ id: incompatibleSkillId, instruction: '请适配为可手动完成，保留原目标。' });
+assert(adaptAsked.kind === 'questions' && adaptAsked.questions[0].includes('人工'), 'adapter may ask user questions before modifying');
+assert(getAiSkills().find(skill => skill.id === incompatibleSkillId)?.content.includes('INCOMPATIBLE_SKILL_TOKEN'),
+	'questions should not modify Skill content');
+responder = async () => ({
+	ok: true,
+	status: 200,
+	text: async () => JSON.stringify({ model: 'skill-adapter', choices: [{ message: { content: JSON.stringify({
+		status: 'adapted',
+		summary: '已将外部 PCB 步骤改为人工步骤，保留原有目标与安全要求。',
+		content: '# Incompatible Adapter\nADAPTED_SKILL_TOKEN\n外部 PCB 步骤改为用户手动完成。',
+	}) } }] }),
+});
+requests.length = 0;
+const adapted = await adaptAiSkill({
+	id: incompatibleSkillId,
+	instruction: '请适配为可手动完成，保留原目标。',
+	clarifications: [{ question: '外部 PCB 生成步骤可以改为人工步骤吗？', answer: '可以改为人工步骤。' }],
+});
+assert(adapted.kind === 'adapted' && adapted.skill.content.includes('ADAPTED_SKILL_TOKEN')
+	&& adapted.skill.originalContent.includes('INCOMPATIBLE_SKILL_TOKEN')
+	&& adapted.skill.enabled === false && adapted.skill.compatibilityStatus === 'pending'
+	&& adapted.skill.adaptationSummary.includes('人工'), 'adapted Skill should replace content while retaining originals and requiring re-check');
+const adaptPrompt = JSON.parse(requests[0].data).messages[1].content;
+assert(adaptPrompt.includes('可以改为人工步骤') && adaptPrompt.includes('INCOMPATIBLE_SKILL_TOKEN'),
+	'adapt prompt should include user answer and current Skill text');
+let adaptedPendingError = '';
+try {
+	await confirmAiSkill({ id: incompatibleSkillId });
+}
+catch (error) {
+	adaptedPendingError = String((error as any).message || error);
+}
+assert(adaptedPendingError.includes('待复检'), 'adapted Skill must be re-checked before it can be confirmed');
+
+// 复检适配结果 → 兼容 → 确认 → 注入；随后恢复原文回到待复检。
+responder = skillAnalysisReply('compatible', '适配后的 Skill 已只包含当前 Agent 能执行的分析和人工步骤，与能力兼容。');
+const adaptedChecked = await analyzeAiSkill({ id: incompatibleSkillId });
+assert(adaptedChecked.compatibilityStatus === 'compatible' && adaptedChecked.enabled === false,
+	're-check of adapted Skill should become compatible without enabling');
+const adaptedConfirmed = await confirmAiSkill({ id: incompatibleSkillId });
+assert(adaptedConfirmed.enabled === true, 're-checked and confirmed adapted Skill should enable');
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '使用适配后的 Skill' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+const adaptedSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(adaptedSystem.includes('ADAPTED_SKILL_TOKEN') && !adaptedSystem.includes('INCOMPATIBLE_SKILL_TOKEN'),
+	'fullAccess should inject the adapted content after confirmation');
+const restored = await restoreAiSkillOriginal({ id: incompatibleSkillId });
+assert(restored.content.includes('INCOMPATIBLE_SKILL_TOKEN') && restored.enabled === false
+	&& restored.compatibilityStatus === 'pending' && restored.originalContent === restored.content,
+	'restoring the original should discard the adapted version and require re-check');
+
+// 重新上传覆盖：清空检测/适配状态并回到待复检；随后检测、能力开关变化会使检测过期。
+const replaced = await replaceAiSkill({
+	id: incompatibleSkillId,
+	source: 'fixed-skill/SKILL.md',
+	content: '---\nname: fixed-skill\ndescription: 修正后的 Skill\n---\n# Fixed\nREPLACED_SKILL_TOKEN\nOnly analysis steps remain.',
+});
+assert(replaced.name === 'fixed-skill' && replaced.source === 'fixed-skill/SKILL.md'
+	&& replaced.content.includes('REPLACED_SKILL_TOKEN') && replaced.originalContent === replaced.content
+	&& replaced.enabled === false && replaced.compatibilityStatus === 'pending' && replaced.compatibilityIssues.length === 0,
+	'reupload should replace content and reset detection/adaptation state to pending');
+responder = skillAnalysisReply('compatible', '修正后的 Skill 与当前能力兼容。');
+const replacedChecked = await analyzeAiSkill({ id: incompatibleSkillId });
+const replacedConfirmed = await confirmAiSkill({ id: incompatibleSkillId });
+assert(replacedChecked.compatibilityStatus === 'compatible' && replacedConfirmed.enabled === true,
+	'reuploaded Skill should become usable after detection and confirmation');
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: { deviceSearch: false } });
+const invalidatedSkill = getAiSkills().find(skill => skill.id === incompatibleSkillId);
+assert(invalidatedSkill?.enabled === false && invalidatedSkill?.compatibilityStatus === 'pending'
+	&& String(invalidatedSkill?.compatibilityError || '').includes('能力开关'),
+	'changing capability switches should invalidate detection and disable the Skill until re-check');
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '能力变化后还能用吗' }], context: { contextType: 'fullAccess', snapshot: { components: [] } } });
+assert(!JSON.parse(requests[0].data).messages[0].content.includes('REPLACED_SKILL_TOKEN'),
+	'stale/invalidated Skill must not be injected');
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {} });
 await saveAiSkills({ skills: [] });
 
 console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError, historyMissingProjectError }, null, 2));
