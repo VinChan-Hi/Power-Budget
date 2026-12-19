@@ -236,14 +236,6 @@ button { color: inherit; }
 .button-arrow { margin-left: auto; font-size: 15px; }
 .panel-footer { display: flex; align-items: center; gap: 7px; height: 38px; flex: 0 0 38px; padding: 0 16px; border-top: 1px solid var(--border-soft); color: #95a0ae; font-size: 10px; }
 .saved-indicator { width: 6px; height: 6px; box-shadow: none; }
-.flow-import-dot { flex: 0 0 auto; width: 7px; height: 7px; background: #bfc6cf; }
-.flow-import-dot.is-idle { background: #bfc6cf; box-shadow: none; }
-.flow-import-dot.is-yellow { background: #e7b341; box-shadow: 0 0 0 3px #e7b3412b; }
-.flow-import-dot.is-green { background: #45b97c; box-shadow: 0 0 0 3px #45b97c2b; }
-.flow-import-button { padding: 0; border: 0; background: transparent; color: #8b6a2a; cursor: pointer; font-family: inherit; font-size: 10px; line-height: 1.4; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
-.flow-import-button:hover:not(:disabled) { color: #6f4a12; }
-.flow-import-button:disabled { opacity: .58; cursor: not-allowed; text-decoration: none; }
-.flow-import-button:focus-visible { outline: 1px solid #d6a64f; outline-offset: 2px; border-radius: 2px; }
 .footer-shortcut { margin-left: auto; color: #aab3bf; font-size: 9px; }
 
 .ai-panel { flex-basis: 340px; }

@@ -77,7 +77,7 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 规则：
 
 - `role` 必须是五种之一；`positive` / `negative` / `ground` 不需要器件，生成时只放网络符号。
-- 传统「生成到原理图」仍要求 `binding.name` + `binding.libraryUuid` 同时存在，否则跳过。0.11.1 起底部「导入到原理图」改为按 `coreComponent`（真实型号，可 `;` 分隔多个）与 `supplierId`（同序 `;` 分隔）解析真实库器件并放置单个/多个器件，结果记入 `node.coreImports`；`description` 是文本记录。
+- 传统「生成到原理图」仍要求 `binding.name` + `binding.libraryUuid` 同时存在，否则跳过。0.11.1/0.11.2 曾提供底部「导入到原理图」按钮，按 `coreComponent`（真实型号，可 `;` 分隔多个）与 `supplierId`（同序 `;` 分隔）解析并放置单个/多个器件，结果记入 `node.coreImports`；0.11.3 起该按钮与状态圆点已移除、页脚恢复为「已接入 EDA · 流程图快照自动保存」，底层 `importCoreComponents` 接口保留但默认无 UI 入口；`description` 是文本记录。
 - 连线只用于流程图展示与拓扑校验；原理图连通性由 `vin` / `vout` / `gndNet` 决定。
 - 0.6.0 起坐标限制到当前画布（逻辑尺寸 1920×1244，并给节点宽高留边）；节点 id 重复或连线引用不存在的节点会直接报错并指出位置。`description` 会随 `powerBudgetApplyFlow` 保留。
 - 0.4.2 起，编辑器面板只读显示节点名称、类型与自动识别的所在地网络（`位于：...`）；位号、器件、输入/输出网络、参考地输入框已移除。`binding` 字段仍保留并参与导出、生成与回读，Agent 可直接写入；`位于` 由节点与地网络容器的位置实时计算，不写入数据。
@@ -337,6 +337,8 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 **能力开关与内置 Skills（0.9.0）**：核心能力（电源树建模/分析/计算/校验、结构化提问、安全确认与读回校验、流程图连线/增减枝）始终启用；元件库搜索、联网搜索与网页读取、读取/生成/修改原理图可通过配置关闭。关闭某能力后宿主会同步去掉对应工具提示/动作 Skills、拒绝工具调用并过滤动作块；关闭读取时还会剥离 schematic 上下文（发送给模型前）。修改原理图依赖读取原理图。内置原理图 Skills 源文件为 `Skill/schematic-read/SKILL.md`、`Skill/schematic-generate/SKILL.md`、`Skill/schematic-modify/SKILL.md`，配置中与自定义 Skills 一起可见并可启用/禁用；自定义 Skills 也有 `enabled` 开关，上限 10 个。
 
 **自定义 Skill 兼容性检测与适配（0.10.0）**：导入的 Skill 默认「待复检 + 未启用」；宿主桥新增 `aiAnalyzeSkill`（兼容性检测）、`aiAdaptSkill`（帮我修改，可返回 questions 或 adapted）、`aiConfirmSkill`（确认启用，`mode:"force"` 方可强行确认不兼容 Skill）、`aiDisableSkill`、`aiReplaceSkill`（重新上传覆盖）、`aiRestoreSkillOriginal`（恢复原文）。状态为 `待复检 / 兼容 / 部分兼容 / 不兼容`；检测结果绑定当前能力开关与正文哈希，任一变化即过期并停用。适配后回到待复检并自动复检；仅已确认且检测有效的自定义 Skill 会注入 `fullAccess` 的 `<imported_skills>`。检测/适配只调用已配置的 Chat Completions API 分析文本，不启用工具、不执行 Skill 附件/CLI/PCB；Skill 正文会发送给该 API。
+
+**0.11.3 页脚入口移除**：底部状态圆点与「导入到原理图」按钮、对应 UI 函数/监听/样式已移除并恢复旧页脚；`coreImports` 与旧 `binding.primitiveId` 核对修复、`importCoreComponents` 底层接口保留但不自动调用。
 
 **导入核对与旧标记（0.11.2）**：`coreImports` 是已导入的显式记录；旧 `binding.primitiveId` 只有对应实际图元存在时才会通过 `existing` 回填 `coreImports`，失效的旧标记会被忽略并重新导入。器件改变（元件库/查询/Agent binding 合并）时清理旧 `primitiveId`；导入同时返回 `created` / `existing` / `skipped`。
 

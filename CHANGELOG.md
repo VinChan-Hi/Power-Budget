@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.11.3
+
+- **移除底部状态圆点与「导入到原理图」按钮**，恢复页脚为「· 已接入 EDA · 流程图快照自动保存」；同时删除 `pbRenderFlowImportFooter`、`pbImportCoreComponentsToSchematic`、页脚按钮点击监听、页脚状态更新调用及相关 CSS。保存流程图不再刷新页脚状态，也不会从页脚再发起任何 EDA 请求。
+- 保留 0.11.1/0.11.2 的多核心器件（`;` 分隔、Enter 查询确认）、Agent 器件选型填写、`coreImports` 记录和旧 `binding.primitiveId` 失效修复；底层 `importCoreComponentsToSchematic` / host `importCoreComponents` 接口与 `existing` 核对逻辑保留，但默认没有 UI 入口，不会自动调用。
+- 说明：EDA 输出面板里的 `[easyeda-agent] connect attempt session=... ports=60832 retryCount=...` 是 EDA 自带 easyeda-agent/外部交互桥接的连接重试日志，本扩展没有调用 easyeda-agent；若日志仍持续刷新，请在 EDA 中检查/关闭 easyeda-agent 或 MCP 外部交互相关设置。
+
 ## 0.11.2
 
 - **修复「2 个节点都有新核心器件，导入却只生成 1 个」**：旧 `binding.primitiveId`（换器件前遗留、对应图元已不存在）此前被当成已导入，导致同时误判绿色状态并跳过该节点。现在导入落点只信任 `coreImports` 中显式记录的 `primitiveId`；`binding.primitiveId` 仅在对应实际图元确实存在时才会回填 `coreImports` 并跳过。

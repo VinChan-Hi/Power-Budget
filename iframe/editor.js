@@ -365,7 +365,6 @@
 
 	function saveScene() {
 		activeDocument.scene = serializedScene();
-		pbRenderFlowImportFooter();
 	}
 
 	function pbDetachWireHandles() {
@@ -1747,158 +1746,6 @@
 		});
 	}
 
-	function pbRenderFlowImportFooter() {
-		const dot = document.querySelector('#flow-import-dot');
-		const button = document.querySelector('#flow-import-button');
-		if (!dot || !button)
-			return;
-		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')];
-		let selectedNodes = 0;
-		let totalParts = 0;
-		let importedParts = 0;
-		for (const node of nodes) {
-			const parts = pbNodeCoreParts(node);
-			if (!parts.length)
-				continue;
-			selectedNodes++;
-			for (const part of parts) {
-				totalParts++;
-				if (part.imported)
-					importedParts++;
-			}
-		}
-		const pendingParts = Math.max(0, totalParts - importedParts);
-		dot.classList.remove('is-yellow', 'is-green', 'is-idle');
-		if (!totalParts) {
-			dot.classList.add('is-idle');
-			dot.title = '尚无节点选用核心器件：在右侧「核心器件」填写型号/供应商编号，或让 Agent 选型';
-			button.disabled = true;
-			button.title = '尚无节点选用核心器件';
-			button.setAttribute('aria-label', '导入到原理图（尚无核心器件）');
-			return;
-		}
-		if (pendingParts > 0) {
-			dot.classList.add('is-yellow');
-			dot.title = `核心器件未全部生成到原理图：${selectedNodes} 个节点选用 ${totalParts} 个核心器件，${pendingParts} 个待导入（黄色）`;
-			button.disabled = false;
-			button.title = `点击按供应商编号/型号导入 ${pendingParts} 个待导入核心器件到当前原理图（黄色）`;
-			button.setAttribute('aria-label', `导入到原理图，${pendingParts} 个待导入`);
-			return;
-		}
-		dot.classList.add('is-green');
-		dot.title = `核心器件均已生成到原理图：${selectedNodes} 个节点 / ${totalParts} 个核心器件（绿色）`;
-		button.disabled = false;
-		button.title = '当前核心器件均已生成到原理图（绿色）；点击可复查待导入项';
-		button.setAttribute('aria-label', '导入到原理图，当前全部已生成');
-	}
-
-	async function pbImportCoreComponentsToSchematic() {
-		if (pbBusy)
-			return null;
-		let selectedCount = 0;
-		let pendingCount = 0;
-		for (const node of diagram.querySelectorAll('.flow-node:not(.placement-preview)')) {
-			const parts = pbNodeCoreParts(node);
-			if (!parts.length)
-				continue;
-			selectedCount += parts.length;
-			const pending = parts.filter(part => !part.imported);
-			pendingCount += pending.length;
-		}
-		if (!selectedCount) {
-			notify('尚无节点选用核心器件：请先填写核心器件，或让 Agent 选型');
-			pbLog('导入核心器件：没有节点选用核心器件');
-			return null;
-		}
-		if (!pendingCount) {
-			notify('当前核心器件均已生成到原理图');
-			pbLog('导入核心器件：全部已生成，无需重复导入');
-			return null;
-		}
-		if (pbBusy)
-			return null;
-		pbBusy = true;
-		pbLog(`正在导入 ${pendingCount} 个核心器件到当前原理图…`);
-		try {
-			const graph = pbGraph();
-			const result = await pbRequest('importCoreComponents', { graph }, 600000);
-			const created = Array.isArray(result?.created) ? result.created : [];
-			const existing = Array.isArray(result?.existing) ? result.existing : [];
-			const skipped = Array.isArray(result?.skipped) ? result.skipped : [];
-			const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
-			const updatedNodeIds = new Set();
-			for (const item of [...existing, ...created]) {
-				if (!item?.nodeId)
-					continue;
-				const node = pbNode(item.nodeId);
-				if (!node)
-					continue;
-				pbStoreCoreImport(node, item);
-				const binding = pbBindingOf(node);
-				const bindingMatches = Boolean(binding.name) && pbCoreMatch({ name: binding.name, supplierId: binding.supplierId }, item);
-				if (bindingMatches || !binding.name) {
-					pbSetBinding(node, {
-						...binding,
-						libraryUuid: item.libraryUuid || binding.libraryUuid,
-						name: item.name || binding.name,
-						...(item.symbolUuid ? { symbolUuid: item.symbolUuid } : {}),
-						...(item.symbolLibraryUuid ? { symbolLibraryUuid: item.symbolLibraryUuid } : {}),
-						...(item.supplierId ? { supplierId: pbNormalizeSupplierId(item.supplierId) } : {}),
-						designator: item.designator || binding.designator || 'U?',
-						...(item.primitiveId ? { primitiveId: item.primitiveId } : {}),
-					});
-				}
-				updatedNodeIds.add(node.dataset.nodeId);
-			}
-			saveScene();
-			if (selectedNodeId && updatedNodeIds.has(selectedNodeId)) {
-				pbRenderBindingFields();
-				pbRenderNodeInfoFields();
-			}
-			pbRenderFlowImportFooter();
-			for (const warning of warnings)
-				pbLog(`提示：${warning}`);
-			for (const item of skipped) {
-				const label = [item.supplierId, item.name, item.nodeId].filter(Boolean).join(' · ');
-				pbLog(`跳过核心器件 ${label}：${item.reason || '未知原因'}`);
-			}
-			if (created.length || existing.length) {
-				const target = pbContext ? `（${pbContext.schematicName || ''}/${pbContext.pageName || ''}）` : '';
-				pbLog(`核心器件导入完成：新建 ${created.length} 个器件${target}，确认已有 ${existing.length} 个，跳过 ${skipped.length} 个`);
-				if (!created.length)
-					notify(`已核对：${existing.length} 个核心器件已在原理图中${skipped.length ? `，${skipped.length} 个未导入` : ''}`);
-				else
-					notify(skipped.length
-						? `已导入 ${created.length} 个核心器件${existing.length ? `，确认已有 ${existing.length} 个` : ''}，${skipped.length} 个未导入`
-						: `已导入 ${created.length} 个核心器件到原理图${existing.length ? `，确认已有 ${existing.length} 个` : ''}`);
-				try {
-					const latest = pbGraph();
-					const projectId = latest?.meta?.projectId || pbContext?.projectId || '';
-					if (projectId)
-						await pbRequest('save', { graph: latest, projectId });
-				}
-				catch (error) {
-					pbLog(`核心器件导入后保存流程图快照失败：${String(error?.message || error)}`);
-				}
-				await pbRefreshRevision();
-			}
-			else {
-				notify('没有核心器件被导入，请查看日志确认供应商编号/型号');
-				pbLog('核心器件导入：没有新建器件');
-			}
-			return result;
-		}
-		catch (error) {
-			pbLog(`导入核心器件失败：${String(error?.message || error)}`);
-			notify(`导入核心器件失败：${String(error?.message || error)}`);
-			return null;
-		}
-		finally {
-			pbBusy = false;
-			pbRenderFlowImportFooter();
-		}
-	}
-
 	function pbSetNodeBindingStatusMessage(text, { error = false } = {}) {
 		const status = document.querySelector('#node-binding-status');
 		if (!status)
@@ -2008,7 +1855,6 @@
 			delete node.dataset.coreComponent;
 		saveScene();
 		pbMarkDirty();
-		pbRenderFlowImportFooter();
 	}
 
 	function pbHandleNodeDescriptionInput(input) {
@@ -2050,7 +1896,6 @@
 		saveScene();
 		pbMarkDirty();
 		pbRenderNodeBindingStatus();
-		pbRenderFlowImportFooter();
 	}
 
 	/**
@@ -2144,7 +1989,6 @@
 			pbApplyLibraryItemToNode(node, entries[0]);
 			pbRenderBindingFields();
 			pbRenderNodeInfoFields();
-			pbRenderFlowImportFooter();
 			notify(`已按供应商编号/型号绑定真实器件：${entries[0].name}${entries[0].supplierId ? `（${entries[0].supplierId}）` : ''}`);
 			pbLog(`节点已按供应商编号/型号绑定器件：${entries[0].name}${entries[0].supplierId ? `（${entries[0].supplierId}）` : ''}`);
 			return;
@@ -2183,7 +2027,6 @@
 		pbMarkDirty();
 		pbRenderBindingFields();
 		pbRenderNodeInfoFields();
-		pbRenderFlowImportFooter();
 		const failureNote = failures.length ? ` 未匹配：${failures.join('、')}。` : '';
 		pbSetNodeBindingStatusMessage(`已查询并填入 ${entries.length} 个核心器件：${entries.map(item => `${item.name}${item.supplierId ? `（${item.supplierId}）` : ''}`).join('；')}。${failureNote}确认无误后点击底部「导入到原理图」。`);
 		notify(`已填入 ${entries.length} 个核心器件，请确认后导入到原理图`);
@@ -2221,7 +2064,6 @@
 		}
 		pbNodeInfoUndoRecorded = false;
 		pbRenderNodeBindingStatus();
-		pbRenderFlowImportFooter();
 	}
 
 	function pbApplyNodeDescription(node, description) {
@@ -8006,12 +7848,6 @@
 			void pbAiRegenerateReply(index);
 	});
 
-	document.querySelectorAll('.form-field input:not([disabled]), .form-field textarea, .form-field select').forEach((field) => {
-		field.addEventListener('change', () => {
-			pbRenderFlowImportFooter();
-		});
-	});
-	document.querySelector('#flow-import-button')?.addEventListener('click', () => void pbImportCoreComponentsToSchematic());
 
 	renderTabs();
 	updateSelection(null);
@@ -10936,7 +10772,6 @@
 			}
 			saveScene();
 			pbRenderBindingFields();
-			pbRenderFlowImportFooter();
 			pbLog(`生成完成：新建 ${result.created.length} 个器件，跳过 ${result.skipped.length} 个节点`);
 			for (const warning of result.warnings || [])
 				pbLog(`提示：${warning}`);

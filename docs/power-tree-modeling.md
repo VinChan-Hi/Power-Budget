@@ -1,4 +1,4 @@
-# 电源树建模规范（0.11.2）
+# 电源树建模规范（0.11.3）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -352,7 +352,7 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - **用时与历史**：回复下方显示「用时 …」；暂停显示「已暂停 · 用时 …」，时限显示「达到时限 · 用时 …」。历史保存 `durationMs`、`reasoning`、`thinkingSteps`、`stopped`、`stopReason`；这些元数据在 `normalizeMessages` 发送模型前被剥离，仅历史读取（`preserveReplyMeta`）保留。
 - **兼容**：无 `requestId` 的调用（如外部 `askAssistant`）仍使用普通非流式请求，但同样遵守单次对话时限。
 
-### 8.15 多个核心器件、按 Enter 查询与底部「导入到原理图」（0.11.1）
+### 8.15 多个核心器件、按 Enter 查询与底部「导入到原理图」（0.11.1；0.11.3 移除界面入口）
 
 - **多个核心器件**：`coreComponent` 用 `;` 分隔真实型号（如 `STM32G431CBT6; AMS1117-3.3`），`supplierId` 用同顺序 `;` 分隔编号（如 `C529355; C2891839`）；最多 40 个、字段最多 600 字符。`description` 最多 200 字符。AI 上下文 / 导出导入 / 回读同步 / Agent flow 协议都保留这些字段。
 - **Enter 查询并回填确认**：在「核心器件」或「供应商编号」输入型号/编号列表后按 Enter，前端逐个请求 `search`（`LIB_Device.search`）。带 C 编号时优先按编号精确匹配；否则按型号精确匹配（仅一条候选也可采用）。查询成功后把规范名称写入「核心器件」、供应商编号写入「供应商编号」，不立即新建/修改原理图，供用户确认；未匹配项单独提示。单件查询沿用原绑定行为（写 `binding` 并回填）；多件时会清理 `coreImports` 中已不匹配的旧项。
@@ -373,6 +373,13 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
   - 失效的旧 `binding.primitiveId` 不匹配任何实际图元，会被忽略并重新创建；返回 `created` 后前端写入新 `coreImports` 并更新绑定。
   - 器件改变时清理旧 `primitiveId`：`pbApplyLibraryItemToNode` 在 `name`/`libraryUuid` 改变时删除旧值；Agent flow 的 `pbAgentMergeBinding` 在 device 改变时也删除旧值。节点字段/多件查询更新核心器件时，旧绑定若不匹配新器件不会作为已导入依据。
   - 导入 UI 同时处理 `created` 与 `existing`，通知文案区分「新建」「确认已有」「跳过」；即使没有新建器件、只补齐 `existing`，也会保存快照并更新底部圆点为绿色。
+
+### 8.17 移除页脚导入按钮与状态圆点（0.11.3）
+
+- 按用户要求移除底部 `#flow-import-dot` 状态圆点与 `#flow-import-button`「导入到原理图」按钮，恢复原页脚「· 已接入 EDA · 流程图快照自动保存」；版本号同步为 0.11.3。
+- 删除 UI 的 `pbRenderFlowImportFooter`、`pbImportCoreComponentsToSchematic`、`#flow-import-button` 点击监听、`saveScene` 等处的页脚刷新调用，以及相关 CSS；保存/编辑流程图不再计算或渲染导入状态，也不会从页脚发起任何 EDA 请求。原「生成到原理图」按钮保留，命中 `generateFromFlow` 后仍会记录 `coreImports` 供节点状态显示。
+- 保留 0.11.1/0.11.2 的多核心器件（`;` 分隔、Enter 查询确认）、Agent 器件选型、`coreImports`、旧 `binding.primitiveId` 实际核对修复（`existing`/`created`/`skipped`）及底层 `importCoreComponentsToSchematic` / host `importCoreComponents` 接口；该底层接口默认无 UI 入口、不会自动调用。
+- 注：EDA 输出面板的 `[easyeda-agent] connect attempt ... ports=60832` 是 EDA 自带 easyeda-agent/外部交互桥接的连接重试日志，本扩展代码未调用 easyeda-agent；若仍持续刷屏，需检查 EDA 的 easyeda-agent/MCP 外部交互设置。
 
 ## 9. 示例
 
