@@ -6,7 +6,7 @@
 - **外部 Agent 接入**：扩展激活时通过 `sys_ExternalApi` 注册 `external.powerBudget.*`（listSkills、getSkill、status、getFlow、applyFlow、generate、readSchematicSnapshot、applySchematicOperations、searchDevices、captureSelection、askAssistant）。外部 Agent 在嘉立创 MCP 的 `invoke` 代码里直接调用，不需要单独的 API/MCP 模式。
 - **Skill 读取**：外部可通过 `listSkills` / `getSkill` 读取绘制电源树 Skill、内置原理图 Skills、MCP 调用指南及已确认的自定义 Skill；MCP 指南也随 `Skill/power-budget-mcp/SKILL.md` 提供。
 - **内置助手可被外部调用**：`askAssistant({question, context?, includeCurrentContext?})` 在已填写预算助手 API 时，自动按「完全权限」上下文回答；默认附带当前流程图与原理图快照，不创建历史会话、不自动执行动作块。
-- **兼容性检测**：fullAccess 且 MCP 桥接已启用时，Skill 兼容性分析会把嘉立创 MCP / PCB 原生能力列为可用；MCP 配置变化会使旧检测回到待复检。新增 `onStartupFinished` 激活事件以便外部调用时已注册接口。
+- **兼容性检测**：fullAccess 且 MCP 桥接已启用时，Skill 兼容性分析会把嘉立创 MCP / PCB 原生能力列为可用；MCP 可用性已纳入检测能力快照。新增 `onStartupFinished` 激活事件以便外部调用时已注册接口。由 0.10.0 升级时，已有自定义 Skill 的检测结果会因能力快照版本变化回到待复检，需重新检测并确认。
 
 ## 0.10.0
 
