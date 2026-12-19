@@ -1,4 +1,4 @@
-# 电源树建模规范（0.11.0）
+# 电源树建模规范（0.11.1）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -319,15 +319,15 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 
 ### 8.11 节点「核心器件」「描述」与元件库绑定状态（0.10.5）
 
-- 右侧检查器在「电源特性」与「关联电路」之间新增「节点说明」：**核心器件** 单行输入（保存到 `flowNode.coreComponent`，最多 200 字符）与 **描述** 多行输入（与既有 `description` 同步，节点第二行显示，最多 200 字符）。两者随流程图保存、导出/导入、回读同步与 AI 上下文保留。
-- `coreComponent` 是用户手动维护的选型记录，用于阅读、分析和 AI 参考；它**不是** EDA 元件库绑定。生成原理图仍要求 `binding.name + binding.libraryUuid`（点击「元件库检索」结果才会产生真实绑定；点击后会自动回填核心器件为所选器件名）。
+- 右侧检查器在「电源特性」与「关联电路」之间新增「节点说明」：**核心器件** 单行输入（保存到 `flowNode.coreComponent`；0.11.1 起最多 600 字符，可用 `;` 分隔多个型号）与 **描述** 多行输入（与既有 `description` 同步，节点第二行显示，最多 200 字符）。两者随流程图保存、导出/导入、回读同步与 AI 上下文保留。
+- `coreComponent` 是节点选型的核心器件记录，用于阅读、分析和 AI 参考，也是底部「导入到原理图」的选型依据；它**不是** EDA 元件库 binding。传统「生成到原理图」仍要求 `binding.name + binding.libraryUuid`；新「导入到原理图」会按供应商编号/型号解析真实库器件并放置。
 - 字段下方显示当前绑定状态：已绑定 EDA 元件库器件 / 仅有器件名但未完成库绑定 / 尚未绑定；未绑定时明确提示到「元件库检索」点击器件。旧报错「没有已绑定器件（需 binding.name + binding.libraryUuid）」已改为对用户更明确的说明，不再把内部字段名直接作为主要提示。
 - AI 上下文 `nodes[]`、Agent 绘图协议与参考案例输出都包含可选的 `coreComponent`；修改流程图时会保留未改节点的 `coreComponent`。
 
 ### 8.12 节点「供应商编号」与按编号绑定真实器件（0.10.6）
 
-- 右侧「节点说明」在「核心器件」下方新增 **供应商编号** 单行输入（`node.supplierId`，最多 60 字符）；绑定真实器件后也记入 `binding.supplierId`，并同步到 AI 上下文、导出/导入与回读。
-- 输入嘉立创供应商编号（如 `C2891839`）后按回车或离开输入框：调用 `LIB_Device.search` 以该编号检索；**只有返回结果的 `supplierId` 与输入编号大小写不敏感精确相等时**，才自动绑定 `libraryUuid / name / symbolUuid / symbolLibraryUuid / designator`，并回填「核心器件」。输入会规范化为大写并去除空白。
+- 右侧「节点说明」在「核心器件」下方新增 **供应商编号** 单行输入（`node.supplierId`；0.11.1 起最多 600 字符，可用 `;` 分隔多个 C 编号）；绑定真实器件后也记入 `binding.supplierId`，并同步到 AI 上下文、导出/导入与回读。
+- 输入一个或多个嘉立创供应商编号（如 `C2891839` 或 `C286257; C2891839`）后按回车或离开输入框：逐个调用 `LIB_Device.search`；**只有返回结果的 `supplierId` 与输入编号大小写不敏感精确相等时**才接受。只选一个时自动绑定 `libraryUuid / name / symbolUuid / symbolLibraryUuid / designator` 并回填「核心器件」；多个时把规范名称与编号分别填入两个输入框供确认，不覆盖成单个。输入会规范化为大写并去除空白。
 - 未找到精确匹配或检索失败时：不修改现有绑定，保留输入的编号，状态行显示错误；可确认编号后用下方「元件库检索」手动选择。此逻辑避免仅凭模糊搜索把错误器件绑定到节点。
 - 点击「元件库检索」结果也会保存对应 `supplierId` 并回填「核心器件」。旧绑定没有 supplierId 时字段为空；填写后可回车按编号重新核对/绑定。
 
@@ -351,6 +351,18 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - **时限**：`deadlineAt = startedAt + conversationTimeLimitMinutes * 60000`（null 时无总时限）；到期返回 `stopped: true, stopReason: 'time_limit'` 并保留已生成内容。流式读取另有 120 秒无新数据的空闲超时保护。
 - **用时与历史**：回复下方显示「用时 …」；暂停显示「已暂停 · 用时 …」，时限显示「达到时限 · 用时 …」。历史保存 `durationMs`、`reasoning`、`thinkingSteps`、`stopped`、`stopReason`；这些元数据在 `normalizeMessages` 发送模型前被剥离，仅历史读取（`preserveReplyMeta`）保留。
 - **兼容**：无 `requestId` 的调用（如外部 `askAssistant`）仍使用普通非流式请求，但同样遵守单次对话时限。
+
+### 8.15 多个核心器件、按 Enter 查询与底部「导入到原理图」（0.11.1）
+
+- **多个核心器件**：`coreComponent` 用 `;` 分隔真实型号（如 `STM32G431CBT6; AMS1117-3.3`），`supplierId` 用同顺序 `;` 分隔编号（如 `C529355; C2891839`）；最多 40 个、字段最多 600 字符。`description` 最多 200 字符。AI 上下文 / 导出导入 / 回读同步 / Agent flow 协议都保留这些字段。
+- **Enter 查询并回填确认**：在「核心器件」或「供应商编号」输入型号/编号列表后按 Enter，前端逐个请求 `search`（`LIB_Device.search`）。带 C 编号时优先按编号精确匹配；否则按型号精确匹配（仅一条候选也可采用）。查询成功后把规范名称写入「核心器件」、供应商编号写入「供应商编号」，不立即新建/修改原理图，供用户确认；未匹配项单独提示。单件查询沿用原绑定行为（写 `binding` 并回填）；多件时会清理 `coreImports` 中已不匹配的旧项。
+- **底部状态圆点 + 按钮**：原「· 已接入 EDA · 流程图快照自动保存」改为 `#flow-import-dot` 圆点与 `#flow-import-button`「导入到原理图」。圆点状态按流程图中选用了核心器件的节点计算：无核心器件=灰色；有任一项未导入=黄色；全部所选核心器件已导入=绿色。按钮在无核心器件时禁用，否则可点击。
+- **导入逻辑**：`importCoreComponentsToSchematic`（host `importCoreComponents`）按 `coreComponent`/`supplierId` 解析：
+  - 已有 `coreImports` 中带 `primitiveId` 的项跳过；主 `binding` 已带 `primitiveId` 或已绑电路且与核心器件匹配时也跳过；
+  - 优先使用 `coreImports`/`binding` 的 libraryUuid，否则按供应商编号精确搜索、再按型号搜索真实库器件；
+  - 在当前原理图页按节点位置近似摆放（每节点多器件排成小网格，不自动连线）；新建器件写入自定义属性 `PowerBudgetCoreImportNodeId`/`Name`/`Supplier`（不写 `PowerBudgetNodeId`，避免被回读同步误当作节点主器件）；
+  - 返回 `created`/`skipped`/`warnings`；前端将成功项写入 `node.coreImports`（含 designator/primitiveId/schematic/page），匹配到主器件时更新 `binding.designator`、`binding.primitiveId`，并保存流程图快照。重复点击不会重复导入。
+- **Agent 节点选型**：`AI_AGENT_DRAWING_PROMPT` 新增「器件选型」小节：先 `searchDevices` 查真实器件，再在完整 `powerbudget-flow` 中为每节点填 `coreComponent`（真实 name，多个 `;` 分隔）、同顺序 `supplierId` 与 `description`；不编造 binding，保留未改动字段，不因选型清空原绑定/参数。用户应用「本流程图」后，圆点变黄，可直接点击「导入到原理图」。
 
 ## 9. 示例
 

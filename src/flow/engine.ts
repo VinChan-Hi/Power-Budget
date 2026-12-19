@@ -14,6 +14,7 @@
 import type {
 	DeviceSummary,
 	FlowBinding,
+	FlowCoreImport,
 	FlowEdge,
 	FlowEdgeGeometry,
 	FlowEdgeSignal,
@@ -22,6 +23,7 @@ import type {
 	FlowNodePower,
 	FlowRole,
 	GenerateResult,
+	ImportCoreComponentsResult,
 	SchematicContext,
 	SchematicOperationResult,
 	SchematicOperationsResult,
@@ -602,6 +604,7 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 			...(savedNode && typeof savedNode.description === 'string' ? { description: savedNode.description } : {}),
 			...(savedNode && typeof savedNode.coreComponent === 'string' ? { coreComponent: savedNode.coreComponent } : {}),
 			...(savedNode && typeof savedNode.supplierId === 'string' ? { supplierId: savedNode.supplierId } : {}),
+			...(savedNode?.coreImports?.length ? { coreImports: normalizeCoreImports(savedNode.coreImports) } : {}),
 			x: position.x,
 			y: position.y,
 			binding,
@@ -812,6 +815,119 @@ export async function clearStoredGraph(projectId: string): Promise<void> {
 
 const VALID_ROLES: FlowRole[] = ['positive', 'convert', 'process', 'ground', 'negative'];
 
+const CORE_VALUE_MAX_CHARS = 600;
+const CORE_PART_MAX_COUNT = 40;
+
+function coreNameKey(value: unknown): string {
+	return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeCoreSupplierId(value: unknown): string {
+	return String(value ?? '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 60);
+}
+
+function splitCoreValueList(value: unknown): string[] {
+	const raw = String(value ?? '').replace(/\r?\n/g, ';');
+	const seen = new Set<string>();
+	const list: string[] = [];
+	for (const piece of raw.split(/[;；]+/)) {
+		const text = piece.trim();
+		if (!text)
+			continue;
+		const key = coreNameKey(text);
+		if (seen.has(key))
+			continue;
+		seen.add(key);
+		list.push(text);
+		if (list.length >= CORE_PART_MAX_COUNT)
+			break;
+	}
+	return list;
+}
+
+function splitCoreSupplierList(value: unknown): string[] {
+	const raw = String(value ?? '').replace(/\r?\n/g, ';');
+	return raw.split(/[;；]+/).map(normalizeCoreSupplierId).filter(Boolean).slice(0, CORE_PART_MAX_COUNT);
+}
+
+/** 读取节点当前选择的多个核心器件（名称与供应商编号按位置配对；缺名称时从绑定或编号兜底）。 */
+export function coreSeedsFromNode(node: Partial<FlowNode> | any): Array<{ name: string; supplierId: string }> {
+	const names = splitCoreValueList(node?.coreComponent);
+	const ids = splitCoreSupplierList(node?.supplierId);
+	const seeds: Array<{ name: string; supplierId: string }> = [];
+	if (names.length) {
+		for (let index = 0; index < names.length; index++)
+			seeds.push({ name: names[index], supplierId: ids[index] || '' });
+	}
+	else if (ids.length) {
+		for (const supplierId of ids)
+			seeds.push({ name: '', supplierId });
+	}
+	else if (node?.binding?.name) {
+		seeds.push({
+			name: String(node.binding.name).trim(),
+			supplierId: normalizeCoreSupplierId(node.binding.supplierId),
+		});
+	}
+	return seeds.filter(seed => seed.name || seed.supplierId);
+}
+
+function normalizeCoreImports(value: unknown): FlowCoreImport[] | undefined {
+	if (!Array.isArray(value))
+		return undefined;
+	const imports: FlowCoreImport[] = [];
+	for (const item of value) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const data = item as any;
+		const name = String(data.name ?? '').trim().slice(0, 300);
+		const supplierId = normalizeCoreSupplierId(data.supplierId);
+		if (!name && !supplierId)
+			continue;
+		const read = (key: string, max: number) => {
+			const text = typeof data[key] === 'string' ? data[key].trim().slice(0, max) : '';
+			return text || undefined;
+		};
+		const entry: FlowCoreImport = {
+			name,
+			...(supplierId ? { supplierId } : {}),
+			...(read('libraryUuid', 160) ? { libraryUuid: read('libraryUuid', 160) } : {}),
+			...(read('symbolUuid', 160) ? { symbolUuid: read('symbolUuid', 160) } : {}),
+			...(read('symbolLibraryUuid', 160) ? { symbolLibraryUuid: read('symbolLibraryUuid', 160) } : {}),
+			...(read('designator', 60) ? { designator: read('designator', 60) } : {}),
+			...(read('primitiveId', 160) ? { primitiveId: read('primitiveId', 160) } : {}),
+			...(read('schematicUuid', 160) ? { schematicUuid: read('schematicUuid', 160) } : {}),
+			...(read('schematicName', 180) ? { schematicName: read('schematicName', 180) } : {}),
+			...(read('pageUuid', 160) ? { pageUuid: read('pageUuid', 160) } : {}),
+			...(read('pageName', 180) ? { pageName: read('pageName', 180) } : {}),
+			...(read('importedAt', 60) ? { importedAt: read('importedAt', 60) } : {}),
+		};
+		imports.push(entry);
+		if (imports.length >= CORE_PART_MAX_COUNT)
+			break;
+	}
+	return imports.length ? imports : undefined;
+}
+
+function coreImportMatches(entry: FlowCoreImport, seed: { name?: string; supplierId?: string }): boolean {
+	const entrySupplier = normalizeCoreSupplierId(entry.supplierId);
+	const seedSupplier = normalizeCoreSupplierId(seed.supplierId);
+	if (entrySupplier && seedSupplier && entrySupplier === seedSupplier)
+		return true;
+	const entryName = coreNameKey(entry.name);
+	const seedName = coreNameKey(seed.name);
+	return Boolean(entryName && seedName && entryName === seedName);
+}
+
+function bindingMatchesCoreSeed(binding: FlowBinding | undefined, seed: { name?: string; supplierId?: string }): boolean {
+	if (!binding?.name)
+		return false;
+	const nameMatch = coreNameKey(binding.name) === coreNameKey(seed.name);
+	const supplierMatch = Boolean(normalizeCoreSupplierId(binding.supplierId))
+		&& normalizeCoreSupplierId(binding.supplierId) === normalizeCoreSupplierId(seed.supplierId);
+	return nameMatch || supplierMatch;
+}
+
 const POWER_NUMERIC_KEYS = [
 	'outputVoltage',
 	'outputCurrent',
@@ -1004,8 +1120,9 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			x: Math.round(clamp(x, 0, 1920 - 135)),
 			y: Math.round(clamp(y, 0, 1244 - 90)),
 			description: typeof nodeRaw?.description === 'string' ? nodeRaw.description.slice(0, 200) : undefined,
-			coreComponent: typeof nodeRaw?.coreComponent === 'string' ? nodeRaw.coreComponent.trim().slice(0, 200) || undefined : undefined,
-			supplierId: typeof nodeRaw?.supplierId === 'string' ? nodeRaw.supplierId.trim().slice(0, 60) || undefined : undefined,
+			coreComponent: typeof nodeRaw?.coreComponent === 'string' ? nodeRaw.coreComponent.trim().slice(0, CORE_VALUE_MAX_CHARS) || undefined : undefined,
+			supplierId: typeof nodeRaw?.supplierId === 'string' ? nodeRaw.supplierId.trim().slice(0, CORE_VALUE_MAX_CHARS) || undefined : undefined,
+			coreImports: normalizeCoreImports(nodeRaw?.coreImports),
 			width: Number.isFinite(Number(nodeRaw?.width)) ? Number(nodeRaw.width) : undefined,
 			height: Number.isFinite(Number(nodeRaw?.height)) ? Number(nodeRaw.height) : undefined,
 			status: nodeRaw?.status ? String(nodeRaw.status) : 'pending',
@@ -1067,6 +1184,7 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const previous = await readStoredGraph(context.projectId);
 	const stored = mode === 'merge' ? previous : undefined;
 	const previousPower = new Map((previous?.nodes ?? []).map(node => [node.id, node.power]));
+	const previousCoreImports = new Map((previous?.nodes ?? []).map(node => [node.id, node.coreImports]));
 	const previousSignals = new Map<string, FlowEdgeSignal>();
 	for (const edge of previous?.edges ?? []) {
 		if (edge.layer === 'signal' && edge.signal && Object.keys(edge.signal).length)
@@ -1088,6 +1206,11 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 			const savedPower = previousPower.get(node.id);
 			if (savedPower !== undefined)
 				node.power = savedPower;
+		}
+		if (!node.coreImports?.length) {
+			const savedCoreImports = previousCoreImports.get(node.id);
+			if (savedCoreImports?.length)
+				node.coreImports = normalizeCoreImports(savedCoreImports);
 		}
 		if (nodes.has(node.id))
 			updated.push(node.id);
@@ -2329,6 +2452,213 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 		}
 	}
 	await saveGraph(context.projectId, graph);
+	return result;
+}
+
+/**
+ * 将节点选用的核心器件导入当前原理图（按供应商编号/型号解析真实库器件，仅放置器件，不自动走线）。
+ * 幂等：coreImports 已记录 primitiveId，或主 binding 已生成过时跳过。
+ */
+export async function importCoreComponentsToSchematic(
+	graph: FlowGraph,
+	ctx?: SchematicContext,
+): Promise<ImportCoreComponentsResult> {
+	const context = ctx ?? await getContext();
+	const result: ImportCoreComponentsResult = { created: [], skipped: [], warnings: [] };
+	if (!Array.isArray(graph?.nodes) || !graph.nodes.length)
+		throw new Error('流程图里没有节点，先添加节点再导入核心器件');
+	const page = await readSchematicPageGeometry();
+	const placement = buildFlowSchematicPlacement(graph.nodes, page);
+	if (page.source === 'default')
+		result.warnings.push('未能读取当前原理图图框尺寸，已按 A4 默认图框安全区放置。');
+
+	interface PendingCore {
+		node: FlowNode;
+		seed: { name: string; supplierId: string };
+		name: string;
+		supplierId?: string;
+		libraryUuid: string;
+		symbolUuid?: string;
+		symbolLibraryUuid?: string;
+	}
+	const pendingByNode = new Map<string, PendingCore[]>();
+
+	for (const node of graph.nodes) {
+		const seeds = coreSeedsFromNode(node);
+		if (!seeds.length)
+			continue;
+		const imports = normalizeCoreImports(node.coreImports) || [];
+		const binding = node.binding;
+		const bindingAlreadyImported = bindingMatchesCoreSeed(binding, { name: binding?.name, supplierId: binding?.supplierId })
+			&& Boolean(binding?.primitiveId || (Array.isArray(binding?.circuit?.primitiveIds) && binding.circuit.primitiveIds.length));
+		for (const seed of seeds) {
+			const existing = imports.find(entry => coreImportMatches(entry, seed));
+			if (existing?.primitiveId)
+				continue;
+			if (!existing && bindingAlreadyImported && bindingMatchesCoreSeed(binding, seed))
+				continue;
+			let resolved: {
+				name: string;
+				supplierId?: string;
+				libraryUuid: string;
+				symbolUuid?: string;
+				symbolLibraryUuid?: string;
+			} | null = null;
+			if (existing?.libraryUuid && existing.name) {
+				resolved = {
+					name: existing.name,
+					supplierId: normalizeCoreSupplierId(existing.supplierId || seed.supplierId) || undefined,
+					libraryUuid: existing.libraryUuid,
+					symbolUuid: existing.symbolUuid,
+					symbolLibraryUuid: existing.symbolLibraryUuid,
+				};
+			}
+			else if (bindingMatchesCoreSeed(binding, seed) && binding?.libraryUuid && binding.name) {
+				resolved = {
+					name: binding.name,
+					supplierId: normalizeCoreSupplierId(binding.supplierId || seed.supplierId) || undefined,
+					libraryUuid: binding.libraryUuid,
+					symbolUuid: binding.symbolUuid,
+					symbolLibraryUuid: binding.symbolLibraryUuid,
+				};
+			}
+			if (!resolved) {
+				let supplierId = normalizeCoreSupplierId(seed.supplierId);
+				let name = seed.name.trim();
+				if (!supplierId && /^C\d+$/i.test(name)) {
+					supplierId = normalizeCoreSupplierId(name);
+					name = '';
+				}
+				if (supplierId) {
+					const matches = await searchDevices(supplierId, 10);
+					const exact = matches.find(item => normalizeCoreSupplierId(item.supplierId) === supplierId);
+					if (exact) {
+						resolved = {
+							name: exact.name,
+							supplierId,
+							libraryUuid: exact.libraryUuid,
+							symbolUuid: exact.symbolUuid,
+							symbolLibraryUuid: exact.symbolLibraryUuid,
+						};
+					}
+				}
+				if (!resolved && name) {
+					const matches = await searchDevices(name, 8);
+					const exact = matches.find(item => coreNameKey(item.name) === coreNameKey(name));
+					const pick = exact || (matches.length === 1 ? matches[0] : undefined);
+					if (pick) {
+						resolved = {
+							name: pick.name,
+							supplierId: normalizeCoreSupplierId(pick.supplierId || supplierId) || undefined,
+							libraryUuid: pick.libraryUuid,
+							symbolUuid: pick.symbolUuid,
+							symbolLibraryUuid: pick.symbolLibraryUuid,
+						};
+					}
+				}
+			}
+			if (!resolved?.libraryUuid || !resolved.name) {
+				result.skipped.push({
+					nodeId: node.id,
+					...(seed.name ? { name: seed.name } : {}),
+					...(seed.supplierId ? { supplierId: seed.supplierId } : {}),
+					reason: '未在嘉立创元件库找到匹配的真实器件（请确认供应商编号或型号）',
+				});
+				continue;
+			}
+			const list = pendingByNode.get(node.id) || [];
+			list.push({ node, seed, ...resolved });
+			pendingByNode.set(node.id, list);
+		}
+	}
+
+	if (!pendingByNode.size)
+		return result;
+
+	const usable = page.usable;
+	const margin = 50;
+	for (const list of pendingByNode.values()) {
+		const node = list[0].node;
+		const size = flowNodeSize(node);
+		const target = flowCenterToSchematic(
+			placement,
+			(Number(node.x) || 0) + size.width / 2,
+			(Number(node.y) || 0) + size.height / 2,
+		);
+		const cols = Math.min(3, list.length);
+		const rows = Math.ceil(list.length / cols);
+		for (let index = 0; index < list.length; index++) {
+			const candidate = list[index];
+			const col = index % cols;
+			const row = Math.floor(index / cols);
+			const centerX = clamp(target.x + (col - (cols - 1) / 2) * 150, usable.minX + margin, usable.maxX - margin);
+			const centerY = clamp(target.y - (row - (rows - 1) / 2) * 120, usable.minY + margin, usable.maxY - margin);
+			let bodyCenter: { x: number; y: number } | undefined;
+			try {
+				bodyCenter = await readSymbolBodyCenter({
+					libraryUuid: candidate.libraryUuid,
+					symbolUuid: candidate.symbolUuid,
+					symbolLibraryUuid: candidate.symbolLibraryUuid,
+				} as FlowBinding);
+			}
+			catch {
+				bodyCenter = undefined;
+			}
+			const position = {
+				x: centerX - (bodyCenter?.x || 0),
+				y: centerY - (bodyCenter?.y || 0),
+			};
+			try {
+				const placed = unwrap<{ primitiveId: string; designator: string }>(await E().sch_SourcePrimitiveComponent.add({
+					projectId: context.projectId,
+					schematicName: context.schematicName,
+					pageName: context.pageName,
+					libraryUuid: candidate.libraryUuid,
+					name: candidate.name,
+					x: position.x,
+					y: position.y,
+					designator: 'U?',
+					properties: {
+						PowerBudgetCoreImportNodeId: node.id,
+						PowerBudgetCoreImportName: candidate.name,
+						...(candidate.supplierId ? { PowerBudgetCoreImportSupplier: candidate.supplierId } : {}),
+					},
+				}));
+				result.created.push({
+					nodeId: node.id,
+					name: candidate.name,
+					...(candidate.supplierId ? { supplierId: candidate.supplierId } : {}),
+					libraryUuid: candidate.libraryUuid,
+					...(candidate.symbolUuid ? { symbolUuid: candidate.symbolUuid } : {}),
+					...(candidate.symbolLibraryUuid ? { symbolLibraryUuid: candidate.symbolLibraryUuid } : {}),
+					designator: placed.designator || '',
+					primitiveId: placed.primitiveId || '',
+					...(context.schematicUuid ? { schematicUuid: context.schematicUuid } : {}),
+					...(context.schematicName ? { schematicName: context.schematicName } : {}),
+					...(context.pageUuid ? { pageUuid: context.pageUuid } : {}),
+					...(context.pageName ? { pageName: context.pageName } : {}),
+					importedAt: new Date().toISOString(),
+				});
+			}
+			catch (error) {
+				result.skipped.push({
+					nodeId: node.id,
+					name: candidate.name,
+					...(candidate.supplierId ? { supplierId: candidate.supplierId } : {}),
+					reason: String((error as Error)?.message || error),
+				});
+			}
+		}
+	}
+
+	try {
+		unwrap(await E().sch_SourceDocument.waitForPersistReady({ projectId: context.projectId }));
+	}
+	catch {
+		// 云端工程返回 notApplicable 或等待超时都不阻断结果
+	}
+	if (result.created.length)
+		result.warnings.push('核心器件已按节点位置放置到当前原理图页；本次未自动连接引脚，请按需移动器件并连线。');
 	return result;
 }
 

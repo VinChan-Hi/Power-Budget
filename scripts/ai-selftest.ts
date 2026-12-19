@@ -154,6 +154,10 @@ assert(agentSystem.includes('辅助电源拓扑与压差') && agentSystem.includ
 	'agent prompt should require LDO only when voltage drop is at most 2V');
 assert(agentSystem.includes('searchDevices') && agentSystem.includes('libraryUuid') && agentSystem.includes('不要为了凑绑定编造库 UUID'),
 	'agent prompt should bind real library ids found through search');
+assert(agentSystem.includes('### 器件选型：为节点填写核心器件、描述与供应商编号')
+	&& agentSystem.includes('多个用 ; 分隔') && agentSystem.includes('不要为了选型编造 binding')
+	&& agentSystem.includes('最终在完整最终图（powerbudget-flow）中'),
+	'agent prompt should explain multi-core selection fields and avoid fabricating bindings');
 assert(agentSystem.includes('powerbudget-question') && agentSystem.includes('allowCustom')
 	&& agentSystem.includes('power-budget-question'), 'agent prompt should include the structured question protocol');
 assert(agentSystem.includes('## 当前上下文'), 'agent mode should still include the current context');

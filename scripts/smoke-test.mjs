@@ -774,6 +774,17 @@ if (!iframeHtml.includes('id="ai-conversation-time-limit"') || !iframeHtml.inclu
 	|| !aiSource.includes('AI_DEFAULT_SEARCH_ROUNDS = 15') || !aiSource.includes('finishStopped')
 	|| !hostSource.includes("case 'aiChatProgress'") || !hostSource.includes("case 'aiChatCancel'"))
 	failures.push('缺少 0.11.0 搜索轮数默认值、单次对话时限或流式思考过程/暂停生成实现');
+if (!iframeHtml.includes('id="flow-import-button"') || !iframeHtml.includes('id="flow-import-dot"')
+	|| iframeHtml.includes('已接入 EDA · 流程图快照自动保存')
+	|| !iframeHtml.includes('id="node-core-component" type="text" maxlength="600"')
+	|| !iframeEditor.includes('pbImportCoreComponentsToSchematic') || !iframeEditor.includes('pbNodeCoreParts')
+	|| !iframeEditor.includes('pbRenderFlowImportFooter') || !iframeEditor.includes('pbLookupNodeCoreComponents')
+	|| !iframeEditor.includes('coreImports') || !iframeEditor.includes('flow-import-dot')
+	|| !engineSource.includes('importCoreComponentsToSchematic') || !engineSource.includes('coreSeedsFromNode')
+	|| !engineSource.includes('coreImports') || !hostSource.includes("case 'importCoreComponents'")
+	|| !agentPromptSource.includes('器件选型：为节点填写核心器件')
+	|| !iframeHtml.includes('<span class="footer-shortcut">0.11.1</span>'))
+	failures.push('缺少 0.11.1 多核心器件查询/保存或底部导入到原理图/Agent 选型实现');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

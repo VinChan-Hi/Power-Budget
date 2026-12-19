@@ -40,6 +40,24 @@ export interface FlowBinding {
 	circuit?: FlowCircuitBinding;
 	/** 节点的“不通过”是否由缺件校验自动设置；恢复完整后可还原为待检测 */
 	statusAutoFailed?: boolean;
+	/** 上次生成到原理图的器件图元 ID */
+	primitiveId?: string;
+}
+
+/** 核心器件导入到原理图后的记录（每个核心器件一条，用于显示黄/绿状态与幂等导入） */
+export interface FlowCoreImport {
+	name: string;
+	supplierId?: string;
+	libraryUuid?: string;
+	symbolUuid?: string;
+	symbolLibraryUuid?: string;
+	designator?: string;
+	primitiveId?: string;
+	schematicUuid?: string;
+	schematicName?: string;
+	pageUuid?: string;
+	pageName?: string;
+	importedAt?: string;
 }
 
 /** 节点关联的一段原理图电路（通常来自选区捕获） */
@@ -93,6 +111,8 @@ export interface FlowNode {
 	coreComponent?: string;
 	/** 嘉立创供应商编号（如 C2891839）；可按编号查找并绑定真实元件库器件 */
 	supplierId?: string;
+	/** 核心器件导入到原理图的记录；用于黄/绿状态和按供应商编号幂等导入 */
+	coreImports?: FlowCoreImport[];
 	x: number;
 	y: number;
 	width?: number;
@@ -231,6 +251,27 @@ export interface SchematicContext {
 export interface GenerateResult {
 	created: Array<{ nodeId: string; designator: string; role: FlowRole; primitiveId: string }>;
 	skipped: Array<{ nodeId: string; reason: string }>;
+	warnings: string[];
+}
+
+/** 核心器件导入到原理图的结果 */
+export interface ImportCoreComponentsResult {
+	created: Array<{
+		nodeId: string;
+		name: string;
+		supplierId?: string;
+		libraryUuid: string;
+		symbolUuid?: string;
+		symbolLibraryUuid?: string;
+		designator: string;
+		primitiveId: string;
+		schematicUuid?: string;
+		schematicName?: string;
+		pageUuid?: string;
+		pageName?: string;
+		importedAt: string;
+	}>;
+	skipped: Array<{ nodeId: string; name?: string; supplierId?: string; reason: string }>;
 	warnings: string[];
 }
 

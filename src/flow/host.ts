@@ -34,6 +34,7 @@ import {
 	generateFromFlow,
 	getContext,
 	getStoredFlow,
+	importCoreComponentsToSchematic,
 	openFlowchartBoardSchematic,
 	readFlowFromSchematic,
 	readSchematicSnapshot,
@@ -270,6 +271,16 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'search':
 			return searchDevices(String(params?.keyword ?? ''), Number(params?.limit ?? 20));
+
+		case 'importCoreComponents': {
+			const graph = params?.graph as FlowGraph | undefined;
+			if (!graph || !Array.isArray(graph.nodes))
+				throw new Error('缺少流程图数据');
+			const targetContext = params?.context && typeof params.context === 'object' && !Array.isArray(params.context)
+				? params.context as SchematicContext
+				: undefined;
+			return importCoreComponentsToSchematic(graph, targetContext);
+		}
 
 		case 'save': {
 			const graph = params?.graph as FlowGraph | undefined;

@@ -365,6 +365,7 @@
 
 	function saveScene() {
 		activeDocument.scene = serializedScene();
+		pbRenderFlowImportFooter();
 	}
 
 	function pbDetachWireHandles() {
@@ -1580,6 +1581,28 @@
 		return String(node.dataset.coreComponent || '').trim();
 	}
 
+	const PB_CORE_VALUE_MAX = 600;
+	const PB_CORE_PART_MAX = 40;
+
+	function pbSplitCoreValues(value) {
+		const raw = String(value || '').replace(/\r?\n/g, ';');
+		const seen = new Set();
+		const list = [];
+		for (const piece of raw.split(/[;；]+/)) {
+			const text = piece.trim();
+			if (!text)
+				continue;
+			const key = text.replace(/\s+/g, ' ').toLowerCase();
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			list.push(text);
+			if (list.length >= PB_CORE_PART_MAX)
+				break;
+		}
+		return list;
+	}
+
 	function pbNodeSupplierId(node) {
 		if (!node)
 			return '';
@@ -1591,6 +1614,283 @@
 
 	function pbNormalizeSupplierId(value) {
 		return String(value || '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 60);
+	}
+
+	function pbNormalizeSupplierList(value) {
+		const raw = String(value || '').replace(/\r?\n/g, ';');
+		const seen = new Set();
+		const ids = [];
+		for (const piece of raw.split(/[;；]+/)) {
+			const id = pbNormalizeSupplierId(piece);
+			if (!id || seen.has(id))
+				continue;
+			seen.add(id);
+			ids.push(id);
+			if (ids.length >= PB_CORE_PART_MAX)
+				break;
+		}
+		return ids.join(';');
+	}
+
+	function pbCoreImportsOf(node) {
+		if (!node)
+			return [];
+		let raw = [];
+		try {
+			raw = JSON.parse(node.dataset.coreImports || '[]');
+		}
+		catch {
+			raw = [];
+		}
+		if (!Array.isArray(raw))
+			return [];
+		const read = (item, key, max) => String(item?.[key] || '').trim().slice(0, max);
+		const imports = [];
+		for (const item of raw) {
+			if (!item || typeof item !== 'object')
+				continue;
+			const name = read(item, 'name', 300);
+			const supplierId = pbNormalizeSupplierId(item.supplierId || '');
+			if (!name && !supplierId)
+				continue;
+			imports.push({
+				name,
+				...(supplierId ? { supplierId } : {}),
+				...(read(item, 'libraryUuid', 160) ? { libraryUuid: read(item, 'libraryUuid', 160) } : {}),
+				...(read(item, 'symbolUuid', 160) ? { symbolUuid: read(item, 'symbolUuid', 160) } : {}),
+				...(read(item, 'symbolLibraryUuid', 160) ? { symbolLibraryUuid: read(item, 'symbolLibraryUuid', 160) } : {}),
+				...(read(item, 'designator', 60) ? { designator: read(item, 'designator', 60) } : {}),
+				...(read(item, 'primitiveId', 160) ? { primitiveId: read(item, 'primitiveId', 160) } : {}),
+				...(read(item, 'schematicUuid', 160) ? { schematicUuid: read(item, 'schematicUuid', 160) } : {}),
+				...(read(item, 'schematicName', 180) ? { schematicName: read(item, 'schematicName', 180) } : {}),
+				...(read(item, 'pageUuid', 160) ? { pageUuid: read(item, 'pageUuid', 160) } : {}),
+				...(read(item, 'pageName', 180) ? { pageName: read(item, 'pageName', 180) } : {}),
+				...(read(item, 'importedAt', 60) ? { importedAt: read(item, 'importedAt', 60) } : {}),
+			});
+			if (imports.length >= PB_CORE_PART_MAX)
+				break;
+		}
+		return imports;
+	}
+
+	function pbCoreMatch(entry, seed) {
+		const entrySupplier = pbNormalizeSupplierId(entry?.supplierId || '');
+		const seedSupplier = pbNormalizeSupplierId(seed?.supplierId || '');
+		if (entrySupplier && seedSupplier && entrySupplier === seedSupplier)
+			return true;
+		const entryName = String(entry?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+		const seedName = String(seed?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+		return Boolean(entryName && seedName && entryName === seedName);
+	}
+
+	function pbStoreCoreImport(node, item) {
+		if (!node || !item || !(item.name || item.supplierId))
+			return;
+		const imports = pbCoreImportsOf(node).filter(entry => !pbCoreMatch(entry, item));
+		imports.push({
+			name: String(item.name || '').trim().slice(0, 300),
+			...(item.supplierId ? { supplierId: pbNormalizeSupplierId(item.supplierId) } : {}),
+			...(item.libraryUuid ? { libraryUuid: String(item.libraryUuid) } : {}),
+			...(item.symbolUuid ? { symbolUuid: String(item.symbolUuid) } : {}),
+			...(item.symbolLibraryUuid ? { symbolLibraryUuid: String(item.symbolLibraryUuid) } : {}),
+			...(item.designator ? { designator: String(item.designator) } : {}),
+			...(item.primitiveId ? { primitiveId: String(item.primitiveId) } : {}),
+			...(item.schematicUuid ? { schematicUuid: String(item.schematicUuid) } : {}),
+			...(item.schematicName ? { schematicName: String(item.schematicName) } : {}),
+			...(item.pageUuid ? { pageUuid: String(item.pageUuid) } : {}),
+			...(item.pageName ? { pageName: String(item.pageName) } : {}),
+			...(item.importedAt ? { importedAt: String(item.importedAt) } : {}),
+		});
+		node.dataset.coreImports = JSON.stringify(imports.slice(-PB_CORE_PART_MAX));
+	}
+
+	/** 解析节点当前选用的多个核心器件；返回顺序与输入框一致，并合并 coreImports / binding 的已导入信息。 */
+	function pbNodeCoreParts(node) {
+		if (!node)
+			return [];
+		const binding = pbBindingOf(node);
+		const names = pbSplitCoreValues(node.dataset.coreComponent || '');
+		const ids = pbSplitCoreValues(node.dataset.supplierId || '').map(pbNormalizeSupplierId).filter(Boolean);
+		const imports = pbCoreImportsOf(node);
+		let seeds = names.length
+			? names.map((name, index) => ({ name, supplierId: ids[index] || '' }))
+			: ids.length
+				? ids.map(supplierId => ({ name: '', supplierId }))
+				: (binding.name ? [{ name: String(binding.name).trim(), supplierId: pbNormalizeSupplierId(binding.supplierId || '') }] : []);
+		if (!seeds.length)
+			return [];
+		return seeds.map((seed) => {
+			const entry = imports.find(item => pbCoreMatch(item, seed));
+			const bindingKey = String(binding.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+			const bindingSupplier = pbNormalizeSupplierId(binding.supplierId || '');
+			const seedNameKey = String(seed.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+			const bindingMatch = Boolean(binding.name) && (
+				(bindingKey && seedNameKey && bindingKey === seedNameKey)
+				|| Boolean(bindingSupplier && seed.supplierId && bindingSupplier === seed.supplierId)
+			);
+			const name = entry?.name || seed.name || (bindingMatch ? String(binding.name || '') : '') || seed.supplierId || '未命名器件';
+			const supplierId = entry?.supplierId || seed.supplierId || (bindingMatch ? bindingSupplier : '') || '';
+			const lib = entry || (bindingMatch ? binding : null);
+			const imported = Boolean(entry?.primitiveId) || (bindingMatch && Boolean(binding.primitiveId || binding.circuit?.primitiveIds?.length));
+			return {
+				name,
+				supplierId,
+				libraryUuid: String(lib?.libraryUuid || '').trim(),
+				symbolUuid: String(lib?.symbolUuid || '').trim(),
+				symbolLibraryUuid: String(lib?.symbolLibraryUuid || '').trim(),
+				designator: String(entry?.designator || (bindingMatch ? binding.designator : '') || '').trim(),
+				primitiveId: String(entry?.primitiveId || (bindingMatch ? binding.primitiveId : '') || '').trim(),
+				imported,
+			};
+		});
+	}
+
+	function pbRenderFlowImportFooter() {
+		const dot = document.querySelector('#flow-import-dot');
+		const button = document.querySelector('#flow-import-button');
+		if (!dot || !button)
+			return;
+		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')];
+		let selectedNodes = 0;
+		let totalParts = 0;
+		let importedParts = 0;
+		for (const node of nodes) {
+			const parts = pbNodeCoreParts(node);
+			if (!parts.length)
+				continue;
+			selectedNodes++;
+			for (const part of parts) {
+				totalParts++;
+				if (part.imported)
+					importedParts++;
+			}
+		}
+		const pendingParts = Math.max(0, totalParts - importedParts);
+		dot.classList.remove('is-yellow', 'is-green', 'is-idle');
+		if (!totalParts) {
+			dot.classList.add('is-idle');
+			dot.title = '尚无节点选用核心器件：在右侧「核心器件」填写型号/供应商编号，或让 Agent 选型';
+			button.disabled = true;
+			button.title = '尚无节点选用核心器件';
+			button.setAttribute('aria-label', '导入到原理图（尚无核心器件）');
+			return;
+		}
+		if (pendingParts > 0) {
+			dot.classList.add('is-yellow');
+			dot.title = `核心器件未全部生成到原理图：${selectedNodes} 个节点选用 ${totalParts} 个核心器件，${pendingParts} 个待导入（黄色）`;
+			button.disabled = false;
+			button.title = `点击按供应商编号/型号导入 ${pendingParts} 个待导入核心器件到当前原理图（黄色）`;
+			button.setAttribute('aria-label', `导入到原理图，${pendingParts} 个待导入`);
+			return;
+		}
+		dot.classList.add('is-green');
+		dot.title = `核心器件均已生成到原理图：${selectedNodes} 个节点 / ${totalParts} 个核心器件（绿色）`;
+		button.disabled = false;
+		button.title = '当前核心器件均已生成到原理图（绿色）；点击可复查待导入项';
+		button.setAttribute('aria-label', '导入到原理图，当前全部已生成');
+	}
+
+	async function pbImportCoreComponentsToSchematic() {
+		if (pbBusy)
+			return null;
+		let selectedCount = 0;
+		let pendingCount = 0;
+		for (const node of diagram.querySelectorAll('.flow-node:not(.placement-preview)')) {
+			const parts = pbNodeCoreParts(node);
+			if (!parts.length)
+				continue;
+			selectedCount += parts.length;
+			const pending = parts.filter(part => !part.imported);
+			pendingCount += pending.length;
+		}
+		if (!selectedCount) {
+			notify('尚无节点选用核心器件：请先填写核心器件，或让 Agent 选型');
+			pbLog('导入核心器件：没有节点选用核心器件');
+			return null;
+		}
+		if (!pendingCount) {
+			notify('当前核心器件均已生成到原理图');
+			pbLog('导入核心器件：全部已生成，无需重复导入');
+			return null;
+		}
+		if (pbBusy)
+			return null;
+		pbBusy = true;
+		pbLog(`正在导入 ${pendingCount} 个核心器件到当前原理图…`);
+		try {
+			const graph = pbGraph();
+			const result = await pbRequest('importCoreComponents', { graph }, 600000);
+			const created = Array.isArray(result?.created) ? result.created : [];
+			const skipped = Array.isArray(result?.skipped) ? result.skipped : [];
+			const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
+			const updatedNodeIds = new Set();
+			for (const item of created) {
+				if (!item?.nodeId)
+					continue;
+				const node = pbNode(item.nodeId);
+				if (!node)
+					continue;
+				pbStoreCoreImport(node, item);
+				const binding = pbBindingOf(node);
+				const bindingMatches = Boolean(binding.name) && pbCoreMatch({ name: binding.name, supplierId: binding.supplierId }, item);
+				if (bindingMatches || !binding.name) {
+					pbSetBinding(node, {
+						...binding,
+						libraryUuid: item.libraryUuid || binding.libraryUuid,
+						name: item.name || binding.name,
+						...(item.symbolUuid ? { symbolUuid: item.symbolUuid } : {}),
+						...(item.symbolLibraryUuid ? { symbolLibraryUuid: item.symbolLibraryUuid } : {}),
+						...(item.supplierId ? { supplierId: pbNormalizeSupplierId(item.supplierId) } : {}),
+						designator: item.designator || binding.designator || 'U?',
+						...(item.primitiveId ? { primitiveId: item.primitiveId } : {}),
+					});
+				}
+				updatedNodeIds.add(node.dataset.nodeId);
+			}
+			saveScene();
+			if (selectedNodeId && updatedNodeIds.has(selectedNodeId)) {
+				pbRenderBindingFields();
+				pbRenderNodeInfoFields();
+			}
+			pbRenderFlowImportFooter();
+			for (const warning of warnings)
+				pbLog(`提示：${warning}`);
+			for (const item of skipped) {
+				const label = [item.supplierId, item.name, item.nodeId].filter(Boolean).join(' · ');
+				pbLog(`跳过核心器件 ${label}：${item.reason || '未知原因'}`);
+			}
+			if (created.length) {
+				const target = pbContext ? `（${pbContext.schematicName || ''}/${pbContext.pageName || ''}）` : '';
+				pbLog(`核心器件导入完成：新建 ${created.length} 个器件${target}，跳过 ${skipped.length} 个`);
+				notify(skipped.length
+					? `已导入 ${created.length} 个核心器件，${skipped.length} 个未导入`
+					: `已导入 ${created.length} 个核心器件到原理图`);
+				try {
+					const latest = pbGraph();
+					const projectId = latest?.meta?.projectId || pbContext?.projectId || '';
+					if (projectId)
+						await pbRequest('save', { graph: latest, projectId });
+				}
+				catch (error) {
+					pbLog(`核心器件导入后保存流程图快照失败：${String(error?.message || error)}`);
+				}
+				await pbRefreshRevision();
+			}
+			else {
+				notify('没有核心器件被导入，请查看日志确认供应商编号/型号');
+				pbLog('核心器件导入：没有新建器件');
+			}
+			return result;
+		}
+		catch (error) {
+			pbLog(`导入核心器件失败：${String(error?.message || error)}`);
+			notify(`导入核心器件失败：${String(error?.message || error)}`);
+			return null;
+		}
+		finally {
+			pbBusy = false;
+			pbRenderFlowImportFooter();
+		}
 	}
 
 	function pbSetNodeBindingStatusMessage(text, { error = false } = {}) {
@@ -1616,9 +1916,26 @@
 			return;
 		}
 		const binding = pbBindingOf(node);
+		const designator = String(binding.designator || '').trim();
+		const coreParts = pbNodeCoreParts(node);
+		if (coreParts.length > 1) {
+			const imported = coreParts.filter(part => part.imported).length;
+			const lines = coreParts.map(part => `${part.name}${part.supplierId ? `（${part.supplierId}）` : ''} · ${part.imported ? `已生成到原理图${part.designator ? `（${part.designator}）` : ''}` : '待导入'}`);
+			let multiText = `核心器件 ${coreParts.length} 个：${lines.join('；')}。`;
+			multiText += imported === coreParts.length
+				? '全部核心器件已生成到原理图。'
+				: '点击底部「导入到原理图」会按供应商编号/型号查找并生成待导入器件。';
+			if (binding.name && binding.libraryUuid) {
+				multiText += ` 主绑定：${designator ? `${designator} · ` : ''}${binding.name}${binding.supplierId ? ` · 供应商编号 ${binding.supplierId}` : ''}。`;
+			}
+			status.textContent = multiText;
+			status.hidden = false;
+			status.classList.remove('is-error');
+			status.classList.toggle('is-bound', imported === coreParts.length);
+			return;
+		}
 		const name = String(binding.name || '').trim();
 		const libraryUuid = String(binding.libraryUuid || '').trim();
-		const designator = String(binding.designator || '').trim();
 		const coreComponent = pbNodeCoreComponent(node);
 		const supplierId = pbNodeSupplierId(node);
 		const boundSupplierId = String(binding.supplierId || '').trim().toUpperCase();
@@ -1632,15 +1949,17 @@
 				text += `；当前填写的供应商编号「${supplierId}」与已绑定器件不一致，可按回车重新按编号绑定。`;
 			else if (supplierId && !boundSupplierId)
 				text += `；供应商编号「${supplierId}」尚未核对，可按回车按编号绑定。`;
+			if (pbNodeCoreParts(node)[0]?.imported)
+				text += `；核心器件已生成到原理图${pbNodeCoreParts(node)[0].designator ? `（${pbNodeCoreParts(node)[0].designator}）` : ''}。`;
 		}
 		else if (name) {
-			text = `已填写器件名「${name}」，但尚未完成 EDA 元件库绑定；生成原理图前请在下方「元件库检索」点击具体器件。`;
+			text = `已选择核心器件「${name}」，但尚未完成 EDA 元件库绑定；可在下方「元件库检索」点击具体器件，或点击底部「导入到原理图」按编号/型号查找并生成。`;
 		}
 		else if (supplierId) {
 			text = `已填写供应商编号 ${supplierId}，但尚未绑定 EDA 元件库器件；按回车或离开输入框会按编号查找真实器件，也可以在下方「元件库检索」手动选择。`;
 		}
 		else {
-			text = '尚未绑定 EDA 元件库器件；生成原理图前请在下方「元件库检索」搜索并点击具体器件。「核心器件」和「描述」用于记录与 AI 分析，不会代替真实库绑定。';
+			text = '尚未选择核心器件；可在「核心器件」填写一个或多个型号（用 ; 分隔，回车查询），或让 Agent 选型后点击底部「导入到原理图」。也可在下方「元件库检索」搜索并绑定具体器件。';
 		}
 		status.textContent = text;
 		status.hidden = false;
@@ -1673,7 +1992,7 @@
 		const node = pbNode(selectedNodeId);
 		if (!node || !input)
 			return;
-		const value = String(input.value || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+		const value = String(input.value || '').replace(/[\r\n]+/g, '; ').slice(0, PB_CORE_VALUE_MAX);
 		if (value === pbNodeCoreComponent(node))
 			return;
 		pbBeginNodeInfoEdit();
@@ -1683,6 +2002,7 @@
 			delete node.dataset.coreComponent;
 		saveScene();
 		pbMarkDirty();
+		pbRenderFlowImportFooter();
 	}
 
 	function pbHandleNodeDescriptionInput(input) {
@@ -1704,7 +2024,7 @@
 		const node = pbNode(selectedNodeId);
 		if (!node || !input)
 			return;
-		const value = pbNormalizeSupplierId(input.value);
+		const value = pbNormalizeSupplierList(input.value);
 		if (value === pbNodeSupplierId(node))
 			return;
 		pbBeginNodeInfoEdit();
@@ -1724,55 +2044,148 @@
 		saveScene();
 		pbMarkDirty();
 		pbRenderNodeBindingStatus();
+		pbRenderFlowImportFooter();
 	}
 
-	async function pbLookupNodeSupplier(input) {
+	/**
+	 * 查询一个或多个核心器件：元件库型号或 C 编号可用 ; 分隔；按 Enter 时把规范名称/编号写回
+	 * 「核心器件」「供应商编号」供确认。单件沿用原有绑定（binding）行为。
+	 */
+	async function pbLookupNodeCoreComponents(input) {
 		const node = pbNode(selectedNodeId);
 		if (!node || !input)
 			return;
-		const supplierId = pbNormalizeSupplierId(input.value);
-		input.value = supplierId;
-		if (!supplierId) {
-			pbRenderNodeBindingStatus();
-			return;
-		}
-		if (pbNodeSupplierId(node) !== supplierId) {
-			node.dataset.supplierId = supplierId;
-			saveScene();
-			pbMarkDirty();
-		}
-		const binding = pbBindingOf(node);
-		const boundSupplierId = String(binding.supplierId || '').trim().toUpperCase();
-		if (binding.name && binding.libraryUuid && boundSupplierId === supplierId) {
+		const coreInput = document.querySelector('#node-core-component');
+		const supplierInput = document.querySelector('#node-supplier-id');
+		const rawCore = pbSplitCoreValues(coreInput?.value || '');
+		const rawSupplier = pbSplitCoreValues(supplierInput?.value || '');
+		if (!rawCore.length && !rawSupplier.length) {
 			pbRenderNodeBindingStatus();
 			return;
 		}
 		const seq = ++pbSupplierLookupSeq;
-		pbSetNodeBindingStatusMessage(`正在按供应商编号 ${supplierId} 查找嘉立创真实器件…`);
+		pbSetNodeBindingStatusMessage('正在按供应商编号/型号查询嘉立创元件库…');
+		const max = Math.max(rawCore.length, rawSupplier.length);
+		const resolved = [];
+		const failures = [];
 		try {
-			const items = await pbRequest('search', { keyword: supplierId, limit: 10 });
-			if (seq !== pbSupplierLookupSeq || selectedNodeId !== node.dataset.nodeId)
-				return;
-			const matched = (Array.isArray(items) ? items : [])
-				.find(item => String(item?.supplierId || '').trim().toUpperCase() === supplierId);
-			if (!matched) {
-				pbSetNodeBindingStatusMessage(`未找到供应商编号 ${supplierId} 对应的嘉立创元件库器件；请确认编号，或在下方「元件库检索」手动选择。`, { error: true });
-				notify(`未找到供应商编号 ${supplierId} 对应的真实器件`);
-				return;
+			for (let index = 0; index < max; index++) {
+				if (seq !== pbSupplierLookupSeq)
+					return;
+				const coreToken = rawCore[index] || '';
+				const supplierToken = rawSupplier[index] || '';
+				let lookupId = /^C\d+$/i.test(supplierToken) ? pbNormalizeSupplierId(supplierToken) : '';
+				let lookupName = supplierToken && !lookupId ? supplierToken : coreToken;
+				if (!lookupId && /^C\d+$/i.test(coreToken)) {
+					lookupId = pbNormalizeSupplierId(coreToken);
+					lookupName = '';
+				}
+				if (!lookupId && !lookupName)
+					continue;
+				let matched = null;
+				if (lookupId) {
+					const items = await pbRequest('search', { keyword: lookupId, limit: 10 });
+					if (seq !== pbSupplierLookupSeq)
+						return;
+					matched = (Array.isArray(items) ? items : [])
+						.find(item => pbNormalizeSupplierId(item?.supplierId || '') === lookupId);
+				}
+				if (!matched && lookupName) {
+					const items = await pbRequest('search', { keyword: lookupName, limit: 8 });
+					if (seq !== pbSupplierLookupSeq)
+						return;
+					const list = Array.isArray(items) ? items : [];
+					const key = lookupName.replace(/\s+/g, ' ').toLowerCase();
+					matched = list.find(item => String(item?.name || '').replace(/\s+/g, ' ').toLowerCase() === key)
+						|| (list.length === 1 ? list[0] : null);
+				}
+				if (!matched) {
+					failures.push(lookupId || lookupName || `第 ${index + 1} 项`);
+					continue;
+				}
+				const name = String(matched.name || lookupName || '').trim();
+				const supplierId = pbNormalizeSupplierId(matched.supplierId || lookupId);
+				if (!name)
+					failures.push(lookupId || `第 ${index + 1} 项`);
+				else
+					resolved.push({ ...matched, name, supplierId });
 			}
-			pbBeginNodeInfoEdit();
-			pbApplyLibraryItemToNode(node, matched);
-			pbRenderBindingFields();
-			pbRenderNodeInfoFields();
-			notify(`已按供应商编号绑定真实器件：${matched.name}（${supplierId}）`);
-			pbLog(`节点已按供应商编号绑定器件：${matched.name}（${supplierId}）`);
 		}
 		catch (error) {
 			if (seq !== pbSupplierLookupSeq)
 				return;
-			pbSetNodeBindingStatusMessage(`按供应商编号查找失败：${String(error?.message || error)}`, { error: true });
-			notify(`按供应商编号查找失败：${String(error?.message || error)}`);
+			pbSetNodeBindingStatusMessage(`查询核心器件失败：${String(error?.message || error)}`, { error: true });
+			notify(`查询核心器件失败：${String(error?.message || error)}`);
+			return;
 		}
+		if (seq !== pbSupplierLookupSeq || selectedNodeId !== node.dataset.nodeId)
+			return;
+		// 去重（同名或同供应商编号只保留首个）。
+		const entries = [];
+		for (const item of resolved) {
+			if (entries.some(existing => pbCoreMatch(existing, item)))
+				continue;
+			entries.push(item);
+		}
+		if (!entries.length) {
+			const reason = failures.length ? `未找到：${failures.join('、')}` : '缺少型号或供应商编号';
+			pbSetNodeBindingStatusMessage(`未在嘉立创元件库找到匹配的核心器件（${reason}）；请确认编号/型号，或在下方「元件库检索」手动选择。`, { error: true });
+			notify('未找到匹配的核心器件');
+			return;
+		}
+		pbBeginNodeInfoEdit();
+		if (entries.length === 1) {
+			pbApplyLibraryItemToNode(node, entries[0]);
+			pbRenderBindingFields();
+			pbRenderNodeInfoFields();
+			pbRenderFlowImportFooter();
+			notify(`已按供应商编号/型号绑定真实器件：${entries[0].name}${entries[0].supplierId ? `（${entries[0].supplierId}）` : ''}`);
+			pbLog(`节点已按供应商编号/型号绑定器件：${entries[0].name}${entries[0].supplierId ? `（${entries[0].supplierId}）` : ''}`);
+			return;
+		}
+		const canonicalNames = entries.map(item => item.name);
+		const canonicalIds = entries.map(item => item.supplierId).filter(Boolean);
+		if (coreInput)
+			coreInput.value = canonicalNames.join('; ');
+		if (supplierInput)
+			supplierInput.value = canonicalIds.join(';');
+		node.dataset.coreComponent = canonicalNames.join('; ').slice(0, PB_CORE_VALUE_MAX);
+		const supplierValue = canonicalIds.join(';');
+		if (supplierValue)
+			node.dataset.supplierId = supplierValue;
+		else
+			delete node.dataset.supplierId;
+		const oldImports = pbCoreImportsOf(node).filter(entry => entries.some(item => pbCoreMatch(entry, item)));
+		if (oldImports.length)
+			node.dataset.coreImports = JSON.stringify(oldImports);
+		else
+			delete node.dataset.coreImports;
+		const binding = pbBindingOf(node);
+		const first = entries[0];
+		if (!binding.name && first.libraryUuid) {
+			pbSetBinding(node, {
+				...binding,
+				libraryUuid: first.libraryUuid,
+				name: first.name,
+				...(first.symbolUuid ? { symbolUuid: first.symbolUuid } : {}),
+				...(first.symbolLibraryUuid ? { symbolLibraryUuid: first.symbolLibraryUuid } : {}),
+				...(first.supplierId ? { supplierId: first.supplierId } : {}),
+				designator: binding.designator || 'U?',
+			});
+		}
+		saveScene();
+		pbMarkDirty();
+		pbRenderBindingFields();
+		pbRenderNodeInfoFields();
+		pbRenderFlowImportFooter();
+		const failureNote = failures.length ? ` 未匹配：${failures.join('、')}。` : '';
+		pbSetNodeBindingStatusMessage(`已查询并填入 ${entries.length} 个核心器件：${entries.map(item => `${item.name}${item.supplierId ? `（${item.supplierId}）` : ''}`).join('；')}。${failureNote}确认无误后点击底部「导入到原理图」。`);
+		notify(`已填入 ${entries.length} 个核心器件，请确认后导入到原理图`);
+		pbLog(`节点核心器件查询完成：${entries.map(item => item.name).join('、')}${failures.length ? `；未匹配 ${failures.join('、')}` : ''}`);
+	}
+
+	async function pbLookupNodeSupplier(input) {
+		await pbLookupNodeCoreComponents(input);
 	}
 
 	function pbCommitNodeInfoEdit(input) {
@@ -1781,7 +2194,7 @@
 			pbNodeInfoUndoRecorded = false;
 			return;
 		}
-		const value = String(input.value || '').trim().slice(0, 200);
+		const value = String(input.value || '').trim().slice(0, input.id === 'node-description-input' ? 200 : PB_CORE_VALUE_MAX);
 		input.value = value;
 		if (input.id === 'node-core-component') {
 			if (value !== pbNodeCoreComponent(node)) {
@@ -1802,6 +2215,7 @@
 		}
 		pbNodeInfoUndoRecorded = false;
 		pbRenderNodeBindingStatus();
+		pbRenderFlowImportFooter();
 	}
 
 	function pbApplyNodeDescription(node, description) {
@@ -4064,6 +4478,7 @@
 			description: node.description || '',
 			...(node.coreComponent ? { coreComponent: node.coreComponent } : {}),
 			...(node.supplierId ? { supplierId: node.supplierId } : {}),
+			...(Array.isArray(node.coreImports) && node.coreImports.length ? { coreImports: node.coreImports } : {}),
 			status: node.status,
 			position: { x: node.x, y: node.y, width: node.width, height: node.height },
 			power: node.power,
@@ -5174,11 +5589,11 @@
 			let coreComponent = raw.coreComponent !== undefined
 				? String(raw.coreComponent || '').trim()
 				: (sameExisting ? String(sameExisting.coreComponent || '').trim() : '');
-			coreComponent = coreComponent.slice(0, 200);
+			coreComponent = coreComponent.slice(0, PB_CORE_VALUE_MAX);
 			let supplierId = raw.supplierId !== undefined
-				? pbNormalizeSupplierId(raw.supplierId)
-				: (sameExisting ? pbNormalizeSupplierId(sameExisting.supplierId) : '');
-			supplierId = supplierId.slice(0, 60);
+				? pbNormalizeSupplierList(raw.supplierId)
+				: (sameExisting ? pbNormalizeSupplierList(sameExisting.supplierId) : '');
+			supplierId = supplierId.slice(0, PB_CORE_VALUE_MAX);
 			const rawWidth = pbAgentFiniteNumber(raw.width);
 			const rawHeight = pbAgentFiniteNumber(raw.height);
 			const width = Math.max(15, Math.min(900, rawWidth !== undefined ? rawWidth : (sameExisting?.width || defaults.width)));
@@ -5241,6 +5656,8 @@
 				node.coreComponent = coreComponent;
 			if (supplierId)
 				node.supplierId = supplierId;
+			if (Array.isArray(sameExisting?.coreImports) && sameExisting.coreImports.length)
+				node.coreImports = JSON.parse(JSON.stringify(sameExisting.coreImports));
 			if (power && Object.keys(power).length)
 				node.power = power;
 			if (binding && Object.keys(binding).length)
@@ -7581,9 +7998,10 @@
 
 	document.querySelectorAll('.form-field input:not([disabled]), .form-field textarea, .form-field select').forEach((field) => {
 		field.addEventListener('change', () => {
-			document.querySelector('.panel-footer').innerHTML = '<span class="saved-indicator"></span>参数已更新 · 尚未持久化 <span class="footer-shortcut">原型</span>';
+			pbRenderFlowImportFooter();
 		});
 	});
+	document.querySelector('#flow-import-button')?.addEventListener('click', () => void pbImportCoreComponentsToSchematic());
 
 	renderTabs();
 	updateSelection(null);
@@ -9593,6 +10011,7 @@
 			const matrix = node.transform.baseVal.consolidate()?.matrix;
 			const coreComponent = pbNodeCoreComponent(node);
 			const supplierId = pbNodeSupplierId(node);
+			const coreImports = pbCoreImportsOf(node);
 			return {
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
@@ -9600,6 +10019,7 @@
 				description: pbNodeDescription(node),
 				...(coreComponent ? { coreComponent } : {}),
 				...(supplierId ? { supplierId } : {}),
+				...(coreImports.length ? { coreImports } : {}),
 				x: Math.round(matrix?.e || 0),
 				y: Math.round(matrix?.f || 0),
 				width: Number(node.dataset.width) || undefined,
@@ -9693,12 +10113,16 @@
 			const description = node.description !== undefined ? node.description : pbNodeDescription(group);
 			group.dataset.description = String(description || '');
 			// 老数据只有 binding.name 时回填为核心器件，让节点选型在面板中可见；不覆盖已手动填写的值。
-			const coreComponent = String(node.coreComponent || node.binding?.name || '').trim().slice(0, 200);
+			const coreComponent = String(node.coreComponent || node.binding?.name || '').trim().slice(0, PB_CORE_VALUE_MAX);
 			if (coreComponent)
 				group.dataset.coreComponent = coreComponent;
-			const supplierId = pbNormalizeSupplierId(node.supplierId || node.binding?.supplierId || '');
+			const supplierId = pbNormalizeSupplierList(node.supplierId || node.binding?.supplierId || '').slice(0, PB_CORE_VALUE_MAX);
 			if (supplierId)
 				group.dataset.supplierId = supplierId;
+			if (Array.isArray(node.coreImports) && node.coreImports.length)
+				group.dataset.coreImports = JSON.stringify(node.coreImports);
+			else
+				delete group.dataset.coreImports;
 
 			if (node.role === 'ground') {
 				const box = group.querySelector('.network-box');
@@ -9916,7 +10340,7 @@
 		else
 			delete next.supplierId;
 		pbSetBinding(node, next);
-		node.dataset.coreComponent = String(item.name || '').trim().slice(0, 200);
+		node.dataset.coreComponent = String(item.name || '').trim().slice(0, 300);
 		if (supplierId)
 			node.dataset.supplierId = supplierId;
 		else
@@ -10475,11 +10899,28 @@
 			});
 			for (const created of result.created || []) {
 				const node = pbNode(created.nodeId);
-				if (node)
+				if (node) {
 					pbSetBinding(node, { ...pbBindingOf(node), designator: created.designator, primitiveId: created.primitiveId });
+					const binding = pbBindingOf(node);
+					pbStoreCoreImport(node, {
+						name: binding.name,
+						supplierId: binding.supplierId,
+						libraryUuid: binding.libraryUuid,
+						symbolUuid: binding.symbolUuid,
+						symbolLibraryUuid: binding.symbolLibraryUuid,
+						designator: created.designator,
+						primitiveId: created.primitiveId,
+						...(pbContext?.schematicUuid ? { schematicUuid: pbContext.schematicUuid } : {}),
+						...(pbContext?.schematicName ? { schematicName: pbContext.schematicName } : {}),
+						...(pbContext?.pageUuid ? { pageUuid: pbContext.pageUuid } : {}),
+						...(pbContext?.pageName ? { pageName: pbContext.pageName } : {}),
+						importedAt: new Date().toISOString(),
+					});
+				}
 			}
 			saveScene();
 			pbRenderBindingFields();
+			pbRenderFlowImportFooter();
 			pbLog(`生成完成：新建 ${result.created.length} 个器件，跳过 ${result.skipped.length} 个节点`);
 			for (const warning of result.warnings || [])
 				pbLog(`提示：${warning}`);
@@ -11877,7 +12318,7 @@
 	nodeCoreComponentInput?.addEventListener('keydown', (event) => {
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			event.target.blur();
+			void pbLookupNodeCoreComponents(event.target);
 		}
 	});
 	nodeDescriptionInput?.addEventListener('input', (event) => {
@@ -11897,7 +12338,7 @@
 	nodeSupplierInput?.addEventListener('keydown', (event) => {
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			event.target.blur();
+			void pbLookupNodeCoreComponents(event.target);
 		}
 	});
 	const signalInspectorPanel = document.querySelector('#pb-signal-panel');
