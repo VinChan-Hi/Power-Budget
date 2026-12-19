@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.10.1
+
+- **嘉立创 MCP HTTP 客户端桥接**：配置里新增可选的 MCP HTTP 地址/Token。仅「完全权限」下内置预算助手会获得 `lceda-pro.help / discover / call` 工具，通过本机 `lceda-pro --mcp http` 调用嘉立创原生 EDA / PCB 能力；其他上下文不暴露。MCP 写入/控制命令会先弹出宿主确认框。
+- **外部 Agent 接入**：扩展激活时通过 `sys_ExternalApi` 注册 `external.powerBudget.*`（listSkills、getSkill、status、getFlow、applyFlow、generate、readSchematicSnapshot、applySchematicOperations、searchDevices、captureSelection、askAssistant）。外部 Agent 在嘉立创 MCP 的 `invoke` 代码里直接调用，不需要单独的 API/MCP 模式。
+- **Skill 读取**：外部可通过 `listSkills` / `getSkill` 读取绘制电源树 Skill、内置原理图 Skills、MCP 调用指南及已确认的自定义 Skill；MCP 指南也随 `Skill/power-budget-mcp/SKILL.md` 提供。
+- **内置助手可被外部调用**：`askAssistant({question, context?, includeCurrentContext?})` 在已填写预算助手 API 时，自动按「完全权限」上下文回答；默认附带当前流程图与原理图快照，不创建历史会话、不自动执行动作块。
+- **兼容性检测**：fullAccess 且 MCP 桥接已启用时，Skill 兼容性分析会把嘉立创 MCP / PCB 原生能力列为可用；MCP 配置变化会使旧检测回到待复检。新增 `onStartupFinished` 激活事件以便外部调用时已注册接口。
+
 ## 0.10.0
 
 - **自定义 Skill 兼容性工作流**：导入后默认「待复检 + 未启用」；点击「运行检测」后由预算助手对照当前 Agent 能力做静态兼容性分析，给出「兼容 / 部分兼容 / 不兼容」、方案总结与冲突/隐患列表；待复检不能启用。

@@ -7,6 +7,7 @@
 import type { AiSkillClarification, AiSkillCompatibilityStatus, AiSkillIssue } from './ai-skill-compat';
 import type { AiToolTrace } from './ai-tools';
 import type { BuiltinAiSkill } from './builtin-skills';
+import type { AiMcpConfig, AiMcpPublicConfig } from './mcp-client';
 import { AI_AGENT_DRAWING_PROMPT, AI_FULL_ACCESS_PROMPT, buildAiToolUsePrompt } from './agent-prompt';
 import {
 	aiSkillCapabilityKey,
@@ -18,6 +19,7 @@ import {
 } from './ai-skill-compat';
 import { buildAiToolResultMessage, executeAiToolCall, extractAiToolCalls } from './ai-tools';
 import { getBuiltinAiSkills } from './builtin-skills';
+import { isValidAiMcpUrl, normalizeAiMcpConfig, publicAiMcpConfig } from './mcp-client';
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
 // 历史按 EDA 工程 UUID 分键保存；旧版 powerBudget.aiHistory 未记录工程归属，本版本不再读取，避免跨工程串历史。
@@ -40,6 +42,7 @@ interface StoredAiConfig {
 	apiKey?: string;
 	model?: string;
 	capabilities?: unknown;
+	mcp?: unknown;
 }
 
 export interface AiCapabilities {
@@ -56,6 +59,7 @@ export interface AiPublicConfig {
 	hasApiKey: boolean;
 	configured: boolean;
 	capabilities: AiCapabilities;
+	mcp: AiMcpPublicConfig;
 }
 
 export interface AiUserProfile {
@@ -129,7 +133,7 @@ const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行
 当前能力边界：
 - 你只能执行当前上下文中实际提供的工具、动作协议与已启用的 Skills。某项能力被关闭、或在当前上下文不可用时，不要调用对应工具或输出对应动作块；应向用户说明，并在需要时提示到配置中开启。
 - 在「分析与绘电源树」或「完全权限」模式下，你可以参考内置案例 referenceCases，并输出供扩展校验和用户确认的 powerbudget-flow 流程图方案。电源树建模、分析、计算与校验，结构化提问，基础安全规则、确认卡、权限检查、读回校验，以及流程图的连线与减枝增枝都属于始终启用的核心能力。「仅电源分析」保持只读。
-- 当前内置写操作覆盖流程图与原理图，不包含直接生成或修改 PCB 的 API，也不能运行外部 CLI 或 Skill 附件脚本。导入的自定义 Skills 只提供规则/工作流说明，不等于自动获得脚本或 CLI 执行能力。不要声称已经执行了尚未获得确认或当前工具无法执行的操作；用户要求超出范围时，请说明限制并给出人工步骤或建议。
+- 当前内置写操作覆盖流程图与原理图。当系统提示提供了「嘉立创 MCP」工具时，完全权限下可按工具协议调用嘉立创原生 EDA API/CLI（包括 PCB、DRC、导出等），其中的写入/控制操作仍需经宿主确认；没有提供 MCP 工具时，不包含直接生成或修改 PCB 的 API，也不能运行外部 CLI 或 Skill 附件脚本。导入的自定义 Skills 只提供规则/工作流说明，不等于自动获得脚本或 CLI 执行能力。不要声称已经执行了尚未获得确认或当前工具无法执行的操作；用户要求超出范围时，请说明限制并给出人工步骤或建议。
 
 请使用中文回答，除非用户使用其他语言。`;
 
@@ -208,6 +212,7 @@ function publicConfig(stored: StoredAiConfig): AiPublicConfig {
 		hasApiKey,
 		configured: Boolean(model && hasApiKey),
 		capabilities: normalizeAiCapabilities(stored.capabilities),
+		mcp: publicAiMcpConfig(normalizeAiMcpConfig(stored.mcp)),
 	};
 }
 
@@ -240,7 +245,7 @@ export function getAiUserProfile(): AiUserProfile {
 	};
 }
 
-export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown } = {}): Promise<AiPublicConfig> {
+export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown } = {}): Promise<AiPublicConfig> {
 	const existing = readStoredConfig();
 	const baseUrl = normalizeBaseUrl(params.baseUrl ?? existing.baseUrl);
 	const model = String(params.model ?? existing.model ?? '').trim() || DEFAULT_MODEL;
@@ -254,7 +259,13 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 		? normalizeAiCapabilities(params.capabilities)
 		: normalizeAiCapabilities(existing.capabilities);
 	const previousCapabilities = normalizeAiCapabilities(existing.capabilities);
-	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities };
+	const previousMcp = normalizeAiMcpConfig(existing.mcp);
+	const mcp = params.mcp !== undefined
+		? normalizeAiMcpConfig(params.mcp, previousMcp)
+		: previousMcp;
+	if (mcp.enabled && !isValidAiMcpUrl(mcp.url))
+		throw new Error('MCP HTTP 地址需要以 http:// 或 https:// 开头');
+	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp };
 	try {
 		const ok = await E().sys_Storage.setExtensionUserConfig(AI_CONFIG_KEY, next);
 		if (ok === false)
@@ -263,7 +274,7 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 	catch (error) {
 		throw new Error(`保存配置失败：${String((error as any)?.message || error)}`);
 	}
-	if (aiSkillCapabilityKey(previousCapabilities) !== aiSkillCapabilityKey(capabilities)) {
+	if (aiSkillCapabilityKey(previousCapabilities, previousMcp.enabled) !== aiSkillCapabilityKey(capabilities, mcp.enabled)) {
 		try {
 			await invalidateAiSkillChecksOnCapabilityChange();
 		}
@@ -460,7 +471,7 @@ export function getAiSkills(): AiSkillRecord[] {
 		return [];
 	}
 	const capabilities = normalizeAiCapabilities(readStoredConfig().capabilities);
-	const capabilitiesKey = aiSkillCapabilityKey(capabilities);
+	const capabilitiesKey = aiSkillCapabilityKey(capabilities, normalizeAiMcpConfig(readStoredConfig().mcp).enabled);
 	return records.map((skill) => {
 		if (skill.compatibilityStatus === 'pending')
 			return skill;
@@ -553,7 +564,7 @@ export async function saveAiSkills(params: { skills?: unknown } = {}): Promise<A
 	return await writeAiSkillRecords(next);
 }
 
-function getConfiguredAiRuntime(): { stored: StoredAiConfig; config: AiPublicConfig; clientUrl: any; capabilities: AiCapabilities } {
+function getConfiguredAiRuntime(): { stored: StoredAiConfig; config: AiPublicConfig; clientUrl: any; capabilities: AiCapabilities; mcp: AiMcpConfig } {
 	const stored = readStoredConfig();
 	const config = publicConfig(stored);
 	if (!config.configured)
@@ -561,7 +572,7 @@ function getConfiguredAiRuntime(): { stored: StoredAiConfig; config: AiPublicCon
 	const clientUrl = E()?.sys_ClientUrl;
 	if (!clientUrl || typeof clientUrl.request !== 'function')
 		throw new Error('当前 EDA 版本不支持网络请求');
-	return { stored, config, clientUrl, capabilities: config.capabilities };
+	return { stored, config, clientUrl, capabilities: config.capabilities, mcp: normalizeAiMcpConfig(stored.mcp) };
 }
 
 function findAiSkillIndex(records: AiSkillRecord[], id: unknown): number {
@@ -574,8 +585,8 @@ function findAiSkillIndex(records: AiSkillRecord[], id: unknown): number {
 	return index;
 }
 
-function getUsableAiSkills(capabilities: AiCapabilities): AiSkillRecord[] {
-	const key = aiSkillCapabilityKey(capabilities);
+export function getUsableAiSkills(capabilities: AiCapabilities): AiSkillRecord[] {
+	const key = aiSkillCapabilityKey(capabilities, normalizeAiMcpConfig(readStoredConfig().mcp).enabled);
 	return getAiSkills().filter(skill => skill.enabled
 		&& (skill.compatibilityStatus === 'compatible' || skill.compatibilityStatus === 'partial')
 		&& skill.compatibilityTestedCapabilities === key
@@ -593,7 +604,7 @@ export async function analyzeAiSkill(params: { id?: unknown } = {}): Promise<AiS
 		description: skill.description,
 		source: skill.source,
 		content: skill.content,
-	}, runtime.capabilities);
+	}, runtime.capabilities, { mcpAvailable: runtime.mcp.enabled });
 	const endpoint = chatCompletionsUrl(runtime.config.baseUrl);
 	const apiKey = String(runtime.stored.apiKey || '').trim();
 	const completion = await requestAiCompletion(runtime.clientUrl, endpoint, apiKey, runtime.config.model, messages);
@@ -605,7 +616,7 @@ export async function analyzeAiSkill(params: { id?: unknown } = {}): Promise<AiS
 		compatibilitySummary: analysis.summary,
 		compatibilityIssues: analysis.issues,
 		compatibilityCheckedAt: new Date().toISOString(),
-		compatibilityTestedCapabilities: aiSkillCapabilityKey(runtime.capabilities),
+		compatibilityTestedCapabilities: aiSkillCapabilityKey(runtime.capabilities, runtime.mcp.enabled),
 		compatibilityTestedContentHash: hashAiSkillContent(skill.content),
 		// 上一次已适配的摘要保留，便于用户知道当前内容来自哪次修改。
 		adaptedAt: skill.adaptedAt,
@@ -634,6 +645,7 @@ export async function adaptAiSkill(params: { id?: unknown; instruction?: unknown
 	const messages = buildAiSkillAdaptMessages({
 		skill: { name: skill.name, description: skill.description, source: skill.source, content: skill.content },
 		capabilities: runtime.capabilities,
+		mcpAvailable: runtime.mcp.enabled,
 		instruction,
 		analysis,
 		clarifications: (Array.isArray(params.clarifications) ? params.clarifications : []) as AiSkillClarification[],
@@ -670,7 +682,10 @@ export async function confirmAiSkill(params: { id?: unknown; mode?: unknown } = 
 	const skill = records[index];
 	if (skill.compatibilityStatus === 'pending')
 		throw new Error('待复检的 Skill 不能直接启用，请先运行检测');
-	const capabilitiesKey = aiSkillCapabilityKey(normalizeAiCapabilities(readStoredConfig().capabilities));
+	const capabilitiesKey = aiSkillCapabilityKey(
+		normalizeAiCapabilities(readStoredConfig().capabilities),
+		normalizeAiMcpConfig(readStoredConfig().mcp).enabled,
+	);
 	if (skill.compatibilityTestedCapabilities !== capabilitiesKey
 		|| skill.compatibilityTestedContentHash !== hashAiSkillContent(skill.content)) {
 		throw new Error('检测结果已过期，请重新运行检测');
@@ -975,7 +990,7 @@ async function requestAiCompletion(
 	};
 }
 
-function buildCapabilityStatusPrompt(capabilities: AiCapabilities): string {
+function buildCapabilityStatusPrompt(capabilities: AiCapabilities, mcpEnabled = false): string {
 	const state = (enabled: boolean) => enabled ? '开启' : '关闭';
 	return `## 当前能力开关（用户配置）
 
@@ -987,9 +1002,48 @@ function buildCapabilityStatusPrompt(capabilities: AiCapabilities): string {
 - 读取原理图的 AI 工作流：${state(capabilities.schematicRead)}
 - 从电源树放置器件/生成原理图：${state(capabilities.schematicGenerate)}
 - 修改原理图：${state(capabilities.schematicModify)}
+- 嘉立创 MCP（仅「完全权限」且已配置 HTTP 桥接）：${state(mcpEnabled)}
 
 只有标为「开启」且当前提示词中实际提供对应工具/动作协议的能力才可使用；标为「关闭」的能力不要输出对应工具块或动作块，应告诉用户该能力已在配置中关闭。
 `;
+}
+
+/** 完全权限下，MCP 中非只读命令在宿主侧先弹出 EDA 原生确认框。 */
+async function confirmMcpHostAction(message: string): Promise<boolean> {
+	return await new Promise<boolean>((resolve) => {
+		let settled = false;
+		const done = (value: boolean) => {
+			if (settled)
+				return;
+			settled = true;
+			resolve(Boolean(value));
+		};
+		try {
+			const dialog = (E() as any)?.sys_Dialog;
+			if (!dialog || typeof dialog.showConfirmationMessage !== 'function') {
+				done(false);
+				return;
+			}
+			const result = dialog.showConfirmationMessage(
+				String(message || ''),
+				'电源预算 · 嘉立创 MCP',
+				'继续执行',
+				'取消',
+				(value: boolean) => done(value),
+			);
+			if (typeof result === 'boolean')
+				done(result);
+			if (result && typeof result.then === 'function') {
+				result.then((value: any) => {
+					if (typeof value === 'boolean')
+						done(value);
+				}).catch(() => done(false));
+			}
+		}
+		catch {
+			done(false);
+		}
+	});
 }
 function getEnabledBuiltinSkills(contextType: string, capabilities: AiCapabilities): BuiltinAiSkill[] {
 	const fullAccess = contextType === 'fullAccess';
@@ -1072,6 +1126,7 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 		throw new Error('当前 EDA 版本不支持网络请求');
 
 	const capabilities = config.capabilities;
+	const mcpConfig = normalizeAiMcpConfig(stored.mcp);
 	const requestedContextType = String((params.context as any)?.contextType || '').trim();
 	const fullAccessMode = requestedContextType === 'fullAccess' || Boolean((params.context as any)?.fullAccess);
 	const agentMode = params.mode === 'agent' || requestedContextType === 'agentFlow'
@@ -1087,10 +1142,13 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 	}
 	const importedSkills = fullAccessMode ? getUsableAiSkills(capabilities) : [];
 	const builtinSkills = getEnabledBuiltinSkills(requestedContextType, capabilities);
-	const systemParts = [AI_SYSTEM_PROMPT, buildCapabilityStatusPrompt(capabilities)];
+	const mcpEnabled = fullAccessMode && mcpConfig.enabled;
+	const projectName = String((params.context as any)?.project?.projectName || (params.context as any)?.projectName || '').trim();
+	const systemParts = [AI_SYSTEM_PROMPT, buildCapabilityStatusPrompt(capabilities, mcpEnabled)];
 	const toolPrompt = buildAiToolUsePrompt({
 		deviceSearch: capabilities.deviceSearch,
 		webAccess: capabilities.webAccess,
+		mcpAccess: mcpEnabled,
 	});
 	if (toolPrompt)
 		systemParts.push(toolPrompt);
@@ -1156,6 +1214,9 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 			const trace = await executeAiToolCall(call, clientUrl, {
 				deviceSearch: capabilities.deviceSearch,
 				webAccess: capabilities.webAccess,
+				mcp: mcpEnabled ? mcpConfig : null,
+				projectName,
+				confirmMcp: confirmMcpHostAction,
 			});
 			toolTrace.push(trace);
 			workingMessages.push({ role: 'user', content: buildAiToolResultMessage(trace) });

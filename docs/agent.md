@@ -10,6 +10,8 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 
 > 0.8.0 起：原理图生成按当前图框与 Y 向上坐标自适应放置；内置预算助手可按需搜索元件库（`LIB_Device.search`）与联网检索，并可在配置中导入自定义 Skills 文本规则（仅完全权限注入，详见后文）。
 
+> **0.10.1 外部接入更新**：嘉立创 EDA 自带的 `lceda-pro --mcp stdio|http` 现在是统一 MCP Server；Power Budget 加载时注册 `external.powerBudget.*`。外部 Agent 通过 `lceda-pro.call` → `path:"invoke"` → `code:"return await external.powerBudget...."` 调用（详见后文「外部 Agent / MCP 接入」）。后文旧有的 `lceda-pro invoke ... --fn powerBudget...` 命令行示例是历史形态；当前 4.1.128 的 `invoke` 需要 `--code`/`--code-file` 异步函数体，请改用 `external.powerBudget.*`。
+
 > 0.6.0 起，电源树的角色语义、处理节点负载/滤波/PMIC 模式、地网络容器和 Agent 绘图协议见 [`docs/power-tree-modeling.md`](./power-tree-modeling.md)。`powerBudgetApplyFlow` 仍接收下面定义的标准 `FlowGraph`（不含内置 Agent 专用的 `groundGroups`/`layout` 提案字段）。
 
 ## 数据格式
@@ -329,6 +331,42 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 **能力开关与内置 Skills（0.9.0）**：核心能力（电源树建模/分析/计算/校验、结构化提问、安全确认与读回校验、流程图连线/增减枝）始终启用；元件库搜索、联网搜索与网页读取、读取/生成/修改原理图可通过配置关闭。关闭某能力后宿主会同步去掉对应工具提示/动作 Skills、拒绝工具调用并过滤动作块；关闭读取时还会剥离 schematic 上下文（发送给模型前）。修改原理图依赖读取原理图。内置原理图 Skills 源文件为 `Skill/schematic-read/SKILL.md`、`Skill/schematic-generate/SKILL.md`、`Skill/schematic-modify/SKILL.md`，配置中与自定义 Skills 一起可见并可启用/禁用；自定义 Skills 也有 `enabled` 开关，上限 10 个。
 
 **自定义 Skill 兼容性检测与适配（0.10.0）**：导入的 Skill 默认「待复检 + 未启用」；宿主桥新增 `aiAnalyzeSkill`（兼容性检测）、`aiAdaptSkill`（帮我修改，可返回 questions 或 adapted）、`aiConfirmSkill`（确认启用，`mode:"force"` 方可强行确认不兼容 Skill）、`aiDisableSkill`、`aiReplaceSkill`（重新上传覆盖）、`aiRestoreSkillOriginal`（恢复原文）。状态为 `待复检 / 兼容 / 部分兼容 / 不兼容`；检测结果绑定当前能力开关与正文哈希，任一变化即过期并停用。适配后回到待复检并自动复检；仅已确认且检测有效的自定义 Skill 会注入 `fullAccess` 的 `<imported_skills>`。检测/适配只调用已配置的 Chat Completions API 分析文本，不启用工具、不执行 Skill 附件/CLI/PCB；Skill 正文会发送给该 API。
+
+## 外部 Agent / MCP 接入（0.10.1）
+
+嘉立创 EDA 专业版本机已提供：
+
+```bash
+lceda-pro --mcp stdio
+lceda-pro --mcp http --port 3030 --token <token>
+```
+
+MCP 工具为 `lceda-pro.help`、`lceda-pro.discover`、`lceda-pro.call`。Power Budget 不另起 MCP Server，而是在加载/激活时用 `eda.sys_ExternalApi.register` 注册 `external.powerBudget.*`；外部 Agent 通过 `lceda-pro.call(input:{path:"invoke", input:{session, code}})` 中运行 JS 调用：
+
+```javascript
+const skills = await external.powerBudget.listSkills();
+const guide = await external.powerBudget.getSkill({ id: "power-budget-mcp" });
+const tree = await external.powerBudget.getSkill({ id: "power-tree-drawing" });
+const flow = await external.powerBudget.getFlow();
+const result = await external.powerBudget.applyFlow({ graph: flow.graph, mode: "merge" });
+return { skills, guide, tree, result };
+```
+
+| external API | 作用 |
+| --- | --- |
+| `listSkills({includeContent?})` | 列出内置 Skills、MCP 指南与已确认且检测有效的自定义 Skills |
+| `getSkill({id})` | 读取 Skill 完整正文（`power-tree-drawing` 含绘图/建模协议；`power-budget-mcp` 为调用指南） |
+| `status()` / `getFlow()` | 读取上下文、已保存流程图与修订号 |
+| `applyFlow({graph, mode?, removeNodes?})` / `generate({graph?})` | 写入流程图 / 生成到原理图 |
+| `readSchematicSnapshot()` / `applySchematicOperations({operations})` | 读取原理图快照 / 修改原理图 |
+| `searchDevices({keyword, limit?})` / `captureSelection()` | 元件库搜索 / 读取选区 |
+| `askAssistant({question, context?, includeCurrentContext?})` | 调用已配置 API 的内置预算助手，自动使用 fullAccess 上下文；不创建历史会话、不自动执行回答中的动作块；默认带当前流程图/原理图快照 |
+
+- **自动完全权限**：外部 Agent 调用 `external.powerBudget.*` 不区分 MCP/API 模式，也不使用内置上下文选择；都属于完全权限调用。**外部调用不经过内置确认卡**，外部 Agent 应在写入前向用户确认，并在写入后读回验证。
+- **PCB 不在 powerBudget API 范围**：请用嘉立创 MCP 的原生 `lceda-pro.help/discover/call` → `invoke` 驱动 EDA API；其用户确认和安全要求仍适用。
+- **内置预算助手的嘉立创 MCP 桥接**：需先运行 `lceda-pro --mcp http --port 3030 --token <token>`，在预算助手配置的「嘉立创 MCP HTTP（仅完全权限）」启用并填地址/Token。只有完全权限上下文会加载 `lceda-pro.help/discover/call`；读类命令自动执行，写入/控制命令由宿主 `sys_Dialog` 确认。未配置 MCP 时完全权限保持原样；`分析与绘电源树`、`仅电源分析` 永不下发 MCP 工具。
+- **检测联动**：完全权限且 MCP 已启用时，Skill 兼容性分析会把嘉立创 MCP / 原生 PCB 能力列为可用；MCP 开关变化会让已有检测结果失效并回到待复检。
+- 完整外部调用指南见 [`Skill/power-budget-mcp/SKILL.md`](../Skill/power-budget-mcp/SKILL.md)。旧版导出的 `powerBudget*` 函数仍保留在入口中供兼容；当前 CLI 4.1.128 报 `INVALID_ARGS: code must be a non-empty string` 的旧 `--fn` 示例请改用 `--code` + `external.powerBudget.*`。
 
 ## 回读与继续编辑
 

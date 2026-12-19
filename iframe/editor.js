@@ -59,6 +59,7 @@
 	const AI_CHAT_TIMEOUT_MS = 720000;
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
+	const AI_DEFAULT_MCP_URL = 'http://127.0.0.1:3030';
 	const AI_DEFAULT_CAPABILITIES = {
 		deviceSearch: true,
 		webAccess: true,
@@ -125,6 +126,14 @@
 			capabilities.schematicModify = false;
 		return capabilities;
 	}
+	function pbAiNormalizeMcpConfig(value) {
+		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+		return {
+			enabled: raw.enabled === true,
+			url: String(raw.url || AI_DEFAULT_MCP_URL).trim() || AI_DEFAULT_MCP_URL,
+			hasToken: raw.hasToken === true,
+		};
+	}
 	function pbAiCapabilityEnabled(key) {
 		return !pbAiConfig.capabilities || pbAiConfig.capabilities[key] !== false;
 	}
@@ -140,7 +149,14 @@
 			input.closest?.('.ai-skill-item')?.classList.toggle('is-disabled', !input.checked);
 		});
 	}
-	let pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false, capabilities: { ...AI_DEFAULT_CAPABILITIES } };
+	let pbAiConfig = {
+		baseUrl: AI_DEFAULT_BASE_URL,
+		model: AI_DEFAULT_MODEL,
+		hasApiKey: false,
+		configured: false,
+		capabilities: { ...AI_DEFAULT_CAPABILITIES },
+		mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
+	};
 	let pbAiCapabilityDraft = { ...AI_DEFAULT_CAPABILITIES };
 	let pbAiConversation = [];
 	let pbAiHistory = [];
@@ -2460,10 +2476,18 @@
 				hasApiKey: Boolean(config?.hasApiKey),
 				configured: Boolean(config?.configured),
 				capabilities: pbAiNormalizeCapabilities(config?.capabilities),
+				mcp: pbAiNormalizeMcpConfig(config?.mcp),
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
-			pbAiConfig = { baseUrl: AI_DEFAULT_BASE_URL, model: AI_DEFAULT_MODEL, hasApiKey: false, configured: false, capabilities: { ...AI_DEFAULT_CAPABILITIES } };
+			pbAiConfig = {
+				baseUrl: AI_DEFAULT_BASE_URL,
+				model: AI_DEFAULT_MODEL,
+				hasApiKey: false,
+				configured: false,
+				capabilities: { ...AI_DEFAULT_CAPABILITIES },
+				mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
+			};
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
 		});
@@ -3408,6 +3432,17 @@
 			apiKey.value = '';
 			apiKey.placeholder = pbAiConfig.hasApiKey ? '已保存，留空保持不变' : 'sk-...';
 		}
+		const mcpEnabled = document.querySelector('#ai-mcp-enabled');
+		const mcpUrl = document.querySelector('#ai-mcp-url');
+		const mcpToken = document.querySelector('#ai-mcp-token');
+		if (mcpEnabled)
+			mcpEnabled.checked = Boolean(pbAiConfig.mcp?.enabled);
+		if (mcpUrl)
+			mcpUrl.value = pbAiConfig.mcp?.url || AI_DEFAULT_MCP_URL;
+		if (mcpToken) {
+			mcpToken.value = '';
+			mcpToken.placeholder = pbAiConfig.mcp?.hasToken ? '已保存，留空保持不变' : '未设置（可选）';
+		}
 		if (error) {
 			error.hidden = true;
 			error.textContent = '';
@@ -3445,9 +3480,17 @@
 		const baseInput = document.querySelector('#ai-config-base-url');
 		const keyInput = document.querySelector('#ai-config-api-key');
 		const modelInput = document.querySelector('#ai-config-model');
+		const mcpEnabledInput = document.querySelector('#ai-mcp-enabled');
+		const mcpUrlInput = document.querySelector('#ai-mcp-url');
+		const mcpTokenInput = document.querySelector('#ai-mcp-token');
 		const baseUrl = baseInput?.value.trim() || '';
 		const apiKey = keyInput?.value.trim() || '';
 		const model = modelInput?.value.trim() || '';
+		const mcp = {
+			enabled: Boolean(mcpEnabledInput?.checked),
+			url: mcpUrlInput?.value.trim() || AI_DEFAULT_MCP_URL,
+			token: mcpTokenInput?.value.trim() || '',
+		};
 		pbAiConfigError('');
 		if (!apiKey && !pbAiConfig.hasApiKey) {
 			pbAiConfigError('请填写 API Key');
@@ -3459,6 +3502,11 @@
 			baseInput?.focus();
 			return;
 		}
+		if (mcp.enabled && !/^https?:\/\//i.test(mcp.url)) {
+			pbAiConfigError('MCP HTTP 地址需要以 http:// 或 https:// 开头');
+			mcpUrlInput?.focus();
+			return;
+		}
 		pbAiConfigSaving = true;
 		const submit = document.querySelector('#ai-config-form button[type="submit"]');
 		if (submit) {
@@ -3467,18 +3515,25 @@
 		}
 		try {
 			const previousCapsKey = JSON.stringify(pbAiNormalizeCapabilities(pbAiConfig.capabilities));
+			const previousMcpEnabled = Boolean(pbAiConfig.mcp?.enabled);
 			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
-			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities });
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp });
 			const savedCapabilities = pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities);
+			const savedMcp = pbAiNormalizeMcpConfig(saved?.mcp ?? {
+				enabled: mcp.enabled,
+				url: mcp.url,
+				hasToken: Boolean(mcp.token || pbAiConfig.mcp?.hasToken),
+			});
 			pbAiConfig = {
 				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(saved?.model || model || AI_DEFAULT_MODEL),
 				hasApiKey: Boolean(saved?.hasApiKey),
 				configured: Boolean(saved?.configured),
 				capabilities: savedCapabilities,
+				mcp: savedMcp,
 			};
 			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
-			if (JSON.stringify(savedCapabilities) !== previousCapsKey)
+			if (JSON.stringify(savedCapabilities) !== previousCapsKey || savedMcp.enabled !== previousMcpEnabled)
 				await pbLoadAiSkills();
 			pbRenderAiConfigState();
 			pbCloseAiConfigModal();

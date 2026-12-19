@@ -20,6 +20,8 @@ const iframeEditor = fs.readFileSync(path.join(root, 'iframe/editor.js'), 'utf8'
 const iframeCss = fs.readFileSync(path.join(root, 'iframe/editor.css'), 'utf8');
 const aiSource = fs.readFileSync(path.join(root, 'src/flow/ai.ts'), 'utf8');
 const aiSkillCompatSource = fs.readFileSync(path.join(root, 'src/flow/ai-skill-compat.ts'), 'utf8');
+const mcpClientSource = fs.readFileSync(path.join(root, 'src/flow/mcp-client.ts'), 'utf8');
+const externalApiSource = fs.readFileSync(path.join(root, 'src/flow/external-api.ts'), 'utf8');
 const hostSource = fs.readFileSync(path.join(root, 'src/flow/host.ts'), 'utf8');
 const agentPromptSource = fs.readFileSync(path.join(root, 'src/flow/agent-prompt.ts'), 'utf8');
 const builtinSkillSources = [
@@ -27,6 +29,7 @@ const builtinSkillSources = [
 	fs.readFileSync(path.join(root, 'Skill/schematic-generate/SKILL.md'), 'utf8'),
 	fs.readFileSync(path.join(root, 'Skill/schematic-modify/SKILL.md'), 'utf8'),
 ];
+const powerBudgetMcpSkillSource = fs.readFileSync(path.join(root, 'Skill/power-budget-mcp/SKILL.md'), 'utf8');
 const markdownBundle = fs.readFileSync(path.join(root, 'iframe/markdown-it.min.js'), 'utf8');
 const buildUtils = fs.readFileSync(path.join(root, 'build/utils.ts'), 'utf8');
 const pdfSource = fs.readFileSync(path.join(root, 'src/flow/pdf.ts'), 'utf8');
@@ -36,6 +39,8 @@ if (metaBytes[0] === 0xEF && metaBytes[1] === 0xBB && metaBytes[2] === 0xBF)
 	throw new Error('extension.json 带 UTF-8 BOM，EDA 导入器会解析失败');
 const calls = [];
 const iframeCalls = [];
+const failures = [];
+const externalApiRegistrations = new Map();
 // 模拟扩展更新后遗留的隐藏 iframe：close 之前 openIFrame 返回 true 但不会真正显示
 let iframeExists = true;
 const storage = new Map();
@@ -200,6 +205,15 @@ const eda = {
 		isIFrameAlreadyExist: async () => false,
 	},
 	sys_Dialog: { showInformationMessage: () => undefined },
+	sys_ExternalApi: {
+		register: (namespace, apiName, callFn, help) => {
+			externalApiRegistrations.set(`${namespace}.${apiName}`, { call: callFn, help });
+		},
+		unregister: (namespace, apiName) => {
+			externalApiRegistrations.delete(`${namespace}.${apiName}`);
+			return true;
+		},
+	},
 	sys_I18n: { text: () => '电源预算' },
 };
 
@@ -253,6 +267,20 @@ const sandboxRun = new SandboxAsyncFunction('sandbox', `with (sandbox) { ${code}
 const sandboxExports = await sandboxRun(sandbox);
 if (!sandboxExports.includes('openFlowEditor') || !sandboxExports.includes('powerBudgetStatus'))
 	throw new Error('扩展入口在 EDA 沙箱（Function 为 undefined）中无法加载');
+
+// 0.10.1：扩展激活时注册 external.powerBudget.*，供嘉立创 MCP invoke 调用并读取 Skills。
+exported.activate();
+if (!['listSkills', 'getSkill', 'askAssistant', 'applyFlow', 'generate', 'readSchematicSnapshot']
+	.every(name => externalApiRegistrations.has(`powerBudget.${name}`)))
+	failures.push('外部 API 未注册完整的 external.powerBudget.* 接口');
+const externalSkills = await externalApiRegistrations.get('powerBudget.listSkills')?.call({});
+const externalTreeSkill = await externalApiRegistrations.get('powerBudget.getSkill')?.call({ id: 'power-tree-drawing' });
+const externalMcpGuide = await externalApiRegistrations.get('powerBudget.getSkill')?.call({ id: 'power-budget-mcp' });
+if (!externalSkills || externalSkills.count < 5 || !externalSkills.skills?.some(skill => skill.id === 'power-tree-drawing')
+	|| !externalSkills.skills?.some(skill => skill.id === 'power-budget-mcp')
+	|| !externalTreeSkill?.content?.includes('powerbudget-flow')
+	|| !externalMcpGuide?.content?.includes('external.powerBudget.listSkills'))
+	failures.push('external.powerBudget 的 Skill 列表 / 绘制电源树 Skill / MCP 指南读取失败');
 
 // 回归：EDA 4.1.128 的 isIFrameAlreadyExist 不可靠，首次打开必须清理残留 iframe 后再 open/show
 iframeCalls.length = 0;
@@ -375,7 +403,6 @@ const component = calls.find(call => call.type === 'component.add');
 const flagNets = flags.map(call => call.options.net).sort();
 const flagTypes = flags.map(call => call.options.type);
 
-const failures = [];
 if (missing.length)
 	failures.push(`缺少导出：${missing.join(', ')}`);
 if (status.context.projectId !== 'project-1')
@@ -683,6 +710,21 @@ if (!iframeHtml.includes('id="ai-skill-modal"') || !iframeCss.includes('.ai-skil
 	|| !hostSource.includes("case 'aiAnalyzeSkill'") || !hostSource.includes("case 'aiAdaptSkill'")
 	|| !hostSource.includes("case 'aiConfirmSkill'") || !hostSource.includes("case 'aiReplaceSkill'"))
 	failures.push('缺少 0.10.0 Skill 兼容性检测、帮我修改/重新上传/确认Skill 或状态失效逻辑');
+if (!iframeHtml.includes('id="ai-mcp-enabled"') || !iframeHtml.includes('id="ai-mcp-url"')
+	|| !iframeHtml.includes('id="ai-mcp-token"') || !iframeEditor.includes('pbAiNormalizeMcpConfig')
+	|| !iframeEditor.includes('mcp: savedMcp') || !iframeEditor.includes('AI_DEFAULT_MCP_URL')
+	|| !mcpClientSource.includes('callJlcMcpTool') || !mcpClientSource.includes('resolveJlcMcpSession')
+	|| !mcpClientSource.includes('mcpHttpEndpoint') || !aiSource.includes('confirmMcpHostAction')
+	|| !aiSource.includes('normalizeAiMcpConfig') || !aiSource.includes('mcpAccess: mcpEnabled')
+	|| !agentPromptSource.includes('AI_TOOL_MCP_PROMPT') || !agentPromptSource.includes('lceda-pro.call')
+	|| !agentPromptSource.includes('mcpAccess')
+	|| !externalApiSource.includes('registerPowerBudgetExternalApi') || !externalApiSource.includes('external.powerBudget')
+	|| !externalApiSource.includes('listSkills') || !externalApiSource.includes('getSkill')
+	|| !externalApiSource.includes('askAssistant') || !externalApiSource.includes('applyFlow')
+	|| !externalApiSource.includes('generate') || !externalApiSource.includes('readSchematicSnapshot')
+	|| !powerBudgetMcpSkillSource.includes('external.powerBudget.listSkills')
+	|| !powerBudgetMcpSkillSource.includes('askAssistant'))
+	failures.push('缺少 0.10.1 嘉立创 MCP HTTP 客户端桥接、external.powerBudget API 或 Skill 读取适配');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

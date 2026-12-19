@@ -1,4 +1,4 @@
-# 电源树建模规范（0.10.0）
+# 电源树建模规范（0.10.1）
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
@@ -293,6 +293,14 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 - **原文/差异**：`restoreAiSkillOriginal({id})` 恢复 `originalContent` 并回到待复检；UI 提供查看差异、恢复原文。
 - **失效**：`saveAiConfig` 改变能力开关时，所有现有检测被清空为待复检并停用；`getAiSkills` 还会按当前能力 key 与正文哈希做实时 freshness 检查。`chatWithAi` 仅通过 `getUsableAiSkills` 注入 `enabled=true`、状态为兼容/部分兼容且检测有效的 Skill。
 - **数据边界**：检测与适配仅走已配置的 API，不附带聊天历史、不加载 built-in 工具、不执行 references/CLI/PCB；Skill 原文会发送给该 API。UI 文案不把静态分析称为「试运行通过」。
+
+### 8.8 外部 Agent / MCP 与嘉立创 MCP（0.10.1）
+
+- **不区分模式**：不新增 MCP/API 上下文；外部 Agent 通过嘉立创 EDA 自带 MCP（`lceda-pro --mcp stdio|http`）接入。Power Budget 加载时注册 `external.powerBudget.*`，外部 Agent 用 `lceda-pro.call` → `invoke` → `external.powerBudget.*`；这些调用按完全权限处理，且不经过内置确认卡（调用方需自行确认并读回验证）。
+- **外部可读 Skills**：`listSkills`/`getSkill` 暴露 `power-tree-drawing`（`AI_AGENT_DRAWING_PROMPT`）、内置原理图 Skills、`power-budget-mcp` 指南与已确认且检测有效的自定义 Skills；未确认/待复检的自定义 Skill 不进入外部目录。
+- **内置助手**：`askAssistant({question,...})` 需在配置中填好 Chat Completions API；自动按 fullAccess 回答，默认携带当前流程图与原理图快照，不创建历史、不执行回答里的动作块。
+- **内置助手的嘉立创 MCP 桥接**：配置「嘉立创 MCP HTTP（仅完全权限）」启用地址/Token；对应本机 `lceda-pro --mcp http`。只有完全权限上下文加载 `lceda-pro.help/discover/call`，读类命令直接执行，写入/控制类经宿主确认。其他上下文永不下发 MCP 工具。MCP 可用性已纳入 Skill 兼容性检测与能力 key，开关变化会使检测回到待复检。
+- **PCB**：通过嘉立创 MCP 原生 EDA API/CLI 完成，不属于 `powerBudget.*` 封装范围。当前 4.1.128 的 `invoke` 以 `--code` 异步函数体调用；旧 `--fn powerBudget...` 示例已不适用。
 
 ## 9. 示例
 

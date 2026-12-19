@@ -1,10 +1,14 @@
 import { adaptAiSkill, analyzeAiSkill, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
+import { registerPowerBudgetExternalApi } from '../src/flow/external-api';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
 let responder: (...args: any[]) => Promise<any> = async () => ({ ok: true, status: 200, text: async () => '{}' });
 let environmentUser: any = { nickname: '测试昵称', username: 'test-username' };
 let environmentOffline = false;
+let confirmResult = true;
+const confirmMessages: string[] = [];
+const externalApis = new Map<string, { call: (...args: any[]) => any; help?: any }>();
 
 (globalThis as any).eda = {
 	sys_Storage: {
@@ -23,6 +27,23 @@ let environmentOffline = false;
 	sys_Environment: {
 		getUserInfo: () => environmentUser,
 		isOfflineMode: () => environmentOffline,
+	},
+	sys_Dialog: {
+		showConfirmationMessage: (message: string, _title: string, _confirmText: string, _cancelText: string, callback?: (value: boolean) => void) => {
+			confirmMessages.push(String(message || ''));
+			if (typeof callback === 'function')
+				setTimeout(() => callback(confirmResult), 0);
+			return Promise.resolve(confirmResult);
+		},
+	},
+	sys_ExternalApi: {
+		register: (namespace: string, apiName: string, callFn: (...args: any[]) => any, help?: any) => {
+			externalApis.set(`${namespace}.${apiName}`, { call: callFn, help });
+		},
+		unregister: (namespace: string, apiName: string) => {
+			externalApis.delete(`${namespace}.${apiName}`);
+			return true;
+		},
 	},
 	lib_Device: {
 		search: async (keyword: string) => {
@@ -666,5 +687,132 @@ assert(!JSON.parse(requests[0].data).messages[0].content.includes('REPLACED_SKIL
 	'stale/invalidated Skill must not be injected');
 await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {} });
 await saveAiSkills({ skills: [] });
+
+// 0.10.1：嘉立创 MCP HTTP 客户端桥接（仅完全权限可用）、Skill 外部读取与助手被外部问答。
+const mcpSaved = await saveAiConfig({
+	apiKey: 'sk-test',
+	model: 'model-b',
+	capabilities: {},
+	mcp: { enabled: true, url: 'http://127.0.0.1:3030', token: 'mcp-secret' },
+});
+assert(mcpSaved.mcp.enabled && mcpSaved.mcp.url === 'http://127.0.0.1:3030'
+	&& mcpSaved.mcp.hasToken && !('token' in mcpSaved.mcp), 'MCP config should be public without token');
+assert((storage.get('powerBudget.ai') as any).mcp.token === 'mcp-secret', 'MCP token should be stored separately');
+responder = plainReply;
+requests.length = 0;
+await chatWithAi({
+	messages: [{ role: 'user', content: '看看 MCP' }],
+	context: { contextType: 'fullAccess', project: { projectName: '测试工程' }, flowchart: { nodes: [] } },
+});
+const mcpSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(mcpSystem.includes('lceda-pro.help') && mcpSystem.includes('lceda-pro.call') && mcpSystem.includes('嘉立创 MCP')
+	&& mcpSystem.includes('嘉立创 MCP（仅「完全权限」且已配置 HTTP 桥接）：开启')
+	&& !mcpSystem.includes('mcp-secret'), 'fullAccess MCP prompt should list MCP tools without leaking token');
+requests.length = 0;
+await chatWithAi({ messages: [{ role: 'user', content: '普通分析' }], context: { contextType: 'agentFlow', nodes: [] }, mode: 'agent' });
+const nonFullMcpSystem = JSON.parse(requests[0].data).messages[0].content;
+assert(!nonFullMcpSystem.includes('lceda-pro.help') && !nonFullMcpSystem.includes('lceda-pro.call'),
+	'MCP tools must only be offered in fullAccess context');
+
+// MCP tools/call HTTP：help 只读不确认。
+let mcpChatRound = 0;
+const mcpServerCalls: Array<{ name: string; args: any; headers: any }> = [];
+responder = async (url: string, _method: string, data: string, options: any) => {
+	if (String(url) === 'http://127.0.0.1:3030/mcp') {
+		const rpc = JSON.parse(data);
+		mcpServerCalls.push({ name: rpc.params.name, args: rpc.params.arguments, headers: options?.headers });
+		const payload = rpc.params.name === 'lceda-pro.help'
+			? { name: 'JLCEDA Pro', children: [{ path: 'invoke' }] }
+			: { ok: true, path: rpc.params.arguments?.path, value: 1 };
+		return {
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify({
+				jsonrpc: '2.0',
+				id: rpc.id,
+				result: { isError: false, content: [{ type: 'text', text: JSON.stringify(payload) }] },
+			}),
+		};
+	}
+	mcpChatRound++;
+	const content = mcpChatRound === 1
+		? ['先查帮助。', '```powerbudget-tool-call', JSON.stringify({ tool: 'lceda-pro.help', arguments: {} }), '```'].join('\n')
+		: '嘉立创 MCP 帮助已返回。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mcp-model', choices: [{ message: { content } }] }) };
+};
+const mcpHelpChat = await chatWithAi({
+	messages: [{ role: 'user', content: '嘉立创 MCP 有哪些命令？' }],
+	context: { contextType: 'fullAccess', project: { projectName: '测试工程' }, flowchart: { nodes: [] } },
+});
+assert(mcpHelpChat.content === '嘉立创 MCP 帮助已返回。' && mcpHelpChat.toolTrace?.[0]?.tool === 'lceda-pro.help'
+	&& mcpHelpChat.toolTrace[0].ok && (mcpHelpChat.toolTrace[0].data as any)?.children?.[0]?.path === 'invoke',
+	'fullAccess chat should execute lceda-pro.help through MCP HTTP');
+assert(mcpServerCalls.length === 1 && mcpServerCalls[0].name === 'lceda-pro.help'
+	&& mcpServerCalls[0].headers?.Authorization === 'Bearer mcp-secret',
+	'MCP HTTP request should carry tool name and stored bearer token');
+
+// MCP invoke：自动补 session、显示宿主确认、执行并回传结果。
+confirmMessages.length = 0;
+confirmResult = true;
+mcpChatRound = 0;
+mcpServerCalls.length = 0;
+responder = async (url: string, _method: string, data: string, options: any) => {
+	if (String(url) === 'http://127.0.0.1:3030/mcp') {
+		const rpc = JSON.parse(data);
+		mcpServerCalls.push({ name: rpc.params.name, args: rpc.params.arguments, headers: options?.headers });
+		const path = rpc.params.arguments?.path;
+		const payload = path === 'session.list'
+			? { ok: true, path: 'session.list', data: [{ sessionId: 'sess-mcp-1', status: 'alive', title: '电源预算测试 | 嘉立创EDA' }] }
+			: { ok: true, path, value: 1 };
+		return {
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify({
+				jsonrpc: '2.0',
+				id: rpc.id,
+				result: { isError: false, content: [{ type: 'text', text: JSON.stringify(payload) }] },
+			}),
+		};
+	}
+	mcpChatRound++;
+	const content = mcpChatRound === 1
+		? ['执行一下。', '```powerbudget-tool-call', JSON.stringify({ tool: 'lceda-pro.call', arguments: { path: 'invoke', input: { code: 'return 1' } } }), '```'].join('\n')
+		: 'MCP 执行完成。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mcp-model', choices: [{ message: { content } }] }) };
+};
+const mcpInvokeChat = await chatWithAi({
+	messages: [{ role: 'user', content: '通过 MCP 执行一个操作' }],
+	context: { contextType: 'fullAccess', project: { projectName: '电源预算测试' }, flowchart: { nodes: [] } },
+});
+const mcpInvokeCalls = mcpServerCalls.filter(item => item.args?.path === 'invoke');
+assert(mcpInvokeChat.content === 'MCP 执行完成。' && mcpInvokeCalls.length === 1
+	&& mcpInvokeCalls[0].args.input.session === 'sess-mcp-1', 'MCP invoke should auto-resolve and inject the EDA session');
+assert(confirmMessages.length === 1 && confirmMessages[0].includes('lceda-pro.call') && confirmMessages[0].includes('invoke'),
+	'MCP write/control command should require host confirmation');
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {}, mcp: { enabled: false, url: 'http://127.0.0.1:3030', token: '' } });
+
+// 外部 Agent 通过注册的 external.powerBudget.* 读取 Skill 与调用内置助手。
+const registeredExternal = registerPowerBudgetExternalApi();
+assert(registeredExternal && ['listSkills', 'getSkill', 'askAssistant', 'applyFlow', 'generate', 'readSchematicSnapshot']
+	.every(name => externalApis.has(`powerBudget.${name}`)), 'Power Budget external APIs should register');
+const externalSkills = await externalApis.get('powerBudget.listSkills')!.call({});
+assert(externalSkills.count >= 5 && externalSkills.skills.some((skill: any) => skill.id === 'power-tree-drawing')
+	&& externalSkills.skills.some((skill: any) => skill.id === 'power-budget-mcp')
+	&& externalSkills.skills.every((skill: any) => !('content' in skill)), 'external listSkills should return metadata for built-in skills');
+const externalTreeSkill = await externalApis.get('powerBudget.getSkill')!.call({ id: 'power-tree-drawing' });
+assert(externalTreeSkill.content.includes('powerbudget-flow') && externalTreeSkill.content.includes('groundGroups'),
+	'external getSkill should return the power-tree drawing protocol');
+const externalMcpGuide = await externalApis.get('powerBudget.getSkill')!.call({ id: 'power-budget-mcp' });
+assert(externalMcpGuide.content.includes('external.powerBudget.listSkills') && externalMcpGuide.content.includes('askAssistant'),
+	'external getSkill should include the MCP usage guide');
+responder = plainReply;
+requests.length = 0;
+const externalAsk = await externalApis.get('powerBudget.askAssistant')!.call({ question: '电源树预算怎么检查？', includeCurrentContext: false });
+assert(externalAsk.answer === '已读取当前上下文。' && externalAsk.model === 'cap-model',
+	'external askAssistant should return the configured assistant answer');
+const externalAskBody = JSON.parse(requests[0].data);
+assert(externalAskBody.messages[0].content.includes('完全权限模式')
+	&& externalAskBody.messages[1].content === '电源树预算怎么检查？',
+	'external askAssistant should run in fullAccess context');
 
 console.log(JSON.stringify({ ok: true, saved, updated, result, failure, unconfigured, historyRead, historyLimitError, historyMissingProjectError }, null, 2));

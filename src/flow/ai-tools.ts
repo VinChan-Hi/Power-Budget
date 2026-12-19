@@ -7,7 +7,9 @@
  * ```
  * 调用由扩展执行，结果作为下一条内部消息回传给模型，直到模型给出最终回答。
  */
+import type { AiMcpConfig } from './mcp-client';
 import { searchDevices } from './engine';
+import { callJlcMcpTool, resolveJlcMcpSession } from './mcp-client';
 
 export interface AiToolCall {
 	tool: string;
@@ -25,6 +27,9 @@ export interface AiToolTrace {
 export interface AiToolRuntimeOptions {
 	deviceSearch?: boolean;
 	webAccess?: boolean;
+	mcp?: AiMcpConfig | null;
+	projectName?: string;
+	confirmMcp?: (message: string) => Promise<boolean> | boolean;
 }
 
 export interface ExtractedAiToolCalls {
@@ -343,12 +348,111 @@ function toolArgs(argumentsInput: Record<string, unknown>): Record<string, any> 
 	return argumentsInput && typeof argumentsInput === 'object' ? argumentsInput : {};
 }
 
+const MCP_SESSION_PATHS = new Set(['invoke', 'functions', 'session.close', 'doc.external']);
+const MCP_READ_ONLY_PATHS = new Set([
+	'help',
+	'discover',
+	'session.list',
+	'functions',
+	'doc.api',
+	'doc.external',
+	'doc.format',
+	'mode.query',
+	'doctor',
+	'format.validate',
+]);
+
+function mcpPathRequiresSession(path: string): boolean {
+	return MCP_SESSION_PATHS.has(path) || /^session\.(?:close|abort)$/.test(path);
+}
+
+function mcpConfirmationMessage(path: string, input: Record<string, any>): string {
+	const code = typeof input.code === 'string' ? input.code : '';
+	const preview = code
+		? `JavaScript 代码：\n${code.slice(0, 1400)}${code.length > 1400 ? '\n…（已截断）' : ''}`
+		: JSON.stringify(input).slice(0, 1400);
+	return `预算助手请求通过嘉立创 MCP 执行写入/控制操作：\n\n命令：lceda-pro.call\n路径：${path}\n${preview}\n\n该操作可能修改当前 EDA 工程（包括流程图、原理图、PCB、文件或会话状态）。是否继续？`;
+}
+
 /** 执行一次工具调用；错误作为结果返回给模型，由模型决定继续或向用户解释。 */
 export async function executeAiToolCall(call: AiToolCall, clientUrl: any, options: AiToolRuntimeOptions = {}): Promise<AiToolTrace> {
 	const tool = String(call?.tool || '').trim();
 	const normalized = tool.toLowerCase();
 	const args = toolArgs(call?.arguments || {});
 	try {
+		const mcpHelp = ['lceda-pro.help', 'lceda_pro.help', 'jlc_mcp_help', 'jlc_mcp.help'].includes(normalized);
+		const mcpDiscover = ['lceda-pro.discover', 'lceda_pro.discover', 'jlc_mcp_discover', 'jlc_mcp.discover'].includes(normalized);
+		const mcpCall = ['lceda-pro.call', 'lceda_pro.call', 'jlc_mcp_call', 'jlc_mcp.call'].includes(normalized);
+		if (mcpHelp || mcpDiscover || mcpCall) {
+			if (!options.mcp?.enabled)
+				return { tool, ok: false, error: '嘉立创 MCP 桥接未启用。请先在「配置 → 嘉立创 MCP HTTP」启用并填写地址/Token。' };
+			if (mcpHelp) {
+				const result = await callJlcMcpTool(clientUrl, options.mcp, 'lceda-pro.help', args);
+				return {
+					tool,
+					ok: result.ok,
+					summary: '嘉立创 MCP：help',
+					data: result.data,
+					...(result.ok ? {} : { error: result.error || '嘉立创 MCP help 失败' }),
+				};
+			}
+			if (mcpDiscover) {
+				const result = await callJlcMcpTool(clientUrl, options.mcp, 'lceda-pro.discover', args);
+				return {
+					tool,
+					ok: result.ok,
+					summary: `嘉立创 MCP：discover「${String(args.query || '')}」`,
+					data: result.data,
+					...(result.ok ? {} : { error: result.error || '嘉立创 MCP discover 失败' }),
+				};
+			}
+			const path = String(args.path ?? args.command ?? '').trim();
+			if (!path)
+				return { tool, ok: false, error: 'lceda-pro.call 需要 path（例如 "session.list"、"invoke"）。' };
+			let input: Record<string, any> = {};
+			if (typeof args.input === 'string' && args.input.trim()) {
+				try {
+					const parsed = JSON.parse(args.input);
+					if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+						input = parsed;
+				}
+				catch {
+					return { tool, ok: false, error: 'lceda-pro.call 的 input 必须是 JSON 对象。' };
+				}
+			}
+			else if (args.input && typeof args.input === 'object' && !Array.isArray(args.input)) {
+				input = { ...args.input };
+			}
+			if (mcpPathRequiresSession(path) && input.session === undefined) {
+				try {
+					input.session = await resolveJlcMcpSession(clientUrl, options.mcp, input, options.projectName);
+				}
+				catch (error) {
+					return { tool, ok: false, error: String((error as Error)?.message || error) };
+				}
+			}
+			if (!MCP_READ_ONLY_PATHS.has(path) && path !== 'help' && path !== 'discover') {
+				if (typeof options.confirmMcp !== 'function')
+					return { tool, ok: false, error: '该嘉立创 MCP 写入操作需要用户确认，但当前宿主未提供确认入口。' };
+				let confirmed = false;
+				try {
+					confirmed = Boolean(await options.confirmMcp(mcpConfirmationMessage(path, input)));
+				}
+				catch (error) {
+					return { tool, ok: false, error: `嘉立创 MCP 确认框打开失败：${String((error as Error)?.message || error)}` };
+				}
+				if (!confirmed)
+					return { tool, ok: false, error: '用户取消了该嘉立创 MCP 操作；不要重试，请向用户说明操作已取消。' };
+			}
+			const result = await callJlcMcpTool(clientUrl, options.mcp, 'lceda-pro.call', { path, input });
+			return {
+				tool,
+				ok: result.ok,
+				summary: `嘉立创 MCP：${path}`,
+				data: result.data,
+				...(result.ok ? {} : { error: result.error || `嘉立创 MCP 命令 ${path} 失败` }),
+			};
+		}
 		if (['searchdevices', 'lib_device.search', 'lib_device_search', 'device_search', 'search_components'].includes(normalized)) {
 			if (options.deviceSearch === false)
 				return { tool, ok: false, error: '元件库搜索能力已在配置中关闭，请在「配置 → 可关闭能力」中启用。' };

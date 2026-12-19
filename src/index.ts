@@ -6,15 +6,15 @@
  * - 原理图 → 流程图：回读器件属性与网表，重建节点与连线；
  * - 元件库检索：为节点绑定器件。
  *
- * 所有能力同时导出为函数，CLI / Agent 可直接调用：
- *   lceda-pro invoke --session <id> --ext-uuid <uuid> --fn powerBudgetSync
+ * 所有能力同时导出为函数；外部 Agent 通过嘉立创 MCP 或 CLI 调用 external.powerBudget.*：
+ *   lceda-pro invoke --session <id> --code "return await external.powerBudget.getFlow();"
  */
 
+import type { AiSkillRecord } from './flow/ai';
+import type { CircuitBoardScope } from './flow/engine';
 import type { DeviceSummary, FlowGraph, GenerateResult, SchematicContext, SchematicOperationsResult, SchematicSnapshot } from './flow/types';
 import extensionConfig from '../extension.json' with { type: 'json' };
-import type { AiSkillRecord } from './flow/ai';
 import { getAiSkills, saveAiSkills } from './flow/ai';
-import type { CircuitBoardScope } from './flow/engine';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -31,11 +31,21 @@ import {
 	setPendingCircuitBinding,
 	status,
 } from './flow/engine';
+import { registerPowerBudgetExternalApi } from './flow/external-api';
 import { ensureBridge, expandFlowWindow, isFlowWindowCollapsed, prepareFlowWindowLayout, showAbout } from './flow/host';
 
 /** 扩展激活时注册主线程桥，供 IFrame 与外部 Agent 使用 */
 export function activate(): void {
 	ensureBridge();
+	registerPowerBudgetExternalApi();
+}
+
+// 尽量在入口模块加载时即注册 external.powerBudget.*（部分启动路径不会立刻调用 activate）。
+try {
+	registerPowerBudgetExternalApi();
+}
+catch {
+	// activate 会再次尝试。
 }
 
 export function about(): void {
@@ -101,19 +111,28 @@ async function showFlowWindow(): Promise<void> {
 		args.options,
 	);
 	if (flowWindowNeedsFreshOpen()) {
-		try { await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID); } catch {}
+		try {
+			await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID);
+		}
+		catch {}
 		await new Promise(resolve => setTimeout(resolve, 400));
 	}
 	let opened = await open();
 	if (!opened) {
-		try { await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID); } catch {}
+		try {
+			await eda.sys_IFrame.closeIFrame(FLOW_WINDOW_ID);
+		}
+		catch {}
 		await new Promise(resolve => setTimeout(resolve, 400));
 		opened = await open();
 	}
 	if (!opened)
 		throw new Error('无法打开电源预算流程图编辑器');
 	markFlowWindowOpened();
-	try { await eda.sys_IFrame.showIFrame(FLOW_WINDOW_ID); } catch {}
+	try {
+		await eda.sys_IFrame.showIFrame(FLOW_WINDOW_ID);
+	}
+	catch {}
 	await expandFlowWindow();
 }
 
