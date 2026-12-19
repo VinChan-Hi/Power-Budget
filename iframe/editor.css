@@ -441,6 +441,9 @@ button { color: inherit; }
 .ai-skill-remove { flex: 0 0 auto; height: 23px; padding: 0 8px; border: 1px solid #e1a3aa; border-radius: 5px; background: var(--card-bg); color: #b24a4a; cursor: pointer; font-family: inherit; font-size: 10px; }
 .ai-skill-remove:hover { border-color: #d9536a; background: #fff3f3; }
 .ai-capability-config { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.ai-search-rounds-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ai-search-rounds-grid .form-field { margin: 10px 0 0; }
+.ai-search-rounds .pb-power-hint { margin-top: 7px; }
 .ai-mcp-toggle { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
 .ai-mcp-toggle-label { display: inline-flex; align-items: center; gap: 6px; color: #455369; cursor: pointer; font-size: 11px; font-weight: 600; }
 .ai-mcp-toggle-label input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }

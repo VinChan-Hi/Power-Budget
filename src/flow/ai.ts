@@ -17,7 +17,7 @@ import {
 	parseAiSkillAdaptResponse,
 	parseAiSkillAnalysisResponse,
 } from './ai-skill-compat';
-import { buildAiToolResultMessage, executeAiToolCall, extractAiToolCalls } from './ai-tools';
+import { buildAiToolResultMessage, classifyAiToolBudgetGroup, executeAiToolCall, extractAiToolCalls } from './ai-tools';
 import { getBuiltinAiSkills } from './builtin-skills';
 import { isValidAiMcpUrl, normalizeAiMcpConfig, publicAiMcpConfig } from './mcp-client';
 
@@ -33,9 +33,12 @@ const AI_SKILLS_KEY = 'powerBudget.aiSkills';
 const AI_SKILLS_MAX_COUNT = 10;
 const AI_SKILL_MAX_CHARS = 60000;
 const AI_SKILLS_MAX_TOTAL_CHARS = 80000;
-const AI_TOOL_MAX_ROUNDS = 3;
 const AI_TOOL_MAX_CALLS_PER_ROUND = 4;
-const AI_TOOL_MAX_TOTAL_CALLS = 6;
+const AI_TOOL_OTHER_MAX_ROUNDS = 3;
+const AI_TOOL_OTHER_MAX_CALLS = 6;
+const AI_DEFAULT_SEARCH_ROUNDS = 3;
+const AI_SEARCH_ROUND_MAX = 999;
+const AI_TOOL_MAX_DURATION_MS = 10 * 60 * 1000;
 
 interface StoredAiConfig {
 	baseUrl?: string;
@@ -43,6 +46,7 @@ interface StoredAiConfig {
 	model?: string;
 	capabilities?: unknown;
 	mcp?: unknown;
+	searchRoundLimits?: unknown;
 }
 
 export interface AiCapabilities {
@@ -60,6 +64,13 @@ export interface AiPublicConfig {
 	configured: boolean;
 	capabilities: AiCapabilities;
 	mcp: AiMcpPublicConfig;
+	searchRoundLimits: AiSearchRoundLimits;
+}
+
+/** 搜索轮数上限；null 表示不设上限。轮次按模型发起的一轮工具调用计算。 */
+export interface AiSearchRoundLimits {
+	deviceSearch: number | null;
+	webAccess: number | null;
 }
 
 export interface AiUserProfile {
@@ -204,6 +215,63 @@ export function normalizeAiCapabilities(value: unknown): AiCapabilities {
 	return capabilities;
 }
 
+function normalizeStoredSearchRoundLimit(raw: unknown, fallback: number | null): number | null {
+	if (raw === undefined)
+		return fallback;
+	if (raw === null)
+		return null;
+	const text = String(raw).trim();
+	if (!text)
+		return null;
+	const num = Number(text);
+	if (!Number.isFinite(num) || num < 1 || num > AI_SEARCH_ROUND_MAX || Math.floor(num) !== num)
+		return fallback;
+	return Math.floor(num);
+}
+
+/** 读取存储/公开配置中的搜索轮数；缺省默认各 3 轮，null 表示不设上限。 */
+export function normalizeAiSearchRoundLimits(value: unknown): AiSearchRoundLimits {
+	let raw = value;
+	if (typeof raw === 'string') {
+		try {
+			raw = JSON.parse(raw);
+		}
+		catch {
+			raw = undefined;
+		}
+	}
+	const data = raw && typeof raw === 'object' && !Array.isArray(raw)
+		? raw as Record<string, unknown>
+		: {};
+	return {
+		deviceSearch: normalizeStoredSearchRoundLimit(data.deviceSearch, AI_DEFAULT_SEARCH_ROUNDS),
+		webAccess: normalizeStoredSearchRoundLimit(data.webAccess, AI_DEFAULT_SEARCH_ROUNDS),
+	};
+}
+
+function parseAiSearchRoundLimitsForSave(value: unknown, fallback: AiSearchRoundLimits): AiSearchRoundLimits {
+	if (!value || typeof value !== 'object' || Array.isArray(value))
+		throw new Error('搜索轮数配置无效');
+	const data = value as Record<string, unknown>;
+	const read = (raw: unknown, prior: number | null): number | null => {
+		if (raw === undefined)
+			return prior;
+		if (raw === null)
+			return null;
+		const text = String(raw).trim();
+		if (!text)
+			return null;
+		const num = Number(text);
+		if (!Number.isFinite(num) || num < 1 || num > AI_SEARCH_ROUND_MAX || Math.floor(num) !== num)
+			throw new Error(`搜索轮数需为 1–${AI_SEARCH_ROUND_MAX} 的整数；留空表示不设上限`);
+		return num;
+	};
+	return {
+		deviceSearch: read(data.deviceSearch, fallback.deviceSearch),
+		webAccess: read(data.webAccess, fallback.webAccess),
+	};
+}
+
 export function getAiCapabilities(): AiCapabilities {
 	return normalizeAiCapabilities(readStoredConfig().capabilities);
 }
@@ -225,6 +293,7 @@ function publicConfig(stored: StoredAiConfig): AiPublicConfig {
 		configured: Boolean(model && hasApiKey),
 		capabilities: normalizeAiCapabilities(stored.capabilities),
 		mcp: publicAiMcpConfig(normalizeAiMcpConfig(stored.mcp)),
+		searchRoundLimits: normalizeAiSearchRoundLimits(stored.searchRoundLimits),
 	};
 }
 
@@ -257,7 +326,7 @@ export function getAiUserProfile(): AiUserProfile {
 	};
 }
 
-export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown } = {}): Promise<AiPublicConfig> {
+export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown; searchRoundLimits?: unknown } = {}): Promise<AiPublicConfig> {
 	const existing = readStoredConfig();
 	const baseUrl = normalizeBaseUrl(params.baseUrl ?? existing.baseUrl);
 	const model = String(params.model ?? existing.model ?? '').trim() || DEFAULT_MODEL;
@@ -277,7 +346,11 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 		: previousMcp;
 	if (mcp.enabled && !isValidAiMcpUrl(mcp.url))
 		throw new Error('MCP HTTP 地址需要以 http:// 或 https:// 开头');
-	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp };
+	const previousSearchRoundLimits = normalizeAiSearchRoundLimits(existing.searchRoundLimits);
+	const searchRoundLimits = params.searchRoundLimits !== undefined
+		? parseAiSearchRoundLimitsForSave(params.searchRoundLimits, previousSearchRoundLimits)
+		: previousSearchRoundLimits;
+	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp, searchRoundLimits };
 	try {
 		const ok = await E().sys_Storage.setExtensionUserConfig(AI_CONFIG_KEY, next);
 		if (ok === false)
@@ -1182,6 +1255,7 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 	const importedSkills = fullAccessMode ? getUsableAiSkills(capabilities) : [];
 	const builtinSkills = getEnabledBuiltinSkills(requestedContextType, capabilities);
 	const mcpEnabled = fullAccessMode && mcpConfig.enabled;
+	const searchRoundLimits = normalizeAiSearchRoundLimits(stored.searchRoundLimits);
 	const projectName = String((params.context as any)?.project?.projectName || (params.context as any)?.projectName || '').trim();
 	const systemParts = [AI_SYSTEM_PROMPT, buildCapabilityStatusPrompt(capabilities, mcpEnabled)];
 	const toolPrompt = buildAiToolUsePrompt({
@@ -1189,8 +1263,23 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 		webAccess: capabilities.webAccess,
 		mcpAccess: mcpEnabled,
 	});
-	if (toolPrompt)
+	if (toolPrompt) {
 		systemParts.push(toolPrompt);
+		const limitText = (limit: number | null) => limit === null
+			? '不设上限（请合理使用，信息足够后及时回答）'
+			: `${limit} 轮`;
+		const budgetLines: string[] = [];
+		if (capabilities.deviceSearch)
+			budgetLines.push(`- 元件库搜索：${limitText(searchRoundLimits.deviceSearch)}`);
+		if (capabilities.webAccess)
+			budgetLines.push(`- 联网搜索与网页读取：${limitText(searchRoundLimits.webAccess)}`);
+		if (budgetLines.length) {
+			systemParts.push(`## 搜索轮数预算
+${budgetLines.join('\n')}
+- 每轮最多执行 ${AI_TOOL_MAX_CALLS_PER_ROUND} 次工具调用；同一轮多个同类搜索只计 1 轮。
+- 达到上限后不要再调用该类工具，应基于已有结果给出最终中文回答。`);
+		}
+	}
 	if (agentMode)
 		systemParts.push(AI_AGENT_DRAWING_PROMPT);
 	if (fullAccessMode)
@@ -1209,12 +1298,22 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 		...messages,
 	];
 	const toolTrace: AiToolTrace[] = [];
-	let totalToolCalls = 0;
 	const finalize = (content: string) => filterDisabledSchematicActionBlocks(content, capabilities);
+	const startedAt = Date.now();
+	let deviceSearchRounds = 0;
+	let webAccessRounds = 0;
+	let otherToolRounds = 0;
+	let otherToolCalls = 0;
+	let formatErrorRetries = 0;
 
-	for (let round = 0; round <= AI_TOOL_MAX_ROUNDS; round++) {
-		if (round === AI_TOOL_MAX_ROUNDS && totalToolCalls > 0)
-			workingMessages.push({ role: 'user', content: '工具调用次数已达到上限。请不要再调用工具，直接基于已有工具结果和上下文给出最终中文回答。' });
+	for (;;) {
+		if (Date.now() - startedAt > AI_TOOL_MAX_DURATION_MS) {
+			return {
+				content: finalize('工具调用已超过本次对话的安全时长上限。请缩小搜索范围或减少搜索后重试。'),
+				model: config.model,
+				...(toolTrace.length ? { toolTrace } : {}),
+			};
+		}
 		const completion = await requestAiCompletion(clientUrl, endpoint, apiKey, config.model, workingMessages);
 		const extracted = extractAiToolCalls(completion.content);
 		if (!extracted.calls.length) {
@@ -1226,8 +1325,9 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 					...(toolTrace.length ? { toolTrace } : {}),
 				};
 			}
-			if (round === AI_TOOL_MAX_ROUNDS)
+			if (formatErrorRetries >= 3)
 				return { content: finalize(extracted.cleanText || `工具调用格式有误：${extracted.errors.join('；')}`), model: completion.model, usage: completion.usage, ...(toolTrace.length ? { toolTrace } : {}) };
+			formatErrorRetries++;
 			workingMessages.push({ role: 'assistant', content: completion.content });
 			workingMessages.push({
 				role: 'user',
@@ -1235,22 +1335,58 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 			});
 			continue;
 		}
-		if (round === AI_TOOL_MAX_ROUNDS) {
-			const fallback = extracted.cleanText || '工具调用次数已达到上限，请稍后重试。';
-			return { content: finalize(fallback), model: completion.model, usage: completion.usage, ...(toolTrace.length ? { toolTrace } : {}) };
-		}
+		formatErrorRetries = 0;
 		workingMessages.push({ role: 'assistant', content: completion.content });
-		const availableSlots = Math.max(0, Math.min(AI_TOOL_MAX_CALLS_PER_ROUND, AI_TOOL_MAX_TOTAL_CALLS - totalToolCalls));
-		const calls = extracted.calls.slice(0, availableSlots);
+		const decisions: Array<{
+			call: (typeof extracted.calls)[number];
+			blockedMessage: string;
+		}> = [];
+		let allowedCallCount = 0;
+		for (const call of extracted.calls) {
+			const category = classifyAiToolBudgetGroup(call.tool);
+			let blockedMessage = '';
+			if (category === 'deviceSearch' && searchRoundLimits.deviceSearch !== null && deviceSearchRounds >= searchRoundLimits.deviceSearch)
+				blockedMessage = `元件库搜索轮数已达配置上限（${searchRoundLimits.deviceSearch} 轮）。请不要再调用 searchDevices，基于已有结果回答。`;
+			else if (category === 'webAccess' && searchRoundLimits.webAccess !== null && webAccessRounds >= searchRoundLimits.webAccess)
+				blockedMessage = `联网搜索轮数已达配置上限（${searchRoundLimits.webAccess} 轮）。请不要再调用 webSearch / webFetch，基于已有结果回答。`;
+			else if (category === 'other' && (otherToolRounds >= AI_TOOL_OTHER_MAX_ROUNDS || otherToolCalls >= AI_TOOL_OTHER_MAX_CALLS))
+				blockedMessage = `其他工具（含嘉立创 MCP）调用预算已达上限（${AI_TOOL_OTHER_MAX_ROUNDS} 轮 / ${AI_TOOL_OTHER_MAX_CALLS} 次）。请不要再调用，基于已有结果回答。`;
+			if (blockedMessage) {
+				decisions.push({ call, blockedMessage });
+				continue;
+			}
+			if (allowedCallCount < AI_TOOL_MAX_CALLS_PER_ROUND) {
+				decisions.push({ call, blockedMessage: '' });
+				allowedCallCount++;
+			}
+		}
+		const calls = decisions.filter(item => !item.blockedMessage).map(item => item.call);
 		if (!calls.length) {
-			workingMessages.push({ role: 'user', content: '工具调用次数已达到上限。请不要再调用工具，直接基于已有工具结果和上下文给出最终中文回答。' });
+			const blockedMessages = [...new Set(decisions.map(item => item.blockedMessage).filter(Boolean))];
+			workingMessages.push({
+				role: 'user',
+				content: `${blockedMessages.join(' ')} 请不要再调用工具，直接基于已有工具结果和上下文给出最终中文回答。`,
+			});
 			const finalCompletion = await requestAiCompletion(clientUrl, endpoint, apiKey, config.model, workingMessages);
 			const finalExtracted = extractAiToolCalls(finalCompletion.content);
 			return { content: finalize(finalExtracted.cleanText || finalCompletion.content), model: finalCompletion.model, usage: finalCompletion.usage, ...(toolTrace.length ? { toolTrace } : {}) };
 		}
-		totalToolCalls += calls.length;
-		for (const call of calls) {
-			const trace = await executeAiToolCall(call, clientUrl, {
+		const usedCategories = new Set(calls.map(call => classifyAiToolBudgetGroup(call.tool)));
+		if (usedCategories.has('deviceSearch'))
+			deviceSearchRounds++;
+		if (usedCategories.has('webAccess'))
+			webAccessRounds++;
+		if (usedCategories.has('other'))
+			otherToolRounds++;
+		otherToolCalls += calls.filter(call => classifyAiToolBudgetGroup(call.tool) === 'other').length;
+		for (const decision of decisions) {
+			if (decision.blockedMessage) {
+				const blockedTrace: AiToolTrace = { tool: decision.call.tool, ok: false, error: decision.blockedMessage };
+				toolTrace.push(blockedTrace);
+				workingMessages.push({ role: 'user', content: buildAiToolResultMessage(blockedTrace) });
+				continue;
+			}
+			const trace = await executeAiToolCall(decision.call, clientUrl, {
 				deviceSearch: capabilities.deviceSearch,
 				webAccess: capabilities.webAccess,
 				mcp: mcpEnabled ? mcpConfig : null,
@@ -1261,5 +1397,4 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<{ content: 
 			workingMessages.push({ role: 'user', content: buildAiToolResultMessage(trace) });
 		}
 	}
-	return { content: '未能完成工具调用流程，请稍后重试。', model: config.model };
 }

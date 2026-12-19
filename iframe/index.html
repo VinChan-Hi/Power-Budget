@@ -209,7 +209,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.6</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.10.7</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -319,6 +319,14 @@
 						<div class="ai-capability-options">
 							<label class="ai-capability-option"><input type="checkbox" id="ai-capability-device-search" data-ai-capability="deviceSearch" /><span><strong>元件库搜索</strong><small>searchDevices / LIB_Device.search，用于真实器件选型与绑定</small></span></label>
 							<label class="ai-capability-option"><input type="checkbox" id="ai-capability-web-access" data-ai-capability="webAccess" /><span><strong>联网搜索与网页读取</strong><small>webSearch / webFetch，用于查数据手册与公开资料</small></span></label>
+						</div>
+						<div class="ai-search-rounds">
+							<div class="ai-capability-heading ai-capability-heading-spaced"><strong>搜索轮数</strong><span class="ai-capability-hint">留空 = 不设上限 · 每轮最多 4 次工具调用</span></div>
+							<div class="ai-search-rounds-grid">
+								<label class="form-field"><span>元件库搜索轮数</span><input id="ai-device-search-rounds" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="不设上限" /></label>
+								<label class="form-field"><span>联网搜索轮数</span><input id="ai-web-search-rounds" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="不设上限" /></label>
+							</div>
+							<div class="pb-power-hint">轮数按模型发起的一轮工具调用计算：同一轮的多个同类搜索只算 1 轮，每轮最多 4 次调用。留空表示不限制该类搜索轮数（仍受单次对话 10 分钟安全时长保护）；默认各 3 轮。MCP 等其他工具仍受 3 轮 / 6 次保护。</div>
 						</div>
 					</div>
 					<div class="ai-skill-config">

@@ -62,6 +62,7 @@
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
 	const AI_DEFAULT_MCP_URL = 'http://127.0.0.1:3030';
+	const AI_DEFAULT_SEARCH_ROUNDS = 3;
 	const AI_DEFAULT_CAPABILITIES = {
 		deviceSearch: true,
 		webAccess: true,
@@ -128,6 +129,26 @@
 			capabilities.schematicModify = false;
 		return capabilities;
 	}
+	function pbAiNormalizeSearchRoundLimit(value, fallback = AI_DEFAULT_SEARCH_ROUNDS) {
+		if (value === undefined)
+			return fallback;
+		if (value === null)
+			return null;
+		const text = String(value).trim();
+		if (!text)
+			return null;
+		const num = Number(text);
+		if (!Number.isFinite(num) || num < 1 || num > 999 || Math.floor(num) !== num)
+			return fallback;
+		return Math.floor(num);
+	}
+	function pbAiNormalizeSearchRoundLimits(value) {
+		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+		return {
+			deviceSearch: pbAiNormalizeSearchRoundLimit(raw.deviceSearch),
+			webAccess: pbAiNormalizeSearchRoundLimit(raw.webAccess),
+		};
+	}
 	function pbAiNormalizeMcpConfig(value) {
 		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 		return {
@@ -167,6 +188,7 @@
 		configured: false,
 		capabilities: { ...AI_DEFAULT_CAPABILITIES },
 		mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
+		searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 	};
 	let pbAiCapabilityDraft = { ...AI_DEFAULT_CAPABILITIES };
 	let pbAiConversation = [];
@@ -2719,6 +2741,7 @@
 				configured: Boolean(config?.configured),
 				capabilities: pbAiNormalizeCapabilities(config?.capabilities),
 				mcp: pbAiNormalizeMcpConfig(config?.mcp),
+				searchRoundLimits: pbAiNormalizeSearchRoundLimits(config?.searchRoundLimits),
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
@@ -2729,6 +2752,7 @@
 				configured: false,
 				capabilities: { ...AI_DEFAULT_CAPABILITIES },
 				mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
+				searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 			};
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
@@ -3689,6 +3713,13 @@
 			mcpToken.value = '';
 			mcpToken.placeholder = pbAiConfig.mcp?.hasToken ? '已保存，留空保持不变' : '未设置（可选）';
 		}
+		const deviceSearchRoundsInput = document.querySelector('#ai-device-search-rounds');
+		const webSearchRoundsInput = document.querySelector('#ai-web-search-rounds');
+		const searchRoundLimits = pbAiNormalizeSearchRoundLimits(pbAiConfig.searchRoundLimits);
+		if (deviceSearchRoundsInput)
+			deviceSearchRoundsInput.value = searchRoundLimits.deviceSearch === null ? '' : String(searchRoundLimits.deviceSearch);
+		if (webSearchRoundsInput)
+			webSearchRoundsInput.value = searchRoundLimits.webAccess === null ? '' : String(searchRoundLimits.webAccess);
 		if (error) {
 			error.hidden = true;
 			error.textContent = '';
@@ -3730,6 +3761,8 @@
 		const mcpEnabledInput = document.querySelector('#ai-mcp-enabled');
 		const mcpUrlInput = document.querySelector('#ai-mcp-url');
 		const mcpTokenInput = document.querySelector('#ai-mcp-token');
+		const deviceSearchRoundsInput = document.querySelector('#ai-device-search-rounds');
+		const webSearchRoundsInput = document.querySelector('#ai-web-search-rounds');
 		const baseUrl = baseInput?.value.trim() || '';
 		const apiKey = keyInput?.value.trim() || '';
 		const model = modelInput?.value.trim() || '';
@@ -3738,6 +3771,19 @@
 			url: mcpUrlInput?.value.trim() || AI_DEFAULT_MCP_URL,
 			token: mcpTokenInput?.value.trim() || '',
 		};
+		const parseSearchRound = (input, fallback) => {
+			if (!input)
+				return { ok: true, value: fallback };
+			const text = input.value.trim();
+			if (!text)
+				return { ok: true, value: null };
+			const num = Number(text);
+			if (!Number.isFinite(num) || num < 1 || num > 999 || Math.floor(num) !== num)
+				return { ok: false, value: null };
+			return { ok: true, value: num };
+		};
+		const deviceSearchRounds = parseSearchRound(deviceSearchRoundsInput, pbAiConfig.searchRoundLimits?.deviceSearch ?? AI_DEFAULT_SEARCH_ROUNDS);
+		const webSearchRounds = parseSearchRound(webSearchRoundsInput, pbAiConfig.searchRoundLimits?.webAccess ?? AI_DEFAULT_SEARCH_ROUNDS);
 		pbAiConfigError('');
 		if (!apiKey && !pbAiConfig.hasApiKey) {
 			pbAiConfigError('请填写 API Key');
@@ -3754,6 +3800,15 @@
 			mcpUrlInput?.focus();
 			return;
 		}
+		if (!deviceSearchRounds.ok || !webSearchRounds.ok) {
+			pbAiConfigError('搜索轮数需为 1–999 的整数；留空表示不设上限');
+			(deviceSearchRounds.ok ? webSearchRoundsInput : deviceSearchRoundsInput)?.focus();
+			return;
+		}
+		const searchRoundLimits = {
+			deviceSearch: deviceSearchRounds.value,
+			webAccess: webSearchRounds.value,
+		};
 		pbAiConfigSaving = true;
 		const submit = document.querySelector('#ai-config-form button[type="submit"]');
 		if (submit) {
@@ -3764,13 +3819,14 @@
 			const previousCapsKey = JSON.stringify(pbAiNormalizeCapabilities(pbAiConfig.capabilities));
 			const previousMcpEnabled = Boolean(pbAiConfig.mcp?.enabled);
 			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
-			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp });
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits });
 			const savedCapabilities = pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities);
 			const savedMcp = pbAiNormalizeMcpConfig(saved?.mcp ?? {
 				enabled: mcp.enabled,
 				url: mcp.url,
 				hasToken: Boolean(mcp.token || pbAiConfig.mcp?.hasToken),
 			});
+			const savedSearchRoundLimits = pbAiNormalizeSearchRoundLimits(saved?.searchRoundLimits ?? searchRoundLimits);
 			pbAiConfig = {
 				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(saved?.model || model || AI_DEFAULT_MODEL),
@@ -3778,6 +3834,7 @@
 				configured: Boolean(saved?.configured),
 				capabilities: savedCapabilities,
 				mcp: savedMcp,
+				searchRoundLimits: savedSearchRoundLimits,
 			};
 			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
 			if (JSON.stringify(savedCapabilities) !== previousCapsKey || savedMcp.enabled !== previousMcpEnabled)

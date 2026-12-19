@@ -319,7 +319,7 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 
 ## 内置 AI 搜索工具与自定义 Skills（0.8.0）
 
-内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答（最多 3 轮 / 6 次调用）：
+内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（默认各 3 轮、留空不设上限；同一轮多个同类调用计 1 轮，每轮最多 4 次）；MCP 等其他工具仍为 3 轮 / 6 次保护：
 
 ```powerbudget-tool-call
 {"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":5}}

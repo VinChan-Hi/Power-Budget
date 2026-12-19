@@ -759,6 +759,12 @@ if (!iframeHtml.includes('id="node-supplier-id"') || !iframeEditor.includes('fun
 	|| !iframeEditor.includes('function pbApplyLibraryItemToNode')
 	|| !iframeEditor.includes('supplierId') || !engineSource.includes('supplierId'))
 	failures.push('缺少 0.10.6 节点供应商编号输入或按编号查找绑定真实器件逻辑');
+if (!iframeHtml.includes('id="ai-device-search-rounds"') || !iframeHtml.includes('id="ai-web-search-rounds"')
+	|| !iframeEditor.includes('pbAiNormalizeSearchRoundLimits') || !iframeEditor.includes('searchRoundLimits')
+	|| !aiSource.includes('normalizeAiSearchRoundLimits') || !aiSource.includes('classifyAiToolBudgetGroup')
+	|| !aiSource.includes('deviceSearchRounds') || !aiSource.includes('webAccessRounds')
+	|| !aiSource.includes('AI_TOOL_OTHER_MAX_ROUNDS'))
+	failures.push('缺少 0.10.7 搜索轮数配置或工具循环配额实现');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

@@ -38,6 +38,35 @@ export interface ExtractedAiToolCalls {
 	errors: string[];
 }
 
+export type AiToolBudgetGroup = 'deviceSearch' | 'webAccess' | 'other';
+
+/** 按搜索轮数配额归类工具：元件库搜索、联网搜索/读网页，其余（含 MCP）归 other。 */
+export function classifyAiToolBudgetGroup(tool: unknown): AiToolBudgetGroup {
+	const normalized = String(tool ?? '').trim().toLowerCase();
+	if ([
+		'searchdevices',
+		'lib_device.search',
+		'lib_device_search',
+		'device_search',
+		'search_components',
+	].includes(normalized)) {
+		return 'deviceSearch';
+	}
+	if ([
+		'websearch',
+		'web_search',
+		'internet_search',
+		'network_search',
+		'webfetch',
+		'web_fetch',
+		'fetch_url',
+		'read_url',
+	].includes(normalized)) {
+		return 'webAccess';
+	}
+	return 'other';
+}
+
 const TOOL_CALL_LANGUAGES = new Set(['powerbudget-tool-call', 'power-budget-tool-call']);
 const TOOL_CALL_FORMAT = 'power-budget-tool-call';
 const TOOL_MAX_SEARCH_RESULTS = 8;

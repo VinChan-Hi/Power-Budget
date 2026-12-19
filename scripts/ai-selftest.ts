@@ -73,6 +73,8 @@ assert(initial.configured === false && initial.hasApiKey === false, 'initial con
 assert(initial.baseUrl === 'https://api.deepseek.com', 'default base url should be DeepSeek');
 assert(initial.model === 'deepseek-flash', 'default model should be deepseek-flash');
 assert(!('apiKey' in initial), 'public config must not expose apiKey');
+assert(initial.searchRoundLimits.deviceSearch === 3 && initial.searchRoundLimits.webAccess === 3,
+	'search round limits should default to 3 per search category');
 
 const saved = await saveAiConfig({ baseUrl: 'https://example.test/v1/', apiKey: 'sk-test', model: 'model-a' });
 assert(saved.configured && saved.hasApiKey, 'saved config should be configured');
@@ -291,6 +293,75 @@ assert(toolResultBody.messages.some((message: any) => message.role === 'user'
 	&& message.content.includes('TPS55288') && message.content.includes('lib-ti') && message.content.includes('symbolUuid')),
 	'tool result should be fed back to the model as an internal message');
 
+// 0.10.7：搜索轮数可配置；按轮数截断，留空表示不设上限。
+const limitedSearchConfig = await saveAiConfig({
+	apiKey: 'sk-test',
+	model: 'model-b',
+	searchRoundLimits: { deviceSearch: 1, webAccess: null },
+});
+assert(limitedSearchConfig.searchRoundLimits.deviceSearch === 1 && limitedSearchConfig.searchRoundLimits.webAccess === null,
+	'search round limits should be saved; null means unlimited');
+let invalidSearchLimitError = '';
+try {
+	await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 0, webAccess: 3 } });
+}
+catch (error) {
+	invalidSearchLimitError = String((error as any)?.message || error);
+}
+assert(invalidSearchLimitError.includes('留空'), 'invalid search round limit should be rejected');
+const edaForSearchLimit = (globalThis as any).eda;
+const originalDeviceSearch = edaForSearchLimit.lib_Device.search;
+let deviceSearchInvocations = 0;
+edaForSearchLimit.lib_Device.search = async (...args: any[]) => {
+	deviceSearchInvocations++;
+	return await originalDeviceSearch(...args);
+};
+let limitedRound = 0;
+responder = async () => {
+	limitedRound++;
+	const content = limitedRound <= 2
+		? ['继续查。', '```powerbudget-tool-call', JSON.stringify({ tool: 'searchDevices', arguments: { keyword: 'TPS55288', limit: 2 } }), '```'].join('\n')
+		: '按配置只能查一轮，已基于第一次结果回答。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mock-search-limit', choices: [{ message: { content } }] }) };
+};
+requests.length = 0;
+deviceSearchInvocations = 0;
+const limitedSearchChat = await chatWithAi({
+	messages: [{ role: 'user', content: '查 TPS55288，只允许一轮' }],
+	context: { contextType: 'schematicFlow' },
+});
+assert(limitedSearchChat.content.includes('只能查一轮') && limitedSearchChat.toolTrace?.length === 1
+	&& limitedSearchChat.toolTrace[0].tool === 'searchDevices' && deviceSearchInvocations === 1,
+	'configured deviceSearch round limit should stop further device searches');
+assert(requests.length === 3, 'limited search should make initial, tool follow-up, and budget-final requests');
+assert(JSON.parse(requests[0].data).messages[0].content.includes('元件库搜索：1 轮'),
+	'system prompt should describe the configured device search round budget');
+assert(JSON.parse(requests[2].data).messages.some((message: any) => message.role === 'user'
+	&& String(message.content).includes('元件库搜索轮数已达配置上限')), 'budget exhaustion should be explained to the model');
+
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: null, webAccess: null } });
+let unlimitedRound = 0;
+responder = async () => {
+	unlimitedRound++;
+	const content = unlimitedRound <= 4
+		? ['再查一轮。', '```powerbudget-tool-call', JSON.stringify({ tool: 'searchDevices', arguments: { keyword: 'TPS55288', limit: 2 } }), '```'].join('\n')
+		: '不设上限时可以继续检索并完成回答。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mock-search-unlimited', choices: [{ message: { content } }] }) };
+};
+requests.length = 0;
+deviceSearchInvocations = 0;
+const unlimitedSearchChat = await chatWithAi({
+	messages: [{ role: 'user', content: '多查几轮 TPS55288' }],
+	context: { contextType: 'schematicFlow' },
+});
+assert(unlimitedSearchChat.content.includes('不设上限') && unlimitedSearchChat.toolTrace?.length === 4
+	&& deviceSearchInvocations === 4 && requests.length === 5,
+	'unlimited device search should be allowed to exceed the previous default of 3 rounds');
+assert(JSON.parse(requests[0].data).messages[0].content.includes('元件库搜索：不设上限'),
+	'system prompt should say device search is unlimited');
+edaForSearchLimit.lib_Device.search = originalDeviceSearch;
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 3, webAccess: 3 } });
+
 // webSearch → Bing RSS → webFetch → 网页正文；底层都走 sys_ClientUrl.request。
 let webRound = 0;
 const rss = '<?xml version="1.0"?><rss><channel><item><title>TPS55288 数据表</title>'
@@ -333,6 +404,36 @@ assert(requests.some(request => request.url.includes('bing.com/search') && reque
 	'webSearch should call sys_ClientUrl.request with the search query');
 assert(requests.some(request => request.url === 'https://www.ti.com/product/TPS55288'), 'webFetch should call sys_ClientUrl.request with the target URL');
 assert(requests.length === 5, 'web tool loop should make 3 AI + 2 network requests');
+
+// 联网搜索轮数：webSearch 与 webFetch 共享同一类配额；达到上限后不再执行下一轮抓取。
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 3, webAccess: 1 } });
+let limitedWebRound = 0;
+responder = async (url: string) => {
+	if (String(url).includes('bing.com/search'))
+		return { ok: true, status: 200, headers: { get: () => 'application/rss+xml' }, text: async () => rss };
+	if (!String(url).includes('/chat/completions'))
+		return { ok: false, status: 500, text: async () => '' };
+	limitedWebRound++;
+	const content = limitedWebRound === 1
+		? ['先联网搜索。', '```powerbudget-tool-call', JSON.stringify({ tool: 'webSearch', arguments: { query: 'TPS55288 datasheet', maxResults: 2 } }), '```'].join('\n')
+		: limitedWebRound === 2
+			? ['读取 TI 页面。', '```powerbudget-tool-call', JSON.stringify({ tool: 'webFetch', arguments: { url: 'https://www.ti.com/product/TPS55288' } }), '```'].join('\n')
+			: '按配置只允许一轮联网搜索，已基于已有结果回答。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mock-web-limit', choices: [{ message: { content } }] }) };
+};
+requests.length = 0;
+const limitedWebChat = await chatWithAi({
+	messages: [{ role: 'user', content: '联网查 TPS55288，只允许一轮' }],
+	context: { contextType: 'schematicFlow' },
+});
+assert(limitedWebChat.content.includes('只允许一轮') && limitedWebChat.toolTrace?.length === 1
+	&& limitedWebChat.toolTrace[0].tool === 'webSearch' && limitedWebChat.toolTrace[0].ok,
+	'configured webAccess round limit should stop a later webFetch round');
+assert(!limitedWebChat.toolTrace.some(trace => trace.tool === 'webFetch'),
+	'webFetch should be blocked when webAccess rounds are exhausted');
+assert(JSON.parse(requests[0].data).messages[0].content.includes('联网搜索与网页读取：1 轮'),
+	'system prompt should describe the configured web search round budget');
+await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', searchRoundLimits: { deviceSearch: 3, webAccess: 3 } });
 
 responder = async () => ({
 	ok: false,
