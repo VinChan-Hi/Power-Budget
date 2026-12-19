@@ -52,6 +52,7 @@
 	let selectedConnectionId = null;
 	let inspectorMode = 'tree';
 	let pbNodeInfoUndoRecorded = false;
+	let pbSupplierLookupSeq = 0;
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
 	const AI_REQUEST_MESSAGE_LIMIT = 24;
@@ -1540,6 +1541,29 @@
 		return String(node.dataset.coreComponent || '').trim();
 	}
 
+	function pbNodeSupplierId(node) {
+		if (!node)
+			return '';
+		const stored = String(node.dataset.supplierId || '').trim();
+		if (stored)
+			return stored;
+		return String(pbBindingOf(node).supplierId || '').trim();
+	}
+
+	function pbNormalizeSupplierId(value) {
+		return String(value || '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 60);
+	}
+
+	function pbSetNodeBindingStatusMessage(text, { error = false } = {}) {
+		const status = document.querySelector('#node-binding-status');
+		if (!status)
+			return;
+		status.textContent = String(text || '');
+		status.hidden = !text;
+		status.classList.remove('is-bound');
+		status.classList.toggle('is-error', Boolean(error));
+	}
+
 	function pbRenderNodeBindingStatus() {
 		const status = document.querySelector('#node-binding-status');
 		if (!status)
@@ -1549,6 +1573,7 @@
 			status.textContent = '';
 			status.hidden = true;
 			status.classList.remove('is-bound');
+			status.classList.remove('is-error');
 			return;
 		}
 		const binding = pbBindingOf(node);
@@ -1556,29 +1581,43 @@
 		const libraryUuid = String(binding.libraryUuid || '').trim();
 		const designator = String(binding.designator || '').trim();
 		const coreComponent = pbNodeCoreComponent(node);
+		const supplierId = pbNodeSupplierId(node);
+		const boundSupplierId = String(binding.supplierId || '').trim().toUpperCase();
+		const displaySupplierId = boundSupplierId || supplierId;
 		let text = '';
 		if (name && libraryUuid) {
-			text = `已绑定 EDA 元件库：${designator ? `${designator} · ` : ''}${name}（可用于生成原理图）`;
+			text = `已绑定 EDA 元件库：${designator ? `${designator} · ` : ''}${name}${displaySupplierId ? ` · 供应商编号 ${displaySupplierId}` : ''}（可用于生成原理图）`;
 			if (coreComponent && coreComponent !== name)
 				text += `；「核心器件」当前为手动备注，生成原理图仍使用已绑定器件。`;
+			if (supplierId && boundSupplierId && supplierId.toUpperCase() !== boundSupplierId)
+				text += `；当前填写的供应商编号「${supplierId}」与已绑定器件不一致，可按回车重新按编号绑定。`;
+			else if (supplierId && !boundSupplierId)
+				text += `；供应商编号「${supplierId}」尚未核对，可按回车按编号绑定。`;
 		}
 		else if (name) {
 			text = `已填写器件名「${name}」，但尚未完成 EDA 元件库绑定；生成原理图前请在下方「元件库检索」点击具体器件。`;
+		}
+		else if (supplierId) {
+			text = `已填写供应商编号 ${supplierId}，但尚未绑定 EDA 元件库器件；按回车或离开输入框会按编号查找真实器件，也可以在下方「元件库检索」手动选择。`;
 		}
 		else {
 			text = '尚未绑定 EDA 元件库器件；生成原理图前请在下方「元件库检索」搜索并点击具体器件。「核心器件」和「描述」用于记录与 AI 分析，不会代替真实库绑定。';
 		}
 		status.textContent = text;
 		status.hidden = false;
+		status.classList.remove('is-error');
 		status.classList.toggle('is-bound', Boolean(name && libraryUuid));
 	}
 
 	function pbRenderNodeInfoFields() {
 		const node = selectedNodeId ? pbNode(selectedNodeId) : null;
 		const coreInput = document.querySelector('#node-core-component');
+		const supplierInput = document.querySelector('#node-supplier-id');
 		const descriptionInput = document.querySelector('#node-description-input');
 		if (coreInput)
 			coreInput.value = node ? pbNodeCoreComponent(node) : '';
+		if (supplierInput)
+			supplierInput.value = node ? pbNodeSupplierId(node) : '';
 		if (descriptionInput)
 			descriptionInput.value = node ? pbNodeDescription(node) : '';
 		pbRenderNodeBindingStatus();
@@ -1620,6 +1659,81 @@
 		pbRenderNodeDescription();
 		saveScene();
 		pbMarkDirty();
+	}
+
+	function pbHandleNodeSupplierInput(input) {
+		const node = pbNode(selectedNodeId);
+		if (!node || !input)
+			return;
+		const value = pbNormalizeSupplierId(input.value);
+		if (value === pbNodeSupplierId(node))
+			return;
+		pbBeginNodeInfoEdit();
+		pbSupplierLookupSeq += 1;
+		const binding = pbBindingOf(node);
+		if (value) {
+			node.dataset.supplierId = value;
+		}
+		else {
+			delete node.dataset.supplierId;
+			if (binding.supplierId) {
+				const next = { ...binding };
+				delete next.supplierId;
+				pbSetBinding(node, next);
+			}
+		}
+		saveScene();
+		pbMarkDirty();
+		pbRenderNodeBindingStatus();
+	}
+
+	async function pbLookupNodeSupplier(input) {
+		const node = pbNode(selectedNodeId);
+		if (!node || !input)
+			return;
+		const supplierId = pbNormalizeSupplierId(input.value);
+		input.value = supplierId;
+		if (!supplierId) {
+			pbRenderNodeBindingStatus();
+			return;
+		}
+		if (pbNodeSupplierId(node) !== supplierId) {
+			node.dataset.supplierId = supplierId;
+			saveScene();
+			pbMarkDirty();
+		}
+		const binding = pbBindingOf(node);
+		const boundSupplierId = String(binding.supplierId || '').trim().toUpperCase();
+		if (binding.name && binding.libraryUuid && boundSupplierId === supplierId) {
+			pbRenderNodeBindingStatus();
+			return;
+		}
+		const seq = ++pbSupplierLookupSeq;
+		pbSetNodeBindingStatusMessage(`正在按供应商编号 ${supplierId} 查找嘉立创真实器件…`);
+		try {
+			const items = await pbRequest('search', { keyword: supplierId, limit: 10 });
+			if (seq !== pbSupplierLookupSeq || selectedNodeId !== node.dataset.nodeId)
+				return;
+			const matched = (Array.isArray(items) ? items : [])
+				.find(item => String(item?.supplierId || '').trim().toUpperCase() === supplierId);
+			if (!matched) {
+				pbSetNodeBindingStatusMessage(`未找到供应商编号 ${supplierId} 对应的嘉立创元件库器件；请确认编号，或在下方「元件库检索」手动选择。`, { error: true });
+				notify(`未找到供应商编号 ${supplierId} 对应的真实器件`);
+				return;
+			}
+			pbBeginNodeInfoEdit();
+			pbApplyLibraryItemToNode(node, matched);
+			pbRenderBindingFields();
+			pbRenderNodeInfoFields();
+			notify(`已按供应商编号绑定真实器件：${matched.name}（${supplierId}）`);
+			pbLog(`节点已按供应商编号绑定器件：${matched.name}（${supplierId}）`);
+		}
+		catch (error) {
+			if (seq !== pbSupplierLookupSeq)
+				return;
+			pbSetNodeBindingStatusMessage(`按供应商编号查找失败：${String(error?.message || error)}`, { error: true });
+			notify(`按供应商编号查找失败：${String(error?.message || error)}`);
+		}
 	}
 
 	function pbCommitNodeInfoEdit(input) {
@@ -3848,6 +3962,7 @@
 			title: node.title,
 			description: node.description || '',
 			...(node.coreComponent ? { coreComponent: node.coreComponent } : {}),
+			...(node.supplierId ? { supplierId: node.supplierId } : {}),
 			status: node.status,
 			position: { x: node.x, y: node.y, width: node.width, height: node.height },
 			power: node.power,
@@ -4093,6 +4208,8 @@
 				entry.description = String(node.description);
 			if (node.coreComponent)
 				entry.coreComponent = String(node.coreComponent);
+			if (node.supplierId)
+				entry.supplierId = String(node.supplierId);
 			if (node.power && typeof node.power === 'object' && Object.keys(node.power).length)
 				entry.power = JSON.parse(JSON.stringify(node.power));
 			return entry;
@@ -4957,6 +5074,10 @@
 				? String(raw.coreComponent || '').trim()
 				: (sameExisting ? String(sameExisting.coreComponent || '').trim() : '');
 			coreComponent = coreComponent.slice(0, 200);
+			let supplierId = raw.supplierId !== undefined
+				? pbNormalizeSupplierId(raw.supplierId)
+				: (sameExisting ? pbNormalizeSupplierId(sameExisting.supplierId) : '');
+			supplierId = supplierId.slice(0, 60);
 			const rawWidth = pbAgentFiniteNumber(raw.width);
 			const rawHeight = pbAgentFiniteNumber(raw.height);
 			const width = Math.max(15, Math.min(900, rawWidth !== undefined ? rawWidth : (sameExisting?.width || defaults.width)));
@@ -5017,6 +5138,8 @@
 			const node = { id, role, title, description, x, y, width, height, status };
 			if (coreComponent)
 				node.coreComponent = coreComponent;
+			if (supplierId)
+				node.supplierId = supplierId;
 			if (power && Object.keys(power).length)
 				node.power = power;
 			if (binding && Object.keys(binding).length)
@@ -8909,12 +9032,14 @@
 		const nodes = [...diagram.querySelectorAll('.flow-node:not(.placement-preview)')].map((node) => {
 			const matrix = node.transform.baseVal.consolidate()?.matrix;
 			const coreComponent = pbNodeCoreComponent(node);
+			const supplierId = pbNodeSupplierId(node);
 			return {
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
 				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
 				description: pbNodeDescription(node),
 				...(coreComponent ? { coreComponent } : {}),
+				...(supplierId ? { supplierId } : {}),
 				x: Math.round(matrix?.e || 0),
 				y: Math.round(matrix?.f || 0),
 				width: Number(node.dataset.width) || undefined,
@@ -9011,6 +9136,9 @@
 			const coreComponent = String(node.coreComponent || node.binding?.name || '').trim().slice(0, 200);
 			if (coreComponent)
 				group.dataset.coreComponent = coreComponent;
+			const supplierId = pbNormalizeSupplierId(node.supplierId || node.binding?.supplierId || '');
+			if (supplierId)
+				group.dataset.supplierId = supplierId;
 
 			if (node.role === 'ground') {
 				const box = group.querySelector('.network-box');
@@ -9210,6 +9338,34 @@
 
 	/* ---------- 元件库检索 ---------- */
 
+	function pbApplyLibraryItemToNode(node, item) {
+		if (!node || !item)
+			return false;
+		const binding = pbBindingOf(node);
+		const supplierId = pbNormalizeSupplierId(item.supplierId || pbNodeSupplierId(node));
+		const next = {
+			...binding,
+			libraryUuid: item.libraryUuid,
+			name: item.name,
+			symbolUuid: item.symbolUuid,
+			symbolLibraryUuid: item.symbolLibraryUuid,
+			designator: binding.designator || 'U?',
+		};
+		if (supplierId)
+			next.supplierId = supplierId;
+		else
+			delete next.supplierId;
+		pbSetBinding(node, next);
+		node.dataset.coreComponent = String(item.name || '').trim().slice(0, 200);
+		if (supplierId)
+			node.dataset.supplierId = supplierId;
+		else
+			delete node.dataset.supplierId;
+		saveScene();
+		pbMarkDirty();
+		return true;
+	}
+
 	function pbRenderResults(items) {
 		if (!pbResults)
 			return;
@@ -9233,18 +9389,7 @@
 					notify('先在画布上选择一个节点');
 					return;
 				}
-				const binding = pbBindingOf(node);
-				pbSetBinding(node, {
-					...binding,
-					libraryUuid: item.libraryUuid,
-					name: item.name,
-					symbolUuid: item.symbolUuid,
-					symbolLibraryUuid: item.symbolLibraryUuid,
-					designator: binding.designator || 'U?',
-				});
-				node.dataset.coreComponent = String(item.name || '').trim().slice(0, 200);
-				saveScene();
-				pbMarkDirty();
+				pbApplyLibraryItemToNode(node, item);
 				pbRenderBindingFields();
 				pbRenderNodeInfoFields();
 				pbLog(`节点已绑定器件：${item.name}`);
@@ -11156,6 +11301,7 @@
 	powerInspectorPanel?.addEventListener('click', pbPowerPanelClick);
 	powerInspectorPanel?.addEventListener('keydown', pbPowerPanelKeydown);
 	const nodeCoreComponentInput = document.querySelector('#node-core-component');
+	const nodeSupplierInput = document.querySelector('#node-supplier-id');
 	const nodeDescriptionInput = document.querySelector('#node-description-input');
 	for (const input of [nodeCoreComponentInput, nodeDescriptionInput]) {
 		input?.addEventListener('focus', () => {
@@ -11176,6 +11322,23 @@
 	});
 	nodeDescriptionInput?.addEventListener('input', (event) => {
 		pbHandleNodeDescriptionInput(event.target);
+	});
+	nodeSupplierInput?.addEventListener('focus', () => {
+		pbNodeInfoUndoRecorded = false;
+	});
+	nodeSupplierInput?.addEventListener('input', (event) => {
+		pbHandleNodeSupplierInput(event.target);
+	});
+	nodeSupplierInput?.addEventListener('change', (event) => {
+		void pbLookupNodeSupplier(event.target).finally(() => {
+			pbNodeInfoUndoRecorded = false;
+		});
+	});
+	nodeSupplierInput?.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			event.target.blur();
+		}
 	});
 	const signalInspectorPanel = document.querySelector('#pb-signal-panel');
 	signalInspectorPanel?.addEventListener('change', pbSignalPanelChange);

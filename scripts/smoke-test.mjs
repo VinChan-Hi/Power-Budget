@@ -303,6 +303,7 @@ const graph = {
 		role: 'convert',
 		title: '降压至 3.3V',
 		coreComponent: 'AMS1117-3.3',
+		supplierId: 'C2891839',
 		description: '3.3V LDO',
 		x: 100,
 		y: 100,
@@ -339,6 +340,7 @@ const merged = await exported.powerBudgetApplyFlow({
 				role: 'convert',
 				title: '降压至 3.3V',
 				coreComponent: 'AMS1117-3.3',
+				supplierId: 'C2891839',
 				description: '3.3V LDO',
 				x: 100,
 				y: 100,
@@ -440,8 +442,8 @@ if (merged.nodes !== 2 || merged.edges !== 1)
 if (storedFlow.revision !== merged.revision)
 	failures.push('powerBudgetGetFlow 修订号与写入不一致');
 const storedNode1 = storedFlow.graph?.nodes.find(node => node.id === 'node-1');
-if (storedNode1?.coreComponent !== 'AMS1117-3.3' || storedNode1?.description !== '3.3V LDO')
-	failures.push('节点 coreComponent / description 没有被合并更新与保存');
+if (storedNode1?.coreComponent !== 'AMS1117-3.3' || storedNode1?.supplierId !== 'C2891839' || storedNode1?.description !== '3.3V LDO')
+	failures.push('节点 coreComponent / supplierId / description 没有被合并更新与保存');
 if (!storedNode1?.power || storedNode1.power.maxPower !== 36 || storedNode1.power.conductionResistanceEnabled !== true
 	|| storedNode1.power.groundResistances?.['node-2'] !== 0.02)
 	failures.push('合并更新后未保留节点电源规格');
@@ -753,6 +755,10 @@ if (!iframeHtml.includes('id="node-core-component"') || !iframeHtml.includes('id
 	|| !iframeEditor.includes('function pbRenderNodeBindingStatus') || !iframeEditor.includes('coreComponent')
 	|| !engineSource.includes('coreComponent'))
 	failures.push('缺少 0.10.5 节点核心器件/描述字段或 EDA 元件库绑定状态提示');
+if (!iframeHtml.includes('id="node-supplier-id"') || !iframeEditor.includes('function pbLookupNodeSupplier')
+	|| !iframeEditor.includes('function pbApplyLibraryItemToNode')
+	|| !iframeEditor.includes('supplierId') || !engineSource.includes('supplierId'))
+	failures.push('缺少 0.10.6 节点供应商编号输入或按编号查找绑定真实器件逻辑');
 if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.includes('function pbAiAppendQuestionCard')
 	|| !iframeEditor.includes('function pbAiSetQuestionAnswered') || !iframeEditor.includes('powerbudget-question')
 	|| !iframeEditor.includes('ai-question-submit') || !iframeEditor.includes('pbSendAiMessage(')

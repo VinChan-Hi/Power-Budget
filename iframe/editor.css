@@ -1063,6 +1063,7 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 .node-description[hidden] { display: none; }
 .node-binding-status { margin-top: 2px; }
 .node-binding-status.is-bound { color: #3f7c57; }
+.node-binding-status.is-error { color: #b5564b; }
 #node-description-input { min-height: 62px; line-height: 1.5; resize: vertical; }
 #text-description-field[hidden] { display: none; }
 

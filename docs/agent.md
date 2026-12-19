@@ -25,6 +25,7 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
       "title": "24V 电池",       // 显示名
       "description": "DC 24 V / 5 A", // 可选：节点第二行说明（器件型号或功能备注）
       "coreComponent": "ME3121AM6G", // 可选：用户填写核心器件/选型记录；仅文本，不替代 binding
+      "supplierId": "C2891839", // 可选：嘉立创供应商编号；可按编号查找绑定真实器件
       "x": 60,                  // 0-1040，流程图坐标（px）
       "y": 80,                  // 0-680
       "width": 105,             // 可选，默认由 role 决定
@@ -32,6 +33,7 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
       "status": "pending",      // 可选
       "binding": {              // 可选；生成原理图时使用
         "name": "AMS1117-3.3",        // 元件库器件名
+        "supplierId": "C2891839",     // 可选：嘉立创供应商编号（元件库检索/按编号绑定后记录）
         "libraryUuid": "<uuid>",      // 必填（绑定器件时）
         "symbolUuid": "<uuid>",       // 可选，取引脚几何用
         "symbolLibraryUuid": "<uuid>",

@@ -12,6 +12,8 @@ export type FlowRole = 'positive' | 'convert' | 'process' | 'ground' | 'negative
 
 /** 节点与原理图器件/网络的绑定信息 */
 export interface FlowBinding {
+	/** 嘉立创/立创商城供应商编号（如 C2891839）；来自元件库检索结果 */
+	supplierId?: string;
 	/** 器件库 UUID */
 	libraryUuid?: string;
 	/** 器件名称（库内唯一） */
@@ -89,6 +91,8 @@ export interface FlowNode {
 	description?: string;
 	/** 用户手动维护的核心器件/选型记录；与 EDA 元件库 binding 分开，不代替真实库绑定 */
 	coreComponent?: string;
+	/** 嘉立创供应商编号（如 C2891839）；可按编号查找并绑定真实元件库器件 */
+	supplierId?: string;
 	x: number;
 	y: number;
 	width?: number;
