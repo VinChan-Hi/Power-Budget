@@ -72,6 +72,7 @@ await assert.rejects(run({ ...full, parts: [primary, { ...cap, supplierId: 'C999
 assert.equal(parts.length + wires.length + frames.length, 0, 'full preflight before writes');
 const a = (await run(core, 'cores')).modules[0];
 assert(a.complete && a.parts.length === 1 && !a.circuit.moduleComplete && a.circuit.bbox);
+assert(a.circuit.bbox.maxX < 1600 && a.circuit.bbox.maxY < 1100, 'prefer the title-block safe area');
 assert.equal(frames.length, 0, 'cores reserve expandable virtual space');
 assert.equal(parts[0].properties.PowerBudgetNodeId, 'reg');
 graph.nodes[0].binding = { primitiveId: a.parts[0].primitiveId, circuit: a.circuit };
@@ -115,4 +116,24 @@ assert(frames[0].x + frames[0].width < frames[1].x || frames[1].y + frames[1].he
 await assert.rejects(run({ ...full, nets: [{ name: 'A', kind: 'ground', pins: ['core.1', 'core.1'] }] }), /重复分配/);
 graph.nodes[0].binding.circuit = { primitiveIds: ['manual-1', 'manual-2'] };
 await assert.rejects(run(full), /手工/);
+// Full sheet + existing obstacles beyond the paper. Both new modules must remain independently editable.
+frames.push(item({ primitiveId: 'busy', x: 0, y: 0, width: 1600, height: 1100 }), item({ primitiveId: 'outside', x: 1610, y: 0, width: 600, height: 1100 }));
+wires.push(item({ primitiveId: 'outsideWire', line: [[2300, 0], [2300, 1200]], net: 'VBAT' }));
+const extra: FlowGraph = { nodes: ['boost', 'ctrl'].map(id => ({ id, title: id, role: 'convert', x: 0, y: 0 })), edges: [] };
+const overflow = await applyNodeCircuits(extra, extra.nodes.map(n => ({ ...core, nodeId: n.id })), context, 'cores');
+assert.equal(overflow.modules.length, 2);
+assert.equal(overflow.warnings.filter(w => w.includes('图框外')).length, 2);
+const [left, right] = overflow.modules.map(m => m.circuit.bbox!);
+assert(left.minX > 2300 && right.minX > 2300);
+assert(left.maxX < right.minX || right.maxY < left.minY || left.maxY < right.minY);
+for (const [index, m] of overflow.modules.entries())
+	extra.nodes[index].binding = { primitiveId: m.parts[0].primitiveId, circuit: m.circuit };
+const supplement = () => applyNodeCircuits(extra, [{ ...full, nodeId: 'boost' }], context, 'circuit');
+const drawn = (await supplement()).modules[0];
+assert(drawn.complete && drawn.circuit.frames?.[0].x! > 2300);
+extra.nodes[0].binding!.circuit = drawn.circuit;
+const counts = [parts.length, wires.length, frames.length];
+assert((await supplement()).modules[0].complete);
+assert.deepEqual([parts.length, wires.length, frames.length], counts);
+console.log('Overflow: full page, outside obstacles, multi-node, supplemental drawing and frame reuse passed');
 console.log('Node circuit: preflight, cores, frame, partial failure, retry, idempotency, barriers and manual binding checks passed');

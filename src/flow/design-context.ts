@@ -24,6 +24,9 @@ export function projectDesignContext(raw: any) {
 			flowchartTitle: raw.flowchartTitle,
 			selectedNodeIds: selected,
 			designScope: 'selected',
+			...(Array.isArray(raw.coreReselection)
+				? { coreReselection: raw.coreReselection.map(({ original: _original, ...entry }: any) => entry) }
+				: {}),
 			project: raw.project && { projectName: raw.project.projectName, boardName: raw.project.boardName, schematicName: raw.project.schematicName, pageName: raw.project.pageName },
 			flowchart: { format: ir.format, version: ir.version, tasks: ir.tasks },
 			...(schematic?.schematicTargetError ? { targetError: schematic.schematicTargetError } : {}),

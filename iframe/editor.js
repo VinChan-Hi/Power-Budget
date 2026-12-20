@@ -1778,7 +1778,7 @@
 			let multiText = `核心器件 ${coreParts.length} 个：${lines.join('；')}。`;
 			multiText += imported === coreParts.length
 				? '全部核心器件已生成到原理图。'
-				: '点击底部「导入到原理图」会按供应商编号/型号查找并生成待导入器件。';
+				: '可在 AI 核心选型卡选择「电源树和原理图」放置器件。';
 			if (binding.name && binding.libraryUuid) {
 				multiText += ` 主绑定：${designator ? `${designator} · ` : ''}${binding.name}${binding.supplierId ? ` · 供应商编号 ${binding.supplierId}` : ''}。`;
 			}
@@ -1807,13 +1807,13 @@
 				text += `；核心器件已生成到原理图${pbNodeCoreParts(node)[0].designator ? `（${pbNodeCoreParts(node)[0].designator}）` : ''}。`;
 		}
 		else if (name) {
-			text = `已选择核心器件「${name}」，但尚未完成 EDA 元件库绑定；可在下方「元件库检索」点击具体器件，或点击底部「导入到原理图」按编号/型号查找并生成。`;
+			text = `已选择核心器件「${name}」，但尚未完成 EDA 元件库绑定；可在下方「元件库检索」点击具体器件，或使用 AI 核心选型卡。`;
 		}
 		else if (supplierId) {
 			text = `已填写供应商编号 ${supplierId}，但尚未绑定 EDA 元件库器件；按回车或离开输入框会按编号查找真实器件，也可以在下方「元件库检索」手动选择。`;
 		}
 		else {
-			text = '尚未选择核心器件；可在「核心器件」填写一个或多个型号（用 ; 分隔，回车查询），或让 Agent 选型后点击底部「导入到原理图」。也可在下方「元件库检索」搜索并绑定具体器件。';
+			text = '尚未选择核心器件；可填写型号（用 ; 分隔，回车查询），或通过 AI 核心选型卡、下方「元件库检索」绑定器件。';
 		}
 		status.textContent = text;
 		status.hidden = false;
@@ -4677,9 +4677,17 @@
 		};
 	}
 
-	async function pbCollectAiContext(contextType = 'agentFlow') {
+	async function pbCollectAiContext(contextType = 'agentFlow', reselect = null) {
 		contextType = pbAiNormalizeContextType(contextType);
 		const data = pbCollectAiFlowData();
+		if (reselect) {
+			return {
+				...pbAiContextBase(data, contextType), designScope: 'selected',
+				selectedNodeIds: [...new Set(reselect.requests.map(item => item.nodeId))],
+				coreReselection: reselect.requests.map(({ original, ...request }) => request),
+				flowchart: { nodes: data.nodes, edges: data.edges },
+			};
+		}
 		const message = pbAiConversation.at(-1)?.content || '';
 		if (contextType === 'schematic')
 			return await pbAiSchematicContext(data);
@@ -5974,7 +5982,7 @@
 		pbDesignElement(head, 'span', cores ? '核心选型' : '节点电路', 'ai-schematic-action-tag');
 		pbDesignElement(head, 'strong', cores ? '选择要放置的器件' : '补绘并绑定功能区域');
 		const graph = pbGraph();
-		const key = target?.flowKey || pbDesignFlowKey();
+		let key = target?.flowKey || pbDesignFlowKey();
 		const byId = new Map(graph.nodes.map(n => [n.id, n]));
 		const slots = [];
 		const groundInputs = new Map();
@@ -5994,19 +6002,36 @@
 					const id = row.id || 'core';
 					if (!Array.isArray(row.options) || !row.options.length || row.options.length > 4 || slots.some(s => s.nodeId === node.id && s.id === id))
 						throw new Error(`${node.title}：选型槽重复或候选数量不正确。`);
-					const label = pbDesignElement(card, 'label', `${node.title} · ${row.label || id}`);
+					const label = pbDesignElement(card, 'div', '', 'ai-core-slot');
+					const title = `${node.title} · ${row.label || id}`;
+					pbDesignElement(label, 'strong', title);
 					const select = pbDesignElement(label, 'select');
+					select.setAttribute('aria-label', title);
 					const options = row.options.filter(o => typeof o?.name === 'string' && o.name.trim() && /^C\d+$/i.test(o.supplierId));
 					if (!options.length)
 						throw new Error(`${node.title}：候选必须有真实库名和 C 编号。`);
 					for (const [index, option] of options.entries())
 						select.add(new Option(`${option.name} · ${option.supplierId}`, String(index)));
-					select.add(new Option('本次不放置', 'skip'));
+					select.add(new Option('重新选型', 'reselect'));
+					select.add(new Option('自定义', 'custom'));
+					select.add(new Option('本次跳过', 'skip'));
+					const custom = pbDesignElement(label, 'input', '', 'ai-core-custom');
+					custom.maxLength = 180;
+					custom.placeholder = '输入型号、C 编号或要求，如 STM32G474';
+					custom.setAttribute('aria-label', `${title} 自定义要求`);
+					if (row.retryMode === 'custom' || row.retryMode === 'reselect') {
+						select.value = row.retryMode;
+						custom.value = String(row.query || '').slice(0, 180);
+					}
 					const note = pbDesignElement(label, 'small');
-					const refresh = () => { note.textContent = options[select.value]?.reason || ''; };
+					const refresh = () => {
+						custom.hidden = select.value !== 'custom';
+						note.textContent = options[select.value]?.reason || (select.value === 'custom' ? '填写后点「重新选型」，检索并交给 Agent 比较。'
+							: select.value === 'reselect' ? '点「重新选型」，让 Agent 换一批候选。' : '');
+					};
 					select.addEventListener('change', refresh);
 					refresh();
-					slots.push({ nodeId: node.id, id, select, options });
+					slots.push({ nodeId: node.id, id, label: String(row.label || id), select, options, custom });
 				}
 				else {
 					if (!row.parts?.length || !row.nets?.length)
@@ -6031,21 +6056,61 @@
 			pbDesignElement(card, 'div', error.message, 'ai-schematic-action-warnings error');
 			return;
 		}
-		pbDesignElement(card, 'small', `目标：${target ? pbAiSchematicTargetLabel(target) : '当前原理图页'} · ${cores ? '只放核心件，不接线' : '复用主件，按真实引脚接线并划框'}。须完全权限。`);
+		pbDesignElement(card, 'small', `目标：${target ? pbAiSchematicTargetLabel(target) : '当前原理图页'} · ${cores ? '重选时先保存已选项。联合放置须完全权限，只放核心件，不接线' : '复用主件，接线并划框。须完全权限'}。图内空间不足时可放至图框外。`);
 		const status = pbDesignElement(card, 'div', '', 'ai-schematic-action-warnings');
 		status.hidden = true;
-		const button = pbDesignElement(card, 'button', cores ? '确认选型并放置' : '应用修改', 'ai-schematic-action-apply');
-		button.type = 'button';
-		button.dataset.aiSchematicAction = action.action;
-		button.addEventListener('click', async () => {
-			if (pbBusy || pbAiBusy || button.disabled || !pbAiContextAllowsSchematicEdit())
+		const actions = cores ? pbDesignElement(card, 'div', '', 'ai-core-actions') : card;
+		if (cores)
+			pbDesignElement(actions, 'span', '应用到：');
+		const buttons = cores ? [['tree', '电源树'], ['cores', '电源树和原理图'], ['reselect', '重新选型']] : [['circuit', '应用修改']];
+		for (const [mode, text] of buttons) {
+			const button = pbDesignElement(actions, 'button', text, 'ai-schematic-action-apply');
+			button.type = 'button';
+			button.dataset.aiSchematicAction = mode;
+		}
+		actions.addEventListener('click', async event => {
+			const button = event.target.closest('button[data-ai-schematic-action]');
+			if (!button || pbBusy || pbAiBusy || button.disabled || !pbAiContextAllowsFlowEdit())
+				return;
+			const mode = button.dataset.aiSchematicAction;
+			const treeOnly = mode === 'tree' || mode === 'reselect';
+			if (!treeOnly && !pbAiContextAllowsSchematicEdit())
 				return;
 			pbBusy = true;
 			pbAiUpdateChatActions();
+			card.querySelectorAll('select,input').forEach(field => { field.disabled = true; });
 			status.hidden = true;
 			try {
+				if (treeOnly) {
+					const batch = pbCoreSelectionBatch(slots, mode);
+					const owner = activeDocument;
+					const verify = () => {
+						if (owner !== activeDocument || key !== pbDesignFlowKey() || !pbAiContextAllowsFlowEdit() || (target?.projectId && target.projectId !== pbContext?.projectId))
+							throw new Error('工程或流程图已变化，请在目标流程图重新选型。');
+					};
+					verify();
+					status.hidden = false;
+					status.className = 'ai-schematic-action-warnings';
+					status.textContent = '正在核对元件库…';
+					const saved = await pbBindCoreChoices(batch, groundInputs, verify);
+					key = pbDesignFlowKey();
+					status.className = 'ai-schematic-action-warnings info';
+					status.textContent = `${saved ? `已绑定到电源树：${saved}。` : ''}未修改原理图。`;
+					if (mode === 'reselect') {
+						status.textContent += '正在重新选型…';
+						const message = await pbCoreReselectMessage(batch);
+						verify();
+						await pbSendAiMessage(message, { ...batch, key, target, doc: owner });
+						status.textContent = status.textContent.replace('正在重新选型…', '请查看下方回复。');
+					}
+					return;
+				}
+				if (slots.some(s => ['custom', 'reselect'].includes(s.select.value)))
+					throw new Error('请先点「重新选型」获取候选，或将不放置的项改为「本次跳过」。');
 				const modules = cores ? pbChosenCoreModules(slots) : rows;
-				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs });
+				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs, selectionModules: cores ? modules : null });
+				if (button.dataset.aiSchematicDone === '1')
+					actions.querySelectorAll('button').forEach(item => { item.dataset.aiSchematicDone = '1'; });
 			}
 			catch (error) {
 				status.hidden = false;
@@ -6053,10 +6118,171 @@
 				status.textContent = String(error.message || error);
 			}
 			finally {
+				if (button.dataset.aiSchematicDone !== '1')
+					card.querySelectorAll('select,input').forEach(field => { field.disabled = false; });
 				pbBusy = false;
 				pbAiUpdateChatActions();
 			}
 		});
+	}
+
+	function pbCoreSelectionBatch(slots, mode) {
+		if (!pbAiCapabilityEnabled('deviceSearch'))
+			throw new Error('请在配置中开启元件库搜索。');
+		if (mode === 'reselect' && pbAiEditingIndex !== null)
+			throw new Error('请先结束消息编辑，再重新选型。');
+		const accepted = [];
+		const requests = [];
+		for (const { nodeId, id, label, options, select, custom } of slots) {
+			const choice = select.value;
+			if (choice === 'skip')
+				continue;
+			if (options[choice]) {
+				accepted.push({ nodeId, id, label, option: options[choice] });
+				continue;
+			}
+			if (mode === 'tree')
+				continue;
+			const query = choice === 'custom' ? custom.value.trim() : '';
+			if (choice === 'custom' && !query)
+				throw new Error(`${label}：请输入自定义型号或要求。`);
+			requests.push({ nodeId, id, label, mode: choice, query, previous: options.map(o => o.name), original: options });
+		}
+		if (mode === 'reselect' && !requests.length)
+			throw new Error('请先在需要调整的下拉框中选「重新选型」或「自定义」。');
+		if (mode === 'tree' && !accepted.length)
+			throw new Error('没有可保存的已选器件，请选定型号或点「重新选型」。');
+		return { accepted, requests };
+	}
+
+	// 所有已选项先按型号和 C 编号精确核实。这里不调用原理图 API，也不制造已放置记录。
+	async function pbBindCoreChoices(batch, groundInputs, verify) {
+		const groups = new Map();
+		const cache = new Map();
+		for (const { nodeId, id, label, option } of batch.accepted) {
+			const supplierId = pbNormalizeSupplierId(option.supplierId);
+			if (!cache.has(supplierId))
+				cache.set(supplierId, await pbRequest('search', { keyword: supplierId, limit: 30 }));
+			const matches = cache.get(supplierId).filter(d => d.libraryUuid && pbNormalizeSupplierId(d.supplierId) === supplierId
+				&& String(d.name).trim().toUpperCase() === option.name.trim().toUpperCase());
+			if (matches.length !== 1)
+				throw new Error(`${label}：${option.name} / ${supplierId} 未匹配唯一库器件，请重新选型或跳过该项。`);
+			const group = groups.get(nodeId) || [];
+			const { name, libraryUuid, symbolUuid, symbolLibraryUuid } = matches[0];
+			group.push({ id, name, supplierId, libraryUuid, symbolUuid, symbolLibraryUuid, prefix: option.prefix || 'U' });
+			groups.set(nodeId, group);
+		}
+		verify();
+		const edits = [];
+		for (const [nodeId, parts] of groups) {
+			const node = pbNode(nodeId);
+			const binding = pbBindingOf(node);
+			const primary = parts.find(p => p.id === 'core');
+			const next = { ...binding };
+			const saved = new Map((binding.coreSelections || []).map(p => [p.id, p]));
+			if (!saved.size && binding.name && binding.supplierId)
+				saved.set('core', { id: 'core', name: binding.name, supplierId: binding.supplierId });
+			for (const part of parts) {
+				const placed = binding.circuit?.moduleParts?.find(p => p.id === part.id);
+				if (placed && pbNormalizeSupplierId(placed.supplierId) !== part.supplierId)
+					throw new Error(`${placed.designator} 已关联其他型号，请先核对并解除旧电路关联，避免误改原理图。`);
+				saved.set(part.id, part);
+			}
+			if (primary) {
+				const changed = (binding.name && binding.name !== primary.name) || (binding.supplierId && pbNormalizeSupplierId(binding.supplierId) !== primary.supplierId);
+				if (changed && binding.circuit?.primitiveIds?.length)
+					throw new Error(`${pbAiNodeTitle(node)} 已关联原理图，请先核对旧器件并解除关联再更换主件。`);
+				if (changed) {
+					delete next.primitiveId;
+					delete next.designator;
+					delete next.pinIn;
+					delete next.pinOut;
+					delete next.pinGnd;
+				}
+				for (const name of ['name', 'libraryUuid', 'supplierId', 'symbolUuid', 'symbolLibraryUuid'])
+					next[name] = primary[name];
+			}
+			const ground = groundInputs.get(nodeId)?.value.trim().toUpperCase();
+			if (ground) {
+				if (!/^[A-Z0-9_+./-]{1,64}$/.test(ground) || /^(PBLOCAL_|PB_SIG_)/.test(ground))
+					throw new Error(`请核对 ${pbAiNodeTitle(node)} 的参考地名称。`);
+				next.gndNet = ground;
+			}
+			next.coreSelections = [...saved.values()].sort((a, b) => Number(b.id === 'core') - Number(a.id === 'core'));
+			const names = next.coreSelections.map(p => p.name).join('; ');
+			const ids = next.coreSelections.map(p => p.supplierId).join(';');
+			if (names.length > PB_CORE_VALUE_MAX || ids.length > PB_CORE_VALUE_MAX || saved.size > PB_CORE_PART_MAX)
+				throw new Error('所选器件超过节点可保存的上限。');
+			edits.push({ node, next, names, ids });
+		}
+		if (!edits.length)
+			return '';
+		snapshot();
+		for (const { node, next, names, ids } of edits) {
+			node.dataset.binding = JSON.stringify(next);
+			node.dataset.coreComponent = names;
+			node.dataset.supplierId = ids;
+		}
+		saveScene();
+		pbMarkDirty();
+		pbRenderBindingFields();
+		pbRenderNodeInfoFields();
+		const owner = activeDocument;
+		const appliedKey = pbDesignFlowKey();
+		if (pbContext?.projectId) {
+			await pbRequest('save', { graph: pbGraph(), projectId: pbContext.projectId });
+			await pbRefreshRevision();
+		}
+		if (owner !== activeDocument || appliedKey !== pbDesignFlowKey())
+			throw new Error('保存期间流程图发生变化，已停止后续操作。');
+		return batch.accepted.map(item => `${item.option.name} (${item.option.supplierId})`).join('、');
+	}
+
+	async function pbCoreReselectMessage(batch) {
+		const lines = ['请重新选型，仅更新以下节点和选型槽，不修改电源树和原理图：'];
+		for (const item of batch.requests) {
+			const { nodeId, id, label, query, previous } = item;
+			lines.push(`- ${pbAiNodeTitle(pbNode(nodeId))} / ${label} [${nodeId}.${id}]：${query ? `自定义要求：${query}` : `请另选一批，上一轮为 ${previous.join('、')}`}`);
+			if (query) {
+				const keyword = query.match(/(?:[A-Z]+[A-Z0-9_.-]*\d[A-Z0-9_.-]*)/i)?.[0] || query;
+				try {
+					const results = await pbRequest('search', { keyword, limit: 10 });
+					item.matches = results.filter(d => d.name && /^C\d+$/i.test(d.supplierId)).map(d => ({ name: d.name, supplierId: d.supplierId, footprint: d.footprintName, description: String(d.description || '').slice(0, 120) }));
+				}
+				catch {
+					item.matches = [];
+				}
+			}
+		}
+		if (batch.accepted.length)
+			lines.push(`已选好并写入电源树：${batch.accepted.map(s => `${s.nodeId}.${s.id}=${s.option.name} (${s.option.supplierId})`).join('、')}，这些选项不要重新推荐。`);
+		lines.push('请按要求查嘉立创库、核对具体型号和封装，返回核心选型卡。');
+		return lines.join('\n');
+	}
+
+	// 重选结果只接受原先标记为待选的槽；已选槽由本地还原，防止模型覆盖或遗漏。
+	function pbMergeReselection(content, batch) {
+		const extracted = pbAiSchematicActionFromContent(content);
+		const incoming = extracted.action?.action === 'cores' && Array.isArray(extracted.action.coreChoices) ? extracted.action.coreChoices : [];
+		const rows = batch.accepted.map(s => ({ nodeId: s.nodeId, id: s.id, label: s.label, options: [{ ...s.option, reason: '已选好 · 已绑定到电源树' }] }));
+		for (const request of batch.requests) {
+			const row = incoming.find(r => r?.nodeId === request.nodeId && (r.id || 'core') === request.id);
+			const { nodeId, id, label, query, matches } = request;
+			const named = query.trim().toUpperCase();
+			const relevant = o => !/^[A-Z]+[\w.-]*\d[\w.-]*$/.test(named) || String(o.name).toUpperCase().includes(named) || String(o.supplierId).toUpperCase() === named;
+			const options = (Array.isArray(row?.options) ? row.options : []).filter(o => o?.name && /^C\d+$/i.test(o.supplierId) && relevant(o));
+			if (!options.length && matches?.length && /^[A-Z]+[\w.-]*\d[\w.-]*$/.test(named)) {
+				for (const m of matches.filter(relevant))
+					options.push({ ...m, reason: `元件库结果 · ${m.footprint || m.description || m.supplierId}，请核对适用性` });
+			}
+			if (options.length)
+				rows.push({ nodeId, id, label, options: options.slice(0, 4) });
+			else
+				rows.push({ nodeId, id, label, options: request.original, retryMode: request.mode, query });
+		}
+		const action = { format: PB_AGENT_SCHEMATIC_ACTION_FORMAT, version: 1, action: 'cores', coreChoices: rows };
+		const note = rows.some(row => row.retryMode) ? '部分槽位未找到符合要求的新候选，已保留原选项并标记待重选。' : '';
+		return [extracted.displayText, note, '```powerbudget-schematic-action', JSON.stringify(action), '```'].filter(Boolean).join('\n');
 	}
 
 	function pbChosenCoreModules(slots) {
@@ -6078,7 +6304,7 @@
 		});
 	}
 
-	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs }) {
+	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules }) {
 		if (!pbAiCapabilityEnabled('deviceSearch') || !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicGenerate')
 			|| (phase === 'circuit' && !pbAiCapabilityEnabled('schematicModify')))
 			throw new Error('请在配置中开启元件库搜索、读取原理图、生成及相应修改能力。');
@@ -6112,7 +6338,7 @@
 			return `${node.title}：${parts}${ground ? `，参考地 ${ground}` : ''}`;
 		});
 		const label = pbAiSchematicTargetLabel(context);
-		const confirmed = await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
+		const confirmed = await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
 		if (!confirmed)
 			return;
 		const ensured = await pbAiPrepareSchematicActionTarget(context, status);
@@ -6146,6 +6372,20 @@
 					next[name] = primary[name];
 				delete next.statusAutoFailed;
 				const cores = phase === 'cores' ? [primary, ...m.parts.filter(p => p !== primary)] : [primary];
+				const savedSelections = new Map((next.coreSelections || []).map(part => [part.id, part]));
+				const selectedParts = selectionModules?.find(partModule => partModule.nodeId === m.nodeId)?.parts || cores;
+				const actualParts = new Map(m.parts.map(part => [part.id, part]));
+				for (const selectedPart of selectedParts) {
+					const actual = actualParts.get(selectedPart.id);
+					if (!actual)
+						continue;
+					savedSelections.set(actual.id, {
+						id: actual.id, name: actual.name, supplierId: actual.supplierId, libraryUuid: actual.libraryUuid,
+						symbolUuid: actual.symbolUuid, symbolLibraryUuid: actual.symbolLibraryUuid,
+						prefix: selectedPart.prefix || actual.designator?.match(/^[A-Za-z]+/)?.[0],
+					});
+				}
+				next.coreSelections = [...savedSelections.values()].sort((a, b) => Number(b.id === 'core') - Number(a.id === 'core'));
 				if (phase === 'cores' || !old.coreComponent) {
 					node.dataset.coreComponent = cores.map(p => p.name).join('; ');
 					node.dataset.supplierId = cores.map(p => p.supplierId).join(';');
@@ -7043,8 +7283,11 @@
 			button.disabled = pbAiBusy || !pbAiContextAllowsFlowEdit();
 		});
 		document.querySelectorAll('#chat-messages .ai-schematic-action-apply').forEach((button) => {
+			const mode = button.dataset.aiSchematicAction;
+			const treeOnly = ['tree', 'reselect'].includes(mode);
 			button.disabled = button.dataset.aiSchematicDone === '1'
-				|| pbAiBusy || pbBusy || !pbAiConfig.configured || !pbAiContextAllowsSchematicEdit();
+				|| pbAiBusy || pbBusy || !(treeOnly ? pbAiContextAllowsFlowEdit() : pbAiContextAllowsSchematicEdit())
+				|| (mode === 'tree' ? false : !pbAiConfig.configured);
 		});
 		document.querySelectorAll('#chat-messages .ai-question-card:not(.answered)').forEach((card) => {
 			card.querySelectorAll('input, button').forEach((control) => {
@@ -8107,7 +8350,7 @@
 		}
 	}
 
-	async function pbAiRequestAssistantReply({ projectId, contextType, clearInput = true }) {
+	async function pbAiRequestAssistantReply({ projectId, contextType, clearInput = true, reselect = null }) {
 		const input = document.querySelector('#chat-input');
 		if (clearInput && input)
 			input.value = '';
@@ -8140,13 +8383,21 @@
 				return;
 			}
 			try {
-				context = await pbCollectAiContext(contextType);
+				context = await pbCollectAiContext(contextType, reselect);
 			}
 			catch (error) {
+				if (reselect)
+					throw error;
 				context = null;
 				pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
 			}
 			schematicTarget = pbAiSchematicTargetFromContext(context);
+			if (reselect) {
+				if (requestDoc !== reselect.doc || requestKey !== reselect.key || (reselect.target?.projectId && reselect.target.projectId !== projectId))
+					throw new Error('已切换工程或电源树，已取消重选。');
+				const focusIds = [...new Set([...reselect.accepted, ...reselect.requests].map(r => r.nodeId))];
+				schematicTarget = { ...(reselect.target || schematicTarget), focusIds };
+			}
 			if (schematicTarget)
 				schematicTarget.flowKey = requestKey;
 			if (requestDoc !== activeDocument)
@@ -8185,7 +8436,8 @@
 				await pbAiFinalizeStoppedReply(generation, reason, result);
 				return;
 			}
-			const content = String(result?.content || '').trim() || '模型没有返回文本内容。';
+			const rawContent = String(result?.content || '').trim() || '模型没有返回文本内容。';
+			const content = reselect ? pbMergeReselection(rawContent, reselect) : rawContent;
 			const durationMs = Math.max(0, Number(result?.durationMs) || (Date.now() - generation.startedAt));
 			const reasoning = String(result?.reasoning || generation.lastProgress?.reasoning || '').trim();
 			const thinkingSteps = pbAiNormalizeThinkingSteps(result?.thinkingSteps || generation.lastProgress?.steps || []);
@@ -8231,6 +8483,8 @@
 				pbAiUpdateReplyMeta(pending.meta, { durationMs: Date.now() - generation.startedAt });
 			}
 			pbLog(`预算助手请求失败：${String(error?.message || error)}`);
+			if (reselect)
+				throw error;
 		}
 		finally {
 			pbAiStopPolling(generation);
@@ -8248,7 +8502,7 @@
 		}
 	}
 
-	async function pbSendAiMessage(message) {
+	async function pbSendAiMessage(message, reselect = null) {
 		if (!message || pbAiBusy)
 			return;
 		if (!pbAiConfig.configured) {
@@ -8277,7 +8531,7 @@
 		const contextType = pbAiSelectedContextType();
 		pbAiConversation.push({ role: 'user', content: message });
 		pbAiAppendUserMessage(message, pbAiConversation.length - 1);
-		await pbAiRequestAssistantReply({ projectId, contextType, clearInput: true });
+		await pbAiRequestAssistantReply({ projectId, contextType, clearInput: !reselect, reselect });
 	}
 
 	async function pbAiRegenerateReply(index) {

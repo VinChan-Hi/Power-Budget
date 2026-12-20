@@ -43,11 +43,12 @@ assert.doesNotMatch(JSON.stringify(whole), /secret-(id|path|svg)/);
 assert.throws(() => projectDesignContext({ ...payload, selectedNodeIds: ['absent'] }), /重新选择/);
 let request = '';
 const bad = '```powerbudget-schematic-action\n{"action":"generate"}\n```';
+let modelReply = bad;
 (globalThis as any).eda = {
 	sys_Storage: { getExtensionUserConfig: (key: string) => key === 'powerBudget.ai' ? { apiKey: 'mock', model: 'mock', baseUrl: 'https://example.test' } : undefined },
 	sys_ClientUrl: { request: async (_url: string, _method: string, body: string) => {
 		request = body;
-		return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: bad } }] }) };
+		return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: modelReply } }] }) };
 	} },
 	lib_Device: { search: () => [{ name: 'CHIP', supplierId: 'C1', libraryUuid: 'L', symbol: { uuid: 'sym', libraryUuid: 'L' } }] },
 	lib_Symbol: { getGeometry: () => ({ pins: [{ pinNumber: '1', pinName: 'VIN', x: 999, y: 777 }] }) },
@@ -65,4 +66,20 @@ const tool = { tool: 'devicePins', arguments: { supplierId: 'C1' } };
 const pins = await executeAiToolCall(tool, null);
 assert(pins.ok && JSON.stringify(pins.data).includes('VIN') && !JSON.stringify(pins.data).includes('999'));
 assert(!(await executeAiToolCall(tool, null, { deviceSearch: false })).ok);
+modelReply = '```powerbudget-schematic-action\n{"format":"power-budget-schematic-action","version":1,"action":"cores","coreChoices":[{"nodeId":"a","id":"core","label":"主控","options":[{"name":"NEXT","supplierId":"C9"}]}]}\n```';
+await chatWithAi({
+	messages: [{ role: 'user', content: '请按 STM32G474 重新选型' }],
+	context: {
+		contextType: 'fullAccess', designScope: 'selected', selectedNodeIds: ['a'], flowchart: graph,
+		coreReselection: [{ nodeId: 'a', id: 'core', mode: 'custom', query: 'STM32G474', previous: ['CHIP'], matches: [{ name: 'NEXT', supplierId: 'C9' }], original: [{ name: 'CHIP', supplierId: 'C1' }] }],
+	},
+});
+const retryRequest = JSON.parse(request);
+const retrySystem = retryRequest.messages[0].content;
+const retryContext = JSON.parse(retrySystem.split('## 当前上下文（JSON）\n').pop());
+assert(retrySystem.includes('本轮是核心器件重新选型') && retrySystem.includes('coreReselection'));
+assert.equal(retryContext.coreReselection[0].query, 'STM32G474');
+assert.equal(retryContext.coreReselection[0].original, undefined, 'old candidates must not overwrite accepted work');
+assert.equal(retryContext.flowchart.tasks.length, 1);
+assert(!retryContext.schematic);
 console.log('Design plan: scoped AI request, pin lookup, shared supply, signal interfaces and rejection checks passed');

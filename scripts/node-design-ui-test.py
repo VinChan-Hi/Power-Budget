@@ -14,12 +14,19 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE = r'''<!doctype html><meta charset="utf-8"><pre id="results"></pre><iframe width="1420" height="920"></iframe><script>
 const page = {projectId:'p',projectName:'test',boardName:'A',schematicUuid:'s',schematicName:'S',pageUuid:'pg',pageName:'P1'};
 const choices = [{nodeId:'mcu',id:'core',label:'主控',options:[{name:'MCU1',supplierId:'C1'},{name:'MCU2',supplierId:'C2',reason:'低功耗'}]}];
+choices.push({nodeId:'src',id:'core',label:'输入控制器',options:[{name:'INPUT',supplierId:'C4'}]},
+ {nodeId:'src',id:'mos',label:'外置MOS',options:[{name:'MOS',supplierId:'C5'}]});
 const tree = {format:'power-budget-flow-proposal',version:1,title:'测试树',layout:'auto',coreChoices:choices,graph:{nodes:[
  {id:'src',role:'positive',title:'电池',power:{outputVoltage:3.3,outputCurrent:1}},
  {id:'mcu',role:'process',title:'主控',power:{processLoad:true,maxPower:0.5}}, {id:'ret',role:'negative',title:'负极'}],edges:[{from:'src',to:'mcu'},{from:'mcu',to:'ret'}]}};
 const modulePlan = {nodeId:'mcu',parts:[{id:'core',role:'primary',name:'MCU2',supplierId:'C2'},{id:'cin',role:'support',name:'CAP',supplierId:'C3'}],nets:[{name:'GND',kind:'ground',pins:['core.1','cin.1']},{name:'VCC',kind:'power',pins:['core.2','cin.2']}]};
 const circuit = {format:'power-budget-schematic-action',version:1,action:'circuit',modules:[modulePlan]};
-const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}]];
+const retry={format:'power-budget-schematic-action',version:1,action:'cores',coreChoices:[
+ {nodeId:'mcu',id:'core',options:[{name:'STM32G474CBT6',supplierId:'C474'}]},
+ {nodeId:'src',id:'core',options:[{name:'WRONG',supplierId:'C100'}]},
+ {nodeId:'src',id:'mos',options:[{name:'NEW-MOS',supplierId:'C6'}]}]};
+const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
+const searches=[];
 const calls=[],chats=[],snapshots=[];let confirmed=false,reads=0;
 const clone=x=>JSON.parse(JSON.stringify(x));
 window.powerBudgetHost={async invoke(m,p){switch(m){
@@ -34,6 +41,7 @@ window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'validateCircuitBindings':return {results:[]};
  case 'openFlowchartBoardSchematic':return {opened:true,context:clone(page),target:clone(page)};
  case 'save':snapshots.push(clone(p.graph));return true;
+ case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
  case 'applyNodeCircuits':{
@@ -54,7 +62,9 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const send=message=>{q('#chat-input').value=message;q('#chat-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
  send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');q('.ai-flow-proposal-apply-new').click();
  await wait(()=>q('.ai-module-card select'),'choices');const sel=q('.ai-module-card select');sel.value='1';sel.dispatchEvent(new w.Event('change'));
- const btn=q('.ai-module-card button');q('.ai-module-card input').value='GND';btn.click();await sleep(300);check(!calls.length,'cancel wrote to host');
+ const controls=q('.ai-core-actions');check(controls.textContent==='应用到：电源树电源树和原理图重新选型','three core actions');
+ const btn=controls.querySelector('[data-ai-schematic-action="cores"]');q('.ai-module-card label input').value='GND';
+ const allSelect=[...doc.querySelectorAll('.ai-module-card select')];allSelect[1].value='skip';allSelect[2].value='skip';btn.click();await sleep(300);check(!calls.length,'cancel wrote to host');
  confirmed=true;btn.click();await wait(()=>snapshots.length===1,'commit cores');await sleep(300);check(calls[0].modules[0].parts[0].supplierId==='C2','wrong candidate');
  const node=()=>debug.graph().nodes.find(n=>n.id==='mcu');check(node().binding.primitiveId==='p0'&&node().binding.gndNet==='GND','core association');
  debug.power.select('mcu');q('#ai-design-brief').click();await wait(()=>q('.ai-local-brief pre'),'brief');check(chats.length===1,'preview sent a message');
@@ -63,7 +73,25 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  await wait(()=>snapshots.length===2,'commit circuit');await sleep(300);check(node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.moduleParts.length===2,'module frame');
  check(node().coreComponent==='MCU2'&&node().status==='pending'&&q('[data-node-id="mcu"] .status-badge.pending'),'support treated as core or missing pending badge');
  send('补绘选中节点');await wait(()=>chats.length===3,'third request');await sleep(350);check(q('#chat-messages').textContent.includes('不在本次设计范围')&&calls.length===2,'scope guard');
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','supplement','pending','scope guard'];
+ debug.apply({nodes:[{id:'src',title:'输入',role:'positive',x:20,y:20},{id:'mcu',role:'process',title:'主控',x:180,y:240}],edges:[{from:'src',to:'mcu'}]});
+ send('请为整棵电源树做核心选型');await wait(()=>doc.querySelectorAll('.ai-core-actions').length===2,'mixed choices');await sleep(250);
+ const latest=()=>[...doc.querySelectorAll('.ai-core-actions')].at(-1).parentElement;
+ const mode=(card,name)=>card.querySelector(`[data-ai-schematic-action="${name}"]`);
+ const set=(s,v)=>{s.value=v;s.dispatchEvent(new w.Event('change'))};
+ const oldCard=latest(),fields=oldCard.querySelectorAll('select');set(fields[0],'custom');set(fields[2],'reselect');
+ const custom=oldCard.querySelector('.ai-core-custom');check(!custom.hidden,'custom input not visible');
+ mode(oldCard,'reselect').click();await sleep(200);check(chats.length===4&&snapshots.length===2,'empty custom should abort batch');
+ custom.value='STM32G474';q('#chat-input').value='我的草稿';mode(oldCard,'reselect').click();await wait(()=>chats.length===5,'retry chat');await sleep(400);
+ const src=()=>debug.graph().nodes.find(n=>n.id==='src');
+ check(searches.includes('STM32G474')&&chats[4].context.coreReselection.length===2&&chats[4].context.coreReselection[0].matches[0].supplierId==='C474','custom search/targeting');
+ check(chats[4].messages.at(-1).content.includes('STM32G474')&&q('#chat-input').value==='我的草稿','draft or prompt lost');
+ check(src().binding.supplierId==='C4'&&!node().binding.primitiveId&&!src().binding.circuit&&calls.length===2,'accepted selection should only change tree');
+ const fresh=latest();check(fresh!==oldCard&&fresh.textContent.includes('STM32G474CBT6')&&!fresh.textContent.includes('WRONG')&&fresh.textContent.includes('NEW-MOS'),'merge accepted/reselected choices');
+ mode(fresh,'tree').click();await wait(()=>node().binding.supplierId==='C474','new tree choice');await sleep(250);
+ check(src().supplierId==='C4;C6'&&src().binding.name==='INPUT'&&src().binding.coreSelections.length===2&&calls.length===2&&!node().binding.primitiveId&&!node().coreImports,'tree-only binding');
+ mode(fresh,'cores').click();await wait(()=>calls.length===3,'joint apply after tree-only');check(calls[2].modules.length===2&&calls[2].modules.find(m=>m.nodeId==='src').parts.length===2,'retained same-node slots');
+ check(src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'combined apply must keep support selection');
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','supplement','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','joint apply'];
 }catch(e){res.error=String(e.stack||e);res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-600)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 

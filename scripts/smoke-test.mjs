@@ -794,10 +794,12 @@ if (!iframeEditor.includes('pbAiPrepareSchematicModifyOperations') || !iframeEdi
 	|| !builtinSkillSources.some(source => source.includes('nodeId') && source.includes('待检测'))
 	|| !agentPromptSource.includes('addComponent 操作里写上该节点的 nodeId'))
 	failures.push('缺少 0.11.4 应用修改后绑定流程图节点并设为待检测的实现');
-if (!iframeHtml.includes('<span class="footer-shortcut">0.12.0</span>') || !iframeHtml.includes('id="ai-design-brief"')
+if (!iframeHtml.includes('<span class="footer-shortcut">0.12.1</span>') || !iframeHtml.includes('id="ai-design-brief"')
 	|| !iframeEditor.includes('pbAiAppendModuleCard') || !iframeEditor.includes('pbApplyModuleCard')
 	|| !code.includes('power-tree-ir') || !code.includes('PowerBudgetModuleId') || !code.includes('devicePins'))
 	failures.push('0.12.0 缺少电气任务书或节点电路工作流');
+if (!iframeEditor.includes('pbCoreSelectionBatch') || !iframeEditor.includes('pbMergeReselection') || !iframeEditor.includes('电源树和原理图') || !iframeEditor.includes('coreReselection') || !code.includes('overflowFrame') || !iframeEditor.includes('图框外'))
+	failures.push('0.12.1 缺少核心选型重选或图框外避让放置');
 const treeIr = await context.powerBudgetHost.invoke('designBrief', {
 	graph: { nodes: [{ id: 'src', role: 'positive', title: '5V', x: 1, y: 2 }, { id: 'load', role: 'process', title: 'MCU', x: 3, y: 4 }], edges: [{ from: 'src', to: 'load' }] },
 	selectedNodeIds: ['load'],

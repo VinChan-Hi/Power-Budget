@@ -260,7 +260,13 @@ button { color: inherit; }
 .ai-design-bar[hidden] { display: none; }
 #ai-design-scope { margin-left: auto; min-width: 0; color: #897248; font-size: 10px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .ai-module-card { min-width: 0; overflow-wrap: anywhere; }
-.ai-module-card label { display: flex; flex-direction: column; gap: 3px; padding: 6px 0; border-top: 1px solid #d7e6ea; font-weight: 600; }
+.ai-module-card label, .ai-core-slot { display: flex; flex-direction: column; gap: 3px; padding: 6px 0; border-top: 1px solid #d7e6ea; font-weight: 600; }
+.ai-core-slot .ai-core-custom[hidden] { display: none; }
+.ai-core-slot .ai-core-custom { background: #fffdf5; border-color: #d6ad65; font-weight: 400; }
+.ai-core-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-top: 4px; color: #466476; }
+.ai-core-actions .ai-schematic-action-apply { flex: 1 0 auto; padding: 4px 5px; white-space: nowrap; }
+.ai-core-actions .ai-schematic-action-apply:not([data-ai-schematic-action="cores"]) { background: #fff; color: #266e89; border-color: #9fc7d4; }
+.ai-core-actions .ai-schematic-action-apply:not(:disabled):hover { filter: brightness(.95); }
 .ai-module-card select, .ai-module-card input { box-sizing: border-box; min-width: 0; width: 100%; padding: 5px; border: 1px solid #c7dce3; border-radius: 4px; color: #284655; background: white; font: inherit; }
 .ai-module-card small { font-size: 10px; color: #54707d; font-weight: 400; white-space: pre-wrap; }
 .ai-module-card summary { color: #236b85; cursor: pointer; }

@@ -121,7 +121,7 @@ async function inspectPage() {
 	const known = new Map([...loaded, ...parts].map(c => [String(c.getState_PrimitiveId()), c]));
 	const used = new Set([...known.values()].map(c => upper(c.getState_Designator())));
 	const frames = new Set(rectangles.map(r => String(r.getState_PrimitiveId())));
-	return { usable: bounds(page.usable), obstacles, wires, byId, known, used, frames };
+	return { sheet: bounds(page), usable: bounds(page.usable), obstacles, wires, byId, known, used, frames };
 }
 
 type Page = Awaited<ReturnType<typeof inspectPage>>;
@@ -256,6 +256,49 @@ function locate(frame: Box, obstacles: Box[], parts: Part[]) {
 	return true;
 }
 
+/** 图内找不到独立区域才启用。新模块在纸张右侧逐行扩展；已有主件只能原地扩展。 */
+function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box | null, previous: Box | undefined, w: number, h: number) {
+	const { sheet, usable } = page;
+	const clear = (box: Box) => !blocks.some(b => overlap(expand(box, 5), b));
+	for (const scale of [1, 1.3, 1.7, 2.2, 3, 5, 8, 12]) {
+		const width = Math.ceil(w * scale / 10) * 10;
+		const height = Math.ceil(h * scale / 10) * 10;
+		if (required) {
+			const base = previous && inside(required, previous) ? previous : expand(required, pad);
+			const lefts = [base.minX, required.minX - pad, required.maxX + pad - width];
+			const tops = [base.maxY, required.maxY + pad, required.minY - pad + height];
+			for (const x of lefts) {
+				for (const top of tops) {
+					const box = rect(x, top - height, width, height);
+					if (overlap(box, sheet) && !inside(box, usable))
+						continue;
+					if (inside(expand(required, 6), box) && clear(box) && locate(box, [], parts))
+						return box;
+				}
+			}
+			continue;
+		}
+		// 只在障碍物右边界试下一个位置，避免图框外逐格无界搜索。
+		let best: Box | undefined;
+		const rows = Math.max(1, Math.floor((sheet.maxY - sheet.minY + 40) / (height + 40)));
+		for (let row = 0; row < rows; row++) {
+			const y = sheet.maxY - height - row * (height + 40);
+			let x = Math.ceil((sheet.maxX + 80) / 10) * 10;
+			const nearby = blocks.filter(b => b.maxY >= y - 5 && b.minY <= y + height + 5).sort((a, b) => a.minX - b.minX);
+			for (const b of nearby) {
+				if (b.minX > x + width + 5)
+					break;
+				if (b.maxX >= x - 5)
+					x = Math.ceil((b.maxX + 40) / 10) * 10;
+			}
+			if (!best || x < best.minX)
+				best = rect(x, y, width, height);
+		}
+		if (best && clear(best) && locate(best, [], parts))
+			return best;
+	}
+}
+
 function layout(node: FlowNode, parts: Part[], page: Page): Box {
 	const old = node.binding?.circuit;
 	const ids = new Set(parts.map(p => p.primitiveId).filter(Boolean));
@@ -271,7 +314,7 @@ function layout(node: FlowNode, parts: Part[], page: Page): Box {
 	let frame: Box | undefined;
 	if (saved) {
 		const box = page.obstacles.get(saved.primitiveId)!;
-		check(inside(box, page.usable) && locate(box, [...blocked, ...wires], parts), `${node.title} 预留区域不足或主件已移动，不能安全补绘`);
+		check(locate(box, [...blocked, ...wires], parts), `${node.title} 预留区域不足或主件已移动，不能安全补绘`);
 		frame = box;
 	}
 	else {
@@ -304,8 +347,10 @@ function layout(node: FlowNode, parts: Part[], page: Page): Box {
 			if (frame)
 				break;
 		}
+		if (!frame)
+			frame = overflowFrame(page, parts, [...blocked, ...wires], required, old?.bbox, w, h);
 	}
-	check(frame, `${node.title} 找不到可容纳器件与走线的独立空白区域，未写入`);
+	check(frame, `${node.title} 无法在保留现有器件位置的情况下安全扩展，请移开附近的器件或走线后重试，未写入`);
 	page.obstacles.set(`reserved:${node.id}`, frame);
 	for (const p of parts.filter(p => !p.primitiveId)) {
 		const { x, y } = p.anchor;
@@ -527,6 +572,12 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 					results.push(job.result);
 				warnings.push(`${job.node.title} 未完成，已停止后续模块：${text(err)}。已写入的图元保留，请核对。`);
 				break;
+			}
+			finally {
+				if (job.result.parts.length && !inside(job.frame, page.sheet)) {
+					const center = `${Math.round((job.frame.minX + job.frame.maxX) / 2)}, ${Math.round((job.frame.minY + job.frame.maxY) / 2)}`;
+					warnings.push(`${job.node.title}：使用图框外区域（中心 ${center}），双击流程图节点定位。打印或导出前请调整图框或移回图内。`);
+				}
 			}
 		}
 		const barriers = await Promise.allSettled([

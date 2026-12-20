@@ -12,6 +12,8 @@ export type FlowRole = 'positive' | 'convert' | 'process' | 'ground' | 'negative
 
 /** 节点与原理图器件/网络的绑定信息 */
 export interface FlowBinding {
+	/** 已确认的库选型；这些记录不表示原理图上已有对应实例。 */
+	coreSelections?: Array<Pick<FlowModulePart, 'id' | 'name' | 'supplierId' | 'prefix' | 'libraryUuid' | 'symbolUuid' | 'symbolLibraryUuid'>>;
 	/** 嘉立创/立创商城供应商编号（如 C2891839）；来自元件库检索结果 */
 	supplierId?: string;
 	/** 器件库 UUID */
