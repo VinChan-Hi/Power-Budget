@@ -28,6 +28,8 @@ import {
 	saveAiSkills,
 } from './ai';
 import { checkNodeCircuits } from './circuit-check';
+import { invokeDatasheetHost } from './datasheet-host';
+import { verifyPlanSources } from './datasheets';
 import { validateDesignPlan } from './design-plan';
 import {
 	applyFlowGraph,
@@ -490,6 +492,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		case 'aiRestoreSkillOriginal':
 			return restoreAiSkillOriginal(params ?? {});
 
+		case 'datasheet':
+			return invokeDatasheetHost(params ?? {}, { webAccess: getAiCapabilities().webAccess });
+
 		case 'getFlowSamples':
 			return listFlowSamples();
 
@@ -516,6 +521,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			if (!target || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
 				throw new Error('当前工程或图页与确认目标不一致，请重新确认');
 			validateDesignPlan(params.graph, params.modules, params.phase);
+			await verifyPlanSources(current.projectId, params.modules);
 			return applyNodeCircuits(params.graph, params.modules, current, params.phase);
 		}
 

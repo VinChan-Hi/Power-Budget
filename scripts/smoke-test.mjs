@@ -25,6 +25,8 @@ const externalApiSource = fs.readFileSync(path.join(root, 'src/flow/external-api
 const engineSource = fs.readFileSync(path.join(root, 'src/flow/engine.ts'), 'utf8');
 const hostSource = fs.readFileSync(path.join(root, 'src/flow/host.ts'), 'utf8');
 const agentPromptSource = fs.readFileSync(path.join(root, 'src/flow/agent-prompt.ts'), 'utf8');
+const aiToolsSource = fs.readFileSync(path.join(root, 'src/flow/ai-tools.ts'), 'utf8');
+const datasheetPanelSource = fs.readFileSync(path.join(root, 'iframe/datasheet-panel.js'), 'utf8');
 const builtinSkillSources = [
 	fs.readFileSync(path.join(root, 'Skill/schematic-read/SKILL.md'), 'utf8'),
 	fs.readFileSync(path.join(root, 'Skill/schematic-generate/SKILL.md'), 'utf8'),
@@ -882,7 +884,7 @@ if (!fs.existsSync(path.join(root, 'iframe/markdown-it.min.js')))
 	failures.push('缺少 Markdown 解析库文件');
 if (!markdownBundle.includes('window.markdownit'))
 	failures.push('Markdown 解析库未显式挂载 window.markdownit');
-if (!buildUtils.includes('iframe/markdown-it.min.js') || !buildUtils.includes('markdownJs'))
+if (!buildUtils.includes('markdown-it.min.js') || !buildUtils.includes("file === `iframe/${script}`"))
 	failures.push('打包时未内联 Markdown 解析库');
 if (iframeCss.includes('../font/'))
 	failures.push('界面字体仍引用打包的 font/ 文件');
@@ -1354,6 +1356,34 @@ if (!importBlock.includes('pbOpenFlowPayload(payload, null, pbFlowTitleFromPath'
 	|| importBlock.includes('startupRemove')
 	|| importBlock.includes('pbApplyGraph(graph, payload.document)'))
 	failures.push('导入流程图必须打开到独立标签槽位，不能覆盖当前画布或解除当前联动');
+
+// 0.14.0 数据手册面板与只读子智能体
+if (!iframeHtml.includes('id="ai-design-datasheets"')
+	|| !iframeHtml.includes('<script src="./pdf-reader.js"></script>')
+	|| !iframeHtml.includes('<script src="./datasheet-panel.js"></script>')
+	|| !iframeEditor.includes('function pbOpenDatasheetPanel') || !iframeEditor.includes('pbDatasheetPanelDevices')
+	|| !iframeEditor.includes('pbOpenDatasheetPanel(item)') || !iframeEditor.includes('function pbAiDesignReferences')
+	|| !iframeEditor.includes('function pbAiPrefillAssistantDraft')
+	|| !iframeEditor.includes('document.querySelector(\'dialog[open]\')')
+	|| !iframeCss.includes('.pb-ds') || !iframeCss.includes('.pb-ds-card') || !iframeCss.includes('.ai-design-references'))
+	failures.push('0.14.0 缺少数据手册面板入口、脚本标签、证据展示或对话框快捷键防护');
+if (!datasheetPanelSource.includes('window.pbDatasheetPanel')
+	|| !datasheetPanelSource.includes('pbPdfReader.open') || !datasheetPanelSource.includes('识别参考电路')
+	|| !datasheetPanelSource.includes('textContent') || !datasheetPanelSource.includes('allowAi')
+	|| !datasheetPanelSource.includes('visionConfig') || !datasheetPanelSource.includes('20 MiB'))
+	failures.push('0.14.0 数据手册面板缺少 PDF 打开、读图、授权或安全文案');
+if (!code.includes('invokeDatasheetHost') || !hostSource.includes("case 'datasheet'")
+	|| !code.includes('runDatasheetAgent') || !code.includes('buildDatasheetScopedReader')
+	|| !code.includes('buildDatasheetDeviceWhitelist') || !code.includes('sanitizeDesignReferences')
+	|| !code.includes('wantsDatasheetReading') || !code.includes('designReferences')
+	|| !aiSource.includes('datasheetReader') || !aiSource.includes('datasheetTools')
+	|| !aiSource.includes('手册子智能体') || !aiToolsSource.includes('getDeviceKnowledge')
+	|| !aiToolsSource.includes('readDatasheet') || !agentPromptSource.includes('AI_TOOL_DATASHEETS_PROMPT')
+	|| !agentPromptSource.includes('readDatasheetPages') || !aiToolsSource.includes('datasheetReader'))
+	failures.push('0.14.0 缺少数据手册宿主桥、只读子智能体、工具或证据规范化');
+if (!buildUtils.includes('bundlePdfReader') || !buildUtils.includes('iframe/pdf-reader.js')
+	|| !buildUtils.includes('datasheet-panel.js') || !buildUtils.includes('licenses/pdfjs-dist'))
+	failures.push('0.14.0 打包未内联离线 PDF 阅读器与面板或缺少 PDF.js 许可证');
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');

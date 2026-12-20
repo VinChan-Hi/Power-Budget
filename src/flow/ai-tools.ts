@@ -1,3 +1,4 @@
+import type { DatasheetRequest, DatasheetResult } from './datasheets';
 /**
  * 预算助手工具：让模型按需搜索嘉立创元件库、联网搜索与读取公开网页。
  *
@@ -30,6 +31,9 @@ export interface AiToolRuntimeOptions {
 	mcp?: AiMcpConfig | null;
 	projectName?: string;
 	confirmMcp?: (message: string) => Promise<boolean> | boolean;
+	/** 请求作用域的只读资料 reader：只覆盖当前工程 + 白名单器件中已授权的资料（forAi=true）。 */
+	datasheetReader?: (docId: string, request: DatasheetRequest) => Promise<DatasheetResult>;
+	delegateDatasheet?: () => Promise<string>;
 }
 
 export interface ExtractedAiToolCalls {
@@ -55,6 +59,7 @@ export function classifyAiToolBudgetGroup(tool: unknown): AiToolBudgetGroup {
 	}
 	if ([
 		'websearch',
+		'searchdatasheet',
 		'web_search',
 		'internet_search',
 		'network_search',
@@ -227,7 +232,7 @@ async function responseText(response: any): Promise<string> {
 	return String(await response.text());
 }
 
-async function searchWeb(query: string, maxResults: number, clientUrl: any): Promise<unknown> {
+export async function searchWeb(query: string, maxResults: number, clientUrl: any): Promise<unknown> {
 	const encoded = encodeURIComponent(query);
 	const errors: string[] = [];
 	const endpoints = [
@@ -250,10 +255,10 @@ async function searchWeb(query: string, maxResults: number, clientUrl: any): Pro
 					note: '搜索摘要只作线索；引用时请保留 URL，并以厂商/数据手册原文为准。',
 				};
 			}
-			errors.push(`${new URL(endpoint).hostname}: 未解析到结果`);
+			errors.push(`${endpoint.split('/')[2]}: 未解析到结果`);
 		}
 		catch (error) {
-			errors.push(`${new URL(endpoint).hostname}: ${String((error as Error)?.message || error)}`);
+			errors.push(`${endpoint.split('/')[2]}: ${String((error as Error)?.message || error)}`);
 		}
 	}
 	try {
@@ -342,7 +347,7 @@ async function fetchWebPage(url: string, clientUrl: any): Promise<unknown> {
 	}, 28000);
 	const contentType = String(response?.headers?.get?.('content-type') || '').toLowerCase();
 	if (contentType.includes('pdf') || /\.pdf(?:$|[?#])/i.test(parsed.pathname + parsed.search))
-		return { url: parsed.toString(), title: '', contentType: contentType || 'application/pdf', text: '', truncated: false, note: '该链接是 PDF，不能直接按纯文本读取；请使用其摘要/其他网页说明，或让用户下载查阅。' };
+		return { url: parsed.toString(), title: '', contentType: contentType || 'application/pdf', text: '', truncated: false, note: '该链接是 PDF。请告诉用户：可在「数据手册」面板按此链接下载导入（需要联网下载能力），或自行下载后导入；导入并开启「允许 Agent 读取」后，你才能通过 readDatasheet 等工具读取原文。不要假装读过 PDF 内容。' };
 	let raw: string;
 	try {
 		raw = await responseText(response);
@@ -514,10 +519,11 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any, option
 				data: { keyword, count: results.length, results },
 			};
 		}
-		if (['websearch', 'web_search', 'internet_search', 'network_search'].includes(normalized)) {
+		if (['searchdatasheet', 'websearch', 'web_search', 'internet_search', 'network_search'].includes(normalized)) {
 			if (options.webAccess === false)
 				return { tool, ok: false, error: '联网搜索与网页读取能力已在配置中关闭，请在「配置 → 可关闭能力」中启用。' };
-			const query = String(args.query ?? args.q ?? '').trim();
+			const term = String(args.query ?? args.q ?? args.model ?? '').trim();
+			const query = normalized === 'searchdatasheet' && term ? `${term.slice(0, 256)} datasheet filetype:pdf` : term;
 			if (!query)
 				throw new Error('webSearch 需要 query');
 			const maxResults = Math.max(1, Math.min(TOOL_MAX_SEARCH_RESULTS, Math.round(Number(args.maxResults ?? args.limit) || 5)));
@@ -544,6 +550,50 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any, option
 				ok: Boolean(text || (data as any)?.note),
 				summary: `读取网页「${url}」→ ${text.length} 字符`,
 				data,
+			};
+		}
+		if (normalized === 'delegatedatasheet') {
+			if (!options.delegateDatasheet)
+				throw new Error('本轮未提供只读资料员。');
+			// 不转发主模型参数：任务和可读范围只能取自本轮用户请求。
+			const data = await options.delegateDatasheet();
+			return { tool, ok: true, summary: '只读资料员已返回结果', data };
+		}
+		if (['readdatasheet', 'searchdatasheetcontent', 'readdatasheetpages', 'readdatasheetfigure', 'getdeviceknowledge'].includes(normalized)) {
+			if (typeof options.datasheetReader !== 'function')
+				return { tool, ok: false, error: '当前工程没有已授权 Agent 读取的数据手册。可让用户在「数据手册」面板导入并开启「允许 Agent 读取」。' };
+			const docId = String(args.id ?? args.docId ?? '').trim();
+			if (!docId)
+				throw new Error(`${tool} 需要 id（使用「已授权数据手册目录」中的资料 ID）`);
+			const toolNames: Record<string, DatasheetRequest['tool']> = {
+				readdatasheet: 'readDatasheet',
+				searchdatasheetcontent: 'searchDatasheetContent',
+				readdatasheetpages: 'readDatasheetPages',
+				readdatasheetfigure: 'readDatasheetFigure',
+				getdeviceknowledge: 'getDeviceKnowledge',
+			};
+			const request: DatasheetRequest = { tool: toolNames[normalized] };
+			if (args.keywords !== undefined) {
+				const keywords = Array.isArray(args.keywords)
+					? args.keywords.map(String)
+					: String(args.keywords || '').split(/[\s,，;；]+/).filter(Boolean);
+				if (keywords.length)
+					request.keywords = keywords;
+			}
+			if (args.pages !== undefined) {
+				const pages = Array.isArray(args.pages) ? args.pages : [args.pages];
+				request.pages = pages.map(Number);
+			}
+			if (args.page !== undefined)
+				request.page = Number(args.page);
+			const data = await options.datasheetReader(docId, request);
+			const chars = (data?.pages || []).reduce((sum, page) => sum + String(page?.text || '').length + String(page?.figure || '').length, 0);
+			return {
+				tool,
+				ok: Boolean(data?.pages?.length),
+				summary: `数据手册 ${docId} → ${data?.pages?.length ?? 0} 页 / ${chars} 字符`,
+				data,
+				...(data?.pages?.length ? {} : { error: String(data?.note || '未返回任何页面') }),
 			};
 		}
 		return { tool, ok: false, error: `未知工具：${tool}。支持 searchDevices / webSearch / webFetch。` };

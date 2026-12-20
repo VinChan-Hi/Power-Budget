@@ -213,7 +213,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.13.0</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.14.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -242,6 +242,7 @@
 						<button class="ai-context-action" type="button" id="ai-design-brief" title="查看本地生成的节点任务书，不发送给模型">任务书</button>
 						<button class="ai-context-action" type="button" id="ai-design-cores">核心选型</button>
 						<button class="ai-context-action" type="button" id="ai-design-circuit" title="按节点选择布局模板，自动布线并核对网表和 DRC">补绘电路</button>
+						<button class="ai-context-action" type="button" id="ai-design-datasheets" title="按器件导入数据手册、查看原页并单页读图；授权后供 Agent 阅读与引用">数据手册</button>
 						<span id="ai-design-scope"></span>
 					</div>
 					<div class="ai-config-banner" id="ai-config-banner" hidden>
@@ -393,6 +394,8 @@
 			<button type="button" id="pb-expand">展开</button>
 		</div>
 		<script src="./markdown-it.min.js"></script>
+		<script src="./pdf-reader.js"></script>
+		<script src="./datasheet-panel.js"></script>
 		<script src="./editor.js"></script>
 	</body>
 </html>

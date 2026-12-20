@@ -1,4 +1,4 @@
-import type { DeviceSummary, FlowCircuitBinding, FlowGraph, FlowModuleNet, FlowModulePart, FlowNode, SchematicContext } from './types';
+import type { DesignReference, DeviceSummary, FlowCircuitBinding, FlowGraph, FlowModuleNet, FlowModulePart, FlowNode, SchematicContext } from './types';
 import { circuitLayout, circuitPadding as pad } from './circuit-layout';
 import { routeCircuit } from './circuit-router';
 import { getContext, readSchematicPageGeometry, searchDevices } from './engine';
@@ -8,6 +8,8 @@ export interface NodeCircuitPlan {
 	template?: 'auto' | 'ldo' | 'buck' | 'mcu' | 'generic';
 	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string; function?: string }>;
 	nets?: Array<{ name: string; pins: string[]; kind?: 'power' | 'ground' | 'signal' | 'local' }>;
+	/** 数据手册出处：只接受形状合法的条目，docId 仅允许 [a-z0-9-]，quote 截断到 400 字符。 */
+	references?: DesignReference[];
 }
 
 type Box = NonNullable<FlowCircuitBinding['bbox']>;
@@ -20,6 +22,31 @@ interface Job { node: FlowNode; parts: Part[]; nets: FlowModuleNet[]; frame: Box
 const api = () => eda as any;
 const upper = (v: unknown) => String(v ?? '').trim().toUpperCase();
 const text = (err: unknown) => err instanceof Error ? err.message : String(err);
+
+function sanitizeReferences(value: unknown): DesignReference[] {
+	if (!Array.isArray(value))
+		return [];
+	const seen = new Set();
+	const result: DesignReference[] = [];
+	for (const item of value.slice(0, 12)) {
+		if (!item || typeof item !== 'object')
+			continue;
+		const entry = item as Record<string, unknown>;
+		const docId = String(entry.docId || '').trim();
+		const page = Number(entry.page);
+		const source = entry.source === 'figure' ? 'figure' : 'text';
+		const quote = String(entry.quote || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+		const title = String(entry.title || '').slice(0, 256);
+		if (!/^[a-z0-9-]+$/.test(docId) || !Number.isInteger(page) || page < 1 || page > 1500 || !quote)
+			continue;
+		const key = `${docId}\u0000${page}`;
+		if (seen.has(key))
+			continue;
+		seen.add(key);
+		result.push({ docId, page, source, quote, title, model: String(entry.model || '').slice(0, 256), supplierId: String(entry.supplierId || '').slice(0, 256), updatedAt: String(entry.updatedAt || '').slice(0, 40) });
+	}
+	return result;
+}
 
 function check(test: unknown, message: string): asserts test {
 	if (!test)
@@ -447,6 +474,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		const placement = circuitLayout(node, plan);
 		const frame = layout(node, parts, page, placement);
 		const priorFrame = old?.frames?.[0];
+		const references = sanitizeReferences(plan.references);
 		const circuit: FlowCircuitBinding = {
 			...identity(ctx),
 			boardName: ctx.boardName,
@@ -465,6 +493,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			moduleNets: [],
 			moduleParts: [],
 			capturedAt: new Date().toISOString(),
+			...(references.length ? { designReferences: references } : {}),
 		};
 		const result: Result = { nodeId: node.id, parts: circuit.moduleParts!, circuit, complete: false };
 		const job = { node, parts, nets, frame, result };

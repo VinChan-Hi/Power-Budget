@@ -233,6 +233,7 @@ async function externalAskAssistant(input?: unknown): Promise<{ answer: string; 
 	let result: { content: string; model: string; usage?: unknown };
 	try {
 		result = await chatWithAi({
+			excludeDatasheets: true, // 外部调用者可自行提交上下文，不由此获得本地手册权限。
 			messages: [{ role: 'user', content: question }],
 			context,
 			mode: 'agent',

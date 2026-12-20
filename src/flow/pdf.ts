@@ -7,11 +7,11 @@
  * 节点绑定过的原理图图页通过 EDA 的 sch_ManufactureData.getExportDocumentFile
  * 逐页导出为原生 PDF 后合并。
  */
+import type { PDFPage } from 'pdf-lib';
+import type { ProjectSchematicEntry } from './engine';
 import fontkit from '@pdf-lib/fontkit';
 import { LineCapStyle, PDFDocument, rgb } from 'pdf-lib';
-import type { PDFPage } from 'pdf-lib';
 import { getProjectSchematicEntries } from './engine';
-import type { ProjectSchematicEntry } from './engine';
 
 const E = () => eda as any;
 
@@ -295,7 +295,7 @@ async function getPdfFontDirectories(): Promise<string[]> {
 	catch {
 		documents = '';
 	}
-	const windowsProfile = documents.match(/^([A-Za-z]:\/Users\/[^/]+)/i);
+	const windowsProfile = documents.match(/^([A-Z]:\/Users\/[^/]+)/i);
 	const macHome = documents.match(/^(\/Users\/[^/]+)/);
 	const linuxHome = documents.match(/^(\/home\/[^/]+)/);
 	if (windowsProfile)

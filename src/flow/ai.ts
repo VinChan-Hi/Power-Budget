@@ -7,6 +7,7 @@
 import type { AiSkillClarification, AiSkillCompatibilityStatus, AiSkillIssue } from './ai-skill-compat';
 import type { AiToolTrace } from './ai-tools';
 import type { BuiltinAiSkill } from './builtin-skills';
+import type { DatasheetAgentEvidence } from './datasheet-agent';
 import type { AiMcpConfig, AiMcpPublicConfig } from './mcp-client';
 import { AI_AGENT_DRAWING_PROMPT, AI_FULL_ACCESS_PROMPT, AI_NODE_DESIGN_PROMPT, buildAiToolUsePrompt } from './agent-prompt';
 import {
@@ -19,6 +20,15 @@ import {
 } from './ai-skill-compat';
 import { buildAiToolResultMessage, classifyAiToolBudgetGroup, executeAiToolCall, extractAiToolCalls } from './ai-tools';
 import { getBuiltinAiSkills } from './builtin-skills';
+import {
+	buildDatasheetAgentReportMessage,
+	buildDatasheetCatalogPrompt,
+	buildDatasheetDeviceWhitelist,
+	buildDatasheetScopedReader,
+	runDatasheetAgent,
+	sanitizeDesignReferences,
+	wantsDatasheetReading,
+} from './datasheet-agent';
 import { projectDesignContext } from './design-context';
 import { isValidAiMcpUrl, normalizeAiMcpConfig, publicAiMcpConfig } from './mcp-client';
 
@@ -141,6 +151,9 @@ export interface AiMessageSchematicTarget {
 }
 
 export interface AiChatParams {
+	datasheetAgentEnabled?: boolean;
+	datasheetFocus?: { projectId: string; model: string; supplierId?: string; docId: string };
+	excludeDatasheets?: boolean;
 	messages?: Array<{ role?: string; content?: unknown }>;
 	context?: unknown;
 	/** agent 为 Agent 绘图模式；其余为普通分析对话 */
@@ -1281,6 +1294,7 @@ async function requestAiCompletion(
 	model: string,
 	messages: Array<{ role: string; content: string }>,
 	timeoutMs = AI_TIMEOUT_MS,
+	signal?: AbortSignal,
 ): Promise<{ content: string; model: string; usage?: unknown; reasoning?: string }> {
 	const requestBody = { model, messages };
 	let timer: any;
@@ -1291,6 +1305,7 @@ async function requestAiCompletion(
 	try {
 		response = await Promise.race([
 			clientUrl.request(endpoint, 'POST', JSON.stringify(requestBody), {
+				...(signal ? { signal } : {}),
 				headers: {
 					'Content-Type': 'application/json',
 					'Accept': 'application/json',
@@ -1827,11 +1842,37 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 		|| requestedContextType === 'fullAccess' || Boolean((params.context as any)?.agentMode);
 	const projected = projectDesignContext(sanitizeContextForCapabilities(params.context, capabilities));
 	const contextText = projected === undefined ? '' : JSON.stringify(projected);
+	// 数据手册：白名单取原始上下文（投影会丢字段）；工程标识必须与 EDA 当前工程一致，
+	// 避免外部伪造 Context 或跨工程读取。EDA 不可用时一律不启用（对话不受影响）。
+	const question = messages.at(-1)?.content || '';
+	const datasheetRequested = wantsDatasheetReading(question);
+	const autoRead = datasheetRequested || /补绘|补全.*电路|绘制.*原理图|完整原理图/.test(question);
+	const useSheets = !params.excludeDatasheets && !/(?:不要|无需|不用|禁止|不)(?:使用|读|查|参考|调用).{0,6}(?:手册|资料|子智能体|datasheet)/i.test(question)
+		&& (autoRead || /外围|引脚|器件选型|工作条件|推荐值|电容选型|反馈电阻|电感选型/.test(question));
+	const datasheetAgentInput = buildDatasheetDeviceWhitelist(useSheets ? params.context : undefined);
+	let datasheetProjectOk = false;
+	if (datasheetAgentInput.projectId) {
+		try {
+			const resolved = await E()?.dmt_Project?.getCurrentProjectInfo?.();
+			datasheetProjectOk = String(resolved?.uuid || '') === datasheetAgentInput.projectId;
+		}
+		catch {
+			datasheetProjectOk = false;
+		}
+	}
+	const id = /资料\s*ID[：:\s]*([a-z0-9-]+)/i.exec(question)?.[1];
+	const focus = params.datasheetFocus;
+	if (id && focus?.docId === id && focus.projectId === datasheetAgentInput.projectId)
+		datasheetAgentInput.devices = [{ model: focus.model, supplierId: focus.supplierId }];
+	const datasheetReader = useSheets && datasheetProjectOk && datasheetAgentInput.devices.length
+		? await buildDatasheetScopedReader(datasheetAgentInput.projectId, datasheetAgentInput.devices, id)
+		: null;
 	const reselect = Boolean(projected?.coreReselection?.length);
+	const delegate = Boolean(datasheetReader && !autoRead && params.datasheetAgentEnabled !== false);
 	const nodeTask = Boolean((fullAccessMode || reselect) && projected?.designScope === 'selected' && projected.flowchart?.tasks?.length);
 	const importedSkills = fullAccessMode ? getUsableAiSkills(capabilities) : [];
 	const builtinSkills = getEnabledBuiltinSkills(requestedContextType, capabilities);
-	const mcpEnabled = fullAccessMode && mcpConfig.enabled;
+	const mcpEnabled = fullAccessMode && mcpConfig.enabled && !datasheetReader && !datasheetRequested;
 	const searchRoundLimits = normalizeAiSearchRoundLimits(stored.searchRoundLimits);
 	const projectName = String((params.context as any)?.project?.projectName || (params.context as any)?.projectName || '').trim();
 	const systemParts = [AI_SYSTEM_PROMPT, buildCapabilityStatusPrompt(capabilities, mcpEnabled)];
@@ -1839,6 +1880,8 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 		deviceSearch: capabilities.deviceSearch,
 		webAccess: capabilities.webAccess,
 		mcpAccess: mcpEnabled,
+		datasheetTools: Boolean(datasheetReader),
+		delegateDatasheet: delegate,
 	});
 	if (toolPrompt) {
 		systemParts.push(toolPrompt);
@@ -1850,6 +1893,8 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 			budgetLines.push(`- 元件库搜索：${limitText(searchRoundLimits.deviceSearch)}`);
 		if (capabilities.webAccess)
 			budgetLines.push(`- 联网搜索与网页读取：${limitText(searchRoundLimits.webAccess)}`);
+		if (datasheetReader)
+			budgetLines.push(`- 数据手册本地读取：${AI_TOOL_OTHER_MAX_ROUNDS} 轮 / ${AI_TOOL_OTHER_MAX_CALLS} 次（与嘉立创 MCP 共用）`);
 		if (budgetLines.length) {
 			systemParts.push(`## 搜索轮数预算
 ${budgetLines.join('\n')}
@@ -1876,6 +1921,13 @@ ${budgetLines.join('\n')}
 		systemParts.push(buildImportedSkillsPrompt(importedSkills));
 	if (contextText)
 		systemParts.push(`## 当前上下文（JSON）\n${contextText}`);
+	if (datasheetReader) {
+		systemParts.push(buildDatasheetCatalogPrompt(datasheetReader.authorized));
+	}
+	else if (datasheetRequested) {
+		systemParts.push(`## 数据手册状态
+用户提到了数据手册或参考电路，但当前工程没有已授权 Agent 读取的资料（或消息未命中电源树中的器件型号）。请明确说明未读手册、不要假装读过，也不要引用任何手册内容；可提示用户在「数据手册」面板导入 PDF 并开启「允许 Agent 读取」。`);
+	}
 	const systemContent = systemParts.join('\n\n');
 	const endpoint = chatCompletionsUrl(config.baseUrl);
 	const apiKey = String(stored.apiKey || '').trim();
@@ -1888,8 +1940,9 @@ ${budgetLines.join('\n')}
 			return { ...message, content: message.content.replace(/```power-?budget-(?:flow|schematic-action)[\s\S]*?```/gi, '（历史方案以当前节点任务书为准）') };
 		}),
 	];
+	const datasheetEvidence: DatasheetAgentEvidence[] = [];
 	const toolTrace: AiToolTrace[] = [];
-	const finalize = (content: string) => filterDisabledSchematicActionBlocks(content, capabilities, nodeTask);
+	const finalize = (content: string) => sanitizeDesignReferences(filterDisabledSchematicActionBlocks(content, capabilities, nodeTask), datasheetEvidence, useSheets && datasheetRequested);
 	let deviceSearchRounds = 0;
 	let webAccessRounds = 0;
 	let otherToolRounds = 0;
@@ -1897,12 +1950,68 @@ ${budgetLines.join('\n')}
 	let formatErrorRetries = 0;
 	let modelRound = 0;
 
+	// 独立请求限制在一次；暂停和总时限也覆盖等待响应正文的阶段。
+	let delegated = false;
+	const readWithAgent = async () => {
+		if (!datasheetReader || delegated || params.datasheetAgentEnabled === false)
+			throw new Error('本轮资料员不可用或已调用，请根据已有证据回答。');
+		delegated = true;
+		if (job)
+			pushAiProgressStep(job, { kind: 'status', text: '正在安排数据手册子智能体阅读已授权资料…' });
+		const stopped = () => Boolean(job?.cancelled || (deadlineAt !== null && Date.now() >= deadlineAt));
+		const datasheetAgent = await runDatasheetAgent({
+			reader: datasheetReader,
+			projectId: datasheetAgentInput.projectId,
+			devices: datasheetAgentInput.devices,
+			requestSummary: question.replace(/(?:https?:\/\/|file:|[a-z]:[\\/]|data:|sk-)\S+/gi, '[已省略]').slice(0, 1500),
+			requestCompletion: async (subMessages, timeoutMs) => {
+				if (!await datasheetReader.current() || stopped())
+					throw new Error('资料授权已变更或已暂停');
+				const limit = Math.min(timeoutMs, deadlineAt === null ? timeoutMs : Math.max(1, deadlineAt - Date.now()));
+				const controller = typeof AbortController === 'function' ? new AbortController() : null;
+				let timer: ReturnType<typeof setTimeout>;
+				const stop = new Promise<never>((_, reject) => {
+					const cancel = () => {
+						controller?.abort();
+						reject(new Error('已暂停或超时'));
+					};
+					timer = setTimeout(cancel, limit);
+					if (job)
+						job.cancelStream = cancel;
+				});
+				try {
+					const result = await Promise.race([stop, requestAiCompletion(clientUrl, endpoint, apiKey, config.model, subMessages, limit, controller?.signal)]);
+					return result.content;
+				}
+				finally {
+					clearTimeout(timer!);
+					if (job)
+						delete job.cancelStream;
+				}
+			},
+			isCancelled: stopped,
+			onProgress: text => pushAiProgressStep(job, { kind: 'status', text }),
+		});
+		datasheetEvidence.push(...datasheetAgent.evidence);
+		if (job) {
+			if (datasheetAgent.readSummary)
+				pushAiProgressStep(job, { kind: 'status', text: `手册子智能体${datasheetAgent.readSummary}` });
+			if (datasheetAgent.note)
+				pushAiProgressStep(job, { kind: 'status', text: `数据手册：${datasheetAgent.note}` });
+		}
+		return datasheetAgent.evidence.length
+			? buildDatasheetAgentReportMessage(datasheetAgent)
+			: `【数据手册子智能体】${datasheetAgent.note} 未获得可用报告，请按需通过授权工具核实，不要声称已核实。`;
+	};
+	if (autoRead && datasheetReader && params.datasheetAgentEnabled !== false)
+		workingMessages.push({ role: 'user', content: await readWithAgent() });
+
 	const finishNormal = (
 		content: string,
 		completion: { model?: string; usage?: unknown; reasoning?: string },
 		options: { error?: boolean } = {},
 	): AiChatResult => {
-		const visible = finalize(content);
+		const visible = [useSheets && datasheetRequested && !datasheetEvidence.length ? '本轮未取得可核验的手册引文，以下内容不能作为已核实的手册结论。' : '', finalize(content)].filter(Boolean).join('\n\n');
 		const durationMs = Math.max(0, Date.now() - startedAt);
 		const reasoning = String(job?.reasoning || completion.reasoning || '').trim();
 		if (job) {
@@ -1978,6 +2087,10 @@ ${budgetLines.join('\n')}
 			return { content: job.content, model: job.model || config.model, reasoning: job.reasoning, stopped: true, stopReason: 'user' };
 		if (deadlineAt !== null && Date.now() >= deadlineAt)
 			return { content: job?.content || '', model: job?.model || config.model, reasoning: job?.reasoning || '', stopped: true, stopReason: 'time_limit' };
+		if (datasheetReader && !await datasheetReader.current()) {
+			datasheetEvidence.length = 0;
+			return { content: '工程、资料版本或授权已变化，已停止读取。请重新发送。', model: config.model };
+		}
 		modelRound++;
 		if (job) {
 			patchAiChatJob(job, { content: '', round: modelRound, phase: 'thinking', status: '正在等待模型响应…' });
@@ -2109,6 +2222,23 @@ ${budgetLines.join('\n')}
 				mcp: mcpEnabled ? mcpConfig : null,
 				projectName,
 				confirmMcp: confirmMcpHostAction,
+				delegateDatasheet: delegate ? readWithAgent : undefined,
+				datasheetReader: datasheetReader
+					? async (docId, request) => {
+						if (!await datasheetReader.current())
+							throw new Error('工程、资料版本或授权已变化');
+						const result = await datasheetReader(docId, request);
+						const { model, supplierId, updatedAt } = datasheetReader.authorized.find(d => d.docId === docId)!.meta;
+						for (const page of result.pages) {
+							for (const source of ['text', 'figure'] as const) {
+								const quote = page[source];
+								if (quote?.trim())
+									datasheetEvidence.push({ docId, title: result.title, model, supplierId, updatedAt, page: page.page, source, quote });
+							}
+						}
+						return result;
+					}
+					: undefined,
 			});
 			toolTrace.push(trace);
 			if (job) {

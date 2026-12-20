@@ -49,6 +49,8 @@
 	let contextNode = null;
 	let selectedNodeId = null;
 	const selectedNodeIds = new Set();
+	// 启动阶段 renderInspector 会先于 EDA 联动区执行；放在文件顶部避免 pbContext 的 TDZ。
+	let pbContext = null;
 	let selectedConnectionId = null;
 	let inspectorMode = 'tree';
 	let pbNodeInfoUndoRecorded = false;
@@ -2809,7 +2811,7 @@
 	});
 
 	document.addEventListener('keydown', (event) => {
-		if (document.querySelector('#pb-check-dialog')?.open)
+		if (document.querySelector('dialog[open]'))
 			return;
 		if (event.target.closest('input, textarea, select') && event.key !== 'Escape')
 			return;
@@ -4674,8 +4676,8 @@
 
 	async function pbAiFullAccessContext(data, message) {
 		const selected = selectedNodeIds.size > 0 && !/整机|整图|全部节点|所有节点|整[个棵]电源树|绘制电源树|设计电源树|重画|增枝|减枝|移动器件|修改位号|删除导线/.test(message)
-			&& /选中节点|所选节点|本节点|当前节点|任务书|选型|补绘|生成.*电路|设计.*电路|绘制.*原理图/.test(message);
-		const briefOnly = selected || /选型|核心器件候选|设计电源树|补绘电路|完整原理图/.test(message);
+			&& /选中节点|所选节点|本节点|当前节点|任务书|选型|补绘|生成.*电路|设计.*电路|绘制.*原理图|数据手册|手册|参考电路|典型应用/.test(message);
+		const briefOnly = selected || /选型|核心器件候选|设计电源树|补绘电路|完整原理图|数据手册|参考电路/.test(message);
 		const combined = await pbAiSchematicFlowContext(data, briefOnly);
 		const referenceCases = selected ? [] : await pbAiRelevantCases(message);
 		return {
@@ -5927,7 +5929,13 @@
 		const bar = document.querySelector('#ai-design-bar');
 		if (!bar)
 			return;
-		bar.hidden = !pbAiContextAllowsSchematicEdit();
+		bar.hidden = !pbContext?.projectId;
+		const schematicEdit = pbAiContextAllowsSchematicEdit();
+		for (const id of ['ai-design-cores', 'ai-design-circuit']) {
+			const button = bar.querySelector(`#${id}`);
+			if (button)
+				button.hidden = !schematicEdit;
+		}
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
 		const scope = bar.querySelector('#ai-design-scope');
 		scope.textContent = labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '全树';
@@ -5955,6 +5963,120 @@
 			element.textContent = text;
 		parent.append(element);
 		return element;
+	}
+
+	// 数据手册面板：按选中节点优先列出整棵电源树的器件，供导入/查看/授权/读图与 AI 任务预填。
+	function pbDatasheetPanelDevices() {
+		const graph = pbGraph();
+		const ids = new Set([...selectedNodeIds, ...graph.nodes.map(node => node.id)]);
+		const devices = [];
+		const seen = new Set();
+		for (const id of ids) {
+			const node = graph.nodes.find(item => item.id === id);
+			if (!node)
+				continue;
+			const title = pbAiNodeTitle(pbNode(id)) || node.title || '';
+			const placed = node.binding?.circuit?.moduleParts;
+			for (const part of [...pbNodeCoreParts(pbNode(id)), ...(Array.isArray(placed) ? placed : [])]) {
+				const model = String(part.name || '').trim();
+				if (!model)
+					continue;
+				const supplierId = String(part.supplierId || '').trim().toUpperCase();
+				const key = `${model}\u0000${supplierId}`;
+				if (seen.has(key))
+					continue;
+				seen.add(key);
+				devices.push({ nodeId: id, nodeTitle: title, model, supplierId });
+			}
+		}
+		return devices;
+	}
+
+	let pbDatasheetFocus = null;
+	let pbDatasheetAgentEnabled;
+	function pbOpenDatasheetPanel(focus) {
+		if (!window.pbDatasheetPanel?.open || !pbContext?.projectId)
+			return notify('请先打开 EDA 工程并重新打开编辑器。');
+		const projectId = pbContext.projectId;
+		void window.pbDatasheetPanel.open({
+			projectId, focus,
+			agentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
+			onAgentChange: enabled => {
+				pbDatasheetAgentEnabled = enabled;
+				pbSaveSettings({ datasheetAgent: enabled });
+			},
+			devices: pbDatasheetPanelDevices(),
+			request: (method, params, timeout) => pbRequest(method, params, timeout),
+			notify: (message) => notify(message),
+			confirm: (message, title, confirmText, cancelText) => pbConfirmAction(message, title, confirmText, cancelText),
+			onAsk: (draft, target) => {
+				if (projectId !== pbContext?.projectId)
+					return notify('工程已切换，请重新选择资料。');
+				pbDatasheetFocus = { ...target, projectId };
+				if (target?.nodeId && pbNode(target.nodeId))
+					updateSelection(pbNode(target.nodeId));
+				pbAiPrefillAssistantDraft(draft);
+			},
+		}).catch(error => notify(`无法打开数据手册：${error.message}`));
+	}
+
+	// 预填不自动发送，也不改变当前用户选择的权限模式。
+	async function pbAiPrefillAssistantDraft(draft) {
+		if (aiPanel.hidden)
+			await pbToggleAiPanel();
+		const input = document.querySelector('#chat-input');
+		if (input) {
+			input.value = [draft, input.value.trim()].filter(Boolean).join('\n');
+			input.focus();
+		}
+	}
+
+	// 设计依据：只展示主机侧校验过的资料出处；打开数据手册面板对应页供人工复核。
+	function pbAiDesignReferences(row, node) {
+		const primary = Array.isArray(row?.parts) ? row.parts.find(part => part?.role === 'primary') : null;
+		const model = String(primary?.name || node?.coreComponent || '').split(';')[0].trim();
+		const supplierId = String(primary?.supplierId || node?.supplierId || '').split(';')[0].trim().toUpperCase();
+		if (!Array.isArray(row?.references))
+			return [];
+		const seen = new Set();
+		const references = [];
+		for (const item of row.references.slice(0, 12)) {
+			if (!item || typeof item !== 'object')
+				continue;
+			const docId = String(item.docId || '').trim();
+			const page = Number(item.page);
+			const quote = String(item.quote || '').replace(/\s+/g, ' ').trim();
+			if (!docId || !Number.isInteger(page) || page < 1 || page > 1500 || !quote || quote.length > 400)
+				continue;
+			const key = `${docId}\u0000${page}`;
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			references.push({
+				docId,
+				page,
+				source: item.source === 'figure' ? 'figure' : 'text',
+				quote: quote.slice(0, 160),
+				title: String(item.title || '').slice(0, 256),
+				model: item.model || model,
+				supplierId: item.supplierId || supplierId,
+				updatedAt: item.updatedAt,
+			});
+		}
+		return references;
+	}
+
+	function pbShowDesignReferences(parent, references) {
+		if (!references.length)
+			return;
+		const refs = pbDesignElement(parent, 'div', '', 'ai-design-references');
+		pbDesignElement(refs, 'b', `设计依据 · ${references.length} 条（点击复核原页）`);
+		for (const item of references) {
+			const text = `${item.title || item.docId} · 第 ${item.page} 页${item.source === 'figure' ? '（读图摘要）' : '（正文）'}：${item.quote}`;
+			const button = pbDesignElement(refs, 'button', text, 'ai-design-reference');
+			button.type = 'button';
+			button.addEventListener('click', () => pbOpenDatasheetPanel(item));
+		}
 	}
 
 	async function pbShowDesignBrief() {
@@ -6064,6 +6186,7 @@
 					const details = pbDesignElement(card, 'details');
 					pbDesignElement(details, 'summary', `${node.title} · ${row.parts.length} 件 / ${row.nets.length} 个网络`);
 					pbDesignElement(details, 'small', [...row.parts.map(p => `${p.id} · ${p.name} / ${p.supplierId}`), ...row.nets.map(n => `${n.name}：${n.pins.join('、')}`)].join('\n'));
+					pbShowDesignReferences(card, pbAiDesignReferences(row, node));
 				}
 				if (!groundInputs.has(node.id) && !node.binding?.gndNet) {
 					const candidates = pbNodeLocationNetworks(pbNode(node.id));
@@ -8539,6 +8662,8 @@
 			generation.pollTimer = window.setTimeout(() => void pbAiPollGeneration(generation), 100);
 			generation.requestStarted = true;
 			const result = await pbRequest('aiChat', {
+				datasheetAgentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
+				datasheetFocus: pbDatasheetFocus?.projectId === projectId ? pbDatasheetFocus : undefined,
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
 				mode: contextType === 'agentFlow' || contextType === 'fullAccess' ? 'agent' : 'assistant',
@@ -8703,6 +8828,7 @@
 	}
 
 	document.querySelector('#ai-design-brief')?.addEventListener('click', () => void pbShowDesignBrief());
+	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => pbOpenDatasheetPanel());
 	for (const phase of ['cores', 'circuit']) {
 		document.querySelector(`#ai-design-${phase}`)?.addEventListener('click', () => {
 			const input = document.querySelector('#chat-input');
@@ -8810,7 +8936,6 @@
 	const pbLogs = [];
 	let pbSeq = 0;
 	let pbSelectedId = null;
-	let pbContext = null;
 	let pbActiveContextKey = '';
 	let pbBindingValidationTimer = 0;
 	let pbBindingValidationRunning = false;
@@ -11068,6 +11193,8 @@
 		else {
 			info.textContent = '未关联：在原理图里选中一段电路或矩形框后点「读取 EDA 当前选区」';
 		}
+		if (circuit?.designReferences && circuit.projectId === pbContext?.projectId)
+			pbShowDesignReferences(info, pbAiDesignReferences({ parts: circuit.moduleParts, references: circuit.designReferences }));
 		pbRenderCircuitPreview(circuit);
 		pbRenderNodeBindingStatus();
 	}

@@ -1,4 +1,5 @@
 """Headless integration test: real editor, mocked parent bridge, no EDA or network writes."""
+import base64
 import html
 import http.server
 import json
@@ -11,8 +12,40 @@ import threading
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def make_minimal_pdf():
+    """Build a byte-accurate two-page PDF with Helvetica text, no third-party deps."""
+    stream1 = b'BT /F1 18 Tf 20 320 Td (Typical Application VIN) Tj ET'
+    stream2 = b'BT /F1 18 Tf 20 320 Td (Pin 1 FB) Tj ET'
+    body = bytearray(b'%PDF-1.4\n')
+    offsets = {}
+
+    def emit(num, data):
+        offsets[num] = len(body)
+        body.extend(f'{num} 0 obj\n'.encode())
+        body.extend(data)
+        body.extend(b'\nendobj\n')
+
+    emit(1, b'<< /Type /Catalog /Pages 2 0 R >>')
+    emit(2, b'<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>')
+    emit(3, b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>')
+    emit(4, b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>')
+    emit(5, b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+    emit(6, b'<< /Length ' + str(len(stream1)).encode() + b' >>\nstream\n' + stream1 + b'\nendstream')
+    emit(7, b'<< /Length ' + str(len(stream2)).encode() + b' >>\nstream\n' + stream2 + b'\nendstream')
+    xref = len(body)
+    body.extend(b'xref\n0 8\n0000000000 65535 f \n')
+    for num in range(1, 8):
+        body.extend(f'{offsets[num]:010d} 00000 n \n'.encode())
+    body.extend(f'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+    return base64.b64encode(bytes(body)).decode('ascii')
+
+
+PDF_B64 = make_minimal_pdf()
 PAGE = r'''<!doctype html><meta charset="utf-8"><pre id="results"></pre><iframe width="1420" height="920"></iframe><script>
 const page = {projectId:'p',projectName:'test',boardName:'A',schematicUuid:'s',schematicName:'S',pageUuid:'pg',pageName:'P1'};
+const PDF_B64='__PDF_B64__';
 const choices = [{nodeId:'mcu',id:'core',label:'主控',options:[{name:'MCU1',supplierId:'C1'},{name:'MCU2',supplierId:'C2',reason:'低功耗'}]}];
 choices.push({nodeId:'src',id:'core',label:'输入控制器',options:[{name:'INPUT',supplierId:'C4'}]},
  {nodeId:'src',id:'mos',label:'外置MOS',options:[{name:'MOS',supplierId:'C5'}]});
@@ -28,6 +61,28 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
 const calls=[],chats=[],snapshots=[],checks=[],locations=[];let confirmed=false,reads=0;
+const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
+const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
+ if(p.projectId!=='p')throw Error('missing project scope');
+ if(p.action==='search')return {results:[{title:'候选',url:'https://example.org/tps.pdf',snippet:'测试'}]};
+ const list=()=>[...dsDocs.keys()].filter(k=>k.startsWith(key+'\u0000')).map(k=>{const v=dsDocs.get(k),fig=dsFigures.get(k)||{};return {...v,figurePages:Object.keys(fig).map(Number)}});
+ if(p.action==='list')return list();
+ if(p.action==='save'){const id=p.id||('doc-'+dsDocs.size);const meta={id,title:p.title,pageCount:p.pages.length,readablePages:p.pages.filter(t=>String(t).trim()).length,allowAi:p.allowAi===true,updatedAt:new Date().toISOString(),figurePages:[],sizeBytes:Math.round(p.base64.length*3/4),indexedChars:p.pages.join('').length,source:p.url?'url':'local',url:p.url,revision:p.revision};dsDocs.set(key+'\u0000'+id,{...meta,pages:p.pages,base64:p.base64});dsSaved.push(meta);return meta;}
+ if(p.action==='pdf'){const v=dsDocs.get(key+'\u0000'+p.id);return v?v.base64:'';}
+ if(p.action==='access'){const k=key+'\u0000'+p.id,v=dsDocs.get(k);v.allowAi=p.allowAi===true;dsAccess.push({id:p.id,allowAi:p.allowAi});return {...v,allowAi:v.allowAi};}
+ if(p.action==='delete'){dsDocs.delete(key+'\u0000'+p.id);return true;}
+ if(p.action==='download')return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
+ if(p.action==='visionConfig')return dsVision;
+ if(p.action==='saveVisionConfig'){dsVision={baseUrl:p.baseUrl||'',model:p.model||'',configured:false,hasApiKey:false};return dsVision;}
+ if(p.action==='figure'){sentPages.push(p);const k=key+'\u0000'+p.id,fig=dsFigures.get(k)||{},summary='典型应用电路 VIN→VOUT';fig[p.page]=summary;dsFigures.set(k,fig);return {summary,meta:list().find(m=>m.id===p.id)};}
+ if(p.action==='query'){const v=dsDocs.get(key+'\u0000'+p.id);if(!v)return {id:p.id,title:'',pageCount:0,pages:[]};
+  const tool=p.request&&p.request.tool;
+  if(tool==='readDatasheetFigure')return {pages:[{page:p.request.page,figure:dsFigures.get(key+'\u0000'+p.id)?.[p.request.page]}]};
+  if(tool==='searchDatasheetContent')return {pages:v.pages.map((text,i)=>({page:i+1,text})).filter(r=>r.text.includes(p.request.keywords[0]))};
+  if(tool==='readDatasheet')return {id:p.id,title:v.title,pageCount:v.pageCount,pages:v.pages.slice(0,3).map((t,i)=>({page:i+1,text:String(t).slice(0,1400),source:String(t).trim()?'text':'none'})),note:''};
+  if(tool==='getDeviceKnowledge'){const items=[];v.pages.forEach((t,i)=>{if(/typical/i.test(String(t)))items.push({topic:'典型应用',page:i+1,text:String(t),source:'text'});});return {id:p.id,title:v.title,pageCount:v.pageCount,pages:items.map(i=>({page:i.page,text:i.text,source:'text'})),knowledge:items,note:'以下为原文节选'};}
+  return {id:p.id,title:v.title,pageCount:v.pageCount,pages:[],note:'no match'};}
+ return {};};
 const clone=x=>JSON.parse(JSON.stringify(x));
 window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
@@ -44,6 +99,7 @@ window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
+ case 'datasheet':return dsHost(p);
  case 'applyNodeCircuits':{
   calls.push(clone(p));const full=p.phase==='circuit';
   return {warnings:[],modules:p.modules.map(m=>{
@@ -107,9 +163,57 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  set(fresh.querySelectorAll('select')[2],'skip');mode(fresh,'cores').click();await wait(()=>calls.length===3&&src().binding.circuit&&node().binding.circuit,'joint apply after tree-only');
  check(calls[2].modules.length===2&&src().binding.circuit.moduleParts.length===1&&src().binding.circuit.moduleParts[0].supplierId==='C4'&&node().binding.primitiveId==='p0','two distinct nodes bound');
  check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
+ // 0.14.0 数据手册面板
+ q('#ai-design-datasheets').click();await sleep(250);
+ const dsDlg=q('#pb-datasheet-dialog');check(dsDlg&&dsDlg.open,'datasheet dialog opens');
+ const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options');
+ const dsDev=q('#pb-ds-device');dsDev.value=dsDevOpts.find(o=>o.value.includes('STM32G474CBT6')).value;dsDev.dispatchEvent(new w.Event('change'));await sleep(250);
+ check(q('#pb-ds-notice').textContent.includes('还没有保存的资料'),'empty datasheet notice');
+ q('#pb-ds-auto-search').click();await wait(()=>q('#pb-ds-candidates button'),'candidates');q('#pb-ds-candidates button').click();
+ check(q('#pb-ds-url').value==='https://example.org/tps.pdf'&&!dsSaved.length,'search must not import');
+ q('#pb-ds-url').value='';q('#pb-ds-revision').value='Rev.A';
+ if(__PACKAGED__){
+  // Chromium --dump-dom can advance virtual timers without painting another iframe frame.
+  // Give PDF.js a deterministic animation clock, keeping its real parser and canvas renderer.
+  w.requestAnimationFrame=fn=>w.setTimeout(()=>fn(w.performance.now()),16);w.cancelAnimationFrame=id=>w.clearTimeout(id);
+  const dt=new w.DataTransfer();dt.items.add(new w.File([Uint8Array.from(atob(PDF_B64),c=>c.charCodeAt(0))],'tps.pdf',{type:'application/pdf'}));
+  const dsFile=q('#pb-ds-file');dsFile.files=dt.files;dsFile.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait(()=>dsSaved.length===1,'datasheet import saved');
+  check(dsSaved[0].allowAi===false&&dsSaved[0].pageCount===2&&dsSaved[0].title==='tps.pdf','default no AI, parsed 2 pages');
+  await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view');
+  check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('Rev.A')&&q('#pb-ds-ai-ask').disabled,'doc meta');
+  await wait(()=>!q('#pb-ds-page-img').hidden,'page render');
+  await wait(()=>q('#pb-ds-text').textContent.includes('Typical'),'page text');
+  q('#pb-ds-knowledge').click();await wait(()=>q('#pb-ds-hits').textContent.includes('典型应用'),'knowledge hits');
+  q('#pb-ds-search').value='VIN';q('#pb-ds-search-btn').click();await wait(()=>q('#pb-ds-hits').textContent.includes('第 1 页'),'search hit');
+  q('#pb-ds-next').click();await wait(()=>q('#pb-ds-text').textContent.includes('Pin 1 FB')&&!q('#pb-ds-page-img').hidden,'next page');
+  dsVision={configured:true,baseUrl:'https://vision.test',model:'mock-vision',hasApiKey:true};
+  confirmed=false;q('#pb-ds-analyze').click();await sleep(200);check(!sentPages.length,'cancel must not send');
+  confirmed=true;q('#pb-ds-analyze').click();await wait(()=>sentPages.length,'single figure request');
+  check(sentPages.length===1&&sentPages[0].page===2&&sentPages[0].image.startsWith('data:image/jpeg;base64,')&&sentPages[0].updatedAt===dsSaved[0].updatedAt&&sentPages[0].visionModel==='mock-vision','page consent scope');
+  q('#pb-ds-prev').click();await wait(()=>q('#pb-ds-figure').hidden,'old figure cleared');q('#pb-ds-next').click();await wait(()=>q('#pb-ds-figure').textContent.includes('VIN→VOUT'),'saved summary');
+  q('#pb-ds-back').click();
+  await wait(()=>q('#pb-ds-docs .pb-ds-allow input'),'allow toggle');q('#pb-ds-docs .pb-ds-allow input').click();
+  await wait(()=>dsAccess.length===1,'access call');check(dsAccess[0].allowAi===true,'allowAi on');
+  const ask=()=>[...doc.querySelectorAll('.pb-ds-card-actions button')].find(b=>b.textContent==='AI 分析');
+  await wait(()=>ask()?.matches(':enabled'),'authorized analysis');q('#pb-ds-agent-enabled').click();ask().click();await wait(()=>!dsDlg.open,'close after draft');
+  check(w.getComputedStyle(dsDlg).display==='none','closed dialog remains visible');
+  check(q('#chat-input').value.includes('资料ID doc-0')&&!q('#chat-input').value.includes('tps.pdf'),'AI draft: '+q('#chat-input').value);
+  const ref={docId:'doc-0',page:2,quote:'典型应用电路 VIN→VOUT',source:'figure',model:'STM32G474CBT6',supplierId:'C474'};
+  replies.push(['schematic-action',{...circuit,modules:[{...modulePlan,references:[ref]}]}]);send(q('#chat-input').value);
+  await wait(()=>q('.ai-design-reference'),'citation');check(chats.at(-1).datasheetAgentEnabled===false&&chats.at(-1).datasheetFocus.docId==='doc-0','agent setting or focus');
+  q('.ai-design-reference').click();await wait(()=>dsDlg.open&&!q('#pb-ds-doc-view').hidden&&q('#pb-ds-page-input').value==='2'&&q('#pb-ds-text').textContent.includes('Pin 1 FB'),'open original page');
+  q('#pb-ds-close').click();res.realPdf='2 pages, search, consent, JPEG, authorization, draft, citation';
+ }
+ else{
+  q('#pb-ds-vision-config').click();await sleep(150);
+  const dsVisionDlg=q('#pb-ds-vision-dialog');check(dsVisionDlg&&dsVisionDlg.open&&dsVisionDlg.textContent.includes('尚未配置'),'vision config dialog');
+  q('#pb-ds-vision-cancel').click();q('#pb-ds-close').click();
+ }
  res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS'];
-}catch(e){res.error=String(e.stack||e);res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-600)}document.querySelector('#results').textContent=JSON.stringify(res)})();
+}catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
+PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -117,7 +221,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/':
             body, mime = PAGE.encode(), 'text/html'
-        elif path in ('/iframe/index.html', '/iframe/editor.js', '/iframe/editor.css', '/iframe/markdown-it.min.js', '/images/logo.png'):
+        elif path in ('/iframe/index.html', '/iframe/editor.js', '/iframe/editor.css', '/iframe/markdown-it.min.js',
+                      '/iframe/pdf-reader.js', '/iframe/datasheet-panel.js', '/images/logo.png'):
             if os.environ.get('PB_PACKAGE'):
                 with zipfile.ZipFile(os.environ['PB_PACKAGE']) as archive:
                     body = archive.read(path[1:])
@@ -151,3 +256,5 @@ if __name__ == '__main__':
         result = json.loads(html.unescape(match.group(1)))
         print(result)
         assert result.get('ok')
+        if os.environ.get('PB_PACKAGE'):
+            assert result.get('realPdf')

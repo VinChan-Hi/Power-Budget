@@ -84,6 +84,18 @@ export interface FlowModuleNet {
 	kind?: string;
 }
 
+/** 数据手册资料出处（宿主按本次会话证据白名单校验后写入电路绑定，供回看与复核）。 */
+export interface DesignReference {
+	model?: string;
+	supplierId?: string;
+	updatedAt?: string;
+	docId: string;
+	page: number;
+	source: 'text' | 'figure';
+	quote: string;
+	title?: string;
+}
+
 export interface CircuitCheckIssue {
 	severity: 'error' | 'warning' | 'unknown';
 	message: string;
@@ -129,6 +141,8 @@ export interface FlowCircuitBinding {
 	boardName?: string;
 	/** 用户已确认可接受的缺失位号；确认后这些缺件不再自动标记为不通过 */
 	acceptedMissingDesignators?: string[];
+	/** 本次方案的数据手册出处（docId+PDF 页码+原文短引）；仅记录已校验条目 */
+	designReferences?: DesignReference[];
 	/** 所属图页 UUID（新数据包含；旧数据可能只有名称） */
 	pageUuid?: string;
 	pageName?: string;
