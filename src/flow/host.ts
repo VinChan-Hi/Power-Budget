@@ -13,6 +13,7 @@ import {
 	analyzeAiSkill,
 	cancelAiChatGeneration,
 	chatWithAi,
+	completeDesignReview,
 	confirmAiSkill,
 	disableAiSkill,
 	getAiCapabilities,
@@ -26,11 +27,13 @@ import {
 	saveAiConfig,
 	saveAiHistory,
 	saveAiSkills,
+	setAiSkillScope,
 } from './ai';
 import { checkNodeCircuits } from './circuit-check';
 import { invokeDatasheetHost } from './datasheet-host';
 import { verifyPlanSources } from './datasheets';
-import { validateDesignPlan } from './design-plan';
+import { validateDesignPlan, validatePortBindings } from './design-plan';
+import { designReview, recordDesignBlock } from './design-review';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -52,6 +55,7 @@ import {
 } from './engine';
 import { applyNodeCircuits } from './node-circuit';
 import { exportFlowchartPdf } from './pdf';
+import { reconcileBinding } from './reconcile-binding';
 import { listFlowSamples } from './samples';
 import { buildPowerTreeIR } from './semantic';
 import {
@@ -474,6 +478,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		case 'aiSaveSkills':
 			return saveAiSkills(params ?? {});
 
+		case 'aiSetSkillScope':
+			return setAiSkillScope(params ?? {});
+
 		case 'aiAnalyzeSkill':
 			return analyzeAiSkill(params ?? {});
 
@@ -500,6 +507,13 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'designBrief':
 			return buildPowerTreeIR(params?.graph, params?.selectedNodeIds, params?.calcById);
+		case 'designReview':
+			return designReview({ ...params, schematicRead: getAiCapabilities().schematicRead }, completeDesignReview);
+		case 'validatePorts':
+			validatePortBindings(params?.graph);
+			return true;
+		case 'reconcileBinding':
+			return reconcileBinding(params?.graph, params?.nodeId, params?.context, params?.choice);
 		case 'checkNodeCircuits': {
 			const target = params?.context;
 			if (!target?.projectId || !target.pageUuid || !Array.isArray(params?.nodes) || !params.nodes.length || params.nodes.length > 40)
@@ -520,9 +534,19 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			const target = params.context;
 			if (!target || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
 				throw new Error('当前工程或图页与确认目标不一致，请重新确认');
-			validateDesignPlan(params.graph, params.modules, params.phase);
-			await verifyPlanSources(current.projectId, params.modules);
-			return applyNodeCircuits(params.graph, params.modules, current, params.phase);
+			try {
+				validateDesignPlan(params.graph, params.modules, params.phase, params.selectedNodeIds);
+				await verifyPlanSources(current.projectId, params.modules);
+				return await applyNodeCircuits(params.graph, params.modules, current, params.phase);
+			}
+			catch (error) {
+				if (Array.isArray(params.modules) && params.graph?.nodes && params.modules.length <= 40) {
+					const ids = params.modules.map((m: any) => m?.nodeId).filter(Boolean);
+					if (ids.length)
+						await recordDesignBlock(params.graph, ids, current, String((error as Error)?.message || error)).catch(() => {});
+				}
+				throw error;
+			}
 		}
 
 		case 'readSchematicSnapshot':

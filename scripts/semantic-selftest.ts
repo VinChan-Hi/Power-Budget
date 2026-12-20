@@ -155,4 +155,35 @@ const ambiguous = buildPowerTreeIR(graph, ['other']);
 assert(ambiguous.signals.every(s => !s.netPrefix));
 assert(ambiguous.warnings.some(w => w.includes('信号接口无法消歧')));
 assert(ambiguous.tasks[0].unresolved.some(w => w.includes('信号接口无法消歧')));
+const battery: FlowGraph = {
+	nodes: [
+		{ ...node('jack', 'positive'), binding: { pairedNegativeId: 'neg', gndNet: 'BAT_NEG', pinOut: 'A1', pinGnd: 'B1' } },
+		{ ...node('charger', 'convert'), binding: { gndNet: 'PGND', returnNet: 'bat_neg', designNotes: '保留输入分流检测' } },
+		{ ...node('neg', 'negative'), binding: { portOnly: true } },
+	],
+	edges: [{ from: 'jack', to: 'charger' }, { from: 'charger', to: 'neg' }],
+};
+const charger = buildPowerTreeIR(battery, ['charger']).tasks[0];
+assert.deepEqual(charger.ports.inputReturn, { peerId: 'jack', net: 'BAT_NEG' });
+assert.deepEqual(charger.ports.returns, [{ from: 'charger', to: 'neg' }]);
+assert.equal(charger.ports.ground.net, 'PGND');
+assert.equal(charger.node.binding?.designNotes, '保留输入分流检测');
+const negOnly = buildPowerTreeIR(battery, ['neg']);
+assert.equal(negOnly.tasks.length, 1);
+assert.equal(negOnly.tasks[0].nodeId, 'neg');
+assert.equal(negOnly.tasks[0].node.pairedPositiveId, 'jack');
+assert.equal(negOnly.tasks[0].node.binding?.portOnly, true);
+assert.equal(negOnly.tasks[0].ports.ground.net, 'BAT_NEG');
+assert.equal(negOnly.tasks[0].ports.inputReturn, null);
+assert.equal(negOnly.tasks[0].parts.length, 0);
+assert(!negOnly.tasks[0].unresolved.some(w => w.includes('选型')));
+assert(!battery.nodes[2].binding?.gndNet, 'paired ground is projected, not duplicated on the secondary');
+noGeometry(negOnly);
+battery.nodes[1].binding!.returnNet = 'PGND';
+const badReturn = buildPowerTreeIR(battery, ['charger']);
+assert.equal(badReturn.tasks[0].ports.inputReturn, null);
+assert(badReturn.tasks[0].unresolved.some(w => w.includes('输入回流')));
+assert(badReturn.portIssues.length);
+delete battery.nodes[1].binding!.returnNet;
+assert.equal(buildPowerTreeIR(battery, ['charger']).tasks[0].ports.inputReturn, null, '预算回流不能推导实际回流网络');
 console.log('semantic selftest ok: 7 samples, power/return, ground conflicts, multi-input, stable rails and signals, module summary');

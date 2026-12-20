@@ -1,13 +1,14 @@
 import type { DesignReference, DeviceSummary, FlowCircuitBinding, FlowGraph, FlowModuleNet, FlowModulePart, FlowNode, SchematicContext } from './types';
 import { circuitLayout, circuitPadding as pad } from './circuit-layout';
 import { routeCircuit } from './circuit-router';
+import { reviewDrawing, unknownDrawingReview } from './drawing-review';
 import { getContext, readSchematicPageGeometry, searchDevices } from './engine';
 
 export interface NodeCircuitPlan {
 	nodeId: string;
-	template?: 'auto' | 'ldo' | 'buck' | 'mcu' | 'generic';
+	template?: 'auto' | 'ldo' | 'buck' | 'buckboost' | 'protection' | 'mcu' | 'generic';
 	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string; function?: string }>;
-	nets?: Array<{ name: string; pins: string[]; kind?: 'power' | 'ground' | 'signal' | 'local' }>;
+	nets?: Array<{ name: string; pins: string[]; kind?: 'power' | 'ground' | 'return' | 'signal' | 'local' }>;
 	/** 数据手册出处：只接受形状合法的条目，docId 仅允许 [a-z0-9-]，quote 截断到 400 字符。 */
 	references?: DesignReference[];
 }
@@ -180,7 +181,7 @@ function normalizeNets(plan: NodeCircuitPlan, ctx: SchematicContext): FlowModule
 		const kind = raw.kind || 'local';
 		let name = upper(raw.name);
 		const baseName = name.startsWith(prefix) ? name.slice(prefix.length) : name;
-		check(['power', 'ground', 'local', 'signal'].includes(kind) && /^[A-Z0-9_+./-]{1,64}$/.test(baseName), `网络 ${name} 类型或名称非法`);
+		check(['power', 'ground', 'return', 'local', 'signal'].includes(kind) && /^[A-Z0-9_+./-]{1,64}$/.test(baseName), `网络 ${name} 类型或名称非法`);
 		if (kind === 'local' && !name.startsWith(prefix)) {
 			check(!name.startsWith('PBLOCAL_'), `禁止借用其它模块局部网络：${name}`);
 			name = prefix + name;
@@ -194,6 +195,36 @@ function normalizeNets(plan: NodeCircuitPlan, ctx: SchematicContext): FlowModule
 		}
 		return { name, kind, pins: [...raw.pins] };
 	});
+}
+
+// 接口语义由 design-plan 校验；这里只认实际符号中的编号，不用引脚名称、顺序或猜测的脚号。
+function checkConnector(node: FlowNode, part: Part, nets: FlowModuleNet[]) {
+	const binding = node.binding;
+	if (!binding?.pairedNegativeId || part.role !== 'primary')
+		return;
+	const plus = binding.pinOut?.trim();
+	const minus = binding.pinGnd?.trim();
+	check(plus && minus && upper(plus) !== upper(minus), `${node.title} 共享连接器需要两个不同的正负引脚编号`);
+	const pair = [plus, minus].map((number) => {
+		const pins = part.pins.filter(p => String(p.pinNumber ?? '') === number);
+		check(pins.length === 1, `${node.title} 共享连接器 ${part.id}.${number} 未对应唯一实际引脚`);
+		return pins[0];
+	});
+	check(pair[0].x !== pair[1].x || pair[0].y !== pair[1].y, `${node.title} 共享连接器正负引脚连接点重合`);
+	if (nets.length) {
+		const powered = nets.some(n => n.kind === 'power' && n.pins.includes(`${part.id}.${plus}`));
+		const grounded = nets.some(n => n.kind === 'ground' && n.name === upper(binding.gndNet) && n.pins.includes(`${part.id}.${minus}`));
+		check(powered && grounded, `${node.title} 共享连接器正负脚与电源、回流网络不符`);
+	}
+}
+
+function checkReturn(node: FlowNode, nets: FlowModuleNet[]) {
+	const name = upper(node.binding?.returnNet);
+	const returns = nets.filter(n => n.kind === 'return');
+	if (!name && !returns.length)
+		return;
+	check(name && returns.length === 1 && returns[0].name === name && name !== upper(node.binding?.gndNet)
+		&& nets.some(n => n.kind === 'ground' && n.name !== name), `${node.title} 独立回流必须使用已声明的 returnNet 且与本地参考地分离`);
 }
 
 async function resolve(part: NodeCircuitPlan['parts'][number]): Promise<DeviceSummary> {
@@ -443,12 +474,18 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 	for (const plan of plans) {
 		const node = graph.nodes.find(n => n.id === plan.nodeId);
 		check(node && !jobs.some(j => j.node.id === node.id), `节点 ${plan.nodeId} 不存在或重复`);
+		check(node.role !== 'negative' && node.role !== 'ground' && !node.binding?.portOnly, `${node.title} 是网络端口，不单独放件`);
+		const negative = node.binding?.pairedNegativeId?.trim();
+		if (negative) {
+			check(node.role === 'positive' && graph.nodes.some(n => n.id === negative && n.role === 'negative')
+				&& !graph.nodes.some(n => n !== node && n.binding?.pairedNegativeId?.trim() === negative), `${node.title} 需要唯一配对的负极`);
+		}
 		const old = node.binding?.circuit;
 		check(!old || ((!old.projectId || old.projectId === ctx.projectId) && (!old.schematicUuid || old.schematicUuid === ctx.schematicUuid)
 			&& (!old.pageUuid || old.pageUuid === ctx.pageUuid) && (!old.pageName || old.pageName === ctx.pageName)), `${node.title} 绑定在别的工程或图页`);
 		if (old?.primitiveIds?.length && !old.moduleParts?.length)
 			check(old.primitiveIds.length === 1 && old.primitiveIds[0] === node.binding?.primitiveId && !old.frames?.length, `${node.title} 已关联手工电路，未覆盖`);
-		check(plan.template === undefined || ['auto', 'ldo', 'buck', 'mcu', 'generic'].includes(plan.template), `${node.title} 布局模板无效`);
+		check(plan.template === undefined || ['auto', 'ldo', 'buck', 'buckboost', 'protection', 'mcu', 'generic'].includes(plan.template), `${node.title} 布局模板无效`);
 		check(Array.isArray(plan.parts) && plan.parts.filter(p => p.role === 'primary').length === 1, `${node.title} 要求唯一主件`);
 		check(!old?.moduleParts?.some(p => !plan.parts.some(s => s.id === p.id && s.role === p.role && upper(s.supplierId) === upper(p.supplierId))), `${node.title} 不能移除或替换已有模块器件`);
 		const parts: Part[] = [];
@@ -464,6 +501,9 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		}
 		const nets = normalizeNets(plan, ctx);
 		check(phase === 'circuit' ? nets.length > 0 : nets.length === 0, `${node.title} 网络与请求阶段不符`);
+		checkConnector(node, parts.find(p => p.role === 'primary')!, nets);
+		if (phase === 'circuit')
+			checkReturn(node, nets);
 		for (const net of nets.filter(n => n.kind === 'local')) {
 			check(!localNames.has(net.name) && !page.wires.some(w => w.net === net.name && !old?.primitiveIds.includes(w.id)), `${net.name} 与已有局部网冲突`);
 			localNames.add(net.name);
@@ -558,6 +598,7 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 		recordPart(result, p);
 		check(p.designator && !p.designator.includes('?'), `${p.id} 未获得确定位号`);
 		p.pins = await readPins(ctx, p.primitiveId);
+		checkConnector(node, p, job.nets);
 		check(p.pins.every(pin => inside(point(pin), expand(p.box, 1))), `${p.id} 实际引脚超出预期符号外框，未继续布线`);
 	}
 	// 只有读回真实引脚几何且每根短线都能安全落笔后，才尝试桥接；已有接线只作障碍。
@@ -594,6 +635,7 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 			recordNet(circuit, { ...line, ref });
 		circuit.routing![line.direct ? 'direct' : 'stubs']++;
 	}
+	circuit.drawingReview = reviewDrawing({ frame, sheet: page.sheet, parts, nets: job.nets, lines, reused: circuit.routing!.reused });
 	result.complete = true;
 	circuit.moduleComplete = phase === 'circuit';
 }
@@ -622,8 +664,10 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 				results.push(job.result);
 			}
 			catch (err) {
-				if (job.result.parts.length)
+				if (job.result.parts.length) {
+					job.result.circuit.drawingReview = unknownDrawingReview('写入未完成，请先核对图页后再补绘。');
 					results.push(job.result);
+				}
 				warnings.push(`${job.node.title} 未完成，已停止后续模块：${text(err)}。已写入的图元保留，请核对。`);
 				break;
 			}
@@ -645,8 +689,10 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 			if (barrier.status === 'fulfilled')
 				continue;
 			warnings.push(`写入后未能确认同步：${text(barrier.reason)}，请核对图页后再继续`);
-			for (const r of results)
+			for (const r of results) {
 				r.complete = r.circuit.moduleComplete = false;
+				r.circuit.drawingReview = unknownDrawingReview('写入后未确认同步，请核对实际图页。');
+			}
 		}
 		return { modules: results, warnings };
 	}

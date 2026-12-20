@@ -40,8 +40,34 @@ for (const p of mcu.parts) {
 const generic = build(['unknown']);
 assert.equal(generic.layout.template, 'generic');
 assert.equal(circuitLayout({ ...node, description: '降压转换器' }, generic.plan).template, 'buck');
-for (const title of ['升降压 1-12V', 'Buck-Boost', '升压电路', 'TPS55288'])
+for (const title of ['升降压 1-12V', 'Buck-Boost', '升压电路', '反激', 'Flyback', 'SEPIC'])
 	assert.equal(circuitLayout({ ...node, title }, buck.plan).template, 'generic');
+for (const title of ['TPS55288', 'LM5176', '四开关升降压', '4-switch buck-boost', '四管降升压'])
+	assert.equal(circuitLayout({ ...node, title }, buck.plan).template, 'buckboost');
+for (const title of ['电池输入防反接（下游 Buck）', '共模电感滤波', 'Reverse polarity protection', 'Input filter'])
+	assert.equal(circuitLayout({ ...node, title }, buck.plan).template, 'protection');
+const filter = build(['']);
+filter.plan.parts[0].prefix = 'L';
+filter.plan.parts[0].name = '共模扼流圈';
+assert.equal(circuitLayout(node, filter.plan).template, 'protection');
+filter.plan.parts[0].function = 'inductor';
+assert.equal(circuitLayout(node, filter.plan).template, 'protection');
+assert.equal(circuitLayout({ ...node, description: '防反接后进入 Buck' }, filter.plan).template, 'protection');
+assert.equal(circuitLayout(node, { ...filter.plan, template: 'generic' }).template, 'generic');
+const front = build(['outputCap', 'commonModeChoke', 'gate', 'tvs', 'fuse', 'connector', 'inputCap']);
+assert.equal(front.layout.template, 'protection');
+assert(front.layout.locate(frame, [], front.parts));
+const [out, cmc, gate, tvs, fuse, connector, bypass] = front.parts.map(p => p.anchor);
+assert(connector.x < fuse.x && fuse.x < 0 && cmc.x > 0 && cmc.x < out.x);
+assert(tvs.x === fuse.x && tvs.y < 0 && gate.y < 0 && bypass.y > 0);
+const bridge = build(['inputHigh', 'inputLow', 'outputHigh', 'outputLow', 'inputBoot', 'outputBoot', 'inductor', 'feedback', 'sense', 'compensation', 'cin', 'cout']);
+assert.equal(bridge.layout.template, 'buckboost');
+const large = { ...frame, minY: -400, maxY: 400 };
+assert(bridge.layout.locate(large, [], bridge.parts));
+const [ih, il, oh, ol, ib, ob, inductor, feedback, sense, comp, bIn, bOut] = bridge.parts.map(p => p.anchor);
+assert(ih.x === il.x && oh.x === ol.x && ih.x < inductor.x && inductor.x < oh.x);
+assert(ib.y > ih.y && ih.y > il.y && ob.y > oh.y && oh.y > ol.y && inductor.y > 0);
+assert(sense.x < 0 && feedback.x > 0 && comp.y < 0 && bIn.x < il.x && bOut.x > ol.x);
 const inferred = build(['', ''], 'ldo');
 inferred.plan.parts[0].prefix = inferred.plan.parts[1].prefix = 'C';
 inferred.plan.nets = [{ name: 'VBAT', kind: 'power', pins: ['p0.1'] }, { name: 'VDD', kind: 'power', pins: ['p1.1'] }];

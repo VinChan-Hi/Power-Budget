@@ -1,6 +1,6 @@
 import type { FlowGraph, FlowModulePart, SchematicContext } from '../src/flow/types';
 import assert from 'node:assert/strict';
-import { applyFlowGraph, normalizeGraph, readFlowFromSchematic, readStoredGraph, saveGraph } from '../src/flow/engine';
+import { applyFlowGraph, generateFromFlow, importCoreComponentsToSchematic, normalizeGraph, readFlowFromSchematic, readStoredGraph, saveGraph } from '../src/flow/engine';
 
 const ctx: SchematicContext = {
 	projectId: 'project', projectName: 'Project', boardName: 'Board',
@@ -134,4 +134,32 @@ components = [
 const legacy = await readFlowFromSchematic(ctx);
 assert.equal(legacy.nodes.length, 2);
 assert.ok(legacy.edges.some(edge => edge.from === 'src' && edge.to === 'dst'));
+
+// 同一张旧图含手工选区、只作端口的器件、共用连接器；精简合并与回读不能丢失关联。
+const manual = { ...ctx, primitiveIds: ['p1', 'd1', 'wire'], designators: ['U3', 'D1'] };
+const guarded = normalizeGraph({
+	nodes: [
+		{ id: 'plus', role: 'positive', binding: { pairedNegativeId: 'minus', pinOut: '1', pinGnd: '2' } },
+		{ id: 'minus', role: 'negative' },
+		{ id: 'port', role: 'ground', binding: { portOnly: true } },
+		{ id: 'rail', role: 'convert', primitiveId: 'p1', binding: { designator: 'U3', primitiveId: 'p1', circuit: manual, returnNet: 'BAT-', gndNet: 'ISO_GND', designNotes: '隔离输入' } },
+	].map(node => ({ ...node, x: 3, y: 4, coreComponent: 'CONN' })),
+	edges: [{ from: 'plus', to: 'rail' }, { from: 'rail', to: 'minus' }],
+});
+components = [instance(primary), instance(support)];
+assert.deepEqual(await readFlowFromSchematic(ctx, guarded), guarded);
+await saveGraph(ctx.projectId, guarded);
+await applyFlowGraph({ nodes: guarded.nodes.map(({ id, role, x, y }) => ({ id, role, x, y })) }, { mode: 'merge' });
+const merged = (await readStoredGraph(ctx.projectId))!;
+assert.deepEqual(merged.nodes.map(n => n.binding), guarded.nodes.map(n => n.binding));
+assert.equal(merged.nodes[3].primitiveId, 'p1');
+let writes = 0;
+const unexpected = () => { writes++; };
+(globalThis as any).eda.sch_SourcePrimitiveComponent = { add: unexpected, addNetFlag: unexpected };
+for (const result of [await generateFromFlow(guarded, ctx), await importCoreComponentsToSchematic(guarded, ctx)]) {
+	assert.equal(result.created.length, 0);
+	assert.deepEqual(result.skipped.map(item => item.nodeId), ['plus', 'minus', 'port', 'rail']);
+	assert.match(result.skipped[0].reason, /节点电路/);
+}
+assert.equal(writes, 0);
 console.log('module sync selftest ok');

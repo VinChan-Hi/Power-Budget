@@ -521,6 +521,23 @@ function sameCircuitPage(circuit: FlowCircuitBinding, ctx: SchematicContext): bo
 		&& (circuit.pageUuid ? circuit.pageUuid === ctx.pageUuid : !circuit.pageName || circuit.pageName === ctx.pageName);
 }
 
+/** 旧生成器不会核对共用连接器的两个真实引脚，也不能在手工选区上重放。 */
+function legacyPlacementGuard(graph: FlowGraph) {
+	const paired = new Set(graph.nodes.filter(node => node.role === 'positive').map(node => node.binding?.pairedNegativeId?.trim()).filter(Boolean));
+	return (node: FlowNode): string => {
+		const binding = node.binding;
+		if (binding?.portOnly)
+			return '仅网络端口，不放置器件或网络标志';
+		if (binding?.pairedNegativeId || paired.has(node.id))
+			return '共用正负极连接器，请在正极节点使用节点电路流程核对两个引脚';
+		if (binding?.circuit?.moduleParts?.length)
+			return '已关联节点模块，请使用 AI「补绘电路」，避免重复放置';
+		if (binding?.circuit?.primitiveIds?.length || binding?.circuit?.designators?.length)
+			return '已关联原理图电路，请先核对绑定，避免重复放置';
+		return '';
+	};
+}
+
 /** 按图元 ID 更新位号，保留暂未读到的旧成员供缺件校验。 */
 function readModuleCircuit(ctx: SchematicContext, components: any[], saved?: FlowCircuitBinding): FlowCircuitBinding {
 	const parts = new Map<string, FlowModulePart>((saved?.moduleParts ?? []).map(part => [part.primitiveId, part]));
@@ -619,7 +636,8 @@ export async function readFlowFromSchematic(ctx?: SchematicContext, currentGraph
 		group?.components.push(component);
 		group?.primaries.push(component);
 	}
-	const moduleSync = modules.size > 0 || stored?.nodes.some(node => node.binding?.circuit?.moduleParts !== undefined);
+	const moduleSync = modules.size > 0 || stored?.nodes.some(({ binding }) => binding?.circuit?.moduleParts || binding?.primitiveId || binding?.portOnly
+		|| binding?.pairedNegativeId || binding?.returnNet || binding?.designNotes);
 	const pageGeometry = await readSchematicPageGeometry();
 	const placement = stored?.nodes?.length ? buildFlowSchematicPlacement(stored.nodes, pageGeometry) : undefined;
 
@@ -637,6 +655,12 @@ export async function readFlowFromSchematic(ctx?: SchematicContext, currentGraph
 			continue;
 		if (moduleSync && savedCircuit && !sameCircuitPage(savedCircuit, context))
 			continue;
+		// 手工选区不自动升级为模块；图元身份变化必须先经过显式重新关联。
+		const expectedId = savedBinding?.primitiveId || savedCircuit?.moduleParts?.find(part => part.role === 'primary')?.primitiveId;
+		if (savedBinding?.portOnly || (moduleSync && savedCircuit?.primitiveIds?.length && !savedCircuit.moduleParts?.length)
+			|| (expectedId && expectedId !== component.getState_PrimitiveId())) {
+			continue;
+		}
 		const role = (props[PROP.role] || 'process') as FlowRole;
 		const binding: FlowBinding = {
 			designator: component.getState_Designator(),
@@ -1209,6 +1233,7 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			height: Number.isFinite(Number(nodeRaw?.height)) ? Number(nodeRaw.height) : undefined,
 			status: nodeRaw?.status ? String(nodeRaw.status) : 'pending',
 			binding,
+			...(typeof nodeRaw?.primitiveId === 'string' && nodeRaw.primitiveId.trim() ? { primitiveId: nodeRaw.primitiveId.trim() } : {}),
 			power: normalizeNodePower(nodeRaw?.power),
 			svg: typeof nodeRaw?.svg === 'string' && nodeRaw.svg.trim() ? nodeRaw.svg.slice(0, 20000) : undefined,
 		};
@@ -1267,7 +1292,7 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const stored = mode === 'merge' ? previous : undefined;
 	const previousPower = new Map((previous?.nodes ?? []).map(node => [node.id, node.power]));
 	const previousCoreImports = new Map((previous?.nodes ?? []).map(node => [node.id, node.coreImports]));
-	const moduleNodes = new Map((previous?.nodes ?? []).filter(node => node.binding?.circuit?.moduleParts).map(node => [node.id, node]));
+	const previousNodes = new Map((previous?.nodes ?? []).map(node => [node.id, node]));
 	const previousSignals = new Map<string, FlowEdgeSignal>();
 	for (const edge of previous?.edges ?? []) {
 		if (edge.layer === 'signal' && edge.signal && Object.keys(edge.signal).length)
@@ -1285,14 +1310,17 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const added: string[] = [];
 	const updated: string[] = [];
 	for (const node of incoming.nodes) {
-		// Agent 的精简输入不含电路细节；同一节点未显式改绑时保留完整模块。
-		const prior = moduleNodes.get(node.id);
+		// Agent 的精简输入不含电路细节；同一节点未显式改绑时保留选区、端口和绑定。
+		const prior = previousNodes.get(node.id);
 		const device = prior?.binding;
-		if (prior?.role === node.role && device && node.binding?.circuit === undefined
+		if (prior?.role === node.role && device
 			&& (!node.binding?.name || node.binding.name === device.name)
+			&& (!node.binding?.supplierId || !device.supplierId || node.binding.supplierId === device.supplierId)
 			&& (!node.binding?.libraryUuid || node.binding.libraryUuid === device.libraryUuid)
 			&& (!node.binding?.primitiveId || node.binding.primitiveId === device.primitiveId)) {
 			node.binding = { ...device, ...node.binding };
+			if (!node.primitiveId && prior.primitiveId)
+				node.primitiveId = prior.primitiveId;
 		}
 		if (node.power === undefined) {
 			const savedPower = previousPower.get(node.id);
@@ -2427,10 +2455,14 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 	const placement = buildFlowSchematicPlacement(graph.nodes, page);
 	if (page.source === 'default')
 		result.warnings.push('未能读取当前原理图图框尺寸，已按 A4 默认图框安全区放置。');
+	const guard = legacyPlacementGuard(graph);
 	for (const node of graph.nodes) {
 		const binding = node.binding ?? {};
-		if (binding.circuit?.moduleParts?.length) {
-			result.skipped.push({ nodeId: node.id, reason: '已关联节点模块，请使用 AI「补绘电路」，避免重复放置' });
+		const reason = guard(node) || (binding.returnNet && binding.returnNet !== binding.gndNet
+			? '独立输入回流不能按本地地线自动连接，请使用节点电路流程'
+			: '');
+		if (reason) {
+			result.skipped.push({ nodeId: node.id, reason });
 			continue;
 		}
 		const size = flowNodeSize(node);
@@ -2628,7 +2660,13 @@ export async function importCoreComponentsToSchematic(
 	}
 	const pendingByNode = new Map<string, PendingCore[]>();
 
+	const guard = legacyPlacementGuard(graph);
 	for (const node of graph.nodes) {
+		const reason = guard(node);
+		if (reason) {
+			result.skipped.push({ nodeId: node.id, reason });
+			continue;
+		}
 		const seeds = coreSeedsFromNode(node);
 		if (!seeds.length)
 			continue;

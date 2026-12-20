@@ -90,7 +90,7 @@
 					<div class="canvas-status">
 						<span class="status-dot"></span><span id="document-name">流程图1</span>
 						<span class="status-divider">/</span><span id="tool-status">选择工具</span>
-							<span class="canvas-hint">右键拖动 · 滚轮缩放 · 1-3工具 · Q-T节点 · S/D切换图层</span>
+							<span class="canvas-hint">Shift 点击多选 · 右键拖动 · 滚轮缩放 · 1-3工具 · Q-T节点 · S/D切换图层</span>
 					</div>
 					<div class="canvas-viewport" id="canvas-viewport">
 						<svg class="diagram" id="diagram" viewBox="0 0 1920 1244" role="img" aria-label="流程图画布">
@@ -163,6 +163,8 @@
 							<label class="form-field"><span>供应商编号</span><input id="node-supplier-id" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="C 编号可用 ; 分隔，回车查询并回填核心器件（如 C2891839; C529355）" /></label>
 							<label class="form-field"><span>描述</span><textarea id="node-description-input" rows="3" maxlength="200" placeholder="补充节点功能、器件方案或设计备注"></textarea></label>
 							<div class="pb-power-hint node-binding-status" id="node-binding-status"></div>
+							<div class="pb-check-tools"><button type="button" id="pb-edit-ports">端口与设计条件</button><button type="button" id="pb-relink">核对器件绑定</button></div>
+							<div id="pb-port-summary" class="pb-power-hint" hidden></div>
 						</div>
 						<div class="property-section">
 							<div class="section-title">关联电路 <span class="section-rule"></span></div>
@@ -213,7 +215,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.14.0</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -239,11 +241,12 @@
 						</div>
 					</div>
 					<div class="ai-design-bar" id="ai-design-bar" hidden>
+						<label id="ai-design-range">读取全树 · 写入<select id="ai-design-range-mode" aria-label="设计写入范围"><option value="auto">跟随选择</option><option value="selected">仅所选节点</option><option value="tree">整棵电源树</option></select><span id="ai-design-scope"></span></label>
 						<button class="ai-context-action" type="button" id="ai-design-brief" title="查看本地生成的节点任务书，不发送给模型">任务书</button>
 						<button class="ai-context-action" type="button" id="ai-design-cores">核心选型</button>
 						<button class="ai-context-action" type="button" id="ai-design-circuit" title="按节点选择布局模板，自动布线并核对网表和 DRC">补绘电路</button>
 						<button class="ai-context-action" type="button" id="ai-design-datasheets" title="按器件导入数据手册、查看原页并单页读图；授权后供 Agent 阅读与引用">数据手册</button>
-						<span id="ai-design-scope"></span>
+						<button class="ai-context-action" type="button" id="ai-design-review" title="查看节点进度、手册缺口和检查结果，可单独请求只读审查">设计审查</button>
 					</div>
 					<div class="ai-config-banner" id="ai-config-banner" hidden>
 						<div class="ai-config-banner-copy">
@@ -343,8 +346,8 @@
 						</div>
 					</div>
 					<div class="ai-skill-config">
-						<div class="ai-skill-config-head"><div><strong>Skills</strong><span class="ai-skill-badge">内置可停用 · 自定义仅「完全权限」</span></div><label class="secondary-button ai-skill-import-button" for="ai-skill-file">导入 SKILL.md…</label><input id="ai-skill-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden /></div>
-						<div class="pb-power-hint">内置原理图 Skills（读取 / 生成 / 修改）可在下方逐项启用或禁用。也可以导入自己的 SKILL.md 或 Markdown 技能说明，可一次多选同一 Skill 的参考文档；自定义 Skills 保存在本机扩展配置中，仅在「完全权限」上下文提供给 Agent，最多 10 个、合计 80000 字符。导入的是文本规则，不执行 Skill 附件脚本。</div>
+						<div class="ai-skill-config-head"><div><strong>Skills</strong><span class="ai-skill-badge">按任务加载 · 确认后启用</span></div><label class="secondary-button ai-skill-import-button" for="ai-skill-file">导入文本或 ZIP</label><input id="ai-skill-file" type="file" accept=".md,.markdown,.txt,.zip,text/markdown,text/plain,application/zip" multiple hidden /><label class="secondary-button ai-skill-import-button" for="ai-skill-folder">导入目录</label><input id="ai-skill-folder" type="file" webkitdirectory multiple hidden /></div>
+						<div class="pb-power-hint">内置技能可单独停用。自定义规则先在本地预览，不执行附件脚本；运行检测或适配会将所选规则文本发给对话模型。默认仅完全权限加载，也可明确授权电源树或只读审查场景。最多 10 个、合计 80000 字符。</div>
 						<div class="ai-skill-list" id="ai-skill-list"></div>
 					</div>
 					<div class="ai-config-error" id="ai-config-error" hidden></div>
@@ -367,6 +370,11 @@
 					<div class="modal-actions"><button class="secondary-button" id="ai-history-close-footer" type="button">关闭</button></div>
 				</div>
 			</div>
+			<dialog id="pb-node-dialog" aria-labelledby="pb-node-dialog-title">
+				<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET · NODE</span><h2 id="pb-node-dialog-title"></h2></div><button type="button" class="icon-button" id="pb-node-close" aria-label="关闭">×</button></div>
+				<div id="pb-node-dialog-body"></div><div id="pb-node-message" role="status"></div>
+				<div class="modal-actions"><button type="button" class="secondary-button" id="pb-node-cancel">取消</button><button type="button" class="primary-button" id="pb-node-apply">预览变更</button></div>
+			</dialog>
 			<dialog id="pb-check-dialog" aria-labelledby="pb-check-title">
 				<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET · ERC / DRC</span><h2 id="pb-check-title">节点电路检查</h2></div><button type="button" class="icon-button" id="pb-close-check" aria-label="关闭检查报告">×</button></div>
 				<div id="pb-check-content" aria-live="polite"></div>
@@ -396,6 +404,8 @@
 		<script src="./markdown-it.min.js"></script>
 		<script src="./pdf-reader.js"></script>
 		<script src="./datasheet-panel.js"></script>
+		<script src="./skill-package.js"></script>
+		<script src="./design-review.js"></script>
 		<script src="./editor.js"></script>
 	</body>
 </html>

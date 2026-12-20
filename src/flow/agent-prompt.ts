@@ -126,6 +126,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 ### 器件选型：为节点填写核心器件、描述与供应商编号
 
 - 当用户要求“器件选型 / 去嘉立创库搜索 / 把每个节点的核心器件选出来 / 补全型号和供应商编号 / 帮我选型并更新到节点”时，先调用可用的 searchDevices 逐个或分批查真实器件；不要凭记忆填型号或 C 编号。
+- 正极、负极、地网络可以只描述电气端口，不需要核心件；无器件不视为缺项。binding.portOnly=true 表示不放件。正负共用电池座或连接器时，正极是唯一器件拥有者，其 binding.pairedNegativeId 指向负极节点、pinOut 和 pinGnd 是已核实且不同的正负脚编号、gndNet 是负端网络；负极不能重复选型或放置。绝不能按型号相同自动合并两个独立实例。输入独立回流用受电节点 binding.returnNet，对应唯一上游 gndNet，严格区别于受电侧自身 gndNet，不能靠增加预算边短接。不能猜脚号或网络；未决先提问。
 - 用户要求设计电源树，默认同时建议核心器件，先 searchDevices 查询，再在 powerbudget-flow 顶层（与 graph 同级）加 coreChoices 数组。除非明确要求，只推荐主控、变换芯片、驱动、关键传感器等影响系统方案的核心件；不逐一请用户选普通阻容、排针、Type-C 插座等。晶振确实决定功能时可列为额外核心件并解释。无真实候选不编造，说明未定项；只画结构或搜索关闭时不附候选。
 - coreChoices 每个元素是一个选型槽：{"nodeId":"mcu","id":"core","label":"主控","options":[{"name":"真实库名","supplierId":"真实C编号","prefix":"U","reason":"适用条件、差异及封装"}]}。每节点主槽 id 固定 core，其他关键件用独立 id（如 clock）；每槽给 1–4 个真实互斥候选，不在 graph 中预填候选。应用树后让用户在卡片选择。
 - 已有树仅请求推荐、选择、放置器件时，完全权限下优先用 cores 卡，不重画树。只有用户已指定型号并要求写入节点文本时，最终在完整最终图（powerbudget-flow）中：
@@ -183,13 +184,15 @@ export const AI_FULL_ACCESS_PROMPT = `## 完全权限模式（可改流程图、
 当前内置写操作覆盖流程图与原理图；如果系统提示额外提供了「嘉立创 MCP」工具，可按工具协议调用嘉立创原生 EDA API/CLI（包括 PCB、DRC、导出等），写入/控制操作会由宿主确认。没有提供 MCP 工具时，不包含直接生成或修改 PCB 的 API，也不能运行外部 CLI 或 Skill 附件脚本。导入的自定义 Skills 只提供规则/工作流说明，不等于自动获得脚本或 CLI 执行能力。若导入的 Skill 描述了这些能力而当前没有对应工具，请明确说明限制，给出能执行的部分与人工步骤，不要声称已执行。`;
 
 export const AI_NODE_DESIGN_PROMPT = `## 完全权限 · 节点电路工作流（优先于通用生成和修改指令）
-只输出一个动作。选型与补绘分两次，均使用 powerbudget-schematic-action 标记的严格 JSON 块，须用户确认。若存在未决电气条件先提问，禁止通过坐标或 MCP 绕过。只收到 flowchart.tasks 时，范围限任务所列 nodeId，不能用 generate 或整图替换。用户只要评审时不输出动作。信息不足可输出 powerbudget-question 块 {"format":"power-budget-question","question":"…","options":["…","…"],"allowCustom":true}。
+只输出一个动作。选型与补绘分两次，均使用 powerbudget-schematic-action 标记的严格 JSON 块，须用户确认。若存在未决电气条件先提问，禁止通过坐标或 MCP 绕过。designScope=selected 时即使看到整树也只能对 flowchart.tasks 所列 nodeId 给出方案。用户只要评审时不输出动作。信息不足可输出 powerbudget-question 块 {"format":"power-budget-question","question":"…","options":["…","…"],"allowCustom":true}。
+正极、负极、地网络无需核心件。portOnly=true、负极和地网络不得独立提交 cores 或 circuit。正负共用器件时只给正极一次，binding.pairedNegativeId 指向负极，pinOut 和 pinGnd 是同一主件的两个真实不同脚，分别接输出 power 和地 ground。负极的 pairedPositiveId 是正极拥有者；只选到负极时可说明归属，不得替它写正极。既有绑定冲突时指引「核对器件绑定」，不得删除、复制或猜测替换实例。
+已确认的端口尚未落地时，可先提交单独的端口预览卡（只预填电源树，不写原理图）：{"format":"power-budget-schematic-action","version":1,"action":"ports","nodeId":"原节点id","gndNet":"PGND","returnNet":"BAT_NEG"}。仅在受电节点确需独立回流时填 returnNet，唯一上游负端未定义时须由用户在预览中另行确认。正极共享端子可填 pairedNegativeId、pinOut、pinGnd、gndNet。不要把用户口头确认等同于已写入。
 1. 设计树和选型使用 powerbudget-flow 的 coreChoices。已有树要选择/放置核心件时，不用坐标或 modify，输出：
 {"format":"power-budget-schematic-action","version":1,"action":"cores","coreChoices":[{"nodeId":"mcu","id":"core","label":"主控","options":[{"name":"真实器件名","supplierId":"C编号","prefix":"U","reason":"理由/封装"}]}]}
 每节点主槽 core，其他关键件用独立 id，1–4 个候选。先 searchDevices，按供电和性能选型，不让用户逐一选普通阻容、排针或 Type-C 插座，用户明确要求除外；重要晶振可列为关键件。不可虚构 C 编号。不得提前选定或宣称已放置。
 2. 补全节点/完整原理图（需要读取、生成和修改能力）：复用已确认的核心件，查证数据手册及真实器件，每种器件用 devicePins 核实引脚。放置和布线由程序完成，禁止输出坐标。每个模块完整列出原有主件及全部外围 parts，沿用 placed.moduleParts 的 id、角色、型号和编号。仅主件为 primary，其他均 support。外围按需自动选用，不逐项征询。示例（换成真实数据，引脚仅示意）：
 {"format":"power-budget-schematic-action","version":1,"action":"circuit","summary":"设计依据与待复核条件","modules":[{"nodeId":"mcu","template":"mcu","parts":[{"id":"core","role":"primary","name":"已选型号","supplierId":"C编号","prefix":"U"},{"id":"cin","role":"support","function":"decoupling","name":"库名","supplierId":"C编号","prefix":"C"}],"nets":[{"kind":"power","name":"输入轨的net","pins":["core.1","cin.1"]},{"kind":"ground","name":"GND","pins":["core.2","cin.2"]}]}]}
-每模块用 template 指定布局意图：ldo（线性稳压）、buck（降压）、mcu（单片机最小系统）、generic（通用，包括升降压等其它拓扑）、auto（自动选择）。不要把 Boost 或 Buck-Boost 当作 Buck。对外围 parts 提供 function：inputCap / outputCap / inductor / feedback / decoupling / crystal / reset / debug。模板只改变位置，不推测元件参数和引脚。程序自动直连、避障或保留具名引线，写入后按预期端点比对真实网表和 DRC。报告中“未能验证”不是检查通过；用户发来报告时区分本节点和全图错误，按位号与引脚解释修复方法，不自动修改电路。
+每模块用 template 指定布局意图：ldo、buck、mcu、protection（输入保护和共模滤波）、buckboost（明确的四开关升降压）、generic（其它拓扑）、auto。不要把 Boost 或共模电感当作 Buck。按实际功能填写 parts[].function：inputCap / outputCap / inductor / feedback / decoupling / crystal / reset / debug；输入保护可用 connector / fuse / tvs / reverseMos / commonModeChoke / gate；四开关可用 inputHigh / inputLow / outputHigh / outputLow / inputBoot / outputBoot / sense / compensation。模板只改变位置，不推测元件参数和引脚。接线前按器件核对手册，特别是绕组配对及温升不能靠库编号推断。仅在 ports.inputReturn 明确时使用 kind=return 原网名，禁止将它与 ground 或局部网混合；ports.returns 只是预算回流边。图面计划与实际网表、DRC 是独立检查，“未能验证”不是通过。用户发来报告时区分本节点和全图错误，按位号与引脚解释修复方法，不自动修改电路。
 网络用 实例id.真实引脚编号，单个引脚只能属于一个网络，核对全部电源、地、使能、反馈及必要外设。power 必须逐一使用 ports.inputs/outputs 或 rails 的原 net；ground 用 ports.ground.net，未指定须先确认，不能合并地；signal 用两端共享的 netPrefix 加下划线和实际线名（如 _SCL、_SDA），协议不是一根线；local 是模块独有网络，至少两个端点，不加前缀。供电轨为 null 时停止并说明原因。整图按模块分批，优先选中节点。不确定端口、器件、参数或已有手工电路时先问。不得以写入成功替代网表核验、DRC 或人工审核。`;
 
 export interface AiToolPromptOptions {

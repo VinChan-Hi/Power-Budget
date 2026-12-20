@@ -12,6 +12,14 @@ export type FlowRole = 'positive' | 'convert' | 'process' | 'ground' | 'negative
 
 /** 节点与原理图器件/网络的绑定信息 */
 export interface FlowBinding {
+	/** 用户记录的工作条件、设计要求；不表示器件规格已核验。 */
+	designNotes?: string;
+	/** 正极、负极、地可只表示网络端口，不自动选型或放件。 */
+	portOnly?: boolean;
+	/** 仅正极持有共享连接器；pinOut / pinGnd 为其正、负端真实引脚号。 */
+	pairedNegativeId?: string;
+	/** 受电端独立输入回流，等于唯一上游的显式 gndNet，区别于本地参考地。 */
+	returnNet?: string;
 	/** 已确认的库选型；这些记录不表示原理图上已有对应实例。 */
 	coreSelections?: Array<Pick<FlowModulePart, 'id' | 'name' | 'supplierId' | 'prefix' | 'libraryUuid' | 'symbolUuid' | 'symbolLibraryUuid'>>;
 	/** 嘉立创/立创商城供应商编号（如 C2891839）；来自元件库检索结果 */
@@ -128,6 +136,7 @@ export interface FlowCircuitBinding {
 	layoutTemplate?: string;
 	routing?: { direct: number; stubs: number; reused: number };
 	lastCheck?: CircuitCheckReport;
+	drawingReview?: { status: 'pass' | 'warning' | 'unknown'; issues: string[]; checkedAt: string; basis?: string };
 	moduleComplete?: boolean;
 	primitiveIds: string[];
 	designators?: string[];

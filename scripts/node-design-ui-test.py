@@ -99,6 +99,7 @@ window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
+ case 'validatePorts':return true;
  case 'datasheet':return dsHost(p);
  case 'applyNodeCircuits':{
   calls.push(clone(p));const full=p.phase==='circuit';
@@ -134,7 +135,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const node=()=>debug.graph().nodes.find(n=>n.id==='mcu');check(node().binding.primitiveId==='p0'&&node().binding.gndNet==='GND','core association');
  debug.power.select('mcu');q('#ai-design-brief').click();await wait(()=>q('.ai-local-brief pre'),'brief');check(chats.length===1,'preview sent a message');
  q('#ai-design-circuit').click();send(q('#chat-input').value);await wait(()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]:not(:disabled)'),'circuit');
- check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===5,'templates');template.value='mcu';q('.ai-module-card button[data-ai-schematic-action="circuit"]').click();
+ check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===7&&template.querySelector('[value="protection"]')&&template.querySelector('[value="buckboost"]'),'templates');template.value='mcu';q('.ai-module-card button[data-ai-schematic-action="circuit"]').click();
  await wait(()=>checks.length===1&&q('.ai-module-card .pb-check-link'),'auto report');await sleep(300);check(calls[1].modules[0].template==='mcu'&&node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.moduleParts.length===2,'module frame and template');
  check(node().status==='failed'&&node().binding.checkAutoFailed,'net error should set red');q('.ai-module-card .pb-check-link').click();await sleep(100);
  const report=q('#pb-check-dialog');check(report.open&&report.textContent.includes('预期 VCC')&&report.textContent.includes('全图 DRC')&&report.textContent.includes('直连 2 条'),'report detail');
@@ -149,7 +150,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const latest=()=>[...doc.querySelectorAll('.ai-core-actions')].at(-1).parentElement;
  const mode=(card,name)=>card.querySelector(`[data-ai-schematic-action="${name}"]`);
  const set=(s,v)=>{s.value=v;s.dispatchEvent(new w.Event('change'))};
- const oldCard=latest(),fields=oldCard.querySelectorAll('select');set(fields[0],'custom');set(fields[2],'reselect');
+ const oldCard=latest(),fields=oldCard.querySelectorAll('select');check(fields[1].value==='skip','optional positive core defaults to skipped');set(fields[1],'0');set(fields[0],'custom');set(fields[2],'reselect');
  const custom=oldCard.querySelector('.ai-core-custom');check(!custom.hidden,'custom input not visible');
  const savedBefore=snapshots.length;mode(oldCard,'reselect').click();await sleep(200);check(chats.length===4&&snapshots.length===savedBefore,'empty custom should abort batch');
  custom.value='STM32G474';q('#chat-input').value='我的草稿';mode(oldCard,'reselect').click();await wait(()=>chats.length===5,'retry chat');await sleep(400);
@@ -210,7 +211,32 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const dsVisionDlg=q('#pb-ds-vision-dialog');check(dsVisionDlg&&dsVisionDlg.open&&dsVisionDlg.textContent.includes('尚未配置'),'vision config dialog');
   q('#pb-ds-vision-cancel').click();q('#pb-ds-close').click();
  }
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS'];
+ debug.apply({nodes:[{id:'bat2s',title:'电池正极',role:'positive',x:20,y:50},
+  {id:'infilt',title:'输入保护',role:'process',x:180,y:180,binding:{gndNet:'PGND'}},
+  {id:'neg',title:'电池负极',role:'negative',x:20,y:320}],edges:[{from:'bat2s',to:'infilt'}]});
+ const clickNode=(id,shiftKey=false)=>q(`svg .flow-node[data-node-id="${id}"]`).dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey}));
+ const selected=()=>Array.from(doc.querySelectorAll('svg .flow-node.selected')).map(n=>n.dataset.nodeId).sort().join(',');
+ clickNode('infilt');clickNode('neg',true);check(selected()==='infilt,neg','canvas Shift add');
+ q('.tree-item[data-node-id="bat2s"]').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));
+ check(selected()==='bat2s,infilt,neg','tree Shift add');clickNode('bat2s',true);check(selected()==='infilt,neg','canvas Shift remove');
+ const target=q('#ai-design-range-mode');target.value='selected';target.dispatchEvent(new w.Event('change'));
+ let prior=chats.length;replies.push(['schematic-action',{action:'ports',nodeId:'infilt',returnNet:'BAT_NEG'}]);send('核对所选节点的独立回流');
+ await wait(()=>chats.length===prior+1&&[...doc.querySelectorAll('.ai-module-card button')].some(b=>b.textContent==='核对端口'),'ports card');
+ const scoped=chats.at(-1).context;
+ check(scoped.designScope==='selected'&&scoped.selectedNodeIds.includes('neg')&&!scoped.selectedNodeIds.includes('bat2s')&&scoped.flowchart.nodes.some(n=>n.id==='bat2s'&&!n.binding?.primitiveId),'unselected and unbound read');
+ clickNode('infilt');q('#pb-edit-ports').click();
+ const form=q('#pb-node-dialog');check(form.open,'native port form');q('#pb-port-returnNet').value='BAT_NEG';q('#pb-node-apply').click();
+ await wait(()=>q('#pb-node-message').textContent.includes('同时补充'), 'neighbor preview');
+ check(!debug.graph().nodes.find(n=>n.id==='infilt').binding.returnNet,'preview only');q('#pb-node-apply').click();
+ await wait(()=>!form.open,'port commit');
+ const byId=id=>debug.graph().nodes.find(n=>n.id===id);
+ check(byId('infilt').binding.returnNet==='BAT_NEG'&&byId('bat2s').binding.gndNet==='BAT_NEG'&&byId('infilt').binding.gndNet==='PGND'&&calls.length===3,'separate return with no schematic writes');
+ clickNode('bat2s');q('#pb-edit-ports').click();
+ q('#pb-port-pairedNegativeId').value='neg';q('#pb-port-pairedNegativeId').dispatchEvent(new w.Event('change',{bubbles:true}));
+ q('#pb-port-pinOut').value='1';q('#pb-port-pinGnd').value='2';q('#pb-node-apply').click();
+ await wait(()=>q('#pb-node-apply').textContent==='确认写回电源树','pair preview');q('#pb-node-apply').click();await wait(()=>!form.open,'pair saved');
+ clickNode('neg');check(byId('bat2s').binding.pairedNegativeId==='neg'&&q('#node-core-component').disabled&&q('#node-binding-status').textContent.includes('共用')&&!byId('neg').binding.primitiveId,'negative reference, no duplicate part');
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))
@@ -222,7 +248,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/':
             body, mime = PAGE.encode(), 'text/html'
         elif path in ('/iframe/index.html', '/iframe/editor.js', '/iframe/editor.css', '/iframe/markdown-it.min.js',
-                      '/iframe/pdf-reader.js', '/iframe/datasheet-panel.js', '/images/logo.png'):
+                      '/iframe/pdf-reader.js', '/iframe/datasheet-panel.js', '/iframe/skill-package.js', '/iframe/design-review.js', '/images/logo.png'):
             if os.environ.get('PB_PACKAGE'):
                 with zipfile.ZipFile(os.environ['PB_PACKAGE']) as archive:
                     body = archive.read(path[1:])

@@ -1,6 +1,8 @@
 import type { NodeCircuitPlan } from '../src/flow/node-circuit';
 import type { FlowGraph } from '../src/flow/types';
 import assert from 'node:assert/strict';
+import { validateDesignPlan } from '../src/flow/design-plan';
+import { reviewDrawing } from '../src/flow/drawing-review';
 import { generateFromFlow } from '../src/flow/engine';
 import { applyNodeCircuits } from '../src/flow/node-circuit';
 
@@ -74,6 +76,7 @@ assert.equal(parts.length + wires.length + frames.length, 0, 'full preflight bef
 const a = (await run(core, 'cores')).modules[0];
 assert(a.complete && a.parts.length === 1 && !a.circuit.moduleComplete && a.circuit.bbox);
 assert.equal(a.circuit.layoutTemplate, 'ldo');
+assert.equal(a.circuit.drawingReview?.status, 'unknown');
 assert.deepEqual(a.circuit.expectedNets, []);
 assert.deepEqual(a.circuit.routing, { direct: 0, stubs: 0, reused: 0 });
 assert.equal(parts[0].x - 5, (a.circuit.bbox.minX + a.circuit.bbox.maxX) / 2);
@@ -85,6 +88,7 @@ const b = await run(full);
 assert.match(b.warnings.join(), /wire failed/);
 const partial = b.modules[0];
 assert.equal(partial.complete, false);
+assert.equal(partial.circuit.drawingReview?.status, 'unknown');
 assert.deepEqual(partial.circuit.moduleNets?.[0].pins, ['core.1', 'cin.1']);
 assert.equal(partial.circuit.moduleNets?.length, 1);
 assert.deepEqual(partial.circuit.expectedNets, [
@@ -112,6 +116,8 @@ assert.deepEqual(c.circuit.moduleNets, c.circuit.expectedNets);
 graph.nodes[0].binding.circuit = c.circuit;
 const repeated = await run(full);
 assert.equal(repeated.modules[0].complete, true);
+assert.equal(repeated.modules[0].circuit.drawingReview?.status, 'unknown');
+assert.match(repeated.modules[0].circuit.drawingReview!.issues.join(), /旧线/);
 assert.deepEqual([parts.length, wires.length, frames.length], [2, 2, 1]);
 assert.deepEqual(repeated.modules[0].circuit.routing, { direct: 0, stubs: 0, reused: 4 });
 const [px, py] = wires[0].line[0];
@@ -129,6 +135,8 @@ assert.equal(parts.length, 2);
 settled = false;
 const delayed = await run(full);
 assert(!delayed.modules[0].complete && delayed.warnings.join().includes('PERSIST_TIMEOUT'));
+assert.equal(delayed.modules[0].circuit.drawingReview?.status, 'unknown');
+assert.match(delayed.modules[0].circuit.drawingReview!.issues.join(), /同步/);
 settled = true;
 const other = (await run({ ...full, nodeId: 'reg2' })).modules[0];
 assert(other.complete && other.circuit.moduleComplete);
@@ -154,6 +162,8 @@ for (const [index, m] of overflow.modules.entries())
 const supplement = () => applyNodeCircuits(extra, [{ ...full, nodeId: 'boost' }], context, 'circuit');
 const drawn = (await supplement()).modules[0];
 assert(drawn.complete && drawn.circuit.frames?.[0].x! > 2300);
+assert.equal(drawn.circuit.drawingReview?.status, 'warning');
+assert.match(drawn.circuit.drawingReview!.issues.join(), /图框外/);
 extra.nodes[0].binding!.circuit = drawn.circuit;
 const counts = [parts.length, wires.length, frames.length];
 assert((await supplement()).modules[0].complete);
@@ -171,6 +181,8 @@ const supplementEdge = () => applyNodeCircuits(edge, [edgePlan], context, 'circu
 const edgeResult = (await supplementEdge()).modules[0];
 assert(edgeResult.complete);
 assert.equal(edgeResult.circuit.layoutTemplate, 'mcu');
+assert.equal(edgeResult.circuit.drawingReview?.status, 'warning');
+assert.match(edgeResult.circuit.drawingReview!.issues.join(), /首段/);
 assert.deepEqual(edgeResult.circuit.bbox, oldBox);
 assert.deepEqual(edgeResult.circuit.routing, { direct: 0, stubs: 1, reused: 0 });
 assert.deepEqual(wires[0].line, [[1500, 219], [1500, 214]]);
@@ -200,6 +212,81 @@ const multiRepeat = (await runMulti()).modules[0];
 assert.deepEqual(multiRepeat.circuit.routing, { direct: 0, stubs: 0, reused: 3 });
 assert.equal(multiRepeat.circuit.primitiveIds.length, 5, 'three parts, one frame, one wire group');
 assert.deepEqual([parts.length, wires.length, frames.length], [3, 1, 1]);
+
+// A shared connector belongs to the positive node. No placement, even in a cores batch, until both numbers exist exactly once.
+parts.length = wires.length = frames.length = 0;
+const source = { pairedNegativeId: 'minus', gndNet: 'BAT_NEG', vout: 'BAT_POS', pinOut: '1', pinGnd: '2' };
+const battery: FlowGraph = { nodes: [
+	{ id: 'plus', role: 'positive', title: '电池正极', x: 0, y: 0, binding: source },
+	{ id: 'minus', role: 'negative', title: '电池负极', x: 0, y: 0, binding: { portOnly: true } },
+	{ id: 'filter', role: 'process', title: '输入防反接', x: 0, y: 0, binding: { gndNet: 'PGND', returnNet: 'BAT_NEG', vin: 'BAT_POS' } },
+], edges: [{ from: 'plus', to: 'filter' }] };
+const connector: NodeCircuitPlan = { nodeId: 'plus', parts: [{ ...primary, prefix: 'J' }] };
+const runConnector = () => applyNodeCircuits(battery, [connector], context, 'cores');
+source.pinGnd = '3';
+await assert.rejects(applyNodeCircuits(battery, [{ ...core, nodeId: 'filter' }, connector], context, 'cores'), /core.3.*实际引脚/);
+source.pinGnd = '1';
+await assert.rejects(runConnector(), /不同/);
+source.pinGnd = ' 2 ';
+pins.push({ ...pins[1] });
+await assert.rejects(runConnector(), /core.2.*实际引脚/);
+pins.pop();
+await assert.rejects(applyNodeCircuits(battery, [{ ...core, nodeId: 'minus' }], context, 'cores'), /不单独放件/);
+assert.deepEqual([parts.length, frames.length, wires.length], [0, 0, 0]);
+const placed = (await runConnector()).modules[0];
+battery.nodes[0].binding = { ...source, primitiveId: placed.parts[0].primitiveId, circuit: placed.circuit };
+const pair: NodeCircuitPlan = { ...connector, nets: [
+	{ name: 'BAT_POS', kind: 'power', pins: ['core.1'] },
+	{ name: 'BAT_NEG', kind: 'ground', pins: ['core.2'] },
+] };
+const protect: NodeCircuitPlan = { ...full, nodeId: 'filter', template: 'protection', nets: [
+	{ name: 'BAT_POS', kind: 'power', pins: ['core.1', 'cin.1'] },
+	{ name: 'bat_neg', kind: 'return', pins: ['cin.2'] },
+	{ name: 'PGND', kind: 'ground', pins: ['core.2'] },
+] };
+const runBattery = () => applyNodeCircuits(battery, [pair, protect], context, 'circuit');
+pins[1].pinNumber = '3';
+await assert.rejects(runBattery(), /core.2.*实际引脚/);
+pins[1].pinNumber = '2';
+pair.nets![0].pins = ['core.2'];
+pair.nets![1].pins = ['core.1'];
+await assert.rejects(runBattery(), /正负脚/);
+pair.nets![0].pins = ['core.1'];
+pair.nets![1].pins = ['core.2'];
+protect.nets![1].name = 'PGND';
+await assert.rejects(runBattery(), /重复/);
+protect.nets![1].name = 'OTHER';
+await assert.rejects(runBattery(), /独立回流/);
+assert.deepEqual([parts.length, frames.length, wires.length], [1, 0, 0]);
+protect.nets![1].name = 'BAT_NEG';
+validateDesignPlan(battery, [pair, protect], 'circuit');
+const [endpoint, receiver] = (await runBattery()).modules;
+assert(endpoint.complete && receiver.complete);
+assert.equal(endpoint.circuit.drawingReview?.status, 'pass');
+assert.match(endpoint.circuit.drawingReview!.basis!, /本次几何.*路由计划.*未读回.*网表\/DRC/);
+assert.equal(receiver.circuit.layoutTemplate, 'protection');
+assert.deepEqual(receiver.circuit.moduleNets, protect.nets);
+assert.equal(wires.filter(w => w.net === 'BAT_NEG').length, 2);
+assert.equal(wires.filter(w => w.net === 'PGND').length, 1);
+assert.equal(parts.filter(p => p.designator.startsWith('J')).length, 1);
+assert.equal(parts.filter(p => p.properties.PowerBudgetNodeId === 'minus').length, 0);
+battery.nodes[0].binding.circuit = endpoint.circuit;
+battery.nodes[2].binding!.circuit = receiver.circuit;
+const pairCounts = [parts.length, wires.length, frames.length];
+assert((await runBattery()).modules.every(m => m.complete));
+assert.deepEqual([parts.length, wires.length, frames.length], pairCounts);
+
+const geometry = { minX: -100, maxX: 100, minY: -100, maxY: 100 };
+const bad = reviewDrawing({ frame: geometry, sheet: geometry, reused: 0, parts: [{ id: 'a', box: body }, { id: 'b', box: body }],
+	nets: [{ name: 'X', pins: ['a.1', 'b.1'] }], lines: [
+		{ name: 'X', refs: ['a.1'], line: [[-20, 0], [20, 0]], direct: false },
+		{ name: 'Y', refs: ['b.2'], line: [[0, -20], [0, 20]], direct: false },
+		{ name: 'Z', refs: ['a.2'], line: [[0, 0], [120, 30]], direct: false },
+	] });
+assert.equal(bad.status, 'warning');
+for (const issue of ['重叠', '具名短线', '相交', '越界', '网名锚点'])
+	assert(bad.issues.join().includes(issue));
+console.log('Shared connector: unique physical pins, one owner, independent named return and drawing reviews passed');
 console.log('Routing: direct pairs, shared branch, manual wire protection, normalized expectations and legacy edge fallback passed');
 console.log('Overflow: full page, outside obstacles, multi-node, supplemental drawing and frame reuse passed');
 console.log('Node circuit: preflight, cores, frame, partial failure, retry, idempotency, barriers and manual binding checks passed');

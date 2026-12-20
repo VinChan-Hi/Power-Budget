@@ -20,10 +20,49 @@ const height = (b: Box) => b.maxY - b.minY;
 const cx = (b: Box) => (b.minX + b.maxX) / 2;
 const cy = (b: Box) => (b.minY + b.maxY) / 2;
 
+const commonMode = /common[\s_-]*mode|共模|\bcmc/i;
+const reverseProtection = /反接|防反|反极性|reverse[\s_-]*(?:mos|polarity|protect)|ideal[\s_-]*diode|理想二极管/i;
+
 function partFunction(p: Spec, plan: NodeCircuitPlan, node: FlowNode) {
 	if (p.function && typeof p.function !== 'string')
 		throw new Error(`${p.id} 的器件功能标注必须是字符串`);
 	const key = (p.function || p.id).toLowerCase().replace(/[\s_-]/g, '');
+	// 先识别具体功能，再匹配 input、output、L 等宽泛前缀。没有标注时也检查库名称。
+	const label = p.function ? key : `${key} ${p.name}`;
+	if (commonMode.test(label) || (/^(?:inductor|电感)/.test(key) && commonMode.test(p.name)))
+		return 'commonModeChoke';
+	if (reverseProtection.test(label))
+		return 'reverseMos';
+	if (/^(?:input)?(?:connector|conn|terminal|j\d*$|连接器|端子)/.test(key) || (!p.function && /^J$/i.test(p.prefix || '')))
+		return 'connector';
+	if (/^(?:input)?(?:e?fuse|ptc|f\d*$|保险|熔断)/.test(key) || (!p.function && /^F$/i.test(p.prefix || '')))
+		return 'fuse';
+	if (/tvs|浪涌|瞬态抑制|^esd/i.test(label))
+		return 'tvs';
+	if (/^(?:gate|rg|栅极)/.test(key))
+		return 'gate';
+	if (/^(?:inputhigh|inhigh|buckhigh|hs1|qh1|输入侧?上管)/.test(key))
+		return 'inputHigh';
+	if (/^(?:inputlow|inlow|bucklow|ls1|ql1|输入侧?下管)/.test(key))
+		return 'inputLow';
+	if (/^(?:outputhigh|outhigh|boosthigh|hs2|qh2|输出侧?上管)/.test(key))
+		return 'outputHigh';
+	if (/^(?:outputlow|outlow|boostlow|ls2|ql2|输出侧?下管)/.test(key))
+		return 'outputLow';
+	if (/^(?:inputboot|c?boot(?:strap)?1|c?bst1|输入侧?自举)/.test(key))
+		return 'inputBoot';
+	if (/^(?:outputboot|c?boot(?:strap)?2|c?bst2|输出侧?自举)/.test(key))
+		return 'outputBoot';
+	if (/^(?:c?boot|c?bst|自举)/.test(key))
+		return 'bootstrap';
+	if (/^(?:r?sense|shunt|current(?:sense|shunt)|采样|电流检测|分流)/.test(key))
+		return 'sense';
+	if (/^(?:[rc]?comp|补偿)/.test(key))
+		return 'compensation';
+	if (/^(?:enable|r?en\d*$|uvlo|使能|欠压)/.test(key))
+		return 'enable';
+	if (/^(?:diode|schottky|freewheel|续流|肖特基)/.test(key))
+		return 'diode';
 	if (/^(?:input|cin|vin|输入)/.test(key))
 		return 'inputCap';
 	if (/^(?:output|cout|vout|输出)/.test(key))
@@ -65,7 +104,20 @@ function selectTemplate(node: FlowNode, plan: NodeCircuitPlan, functions: string
 		return plan.template;
 	const primary = plan.parts.find(p => p.role === 'primary')!;
 	const description = [node.title, primary.name, primary.function, node.description, node.coreComponent].join(' ');
-	if (/boost|升降压|升压|反激|flyback|TPS55288|LM5176/i.test(description))
+	const frontEnd = (s: string) => reverseProtection.test(s) || commonMode.test(s) || /输入保护|输入滤波|input[\s_-]*(?:protection|filter)|e-?fuse|^protection$/i.test(s);
+	// 节点标题优先于说明中可能提到的下游 Buck。共模扼流圈不用于推断 Buck。
+	if (frontEnd(node.title) || frontEnd(primary.function || '') || frontEnd(primary.name)
+		|| (!/buck|降压/i.test(node.title) && frontEnd(node.description || ''))) {
+		return 'protection';
+	}
+	if (/反激|flyback|SEPIC|[cć]uk\b|正激|forward converter|半桥谐振|LLC\b/i.test(description))
+		return 'generic';
+	if (/TPS55288|LM517[567]|LT839[01]|LTC378[09]/i.test(description)
+		|| (/(?:四|4|four)[\s_-]*(?:开关|管|switch|mos)/i.test(description) && /升降压|降升压|buck[\s/-]*boost|boost[\s/-]*buck/i.test(description))
+		|| ['inputHigh', 'inputLow', 'outputHigh', 'outputLow'].every(f => functions.includes(f))) {
+		return 'buckboost';
+	}
+	if (/boost|升降压|降升压|升压|step[\s-]?up/i.test(description))
 		return 'generic';
 	if (/LDO|低压差|线性稳压|(?:AMS|LM|AP)1117/i.test(description))
 		return 'ldo';
@@ -73,10 +125,14 @@ function selectTemplate(node: FlowNode, plan: NodeCircuitPlan, functions: string
 		return 'buck';
 	if (/MCU|微控制器|单片机|STM(?:8|32)|GD32|ESP32|RP2040|CH32/i.test(description))
 		return 'mcu';
-	if (functions.includes('inductor') && !/boost|升压/i.test(description))
-		return 'buck';
+	if (frontEnd(description) || functions.includes('commonModeChoke') || functions.includes('reverseMos')
+		|| (functions.includes('fuse') && functions.includes('tvs'))) {
+		return 'protection';
+	}
 	if (functions.includes('crystal') || functions.includes('debug'))
 		return 'mcu';
+	if (functions.includes('inductor') && node.role === 'convert')
+		return 'buck';
 	return 'generic';
 }
 
@@ -85,17 +141,48 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 	const functions = new Map<string, ReturnType<typeof partFunction>>(plan.parts.filter(p => p.role !== 'primary').map(p => [p.id, partFunction(p, plan, node)]));
 	const template = selectTemplate(node, plan, [...functions.values()]);
 	const hasInductor = template === 'buck' && [...functions.values()].includes('inductor');
+	const bridge = template === 'buckboost';
 	// [水平位置，垂直位置，排布次序]；开关节点先放电感，再把输出电容排在它右侧。
 	const presets: Record<Exclude<ReturnType<typeof partFunction>, 'other'>, [number, number, number]> = {
-		inputCap: [-1, 0, 1],
-		outputCap: [hasInductor ? 2 : 1, 0, 1],
-		inductor: [1, 0, 0],
-		feedback: [template === 'buck' ? 1 : 0, -1, 2],
+		inputCap: [bridge ? -2 : -1, 0, 1],
+		outputCap: [hasInductor || bridge ? 2 : 1, 0, 1],
+		inductor: bridge ? [0, 1, 0] : [1, 0, 0],
+		feedback: [template === 'buck' || bridge ? 1 : 0, -1, 2],
+		connector: [-2, 0, 0],
+		fuse: [-1, 0, 0],
+		tvs: [-1, -1, 1],
+		reverseMos: [-1, 0, 0],
+		commonModeChoke: [1, 0, 0],
+		gate: [0, -1, 1],
+		inputHigh: [-1, 1, 0],
+		inputLow: [-1, 0, 0],
+		outputHigh: [1, 1, 0],
+		outputLow: [1, 0, 0],
+		inputBoot: [-1, 2, 1],
+		outputBoot: [1, 2, 1],
+		bootstrap: [0, 1, 1],
+		sense: [-1, -1, 1],
+		compensation: [0, -1, 2],
+		enable: [-1, -1, 2],
+		diode: [1, 1, 1],
 		decoupling: template === 'ldo' ? [1, 0, 1] : [0, 1, 0],
 		crystal: [-1, 0, 1],
 		reset: [-1, -1, 2],
 		debug: [1, 0, 2],
 	};
+	if (template === 'protection') {
+		// 主件可能是入口端子、防反管或扼流圈；压缩缺省级，保留从左到右的保护链。
+		const stages = ['connector', 'fuse', 'reverseMos', 'commonModeChoke'] as const;
+		const primary = partFunction(plan.parts.find(p => p.role === 'primary')!, plan, node);
+		const center = stages.find(fn => fn === primary) || 'reverseMos';
+		const chain = stages.filter(fn => fn === center || [...functions.values()].includes(fn));
+		for (const fn of chain)
+			presets[fn] = [chain.indexOf(fn) - chain.indexOf(center), 0, 0];
+		presets.tvs = [chain.includes('fuse') ? presets.fuse[0] : -chain.indexOf(center), -1, 1];
+		presets.gate = [presets.reverseMos[0], -1, 1];
+		presets.inputCap = [-chain.indexOf(center), 1, 1];
+		presets.outputCap = [chain.length - chain.indexOf(center), 0, 1];
+	}
 	const slots = new Map<string, { dx: number; dy: number; priority: number }>();
 	let index = 0;
 	for (const [id, fn] of functions) {

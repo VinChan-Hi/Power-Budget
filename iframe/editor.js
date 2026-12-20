@@ -616,6 +616,18 @@
 		pbApplyNodeSelection(node ? [node] : [], { openProperties, dispatch: true });
 	}
 
+	function pbToggleNodeSelection(node) {
+		if (pbPickCircuit) {
+			notify('正在绑定原理图，请普通单击一个目标节点，或先取消绑定。');
+			return;
+		}
+		const ids = new Set(selectedNodeIds);
+		if (!ids.delete(node.dataset.nodeId))
+			ids.add(node.dataset.nodeId);
+		pbApplyNodeSelection([...ids].map(pbNode), { openProperties: false });
+		notify(ids.size ? `已选 ${ids.size} 个节点 · Shift 点击可增减` : '已取消选择');
+	}
+
 	function updateConnectionSelection(wire) {
 		diagram.querySelectorAll('.flow-node.selected, .wire.selected').forEach(item => item.classList.remove('selected'));
 		selectedNodeIds.clear();
@@ -752,8 +764,8 @@
 				const title = document.createElement('span');
 				title.textContent = node.dataset.title || '流程节点';
 				item.append(chevron, title);
-				item.addEventListener('click', () => updateSelection(node, false));
-				item.addEventListener('dblclick', () => updateSelection(node, true));
+				item.addEventListener('click', event => event.shiftKey ? pbToggleNodeSelection(node) : updateSelection(node, false));
+				item.addEventListener('dblclick', event => !event.shiftKey && updateSelection(node, true));
 				items.append(item);
 			}
 			section.append(heading, items);
@@ -1775,6 +1787,12 @@
 		const binding = pbBindingOf(node);
 		const designator = String(binding.designator || '').trim();
 		const coreParts = pbNodeCoreParts(node);
+		const owner = pbPortOwner(node);
+		if (owner || binding.portOnly || (!coreParts.length && ['positive', 'negative', 'ground'].includes(node.dataset.node))) {
+			pbSetNodeBindingStatusMessage(owner ? `共用「${pbAiNodeTitle(owner)}」的负端，不重复选型或放置。`
+				: binding.portOnly ? '仅作端口 · 不参与自动选型和放置；保留历史记录。' : '可作为电气端口，无需核心器件。正负极共用器件时，在正极设置配对。');
+			return;
+		}
 		if (coreParts.length > 1) {
 			const imported = coreParts.filter(part => part.imported).length;
 			const lines = coreParts.map(part => `${part.name}${part.supplierId ? `（${part.supplierId}）` : ''} · ${part.imported ? `已生成到原理图${part.designator ? `（${part.designator}）` : ''}` : '待导入'}`);
@@ -1835,6 +1853,15 @@
 			supplierInput.value = node ? pbNodeSupplierId(node) : '';
 		if (descriptionInput)
 			descriptionInput.value = node ? pbNodeDescription(node) : '';
+		const locked = Boolean(pbPortOwner(node) || pbBindingOf(node).portOnly);
+		coreInput.disabled = supplierInput.disabled = locked;
+		document.querySelector('#pb-relink').disabled = locked;
+		document.querySelector('#pb-capture-circuit').disabled = Boolean(pbPortOwner(node));
+		const b = pbBindingOf(node);
+		const summary = document.querySelector('#pb-port-summary');
+		summary.textContent = [b.gndNet && `参考地 ${b.gndNet}`, b.returnNet && `输入回流 ${b.returnNet}`,
+			b.pairedNegativeId && `共用负极：${pbAiNodeTitle(pbNode(b.pairedNegativeId)) || b.pairedNegativeId} · 正 ${b.pinOut} / 负 ${b.pinGnd}`, b.designNotes].filter(Boolean).join('\n');
+		summary.hidden = !summary.textContent;
 		pbRenderNodeBindingStatus();
 	}
 
@@ -2285,6 +2312,13 @@
 		snapshot();
 		if (nodes.length) {
 			const nodeIds = new Set(nodes.map(node => node.dataset.nodeId));
+			for (const source of diagram.querySelectorAll('.flow-node[data-node="positive"]')) {
+				const binding = pbBindingOf(source);
+				if (nodeIds.has(binding.pairedNegativeId)) {
+					delete binding.pairedNegativeId;
+					source.dataset.binding = JSON.stringify(binding);
+				}
+			}
 			for (const nodeId of nodeIds)
 				diagram.querySelector(`.network-resize-control[data-resize-id="${nodeId}"]`)?.remove();
 			diagram.querySelectorAll('.wire[data-from], .wire[data-to]').forEach((wire) => {
@@ -2405,6 +2439,10 @@
 			}
 		}
 		else if (activeTool === 'select') {
+			if (event.shiftKey) {
+				pbToggleNodeSelection(node);
+				return;
+			}
 			updateSelection(node);
 			notify(`已选中「${node.dataset.title || '流程节点'}」`);
 		}
@@ -2497,6 +2535,7 @@
 			if (event.target.closest('.wire, .network-resize-control'))
 				return;
 			marqueeOrigin = {
+				additive: event.shiftKey,
 				pointerId: event.pointerId,
 				startPoint: toSvgPoint(event),
 				startClientX: event.clientX,
@@ -2506,6 +2545,8 @@
 			diagram.setPointerCapture?.(event.pointerId);
 			return;
 		}
+		if (event.shiftKey)
+			return; // 不捕获指针，避免增减所选节点时意外拖动整组。
 		dragTarget = node;
 		const point = toSvgPoint(event);
 		const matrix = node.transform.baseVal.consolidate()?.matrix;
@@ -2694,7 +2735,8 @@
 						}
 						return pbRectsOverlap(nodeRect, rect);
 					});
-				pbApplyNodeSelection(selected, { openProperties: false, dispatch: false });
+				const next = marquee.additive ? [...new Set([...selectedNodeIds].map(pbNode).concat(selected))] : selected;
+				pbApplyNodeSelection(next, { openProperties: false, dispatch: false });
 				suppressCanvasClick = true;
 			}
 		}
@@ -3201,6 +3243,7 @@
 			button.disabled = true;
 		return button;
 	}
+	const PB_SKILL_SCOPES = { fullAccess: '仅完全权限 · 按需加载', flow: '电源树建模（含分析与绘电源树）', schematic: '原理图设计 · 仅完全权限', review: '只读审查（含仅电源分析）' };
 	function pbAiSkillRenderCustomItem(skill) {
 		const status = pbAiSkillStatus(skill);
 		const busy = pbAiSkillBusy;
@@ -3238,6 +3281,9 @@
 		const adaptNote = pbAiSkillAdaptNoteNode(skill);
 		const actions = document.createElement('div');
 		actions.className = 'ai-skill-actions';
+		if (!skill.enabled) {
+			actions.append(pbAiSkillActionButton('自动适配', 'auto-adapt', skill.id, { disabled: busyAny, title: '按当前能力改写并复检，仍须手动确认启用' }));
+		}
 		if (status === 'pending') {
 			const analyzeLabel = busyHere && busy.action === 'analyze' ? '检测中…' : '运行检测';
 			actions.append(pbAiSkillActionButton(analyzeLabel, 'analyze', skill.id, {
@@ -3292,7 +3338,29 @@
 		});
 		remove.classList.add('ai-skill-remove');
 		actions.append(remove);
-		item.append(head, detection);
+		item.append(head);
+		const scope = pbDesignElement(item, 'label', '', 'form-field');
+		pbDesignElement(scope, 'span', '使用场景 · 更改后需复检');
+		const select = pbDesignElement(scope, 'select', '', 'pb-skill-scope');
+		for (const [id, label] of Object.entries(PB_SKILL_SCOPES))
+			select.add(new Option(label, id));
+		select.value = skill.scope || 'fullAccess';
+		select.disabled = busyAny || Boolean(skill.enabled);
+		select.onchange = async () => {
+			pbAiSkillSetBusy(skill.id, 'scope');
+			try {
+				pbAiSkillReplaceInList(await pbRequest('aiSetSkillScope', { id: skill.id, scope: select.value }));
+			}
+			catch (error) { pbAiConfigError(error.message); }
+			finally { pbAiSkillSetBusy('', ''); }
+		};
+		if (skill.ruleItems?.length) {
+			const rules = pbDesignElement(item, 'details', '', 'pb-skill-rules');
+			pbDesignElement(rules, 'summary', `本地规则分析 · ${skill.ruleItems.map(r => r.label).join('、')}`);
+			for (const rule of skill.ruleItems)
+				pbDesignElement(rules, 'p', `${rule.label}：${rule.detail}`);
+		}
+		item.append(detection);
 		if (adaptNote)
 			item.append(adaptNote);
 		item.append(actions);
@@ -3343,7 +3411,7 @@
 		}
 		const customTitle = document.createElement('div');
 		customTitle.className = 'ai-skill-group-title';
-		customTitle.textContent = '我的 Skills（自定义，仅「完全权限」生效；待复检不能启用）';
+		customTitle.textContent = '我的 Skills（按场景加载 · 待复检不能启用）';
 		list.append(customTitle);
 		if (!pbAiSkills.length) {
 			const empty = document.createElement('div');
@@ -3382,36 +3450,11 @@
 		if (!files.length || pbAiSkillsLoading || pbAiSkillBusy)
 			return;
 		pbAiConfigError('');
-		if (files.length + pbAiSkills.length > 10) {
-			pbAiConfigError('最多导入 10 个 Skill，请先移除不需要的条目');
-			return;
-		}
-		const incoming = [];
-		for (const file of files) {
-			if (!/\.(?:md|markdown|txt)$/i.test(file.name)) {
-				pbAiConfigError(`只支持导入 .md / .markdown / .txt 文件：${file.name}`);
-				return;
-			}
-			if (file.size > 240000) {
-				pbAiConfigError(`文件「${file.name}」过大（上限 60000 字符），请精简后再导入`);
-				return;
-			}
-			let content = '';
-			try {
-				content = await file.text();
-			}
-			catch (error) {
-				pbAiConfigError(`读取文件「${file.name}」失败：${String(error?.message || error)}`);
-				return;
-			}
-			if (!content.trim()) {
-				pbAiConfigError(`文件「${file.name}」没有内容`);
-				return;
-			}
-			incoming.push({ source: file.name, content });
-		}
 		pbAiSkillsLoading = true;
 		try {
+			const incoming = await window.pbSkillPackage.choose(files, pbAiSkills);
+			if (!incoming.length)
+				return;
 			const merged = [...pbAiSkills];
 			for (const item of incoming) {
 				const index = merged.findIndex(skill => skill.source && skill.source === item.source);
@@ -3608,8 +3651,9 @@
 				else if (partial)
 					text.textContent = '检测为部分兼容：以下小隐患可以忽略并确认启用，也可以先让预算助手按当前 Agent 能力修改 Skill。';
 				else
-					text.textContent = '预算助手判断这份 Skill 与当前能力兼容。确认后会将它交给预算助手，仅在「完全权限」上下文中生效；需要时也可继续让我修改。';
+					text.textContent = '检测认为该规则可以使用。启用不增加权限、不执行外部脚本。';
 				body.append(text);
+				pbDesignElement(body, 'strong', `确认使用范围：${PB_SKILL_SCOPES[skill.scope || 'fullAccess']}`);
 			},
 			actions: [
 				{ label: '取消', onClick: pbAiSkillDialogClose },
@@ -3936,6 +3980,15 @@
 
 	async function pbAiSkillHandleAction(action, id) {
 		switch (String(action || '')) {
+			case 'auto-adapt': {
+				const skill = pbAiSkillFind(id);
+				if (!skill || skill.enabled || pbAiSkillBusy)
+					return;
+				const ok = await pbConfirmAction(`将「${skill.name}」及已选附件共 ${skill.chars} 字符发送给对话模型，适配至「${PB_SKILL_SCOPES[skill.scope || 'fullAccess']}」并复检。保留原文，不会自动启用或修改工程。`, '自动适配 Skill', '开始适配', '取消');
+				if (ok)
+					await pbAiSkillStartAdapt(id, `按「${PB_SKILL_SCOPES[skill.scope || 'fullAccess']}」分流规则。保留可用的设计经验，区分可执行协议、人工检查与样式建议。禁止把 PCB 规则套给原理图，不生成外部脚本。`, [], 0);
+				break;
+			}
 			case 'analyze':
 				await pbAiSkillRunAnalysis(id);
 				break;
@@ -4674,14 +4727,30 @@
 		};
 	}
 
+	function pbDesignFocus() {
+		const mode = document.querySelector('#ai-design-range-mode').value;
+		return mode === 'tree' || (mode === 'auto' && !selectedNodeIds.size) ? null : [...selectedNodeIds];
+	}
+
+	function pbVerifyDesignScope(ids, target) {
+		const now = pbAiContextAllowsSchematicEdit() ? pbDesignFocus() : null;
+		for (const allowed of [target?.focusIds, now]) {
+			if (Array.isArray(allowed) && ids.some(id => !allowed.includes(id)))
+				throw new Error('有器件或节点不在本次设计范围内，请按当前写入范围重新生成。');
+		}
+	}
+
 	async function pbAiFullAccessContext(data, message) {
-		const selected = selectedNodeIds.size > 0 && !/整机|整图|全部节点|所有节点|整[个棵]电源树|绘制电源树|设计电源树|重画|增枝|减枝|移动器件|修改位号|删除导线/.test(message)
-			&& /选中节点|所选节点|本节点|当前节点|任务书|选型|补绘|生成.*电路|设计.*电路|绘制.*原理图|数据手册|手册|参考电路|典型应用/.test(message);
+		const focus = pbDesignFocus();
+		if (focus && !focus.length)
+			throw new Error('当前限定仅所选节点，请先选择节点或明确切换为整棵电源树。');
+		const selected = Boolean(focus);
 		const briefOnly = selected || /选型|核心器件候选|设计电源树|补绘电路|完整原理图|数据手册|参考电路/.test(message);
 		const combined = await pbAiSchematicFlowContext(data, briefOnly);
 		const referenceCases = selected ? [] : await pbAiRelevantCases(message);
 		return {
 			...combined,
+			selectedNodeIds: focus || combined.selectedNodeIds,
 			designScope: selected ? 'selected' : 'tree',
 			contextType: 'fullAccess',
 			contextLabel: AI_CONTEXT_LABELS.fullAccess,
@@ -5415,6 +5484,8 @@
 		if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming))
 			return merged;
 		for (const [key, value] of Object.entries(incoming)) {
+			if (['primitiveId', 'circuit', 'coreSelections', 'designNotes', 'statusAutoFailed', 'checkAutoFailed', '__proto__', 'constructor', 'prototype'].includes(key))
+				continue;
 			if (value === undefined || value === null)
 				continue;
 			if (typeof value === 'string' && !value.trim())
@@ -5830,6 +5901,12 @@
 				+ (resolved.warnings.length > 4 ? `\n还有 ${resolved.warnings.length - 4} 条提示` : '');
 		}
 		const isNewTarget = target === 'new';
+		if (!isNewTarget && pbAiContextAllowsSchematicEdit() && pbDesignFocus())
+			return notify('当前写入范围仅限所选节点，替换整图前请切换到整棵电源树。');
+		if (resolved.graph.nodes.some(n => n.binding?.pairedNegativeId || n.binding?.returnNet || n.binding?.portOnly)) {
+			try { await pbRequest('validatePorts', { graph: resolved.graph }); }
+			catch (error) { return notify(`端口校验未通过：${error.message}`); }
+		}
 		const currentNodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
 		const currentEdges = diagram.querySelectorAll('.wire[data-connection-id]').length;
 		if (!isNewTarget && currentNodes > 0) {
@@ -5931,6 +6008,7 @@
 			return;
 		bar.hidden = !pbContext?.projectId;
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
+		bar.querySelector('#ai-design-range').hidden = !schematicEdit;
 		for (const id of ['ai-design-cores', 'ai-design-circuit']) {
 			const button = bar.querySelector(`#${id}`);
 			if (button)
@@ -5938,8 +6016,9 @@
 		}
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
 		const scope = bar.querySelector('#ai-design-scope');
-		scope.textContent = labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '全树';
-		scope.title = labels.join('、') || '未选节点：使用整棵电源树';
+		const focus = pbDesignFocus();
+		scope.textContent = !focus ? '全树' : labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '请选择节点';
+		scope.title = !focus ? '写入范围为全树，仍须确认' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
 	}
 
 	// 保存随回复的本地防串图标记；不把坐标和图元 ID 注入模型提示。
@@ -6081,7 +6160,7 @@
 
 	async function pbShowDesignBrief() {
 		const messages = document.querySelector('#chat-messages');
-		const ids = [...selectedNodeIds];
+		const ids = pbAiContextAllowsSchematicEdit() ? pbDesignFocus() || [] : [...selectedNodeIds];
 		const graph = pbGraph();
 		const data = pbCollectAiFlowData();
 		const calcById = Object.fromEntries(data.nodes.map(n => [n.id, n.calc]));
@@ -6092,11 +6171,15 @@
 			messages.querySelector('.ai-local-brief')?.remove();
 			const card = pbDesignElement(messages, 'div', '', 'ai-schematic-action ai-module-card ai-local-brief');
 			pbDesignElement(card, 'strong', ids.length ? `节点任务书 · ${ir.tasks.length} 个` : '电源树 · 电气摘要');
-			pbDesignElement(card, 'small', '本地预览 · 不会发送消息或修改工程');
+			pbDesignElement(card, 'small', `本地预览 · 全树 ${graph.nodes.length} 个节点，${graph.nodes.filter(n => !n.binding?.primitiveId && !n.binding?.circuit?.primitiveIds?.length).length} 个未关联原理图 · 不会发送或写入`);
 			for (const task of ir.tasks) {
 				pbDesignElement(card, 'b', task.node.title);
 				const nets = list => list.map(p => p.net || '未决').join('、') || '—';
 				pbDesignElement(card, 'small', `输入 ${nets(task.ports.inputs)}\n输出 ${nets(task.ports.outputs)}\n参考地 ${task.ports.ground.net || '未确认'} · 信号 ${task.ports.signals.length} 路`);
+				if (task.ports.inputReturn)
+					pbDesignElement(card, 'small', `独立输入回流 ${task.ports.inputReturn.net || '未决'} · 来源 ${task.ports.inputReturn.peerId || '待确认'}`);
+				if (task.node.binding?.pairedNegativeId)
+					pbDesignElement(card, 'small', `与负极 ${task.node.binding.pairedNegativeId} 共用器件 · 正脚 ${task.node.binding.pinOut} / 负脚 ${task.node.binding.pinGnd}`);
 				if (task.unresolved.length)
 					pbDesignElement(card, 'div', task.unresolved.join('\n'), 'ai-schematic-action-warnings');
 			}
@@ -6112,7 +6195,7 @@
 		}
 	}
 
-	const PB_CIRCUIT_TEMPLATES = { auto: '自动识别', ldo: 'LDO 线性稳压', buck: 'Buck 降压', mcu: 'MCU 最小系统', generic: '通用模块' };
+	const PB_CIRCUIT_TEMPLATES = { auto: '自动识别', ldo: 'LDO 线性稳压', buck: 'Buck 降压', mcu: 'MCU 最小系统', protection: '输入保护 / 共模滤波', buckboost: '四开关升降压', generic: '通用模块' };
 
 	function pbAiAppendModuleCard(parent, action, target) {
 		const cores = action.action === 'cores';
@@ -6126,8 +6209,17 @@
 		const slots = [];
 		const groundInputs = new Map();
 		const templateInputs = new Map();
-		const rows = cores ? action.coreChoices : action.modules;
+		const incomingRows = cores ? action.coreChoices : action.modules;
+		const rows = Array.isArray(incomingRows) && cores ? incomingRows.filter(row => {
+			const node = byId.get(row?.nodeId);
+			return !node || (!node.binding?.portOnly && !['negative', 'ground'].includes(node.role));
+		}) : incomingRows;
 		try {
+			if (cores && rows?.length !== incomingRows?.length) {
+				pbDesignElement(card, 'small', '已跳过仅作端口、负极或地网络的独立选型；共用器件只在正极放置一次。');
+				if (!rows.length)
+					return;
+			}
 			if (!Array.isArray(rows) || !rows.length || rows.length > 80)
 				throw new Error('未给出有效的节点清单。');
 			if (key !== pbDesignFlowKey())
@@ -6138,6 +6230,12 @@
 				const node = byId.get(row.nodeId);
 				if (!node || (target?.focusIds?.length && !target.focusIds.includes(node.id)))
 					throw new Error(`节点 ${row.nodeId} 不在本次设计范围内，请重新生成。`);
+				if (node.binding?.portOnly || ['negative', 'ground'].includes(node.role))
+					throw new Error(`${node.title} 作为端口，不可单独放置模块。`);
+				if (node.binding?.pairedNegativeId)
+					pbDesignElement(card, 'small', `共用一个器件 · 正 ${node.binding.pinOut} / 负 ${node.binding.pinGnd} → ${byId.get(node.binding.pairedNegativeId)?.title || '负极缺失'} · ${node.binding.gndNet}`);
+				if (node.binding?.returnNet)
+					pbDesignElement(card, 'small', `输入回流 ${node.binding.returnNet} · 输出参考地 ${node.binding.gndNet || '按端口核对'}`);
 				if (cores) {
 					const id = row.id || 'core';
 					if (!Array.isArray(row.options) || !row.options.length || row.options.length > 4 || slots.some(s => s.nodeId === node.id && s.id === id))
@@ -6155,6 +6253,8 @@
 					select.add(new Option('重新选型', 'reselect'));
 					select.add(new Option('自定义', 'custom'));
 					select.add(new Option('本次跳过', 'skip'));
+					if (node.role === 'positive' && !node.binding?.pairedNegativeId && !node.coreComponent && !node.binding?.name)
+						select.value = 'skip';
 					const custom = pbDesignElement(label, 'input', '', 'ai-core-custom');
 					custom.maxLength = 180;
 					custom.placeholder = '输入型号、C 编号或要求，如 STM32G474';
@@ -6167,7 +6267,7 @@
 					const refresh = () => {
 						custom.hidden = select.value !== 'custom';
 						note.textContent = options[select.value]?.reason || (select.value === 'custom' ? '填写后点「重新选型」，检索并交给 Agent 比较。'
-							: select.value === 'reselect' ? '点「重新选型」，让 Agent 换一批候选。' : '');
+							: select.value === 'reselect' ? '点「重新选型」，让 Agent 换一批候选。' : node.role === 'positive' ? '正极可不放件。选用连接器时请先核对端口。' : '');
 					};
 					select.addEventListener('change', refresh);
 					refresh();
@@ -6233,6 +6333,7 @@
 					const batch = pbCoreSelectionBatch(slots, mode);
 					const owner = activeDocument;
 					const verify = () => {
+						pbVerifyDesignScope([...batch.accepted, ...batch.requests].map(r => r.nodeId), target);
 						if (owner !== activeDocument || key !== pbDesignFlowKey() || !pbAiContextAllowsFlowEdit() || (target?.projectId && target.projectId !== pbContext?.projectId))
 							throw new Error('工程或流程图已变化，请在目标流程图重新选型。');
 					};
@@ -6460,6 +6561,7 @@
 		const graph = pbGraph();
 		const plannedNodes = new Map(graph.nodes.map(n => [n.id, n]));
 		const verify = () => {
+			pbVerifyDesignScope(modules.map(m => m.nodeId), target);
 			if (doc !== activeDocument || key !== pbDesignFlowKey() || !pbAiContextAllowsSchematicEdit())
 				throw new Error('流程图、器件或上下文已改变，已停止。请重新生成方案。');
 		};
@@ -6499,7 +6601,7 @@
 		const previousInert = app.inert;
 		app.inert = true;
 		try {
-			const result = await pbRequest('applyNodeCircuits', { graph, phase, modules, context, contextType: pbAiContextType }, 600000);
+			const result = await pbRequest('applyNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType }, 600000);
 			const applied = result?.modules?.filter(m => m.parts?.length && m.circuit?.primitiveIds?.length) || [];
 			if (!applied.length)
 				throw new Error(result?.warnings?.join('\n') || '没有可绑定的器件，请核对原理图。');
@@ -6548,8 +6650,11 @@
 				node.dataset.status = 'pending';
 				pbSyncStatusBadge(node);
 				lines.push(`${old.title} · ${m.parts.map(p => p.designator).join('、')} · ${m.complete ? '待检测' : '部分完成，请核对'}`);
-				if (phase === 'circuit')
+				if (phase === 'circuit') {
 					lines.push(pbRoutingSummary(m.circuit));
+					if (m.circuit.drawingReview)
+						lines.push(`图面计划检查：${m.circuit.drawingReview.issues.join('；') || '未发现已检查项异常'}（非实际图面验收）`);
+				}
 			}
 			saveScene();
 			pbMarkDirty();
@@ -6692,6 +6797,23 @@
 		const actionTarget = pbAiNormalizeSchematicTarget(target);
 		const targetText = actionTarget ? `「${pbAiSchematicTargetLabel(actionTarget)}」` : '当前原理图页';
 		const kind = String(action.action ?? '').trim();
+		if (kind === 'ports') {
+			const found = pbGraph().nodes.find(n => n.id === action.nodeId);
+			if (!found || !actionTarget?.flowKey || (actionTarget.focusIds && !actionTarget.focusIds.includes(found.id)))
+				return showError('端口建议不在本次目标范围内。');
+			const box = pbDesignElement(body, 'div', '', 'ai-schematic-action ai-module-card');
+			pbDesignElement(box, 'strong', `端口建议 · ${found.title}`);
+			pbDesignElement(box, 'small', '只预填表单。请核对网络和引脚，查看变更后再确认。');
+			const button = pbDesignElement(box, 'button', '核对端口', 'pb-check-link');
+			button.type = 'button';
+			button.onclick = () => {
+				const focus = pbDesignFocus();
+				if (!pbAiContextAllowsSchematicEdit() || actionTarget.flowKey !== pbDesignFlowKey() || actionTarget.projectId !== pbContext?.projectId || (focus && !focus.includes(found.id)))
+					return notify('设计或写入范围已变，请在完全权限下重新核对。');
+				void pbNodeSetup(false, { ...action, focusIds: actionTarget.focusIds });
+			};
+			return;
+		}
 		if (kind === 'cores' || kind === 'circuit') {
 			pbAiAppendModuleCard(body, action, actionTarget);
 			return;
@@ -6786,6 +6908,10 @@
 			return;
 		}
 		const kind = String(action?.action ?? '').trim();
+		if (target?.focusIds || pbDesignFocus()) {
+			notify('当前是局部写入范围，只能使用电路补绘或端口确认卡；整页动作请重新按全树范围生成。');
+			return;
+		}
 		if (kind === 'modify' && !pbAiCapabilityEnabled('schematicModify')) {
 			notify('「修改原理图」能力已在配置中关闭；请先在「配置 → Skills」中启用。');
 			return;
@@ -7263,7 +7389,7 @@
 			card.title = `已回答：${answer}`;
 	}
 
-	function pbAiAppendQuestionCard(body, content) {
+	function pbAiAppendQuestionCard(body, content, target) {
 		if (!body)
 			return;
 		body.querySelector('.ai-question-card')?.remove();
@@ -7429,6 +7555,14 @@
 					stepIndex++;
 					renderStep();
 					return;
+				}
+				if (target?.flowKey && pbAiContextAllowsSchematicEdit()) {
+					const focus = pbDesignFocus();
+					if (target.flowKey !== pbDesignFlowKey() || target.projectId !== pbContext?.projectId || JSON.stringify(focus) !== JSON.stringify(target.focusIds || null)) {
+						error.hidden = false;
+						error.textContent = '工程、设计或写入范围已变化，请恢复原选择，或按当前范围重新提问。';
+						return;
+					}
 				}
 				if (isBatch) {
 					const missing = answers.findIndex(item => !item.answer);
@@ -8389,7 +8523,7 @@
 		body.append(textElement);
 		if (markdown && !pending && !error) {
 			pbAiAppendFlowProposal(body, text);
-			pbAiAppendQuestionCard(body, text);
+			pbAiAppendQuestionCard(body, text, schematicTarget);
 			pbAiAppendSchematicAction(body, text, schematicTarget);
 		}
 		const metaInfo = pbAiCreateReplyMeta();
@@ -8628,7 +8762,7 @@
 				context = await pbCollectAiContext(contextType, reselect);
 			}
 			catch (error) {
-				if (reselect)
+				if (reselect || contextType === 'fullAccess')
 					throw error;
 				context = null;
 				pbLog(`预算助手上下文采集失败：${String(error?.message || error)}`);
@@ -8699,7 +8833,7 @@
 				pending.row.classList.remove('ai-error');
 				pbAiSetAssistantContent(pending.textElement, pbAiAssistantDisplayContent(content), { markdown: true });
 				pbAiAppendFlowProposal(pending.body, content);
-				pbAiAppendQuestionCard(pending.body, content);
+				pbAiAppendQuestionCard(pending.body, content, schematicTarget);
 				pbAiAppendSchematicAction(pending.body, content, schematicTarget);
 				if (pending.thinking) {
 					pbAiUpdateThinkingPanel(pending.thinking, {
@@ -8749,6 +8883,10 @@
 	async function pbSendAiMessage(message, reselect = null) {
 		if (!message || pbAiBusy)
 			return;
+		if (!reselect && pbAiContextAllowsSchematicEdit() && pbDesignFocus()?.length === 0) {
+			notify('当前为仅所选节点，请先点选节点，或选择整棵电源树。');
+			return;
+		}
 		if (!pbAiConfig.configured) {
 			pbAiAppendAssistantMessage('使用预算助手前请先配置。点击右上角「配置」填写 API 地址、API Key 和模型。', { error: true });
 			void pbOpenAiConfigModal();
@@ -8828,11 +8966,21 @@
 	}
 
 	document.querySelector('#ai-design-brief')?.addEventListener('click', () => void pbShowDesignBrief());
+	document.querySelector('#ai-design-range-mode').addEventListener('change', pbAiUpdateDesignScope);
 	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => pbOpenDatasheetPanel());
+	document.querySelector('#ai-design-review').addEventListener('click', async () => {
+		try {
+			const ids = pbAiContextAllowsSchematicEdit() ? pbDesignFocus() : [...selectedNodeIds];
+			if (pbAiContextAllowsSchematicEdit() && ids?.length === 0)
+				return notify('请先选择要核对的节点。');
+			await window.pbDesignReview.open({ request: pbRequest, graph: pbGraph(), selectedNodeIds: ids || [], context: pbAiProjectContext(), openDatasheet: pbOpenDatasheetPanel, onAsk: pbAiPrefillAssistantDraft });
+		}
+		catch (error) { notify(`设计审查失败：${error.message}`); }
+	});
 	for (const phase of ['cores', 'circuit']) {
 		document.querySelector(`#ai-design-${phase}`)?.addEventListener('click', () => {
 			const input = document.querySelector('#chat-input');
-			const scope = selectedNodeIds.size ? '选中节点' : '当前整棵电源树';
+			const scope = pbDesignFocus() ? '选中节点' : '当前整棵电源树';
 			const instruction = phase === 'cores'
 				? `请为${scope}推荐核心器件候选，按节点提供选型卡供我选择后放置。`
 				: `请为${scope}补绘完整原理图，复用已确认器件，按节点划区绑定；先核对引脚和设计条件。`;
@@ -8869,6 +9017,7 @@
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
 	document.querySelector('#ai-config-form')?.addEventListener('change', pbHandleAiConfigChange);
 	document.querySelector('#ai-skill-file')?.addEventListener('change', (event) => void pbHandleAiSkillImport(event));
+	document.querySelector('#ai-skill-folder')?.addEventListener('change', (event) => void pbHandleAiSkillImport(event));
 	document.querySelector('#ai-skill-list')?.addEventListener('click', (event) => {
 		const button = event.target.closest?.('button[data-ai-skill-action]');
 		if (button)
@@ -9040,6 +9189,228 @@
 		catch {
 			return {};
 		}
+	}
+
+	// 配对只有一个拥有者。负极保留自己的预算边，不复制或重复统计器件实例。
+	function pbPortOwner(node) {
+		if (node?.dataset.node !== 'negative')
+			return null;
+		return [...diagram.querySelectorAll('.flow-node[data-node="positive"]')]
+			.find(source => pbBindingOf(source).pairedNegativeId === node.dataset.nodeId) || null;
+	}
+
+	function pbNodeField(parent, key, title, value, options) {
+		const label = pbDesignElement(parent, 'label', '', 'form-field');
+		pbDesignElement(label, 'span', title);
+		const input = pbDesignElement(label, options ? 'select' : key === 'designNotes' ? 'textarea' : 'input');
+		input.id = `pb-port-${key}`;
+		if (options) {
+			for (const [id, text] of options)
+				input.add(new Option(text, id));
+		}
+		else {
+			input.maxLength = key === 'designNotes' ? 500 : 64;
+			input.autocomplete = 'off';
+		}
+		input.value = value || '';
+		return input;
+	}
+
+	// 先展示差异，再以同一份图和图页复核。所有变更仅写流程图，可由流程图撤销。
+	async function pbNodeSetup(relink = false, suggested = null) {
+		const node = pbNode(suggested?.nodeId || selectedNodeId);
+		if (!node || pbBusy || pbAiBusy || pbPickCircuit)
+			return notify('请先选择一个节点并结束正在进行的操作。');
+		const nodeId = node.dataset.nodeId;
+		const owner = activeDocument;
+		const key = pbDesignFlowKey();
+		const context = pbAiProjectContext();
+		if (relink && !context?.pageUuid)
+			return notify('请先在 EDA 激活对应原理图页。');
+		const graph = pbGraph();
+		const current = graph.nodes.find(n => n.id === nodeId);
+		const b = current.binding;
+		const dialog = document.querySelector('#pb-node-dialog');
+		const body = document.querySelector('#pb-node-dialog-body');
+		const apply = document.querySelector('#pb-node-apply');
+		const message = document.querySelector('#pb-node-message');
+		const token = {};
+		dialog.operation = token;
+		const live = () => dialog.open && dialog.operation === token;
+		const verify = () => {
+			if (!live() || activeDocument !== owner || !node.isConnected || key !== pbDesignFlowKey() || context?.projectId !== pbContext?.projectId || context?.pageUuid !== pbContext?.pageUuid)
+				throw new Error('图纸、工程或图页已变化，请关闭并重新打开。');
+		};
+		document.querySelector('#pb-node-dialog-title').textContent = `${current.title} · ${relink ? '核对器件绑定' : '端口与设计条件'}`;
+		body.replaceChildren();
+		apply.disabled = true;
+		apply.textContent = '预览变更';
+		message.textContent = '';
+		message.className = '';
+		dialog.showModal();
+		const changes = [];
+		let preview;
+		let inputRevision = 0;
+		const reset = () => {
+			inputRevision++;
+			preview = null;
+			message.textContent = '';
+			apply.textContent = '预览变更';
+		};
+		const error = err => {
+			if (live()) {
+				reset();
+				message.className = 'error';
+				message.textContent = err.message || String(err);
+			}
+		};
+		let prepare;
+		if (relink) {
+			pbDesignElement(body, 'p', `当前主件：${b.designator || '未记录'} · ${b.name || current.coreComponent || '未选型'}\n仅读取当前图页，不删除、放置或移动器件。`);
+			const request = choice => pbRequest('reconcileBinding', { graph, context, nodeId, choice }, 60000);
+			message.textContent = '正在核对图页和器件身份…';
+			try {
+				const { candidates, note } = await request();
+				verify();
+				message.textContent = '';
+				pbDesignElement(body, 'p', note);
+				if (!candidates.length)
+					return;
+				const pick = pbNodeField(body, 'candidate', '重新关联到已有实例', '', [['', '请选择并核实位号'], ...candidates.map((c, i) => [String(i), `${c.designator} · ${c.name} / ${c.supplierId} · ${c.primitiveId}`])]);
+				prepare = async () => {
+					const choice = candidates[pick.value];
+					if (!choice)
+						throw new Error('请选择一个实际器件。');
+					const result = await request(choice);
+					if (!result.binding || result.binding.primitiveId !== choice.primitiveId)
+						throw new Error('未通过图元身份复核。');
+					return { label: `${b.designator || '未绑定'} → ${choice.designator} · ${choice.name}（${choice.supplierId}）\n${context.pageName} · ${choice.primitiveId}`, edits: [{ node, binding: result.binding, imports: result.coreImports }] };
+				};
+			}
+			catch (err) { return error(err); }
+		}
+		else {
+			const positive = current.role === 'positive';
+			const terminal = positive || current.role === 'negative' || current.role === 'ground';
+			const pairedOwner = pbPortOwner(node);
+			const field = (key, title, options) => {
+				const value = b[key] ?? '';
+				const proposed = suggested?.[key];
+				const input = pbNodeField(body, key, title, typeof proposed === 'string' ? proposed : value, options);
+				changes.push({ key, title, input });
+				return input;
+			};
+			if (terminal) {
+				pbDesignElement(body, 'p', pairedOwner ? `共用「${pbAiNodeTitle(pairedOwner)}」的器件。请在正极修改配对或负端网络。` : '正极、负极和地网络无需核心器件。正负共用一个连接器时，只在正极选型，并填入两个真实引脚编号。');
+				if (!pairedOwner) {
+					const port = field('portOnly', '器件策略', [['auto', '可选器件（不强制选型）'], ['port', '仅作端口，不自动放置器件']]);
+					port.value = b.portOnly ? 'port' : 'auto';
+				}
+			}
+			if (!pairedOwner)
+				field('gndNet', positive ? '电源负端网络，如 BAT_NEG' : '参考地网络（留空按所在网络判断）');
+			if (positive) {
+				const negatives = graph.nodes.filter(n => n.role === 'negative');
+				const pair = field('pairedNegativeId', '共用器件的负极', [['', '不配对'], ...negatives.map(n => [n.id, `${n.title} · ${n.id}`])]);
+				const plus = field('pinOut', '正极引脚编号');
+				const minus = field('pinGnd', '负极引脚编号');
+				const refresh = () => {
+					plus.parentElement.hidden = minus.parentElement.hidden = !pair.value;
+				};
+				pair.onchange = refresh;
+				refresh();
+			}
+			const sources = [...new Set(graph.edges.filter(e => e.layer !== 'signal' && e.to === nodeId).map(e => e.from))];
+			const peer = sources.length === 1 && graph.nodes.find(n => n.id === sources[0]);
+			if (!terminal) {
+				const ret = field('returnNet', '独立输入回流（可选，如 BAT_NEG）');
+				pbDesignElement(body, 'p', peer ? `上游：${peer.title} · 负端 ${peer.binding.gndNet || '未设置'}。填写独立回流会同时预览上游负端变更，不会连接或合并两个网络。` : '只有唯一供电来源时才能配置独立输入回流。');
+				ret.placeholder = '与输出参考地不同才需填写';
+			}
+			field('designNotes', '已确认的设计条件（随流程图保存，供 Agent 参考）');
+			prepare = async () => {
+				const binding = { ...b };
+				const edits = [{ node, binding }];
+				const lines = [];
+				for (const { key, title, input } of changes) {
+					if (input.parentElement.hidden && !b.pairedNegativeId)
+						continue;
+					let value = input.parentElement.hidden ? '' : input.value.trim();
+					if (key === 'portOnly')
+						value = value === 'port';
+					if (['gndNet', 'returnNet'].includes(key) && value) {
+						value = value.toUpperCase();
+						if (!/^[A-Z0-9_+./-]{1,64}$/.test(value) || /^(PBLOCAL_|PB_SIG_)/.test(value))
+							throw new Error(`请核对网络名称：${value}`);
+					}
+					if ((b[key] || '') === (value || ''))
+						continue;
+					if (value)
+						binding[key] = value;
+					else
+						delete binding[key];
+					lines.push(`${title}：${b[key] || '未设'} → ${value || '未设'}`);
+				}
+				if (!lines.length)
+					throw new Error('没有需要保存的变更。');
+				if (peer && binding.returnNet && peer.binding.gndNet !== binding.returnNet) {
+					if (suggested)
+						pbVerifyDesignScope([nodeId, peer.id], { focusIds: suggested.focusIds });
+					if (peer.binding.gndNet || peer.binding.circuit?.moduleNets?.length)
+						throw new Error(`上游「${peer.title}」已有负端或接线，请先核实并在上游节点单独修改。`);
+					edits.push({ node: pbNode(peer.id), binding: { ...peer.binding, gndNet: binding.returnNet } });
+					lines.push(`同时补充「${peer.title}」负端：未设 → ${binding.returnNet}`);
+				}
+				const next = { ...graph, nodes: graph.nodes.map(n => ({ ...n, binding: edits.find(e => e.node.dataset.nodeId === n.id)?.binding || n.binding })) };
+				if (await pbRequest('validatePorts', { graph: next }) !== true)
+					throw new Error('未收到端口校验结果。');
+				return { label: lines.join('\n'), edits };
+			};
+		}
+		body.oninput = body.onchange = reset;
+		apply.disabled = false;
+		apply.onclick = async () => {
+			apply.disabled = true;
+			try {
+				verify();
+				const version = inputRevision;
+				const result = await prepare();
+				verify();
+				if (version !== inputRevision)
+					return;
+				if (!preview || preview !== result.label) {
+					preview = result.label;
+					message.className = '';
+					message.textContent = `${preview}\n仅变更电源树，不会改动原理图；已有接线请重新核对。`;
+					apply.textContent = '确认写回电源树';
+					return;
+				}
+				snapshot();
+				for (const edit of result.edits) {
+					if (edit.imports)
+						edit.node.dataset.coreImports = JSON.stringify(edit.imports);
+					if (edit.binding.circuit) {
+						edit.binding.circuit = { ...edit.binding.circuit, lastCheck: undefined };
+						if (edit.node.dataset.status === 'complete')
+							edit.node.dataset.status = 'pending';
+					}
+					pbSetBinding(edit.node, edit.binding);
+				}
+				pbRenderBindingFields();
+				pbRenderNodeInfoFields();
+				dialog.close();
+				if (context?.projectId) {
+					try {
+						await pbRequest('save', { graph: pbGraph(), projectId: context.projectId });
+						await pbRefreshRevision();
+					}
+					catch (err) { return notify(`已修改电源树，快照未保存，请手动保存：${err.message}`); }
+				}
+				notify('已更新电源树，未修改原理图。请查看新任务书。');
+			}
+			catch (err) { error(err); }
+			finally { if (live()) apply.disabled = false; }
+		};
 	}
 
 	function pbSetBinding(node, binding) {
@@ -11256,6 +11627,10 @@
 		if (!node || !item)
 			return false;
 		const binding = pbBindingOf(node);
+		if (binding.portOnly || pbPortOwner(node)) {
+			notify('该节点仅作端口或与正极共用器件，不能独立选型。');
+			return false;
+		}
 		const supplierId = pbNormalizeSupplierId(item.supplierId || pbNodeSupplierId(node));
 		const deviceChanged = Boolean(
 			(binding.name && String(binding.name).trim() !== String(item.name || '').trim())
@@ -11386,6 +11761,13 @@
 		pbDesignElement(body, 'div', `节点 · ${pbCheckLabel(report.status)}`, `pb-check-verdict ${report.status}`);
 		if (circuit.layoutTemplate)
 			pbDesignElement(body, 'small', pbRoutingSummary(circuit));
+		if (circuit.drawingReview) {
+			const review = circuit.drawingReview;
+			pbDesignElement(body, 'h4', `图面计划 · ${pbCheckLabel(review.status)}`);
+			pbDesignElement(body, 'small', review.basis || '依据本次几何与路由计划，不替代实际网表和 DRC。');
+			for (const issue of review.issues || [])
+				pbDesignElement(body, 'div', issue, 'pb-check-issue');
+		}
 		const grid = pbDesignElement(body, 'div', '', 'pb-check-metrics');
 		for (const [title, count] of [['器件', report.parts], ['网络', report.nets], ['引脚', report.pins]]) {
 			const metric = pbDesignElement(grid, 'div');
@@ -11486,7 +11868,7 @@
 	}
 
 	async function pbFocusCircuit() {
-		const node = pbNode(pbSelectedId);
+		const node = pbPortOwner(pbNode(pbSelectedId)) || pbNode(pbSelectedId);
 		const circuit = node && pbBindingOf(node).circuit;
 		if (!circuit?.primitiveIds?.length) {
 			notify('该节点还没有关联电路');
@@ -12461,6 +12843,7 @@
 		if (!context)
 			return false;
 		pbContext = context;
+		pbAiUpdateDesignScope();
 		const key = pbBoardContextKey(context);
 		if (!key || key === pbActiveContextKey)
 			return false;
@@ -13401,6 +13784,10 @@
 	signalInspectorPanel?.addEventListener('change', pbSignalPanelChange);
 	signalInspectorPanel?.addEventListener('keydown', pbSignalPanelKeydown);
 
+	document.querySelector('#pb-edit-ports').addEventListener('click', () => void pbNodeSetup());
+	document.querySelector('#pb-relink').addEventListener('click', () => void pbNodeSetup(true));
+	for (const id of ['pb-node-close', 'pb-node-cancel'])
+		document.getElementById(id).onclick = () => document.querySelector('#pb-node-dialog').close();
 	document.querySelector('#pb-capture-circuit')?.addEventListener('click', pbCaptureCircuit);
 	document.querySelector('#pb-check-circuit').addEventListener('click', () => void pbOpenCheckReport(pbNode(pbSelectedId), true));
 	document.querySelector('#pb-view-check').addEventListener('click', () => void pbOpenCheckReport(pbNode(pbSelectedId), false));
@@ -13667,6 +14054,10 @@
 		if (pbPickCircuit && pbSelectedId) {
 			const node = pbNode(pbSelectedId);
 			if (node) {
+				if (pbPortOwner(node)) {
+					notify('此负极与正极共用同一器件，请选择正极。');
+					return;
+				}
 				const guard = pbEnsureBoardForCircuit(pbPickCircuit);
 				if (!guard.ok) {
 					notify(guard.message);
@@ -13687,16 +14078,19 @@
 	});
 
 	diagram.addEventListener('dblclick', (event) => {
+		if (event.shiftKey)
+			return;
 		const node = event.target.closest?.('.flow-node:not(.placement-preview)');
 		if (!node)
 			return;
-		const circuit = pbBindingOf(node).circuit;
+		const owner = pbPortOwner(node) || node;
+		const circuit = pbBindingOf(owner).circuit;
 		if (!circuit?.primitiveIds?.length)
 			return;
 		event.preventDefault();
 		event.stopPropagation();
 		const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
-		void pbJumpToCircuit(circuit, nodeTitle, node);
+		void pbJumpToCircuit(circuit, nodeTitle, owner);
 	});
 
 	window.setInterval(() => pbPollPendingBind(), 400);

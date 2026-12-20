@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chatWithAi } from '../src/flow/ai';
 import { executeAiToolCall } from '../src/flow/ai-tools';
 import { projectDesignContext } from '../src/flow/design-context';
-import { validateDesignPlan } from '../src/flow/design-plan';
+import { validateDesignPlan, validatePortBindings } from '../src/flow/design-plan';
 import { buildPowerTreeIR } from '../src/flow/semantic';
 
 const graph: FlowGraph = {
@@ -12,7 +12,7 @@ const graph: FlowGraph = {
 		{ id: 'source', title: '电源', role: 'positive', x: 10, y: 20, power: { outputVoltage: 5 } },
 		{ id: 'a', title: '主控', role: 'process', x: 30, y: 40, coreComponent: 'CHIP', supplierId: 'C1', svg: 'secret-svg', binding: { gndNet: 'GND', primitiveId: 'secret-id' } },
 		{ id: 'b', title: '传感器', role: 'process', x: 150, y: 40, binding: { gndNet: 'GND' } },
-		{ id: 'other', title: 'secret-other', role: 'process', x: 300, y: 40 },
+		{ id: 'other', title: '未选中且未绑定', role: 'process', x: 300, y: 40, binding: { designNotes: '预留 1.8V IO' } },
 	],
 	edges: [{ from: 'source', to: 'a' }, { from: 'source', to: 'b' }, { from: 'a', to: 'b', layer: 'signal', signal: { protocol: 'i2c' }, geometry: { d: 'secret-path' } }],
 };
@@ -31,16 +31,86 @@ const plan: NodeCircuitPlan = {
 };
 const peer = { ...plan, nodeId: 'b' };
 validateDesignPlan(graph, [plan, peer], 'circuit');
+validateDesignPlan(graph, [plan, peer], 'circuit', ['a', 'b']);
+assert.throws(() => validateDesignPlan(graph, [plan, peer], 'circuit', ['a']), /未选中节点只读/);
+assert.throws(() => validateDesignPlan(graph, [plan], 'circuit', []), /所选节点/);
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, nets: plan.nets!.slice(0, -1) }, peer], 'circuit'), /两端命名/);
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, nets: plan.nets!.slice(1) }], 'circuit'), /电源端口/);
 assert.throws(() => validateDesignPlan(graph, [plan], 'cores'), /布线/);
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, parts: [{ ...plan.parts[0], supplierId: 'C666' }] }], 'circuit'), /已选核心/);
 assert.throws(() => validateDesignPlan({ ...graph, edges: [...graph.edges, { from: 'other', to: 'a' }] }, [plan], 'circuit'), /未决/);
+
+const pair: FlowGraph = {
+	nodes: [
+		{ id: 'pos', role: 'positive', title: '电池正极', x: 0, y: 0, binding: { vout: 'BAT+', gndNet: 'BAT_NEG', pairedNegativeId: 'neg', pinOut: '1', pinGnd: '2' } },
+		{ id: 'neg', role: 'negative', title: '电池负极', x: 0, y: 400, binding: { portOnly: true } },
+		{ id: 'load', role: 'convert', title: '隔离电源', x: 0, y: 140, binding: { returnNet: 'bat_neg', gndNet: 'PGND' } },
+	],
+	edges: [{ from: 'pos', to: 'load' }, { from: 'load', to: 'neg' }],
+};
+const sourcePlan: NodeCircuitPlan = {
+	nodeId: 'pos', parts: [{ id: 'J', name: 'CONN', supplierId: 'C1', role: 'primary' }],
+	nets: [{ name: 'BAT+', kind: 'power', pins: ['J.1'] }, { name: 'BAT_NEG', kind: 'ground', pins: ['J.2'] }],
+};
+const loadPlan: NodeCircuitPlan = {
+	nodeId: 'load', parts: plan.parts,
+	nets: [{ name: 'BAT+', kind: 'power', pins: ['core.1'] }, { name: 'PGND', kind: 'ground', pins: ['core.2'] }, { name: 'BAT_NEG', kind: 'return', pins: ['core.3'] }],
+};
+validatePortBindings(graph); // 普通旧图、未决节点不误报
+validatePortBindings(pair);
+validateDesignPlan(pair, [sourcePlan, loadPlan], 'circuit');
+validateDesignPlan(pair, [{ ...sourcePlan, nets: [] }], 'cores');
+assert.throws(() => validateDesignPlan(pair, [sourcePlan], 'circuit', ['neg']), /只读/);
+assert.throws(() => validateDesignPlan(pair, [{ ...sourcePlan, nodeId: 'neg' }], 'circuit', ['neg']), /不是可设计/);
+assert.throws(() => validateDesignPlan(pair, [{ ...sourcePlan, nets: sourcePlan.nets!.map((n, i) => ({ ...n, pins: [i ? 'J.1' : 'J.2'] })) }], 'circuit'), /共享连接器/);
+assert.throws(() => validateDesignPlan(pair, [{ ...loadPlan, nets: loadPlan.nets!.slice(0, 2) }], 'circuit'), /未连接输入回流/);
+const invalidReturn = (net: Partial<NonNullable<NodeCircuitPlan['nets']>[number]>) => ({ ...loadPlan, nets: [...loadPlan.nets!.slice(0, 2), { ...loadPlan.nets![2], ...net }] });
+assert.throws(() => validateDesignPlan(pair, [invalidReturn({ kind: 'local' })], 'circuit'), /网络类型/);
+assert.throws(() => validateDesignPlan(pair, [invalidReturn({ name: 'OTHER' })], 'circuit'), /输入回流/);
+assert.throws(() => validateDesignPlan(pair, [invalidReturn({ pins: [] })], 'circuit'), /没有引脚/);
+assert.throws(() => validateDesignPlan(pair, [invalidReturn({ pins: ['absent.1'] })], 'circuit'), /不属于方案器件/);
+assert.throws(() => validateDesignPlan(pair, [invalidReturn({ pins: ['core.2'] })], 'circuit'), /重复分配/);
+const changed = (index: number, update: FlowGraph['nodes'][number]['binding']) => ({
+	...pair, nodes: pair.nodes.map((n, i) => i === index ? { ...n, binding: { ...n.binding, ...update } } : n),
+});
+assert.throws(() => validateDesignPlan(changed(2, { returnNet: undefined }), [loadPlan], 'circuit'), /未声明/);
+assert.throws(() => validatePortBindings(changed(2, { gndNet: 'BAT_NEG' })), /本地参考地/);
+assert.throws(() => validatePortBindings(changed(2, { returnNet: 'GND' })), /唯一上游/);
+assert.throws(() => validatePortBindings(changed(2, { vout: 'bat_neg' })), /电源/);
+assert.throws(() => validatePortBindings(changed(2, { portOnly: true })), /仅端口/);
+assert.throws(() => validatePortBindings(changed(0, { pinOut: '2' })), /不同的真实引脚号/);
+assert.throws(() => validatePortBindings(changed(0, { pairedNegativeId: 'load' })), /负极/);
+assert.throws(() => validatePortBindings(changed(0, { portOnly: true })), /仅端口/);
+assert.throws(() => validatePortBindings(changed(1, { gndNet: 'PGND' })), /与负极一致/);
+assert.throws(() => validatePortBindings(changed(1, { circuit: { primitiveIds: ['old-jack'] } })), /已有独立绑定/);
+assert.throws(() => validatePortBindings({ ...pair, nodes: [...pair.nodes, { ...pair.nodes[0], id: 'pos2' }] }), /占用/);
+assert.throws(() => validatePortBindings({ ...pair, edges: [...pair.edges, { from: 'pos2', to: 'load' }], nodes: [...pair.nodes, { ...pair.nodes[0], id: 'pos2', binding: { gndNet: 'BAT_NEG' } }] }), /唯一上游/);
+assert.throws(() => validateDesignPlan(changed(0, { pairedNegativeId: undefined, portOnly: true }), [sourcePlan], 'circuit'), /仅端口/);
+validateDesignPlan(changed(0, { pairedNegativeId: undefined, name: 'CONN' }), [sourcePlan], 'circuit');
+
 const payload = { contextType: 'fullAccess', designScope: 'selected', selectedNodeIds: ['a'], flowchart: graph, schematic: { snapshot: { wires: ['secret-wire'] } }, referenceCases: ['secret-case'] };
 const whole = projectDesignContext({ ...payload, designScope: 'tree' }).flowchart;
 assert.equal(whole.nodes.length, 4);
+assert.equal(whole.nodes[1].bound, true);
+assert.equal(whole.nodes[1].selected, true);
+assert.equal(whole.nodes[3].selected, false);
+assert.equal(whole.nodes[3].readOnly, false);
+assert.equal(projectDesignContext({ ...payload, designScope: 'tree', contextType: 'schematicFlow' }).flowchart.nodes[0].bound, undefined);
 assert.doesNotMatch(JSON.stringify(whole), /secret-(id|path|svg)/);
 assert.throws(() => projectDesignContext({ ...payload, selectedNodeIds: ['absent'] }), /重新选择/);
+const multi = projectDesignContext({ ...payload, selectedNodeIds: ['a', 'b'], flowchart: { ...graph,
+	nodes: graph.nodes.map(n => ({ ...n, calc: { delivered: 1, voltage: [5, 5], current: { primitiveId: 'secret-calc' } } })),
+	budget: [{ sourceId: 'source', messages: ['余量 1 W', { x: 'secret-calc' }], svg: 'secret-budget' }],
+} }).flowchart;
+assert.deepEqual(multi.tasks.map((t: any) => t.nodeId), ['a', 'b']);
+assert.deepEqual(multi.nodes.map((n: any) => [n.id, n.selected, n.bound, n.readOnly]), [
+	['source', false, false, true], ['a', true, true, false], ['b', true, false, false], ['other', false, false, true],
+]);
+assert.deepEqual(multi.nodes[3].calc.voltage, [5, 5]);
+assert.deepEqual(multi.budget[0].messages, ['余量 1 W']);
+assert.doesNotMatch(JSON.stringify(multi), /secret-/);
+assert.equal(projectDesignContext({ ...payload, contextType: 'agentFlow' }).flowchart.nodes, undefined);
+assert.throws(() => projectDesignContext({ ...payload, coreReselection: [{ nodeId: 'b', id: 'core' }] }), /超出所选/);
 let request = '';
 const bad = '```powerbudget-schematic-action\n{"action":"generate"}\n```';
 let modelReply = bad;
@@ -60,7 +130,11 @@ const system = JSON.parse(request).messages[0].content;
 const sent = JSON.parse(system.split('## 当前上下文（JSON）\n').pop());
 assert.equal(sent.flowchart.tasks.length, 1);
 assert.equal(sent.flowchart.tasks[0].ports.inputs[0].net, power);
-assert(!sent.flowchart.nodes && !sent.schematic && !sent.referenceCases);
+assert.equal(sent.flowchart.nodes.length, 4);
+assert.equal(sent.flowchart.nodes[3].binding.designNotes, '预留 1.8V IO');
+assert.equal(sent.flowchart.edges.length, 3);
+assert.equal(sent.flowchart.signals[0].netPrefix, prefix);
+assert(!sent.schematic && !sent.referenceCases);
 assert.doesNotMatch(JSON.stringify(sent), /"(?:x|y|geometry|position|svg|primitiveId)":/);
 const tool = { tool: 'devicePins', arguments: { supplierId: 'C1' } };
 const pins = await executeAiToolCall(tool, null);
@@ -71,7 +145,7 @@ await chatWithAi({
 	messages: [{ role: 'user', content: '请按 STM32G474 重新选型' }],
 	context: {
 		contextType: 'fullAccess', designScope: 'selected', selectedNodeIds: ['a'], flowchart: graph,
-		coreReselection: [{ nodeId: 'a', id: 'core', mode: 'custom', query: 'STM32G474', previous: ['CHIP'], matches: [{ name: 'NEXT', supplierId: 'C9' }], original: [{ name: 'CHIP', supplierId: 'C1' }] }],
+		coreReselection: [{ nodeId: 'a', id: 'core', mode: 'custom', query: 'STM32G474', previous: ['CHIP'], matches: [{ name: 'NEXT', supplierId: 'C9', primitiveId: 'secret-match' }], original: [{ name: 'CHIP', supplierId: 'C1' }] }],
 	},
 });
 const retryRequest = JSON.parse(request);
@@ -81,5 +155,8 @@ assert(retrySystem.includes('本轮是核心器件重新选型') && retrySystem.
 assert.equal(retryContext.coreReselection[0].query, 'STM32G474');
 assert.equal(retryContext.coreReselection[0].original, undefined, 'old candidates must not overwrite accepted work');
 assert.equal(retryContext.flowchart.tasks.length, 1);
+assert.equal(retryContext.flowchart.nodes.length, 4);
+assert.equal(retryContext.flowchart.nodes[3].readOnly, true);
+assert.doesNotMatch(JSON.stringify(retryContext), /secret-/);
 assert(!retryContext.schematic);
 console.log('Design plan: scoped AI request, pin lookup, shared supply, signal interfaces and rejection checks passed');

@@ -13,7 +13,7 @@ export interface Rail {
 export interface GroundPort {
 	net: string | null;
 	candidates: string[];
-	source: 'explicit' | 'container' | 'unresolved';
+	source: 'explicit' | 'container' | 'paired' | 'unresolved';
 }
 
 const text = (v: unknown) => typeof v === 'string' ? v.trim() : '';
@@ -40,6 +40,8 @@ function selectedParts(node: FlowNode) {
 		if (names[i] || ids[i])
 			parts.push({ name: names[i] || undefined, supplierId: ids[i]?.toUpperCase() || undefined });
 	}
+	if (!parts.length && node.binding?.coreSelections?.length)
+		parts.push(...node.binding.coreSelections.map(part => strings(part, ['name', 'supplierId'])));
 	if (!parts.length && (node.binding?.name || node.binding?.supplierId))
 		parts.push(strings(node.binding, ['name', 'supplierId']));
 	return parts;
@@ -171,30 +173,42 @@ function resolveGround(node: FlowNode, grounds: ReturnType<typeof groundDomains>
 	return { net, candidates, source: !net ? 'unresolved' : explicit ? 'explicit' : 'container' };
 }
 
-function semanticNode(n: FlowNode, grounds: ReturnType<typeof groundDomains>) {
-	const binding = strings(n.binding, [
-		'name',
-		'supplierId',
-		'libraryUuid',
-		'symbolUuid',
-		'symbolLibraryUuid',
-		'designator',
-		'vin',
-		'vout',
-		'gndNet',
-		'pinIn',
-		'pinOut',
-		'pinGnd',
-	]);
+function semanticNode(n: FlowNode, grounds: ReturnType<typeof groundDomains>, owner?: FlowNode) {
+	const binding = {
+		...strings(n.binding, [
+			'name',
+			'supplierId',
+			'libraryUuid',
+			'symbolUuid',
+			'symbolLibraryUuid',
+			'designator',
+			'vin',
+			'vout',
+			'gndNet',
+			'pinIn',
+			'pinOut',
+			'pinGnd',
+			'returnNet',
+			'pairedNegativeId',
+			'designNotes',
+		]),
+		...(typeof n.binding?.portOnly === 'boolean' ? { portOnly: n.binding.portOnly } : {}),
+	};
 	const parts = selectedParts(n);
 	const placed = placementSummary(n);
+	const ground = resolveGround(n, grounds);
+	if (owner && !binding.gndNet) {
+		ground.net = validNet(text(owner.binding?.gndNet));
+		ground.source = ground.net ? 'paired' : 'unresolved';
+	}
 	return {
 		id: n.id,
 		role: n.role,
 		title: n.title,
 		...strings(n, ['description', 'coreComponent', 'supplierId', 'status']),
 		power: electricalPower(n),
-		ground: resolveGround(n, grounds),
+		ground,
+		...(owner ? { pairedPositiveId: owner.id } : {}),
 		...(Object.keys(binding).length ? { binding } : {}),
 		...(parts.length ? { parts } : {}),
 		...(placed ? { placed } : {}),
@@ -203,6 +217,62 @@ function semanticNode(n: FlowNode, grounds: ReturnType<typeof groundDomains>) {
 
 type SemanticNode = ReturnType<typeof semanticNode>;
 type SemanticEdge = ReturnType<typeof semanticEdge>;
+
+// 只检查显式声明的新端口。旧图的预算回流边不代表两端短接，也不要求配置独立回流。
+function inspectPorts(graph: FlowGraph, byId: Map<string, SemanticNode>, rails: Rail[]) {
+	const issues = new Map<string, string[]>();
+	const inputReturns = new Map<string, { net: string; peerId: string }>();
+	// 冲突时 supplyRails 会清空 net，仍需防止显式负端冒用自动生成的供电名称。
+	const power = new Set(rails.map(r => r.net || r.id));
+	for (const n of byId.values()) {
+		if (n.role !== 'negative' && n.role !== 'ground') {
+			power.add(text(n.binding?.vin).toUpperCase());
+			power.add(text(n.binding?.vout).toUpperCase());
+		}
+	}
+	const originals = new Map(graph.nodes.map(n => [n.id, n]));
+	for (const n of byId.values()) {
+		const b = n.binding;
+		if (!b)
+			continue;
+		const errors: string[] = [];
+		if (b.portOnly && !['positive', 'negative', 'ground'].includes(n.role))
+			errors.push('仅正极、负极或地可设为仅端口');
+		if (b.pairedNegativeId) {
+			const neg = byId.get(text(b.pairedNegativeId));
+			const original = neg && originals.get(neg.id);
+			const net = validNet(text(b.gndNet));
+			if (n.role !== 'positive' || neg?.role !== 'negative' || neg.pairedPositiveId !== n.id)
+				errors.push('配对要求正极关联一个存在且未被其他正极占用的负极');
+			if (b.portOnly)
+				errors.push('共享连接器的正极不能设为仅端口');
+			if (!net || power.has(net) || (neg?.binding?.gndNet && neg.ground.net !== net))
+				errors.push('配对正极须指定有效 gndNet，与负极一致且不得与电源重名');
+			const plus = text(b.pinOut);
+			const minus = text(b.pinGnd);
+			if (!/^[A-Z0-9]+$/i.test(plus) || !/^[A-Z0-9]+$/i.test(minus) || plus.toUpperCase() === minus.toUpperCase())
+				errors.push('共享连接器的 pinOut、pinGnd 必须是两个不同的真实引脚号');
+			if (original?.primitiveId || original?.binding?.primitiveId || original?.binding?.circuit?.primitiveIds?.length
+				|| original?.binding?.circuit?.moduleParts?.length || original?.coreImports?.some(p => p.primitiveId)) {
+				errors.push('负极已有独立绑定，请核对后再配对，不能重复关联共享连接器');
+			}
+		}
+		if (b.returnNet) {
+			const net = validNet(text(b.returnNet));
+			const inputs = rails.filter(r => r.sinkIds.includes(n.id));
+			const peer = inputs.length === 1 && byId.get(inputs[0].sourceId);
+			if (!['convert', 'process'].includes(n.role) || !peer || peer.id === n.id || !net || net !== validNet(text(peer.binding?.gndNet)))
+				errors.push('输入回流 returnNet 必须与唯一上游明确指定的 gndNet 一致');
+			else if (!n.ground.net || net === n.ground.net || power.has(net))
+				errors.push('输入回流须与已确认的本地参考地及电源网络不同');
+			else
+				inputReturns.set(n.id, { net, peerId: peer.id });
+		}
+		if (errors.length)
+			issues.set(n.id, errors);
+	}
+	return { issues, inputReturns };
+}
 
 /** 只把供电边按驱动端合并。多输入不是并联许可，地/负极回流也不是另一条电源轨。 */
 function supplyRails(byId: Map<string, SemanticNode>, supply: SemanticEdge[], groundNames: Set<string>) {
@@ -342,7 +412,13 @@ function conditions(n: SemanticNode, calc: any) {
 export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [], calcById: Record<string, any> = {}) {
 	const warnings: string[] = [];
 	const grounds = groundDomains(graph);
-	const nodes = graph.nodes.map(n => semanticNode(n, grounds));
+	const owners = new Map<string, FlowNode | undefined>();
+	for (const n of graph.nodes) {
+		const id = text(n.binding?.pairedNegativeId);
+		if (n.role === 'positive' && id)
+			owners.set(id, owners.has(id) ? undefined : n);
+	}
+	const nodes = graph.nodes.map(n => semanticNode(n, grounds, n.role === 'negative' ? owners.get(n.id) : undefined));
 	const byId = new Map(nodes.map(n => [n.id, n]));
 	const edges = graph.edges.map(semanticEdge);
 	const supply: SemanticEdge[] = [];
@@ -370,6 +446,9 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 			warnings.push(`${n.id}：参考地不明确，候选 ${n.ground.candidates.join('、') || '无'}，不得自动短接`);
 	}
 	const rails = supplyRails(byId, supply, groundNames);
+	const { issues, inputReturns } = inspectPorts(graph, byId, rails);
+	const portIssues = [...issues].flatMap(([id, errors]) => errors.map(error => `${id}：${error}`));
+	warnings.push(...portIssues);
 	for (const rail of rails)
 		warnings.push(...rail.issues.map(issue => `${rail.sourceId}：${issue}`));
 
@@ -386,6 +465,7 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 		const peerIds = unique(edges.filter(adjacent).flatMap(e => [e.from, e.to])).filter(id => id !== nodeId && byId.has(id));
 		const ports = {
 			inputs: incoming.map(r => ({ railId: r.id, net: r.net, peerId: r.sourceId })),
+			inputReturn: inputReturns.get(nodeId) ?? null,
 			outputs: outgoing.map(r => ({ railId: r.id, net: r.net, peerIds: r.sinkIds })),
 			ground,
 			signals: signals.filter(s => s.from === nodeId || s.to === nodeId),
@@ -396,6 +476,7 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 			return { id, role: peer.role, title: peer.title, groundNet: peer.ground.net, ...conditions(peer, calcById[id]) };
 		});
 		const unresolved = [...incoming, ...outgoing].flatMap(r => r.issues);
+		unresolved.push(...(issues.get(nodeId) || []));
 		if (ports.signals.some(s => !s.netPrefix))
 			unresolved.push('信号接口无法消歧，请为每个并行接口指定唯一连线标识');
 		if (!ground.net)
@@ -416,11 +497,21 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 		if (node.role === 'process' && node.power.processLoad !== false && node.power.ratedPower === undefined && node.power.maxPower === undefined)
 			unresolved.push('负载功耗未知，不能按零功耗设计');
 		const constraints = ['仅设计目标节点；端口与对端共享同名网络，null 表示未决，禁止短接', '计算值用于预算，不能代替器件规格或已确认的设计条件'];
+		if (node.pairedPositiveId)
+			constraints.push(`共享连接器归属正极 ${node.pairedPositiveId}；负极不重复放件，不得代写正极`);
+		else if (isReturn(nodeId) || node.binding?.portOnly)
+			constraints.push('仅作网络端口或保留原手工绑定，不自动选型、不放置独立模块');
+		else if (node.binding?.pairedNegativeId)
+			constraints.push('共享连接器只放置一个主件，pinOut 接电源，pinGnd 接 gndNet');
+		else if (node.role === 'positive')
+			constraints.push('正极核心件可选，未明确选型时可只作供电端口');
+		if (ports.inputReturn)
+			constraints.push('inputReturn 必须使用 return 类型单独接引脚，禁止与本地参考地短接');
 		if (ports.signals.length)
 			constraints.push('信号为逻辑接口而非导线；按实际信号拆分为 netPrefix_线名（例如 _SCL）');
 		return [{ nodeId, node, ports, peers, parts: parts || [], placed: placed || null, ...conditions(target, calcById[nodeId]), assumptions, constraints, unresolved: unique(unresolved) }];
 	});
-	return { format: 'power-tree-ir' as const, version: 1 as const, nodes, edges, rails, signals, grounds, tasks, warnings: unique(warnings) };
+	return { format: 'power-tree-ir' as const, version: 1 as const, nodes, edges, rails, signals, grounds, tasks, warnings: unique(warnings), portIssues };
 }
 
 export type PowerTreeIR = ReturnType<typeof buildPowerTreeIR>;

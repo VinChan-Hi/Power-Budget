@@ -137,7 +137,7 @@ export async function packageExtension(rootDir: string, outputPath: string): Pro
 	const fileList = getPackageFileList(rootDir);
 
 	const zip = new JSZip();
-	const scripts = ['markdown-it.min.js', 'pdf-reader.js', 'datasheet-panel.js', 'editor.js'];
+	const scripts = ['markdown-it.min.js', 'pdf-reader.js', 'datasheet-panel.js', 'skill-package.js', 'design-review.js', 'editor.js'];
 	for (const file of fileList) {
 		if (file === 'iframe/editor.css' || scripts.some(script => file === `iframe/${script}`))
 			continue;
