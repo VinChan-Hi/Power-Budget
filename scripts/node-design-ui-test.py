@@ -27,7 +27,7 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
  {nodeId:'src',id:'mos',options:[{name:'NEW-MOS',supplierId:'C6'}]}]};
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
-const calls=[],chats=[],snapshots=[];let confirmed=false,reads=0;
+const calls=[],chats=[],snapshots=[],checks=[],locations=[];let confirmed=false,reads=0;
 const clone=x=>JSON.parse(JSON.stringify(x));
 window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
@@ -45,9 +45,18 @@ window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'confirm':return confirmed;
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
  case 'applyNodeCircuits':{
-  calls.push(clone(p));const full=p.phase==='circuit';const parts=p.modules[0].parts.map((o,i)=>({...o,designator:i?'C1':'U1',primitiveId:'p'+i,libraryUuid:'lib'}));
-  const ids=full?['p0','p1','box','wire']:['p0'];
-  return {warnings:[],modules:[{nodeId:'mcu',complete:true,parts,circuit:{...page,primitiveIds:ids,designators:parts.map(o=>o.designator),count:ids.length,moduleParts:parts,moduleComplete:full,frames:full?[{primitiveId:'box',x:20,y:300,width:100,height:150}]:[]}}]};}
+  calls.push(clone(p));const full=p.phase==='circuit';
+  return {warnings:[],modules:p.modules.map(m=>{
+   const parts=m.parts.map((o,i)=>({...o,designator:(i?'C':'U')+(m.nodeId==='mcu'?1:2),primitiveId:(m.nodeId==='mcu'?'p':'src')+i,libraryUuid:'lib'}));
+   const ids=parts.map(o=>o.primitiveId);if(full)ids.push('box','wire');
+   return {nodeId:m.nodeId,complete:true,parts,circuit:{...page,primitiveIds:ids,designators:parts.map(o=>o.designator),count:ids.length,moduleParts:parts,moduleComplete:full,layoutTemplate:m.template,routing:{direct:2,stubs:1,reused:0},frames:full?[{primitiveId:'box',x:20,y:300,width:100,height:150}]:[]}};
+  })};}
+ case 'focusCircuit':locations.push(p);return true;
+ case 'checkNodeCircuits':{
+  checks.push(clone(p));const status=['error','unknown','pass'][checks.length-1]||'pass';
+  return p.nodes.map(n=>({nodeId:n.id,checkedAt:new Date().toISOString(),status,parts:{matched:2,total:2},nets:{matched:1,total:2},pins:{matched:3,total:4},
+   issues:status==='error'?[{severity:'error',message:'错连',designator:'U1',primitiveId:'p0',pin:'2',expected:'VCC',actual:'GND'}]:[],
+   drc:{available:true,errors:1,warnings:2,items:[{message:'无关模块',primitiveId:'other',severity:'error'}]}}));}
  default:return {};
 }}};
 const frame=document.querySelector('iframe');frame.src='/iframe/index.html';
@@ -69,8 +78,14 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const node=()=>debug.graph().nodes.find(n=>n.id==='mcu');check(node().binding.primitiveId==='p0'&&node().binding.gndNet==='GND','core association');
  debug.power.select('mcu');q('#ai-design-brief').click();await wait(()=>q('.ai-local-brief pre'),'brief');check(chats.length===1,'preview sent a message');
  q('#ai-design-circuit').click();send(q('#chat-input').value);await wait(()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]:not(:disabled)'),'circuit');
- check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');q('.ai-module-card button[data-ai-schematic-action="circuit"]').click();
- await wait(()=>snapshots.length===2,'commit circuit');await sleep(300);check(node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.moduleParts.length===2,'module frame');
+ check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===5,'templates');template.value='mcu';q('.ai-module-card button[data-ai-schematic-action="circuit"]').click();
+ await wait(()=>checks.length===1&&q('.ai-module-card .pb-check-link'),'auto report');await sleep(300);check(calls[1].modules[0].template==='mcu'&&node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.moduleParts.length===2,'module frame and template');
+ check(node().status==='failed'&&node().binding.checkAutoFailed,'net error should set red');q('.ai-module-card .pb-check-link').click();await sleep(100);
+ const report=q('#pb-check-dialog');check(report.open&&report.textContent.includes('预期 VCC')&&report.textContent.includes('全图 DRC')&&report.textContent.includes('直连 2 条'),'report detail');
+ check(report.querySelectorAll('.pb-check-issue button').length===1,'unrelated issue must not have a location');report.querySelector('.pb-check-issue button').click();await wait(()=>!report.open,'focus');check(locations[0].primitiveIds[0]==='p0','location');
+ q('#pb-check-circuit').click();await wait(()=>q('.pb-check-verdict.unknown'),'unavailable report');check(node().status==='failed','unknown must not clear an error');
+ q('#pb-recheck').click();await wait(()=>q('.pb-check-verdict.pass'),'manual check');check(node().status==='pending','no automatic green');
+ q('#pb-check-ai').click();await sleep(100);check(!report.open&&chats.length===2&&q('#chat-input').value.includes('全图 DRC'),'AI analysis draft');
  check(node().coreComponent==='MCU2'&&node().status==='pending'&&q('[data-node-id="mcu"] .status-badge.pending'),'support treated as core or missing pending badge');
  send('补绘选中节点');await wait(()=>chats.length===3,'third request');await sleep(350);check(q('#chat-messages').textContent.includes('不在本次设计范围')&&calls.length===2,'scope guard');
  debug.apply({nodes:[{id:'src',title:'输入',role:'positive',x:20,y:20},{id:'mcu',role:'process',title:'主控',x:180,y:240}],edges:[{from:'src',to:'mcu'}]});
@@ -80,7 +95,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const set=(s,v)=>{s.value=v;s.dispatchEvent(new w.Event('change'))};
  const oldCard=latest(),fields=oldCard.querySelectorAll('select');set(fields[0],'custom');set(fields[2],'reselect');
  const custom=oldCard.querySelector('.ai-core-custom');check(!custom.hidden,'custom input not visible');
- mode(oldCard,'reselect').click();await sleep(200);check(chats.length===4&&snapshots.length===2,'empty custom should abort batch');
+ const savedBefore=snapshots.length;mode(oldCard,'reselect').click();await sleep(200);check(chats.length===4&&snapshots.length===savedBefore,'empty custom should abort batch');
  custom.value='STM32G474';q('#chat-input').value='我的草稿';mode(oldCard,'reselect').click();await wait(()=>chats.length===5,'retry chat');await sleep(400);
  const src=()=>debug.graph().nodes.find(n=>n.id==='src');
  check(searches.includes('STM32G474')&&chats[4].context.coreReselection.length===2&&chats[4].context.coreReselection[0].matches[0].supplierId==='C474','custom search/targeting');
@@ -89,9 +104,10 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const fresh=latest();check(fresh!==oldCard&&fresh.textContent.includes('STM32G474CBT6')&&!fresh.textContent.includes('WRONG')&&fresh.textContent.includes('NEW-MOS'),'merge accepted/reselected choices');
  mode(fresh,'tree').click();await wait(()=>node().binding.supplierId==='C474','new tree choice');await sleep(250);
  check(src().supplierId==='C4;C6'&&src().binding.name==='INPUT'&&src().binding.coreSelections.length===2&&calls.length===2&&!node().binding.primitiveId&&!node().coreImports,'tree-only binding');
- mode(fresh,'cores').click();await wait(()=>calls.length===3,'joint apply after tree-only');check(calls[2].modules.length===2&&calls[2].modules.find(m=>m.nodeId==='src').parts.length===2,'retained same-node slots');
- check(src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'combined apply must keep support selection');
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','supplement','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','joint apply'];
+ set(fresh.querySelectorAll('select')[2],'skip');mode(fresh,'cores').click();await wait(()=>calls.length===3&&src().binding.circuit&&node().binding.circuit,'joint apply after tree-only');
+ check(calls[2].modules.length===2&&src().binding.circuit.moduleParts.length===1&&src().binding.circuit.moduleParts[0].supplierId==='C4'&&node().binding.primitiveId==='p0','two distinct nodes bound');
+ check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS'];
 }catch(e){res.error=String(e.stack||e);res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-600)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 

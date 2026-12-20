@@ -69,9 +69,14 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 const run = (plan: NodeCircuitPlan, phase: 'cores' | 'circuit' = 'circuit') => applyNodeCircuits(graph, [plan], context, phase);
 await assert.rejects(applyNodeCircuits(graph, [full, { ...full, nodeId: 'reg2', nets: [{ name: 'X', pins: ['core.3', 'cin.2'] }] }], context, 'circuit'), /core.3/);
 await assert.rejects(run({ ...full, parts: [primary, { ...cap, supplierId: 'C999' }] }), /C999/);
+await assert.rejects(run({ ...full, template: 'flyback' as any }), /布局模板/);
 assert.equal(parts.length + wires.length + frames.length, 0, 'full preflight before writes');
 const a = (await run(core, 'cores')).modules[0];
 assert(a.complete && a.parts.length === 1 && !a.circuit.moduleComplete && a.circuit.bbox);
+assert.equal(a.circuit.layoutTemplate, 'ldo');
+assert.deepEqual(a.circuit.expectedNets, []);
+assert.deepEqual(a.circuit.routing, { direct: 0, stubs: 0, reused: 0 });
+assert.equal(parts[0].x - 5, (a.circuit.bbox.minX + a.circuit.bbox.maxX) / 2);
 assert(a.circuit.bbox.maxX < 1600 && a.circuit.bbox.maxY < 1100, 'prefer the title-block safe area');
 assert.equal(frames.length, 0, 'cores reserve expandable virtual space');
 assert.equal(parts[0].properties.PowerBudgetNodeId, 'reg');
@@ -80,7 +85,15 @@ const b = await run(full);
 assert.match(b.warnings.join(), /wire failed/);
 const partial = b.modules[0];
 assert.equal(partial.complete, false);
-assert.equal(partial.circuit.moduleNets?.[0].pins.length, 1);
+assert.deepEqual(partial.circuit.moduleNets?.[0].pins, ['core.1', 'cin.1']);
+assert.equal(partial.circuit.moduleNets?.length, 1);
+assert.deepEqual(partial.circuit.expectedNets, [
+	{ name: wires[0].net, kind: 'local', pins: ['core.1', 'cin.1'] },
+	{ name: 'GND', kind: 'ground', pins: ['core.2', 'cin.2'] },
+]);
+assert.deepEqual(partial.circuit.expectedParts, [primary, cap].map(({ id, name, supplierId }) => ({ id, name, supplierId })));
+assert.deepEqual(partial.circuit.routing, { direct: 1, stubs: 0, reused: 0 });
+assert(parts[1].x < parts[0].x, 'input capacitor left of core');
 assert.equal(partial.parts.length, 2);
 assert.equal(partial.circuit.primitiveIds.length, 4);
 assert(!parts[1].properties.PowerBudgetNodeId && parts[1].properties.PowerBudgetPartId === 'cin');
@@ -91,14 +104,24 @@ failWire = -1;
 const c = (await run(full)).modules[0];
 assert(c.complete && c.circuit.moduleComplete);
 assert.match(wires[0].net, /^PBLOCAL_.*_FB$/);
-assert.equal(wires[0].net, wires[1].net);
-assert.equal(wires[2].net, 'GND');
-assert(wires[2].line[0][1] > wires[2].line[1][1]);
-assert.equal(c.circuit.primitiveIds.length, 7);
+assert.equal(wires[1].net, 'GND');
+assert(wires[1].line[0][1] > wires[1].line[1][1]);
+assert.equal(c.circuit.primitiveIds.length, 5);
+assert.deepEqual(c.circuit.routing, { direct: 1, stubs: 0, reused: 2 });
+assert.deepEqual(c.circuit.moduleNets, c.circuit.expectedNets);
 graph.nodes[0].binding.circuit = c.circuit;
 const repeated = await run(full);
 assert.equal(repeated.modules[0].complete, true);
-assert.deepEqual([parts.length, wires.length, frames.length], [2, 4, 1]);
+assert.deepEqual([parts.length, wires.length, frames.length], [2, 2, 1]);
+assert.deepEqual(repeated.modules[0].circuit.routing, { direct: 0, stubs: 0, reused: 4 });
+const [px, py] = wires[0].line[0];
+wires.push(item({ primitiveId: 'handWire', line: [[px, py], [px, py + 20]], net: wires[0].net }));
+await assert.rejects(run(full), /局部网冲突|手工/);
+wires.pop();
+const [gx, gy] = wires[1].line[0];
+wires.push(item({ primitiveId: 'manualGnd', line: [[gx - 5, gy], [gx + 5, gy]], net: 'GND' }));
+await assert.rejects(run(full), /手工/);
+wires.pop();
 const oldAction = await generateFromFlow({ nodes: [{ ...graph.nodes[0], binding: { ...graph.nodes[0].binding, name: 'LDO', libraryUuid: 'lib' } }], edges: [] }, context);
 assert.equal(oldAction.created.length, 0);
 assert.match(oldAction.skipped[0].reason, /补绘电路/);
@@ -135,5 +158,48 @@ extra.nodes[0].binding!.circuit = drawn.circuit;
 const counts = [parts.length, wires.length, frames.length];
 assert((await supplement()).modules[0].complete);
 assert.deepEqual([parts.length, wires.length, frames.length], counts);
+
+// Legacy virtual frame at the bottom right: the fixed primary has only 10 units below its pin.
+parts.length = wires.length = frames.length = 0;
+const edge: FlowGraph = { nodes: [{ id: 'edge', title: 'MCU', x: 0, y: 0, role: 'process' }], edges: [] };
+const edgeCore = (await applyNodeCircuits(edge, [{ ...core, nodeId: 'edge' }], context, 'cores')).modules[0];
+const oldBox = { minX: 1008, maxX: 1528, minY: 209, maxY: 549 };
+edge.nodes[0].binding = { primitiveId: edgeCore.parts[0].primitiveId, circuit: { ...edgeCore.circuit, bbox: oldBox, layoutTemplate: undefined } };
+parts[0] = item({ ...parts[0], x: 1500, y: 239 });
+const edgePlan: NodeCircuitPlan = { ...full, nodeId: 'edge', template: 'mcu', nets: [{ name: 'GND', kind: 'ground', pins: ['core.2'] }] };
+const supplementEdge = () => applyNodeCircuits(edge, [edgePlan], context, 'circuit');
+const edgeResult = (await supplementEdge()).modules[0];
+assert(edgeResult.complete);
+assert.equal(edgeResult.circuit.layoutTemplate, 'mcu');
+assert.deepEqual(edgeResult.circuit.bbox, oldBox);
+assert.deepEqual(edgeResult.circuit.routing, { direct: 0, stubs: 1, reused: 0 });
+assert.deepEqual(wires[0].line, [[1500, 219], [1500, 214]]);
+assert.deepEqual([parts[0].x, parts[0].y], [1500, 239]);
+edge.nodes[0].binding.circuit = edgeResult.circuit;
+assert((await supplementEdge()).modules[0].complete);
+assert.deepEqual([parts.length, wires.length, frames.length], [2, 1, 1]);
+
+// Also test a page readback with the trunk and branch grouped as independent segments.
+parts.length = wires.length = frames.length = 0;
+const multi: FlowGraph = { nodes: [{ id: 'three', title: 'LDO', role: 'convert', x: 0, y: 0 }], edges: [] };
+const multiPlan: NodeCircuitPlan = {
+	nodeId: 'three', parts: [primary, cap, { ...cap, id: 'cout' }],
+	nets: [{ name: 'GND', kind: 'ground', pins: ['core.2', 'cin.2', 'cout.2'] }],
+};
+const runMulti = () => applyNodeCircuits(multi, [multiPlan], context, 'circuit');
+const multiResult = (await runMulti()).modules[0];
+assert(multiResult.complete);
+assert.deepEqual(multiResult.circuit.routing, { direct: 2, stubs: 0, reused: 0 });
+assert.deepEqual(multiResult.circuit.moduleNets, multiResult.circuit.expectedNets);
+assert.equal(wires.length, 2);
+assert(wires[0].line.slice(1, -1).some(([x, y]: number[]) => x === wires[1].line.at(-1)[0] && y === wires[1].line.at(-1)[1]));
+multi.nodes[0].binding = { primitiveId: multiResult.parts[0].primitiveId, circuit: multiResult.circuit };
+const segments = wires.flatMap(w => w.line.slice(1).map((p: number[], i: number) => [...w.line[i], ...p]));
+wires.splice(0, 2, item({ ...wires[0], line: segments }));
+const multiRepeat = (await runMulti()).modules[0];
+assert.deepEqual(multiRepeat.circuit.routing, { direct: 0, stubs: 0, reused: 3 });
+assert.equal(multiRepeat.circuit.primitiveIds.length, 5, 'three parts, one frame, one wire group');
+assert.deepEqual([parts.length, wires.length, frames.length], [3, 1, 1]);
+console.log('Routing: direct pairs, shared branch, manual wire protection, normalized expectations and legacy edge fallback passed');
 console.log('Overflow: full page, outside obstacles, multi-node, supplemental drawing and frame reuse passed');
 console.log('Node circuit: preflight, cores, frame, partial failure, retry, idempotency, barriers and manual binding checks passed');

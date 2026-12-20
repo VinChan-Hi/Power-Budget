@@ -60,6 +60,13 @@ function placementSummary(node: FlowNode) {
 		...(designators.length ? { designators } : {}),
 		...(moduleParts?.length ? { moduleParts } : {}),
 		...(moduleNets?.length ? { moduleNets } : {}),
+		...(circuit?.layoutTemplate ? { layoutTemplate: circuit.layoutTemplate } : {}),
+		...(circuit?.moduleComplete === false && circuit.expectedNets?.length
+			? {
+					plannedNets: circuit.expectedNets.map(net => ({ ...strings(net, ['name', 'kind']), pins: net.pins.map(text).filter(Boolean) })),
+					plannedParts: circuit.expectedParts?.map(part => strings(part, ['id', 'name', 'supplierId'])),
+				}
+			: {}),
 		...(typeof circuit?.moduleComplete === 'boolean' ? { moduleComplete: circuit.moduleComplete } : {}),
 		...(coreImports?.length ? { coreImports } : {}),
 		...(circuit?.primitiveIds?.length ? { associated: true } : {}),

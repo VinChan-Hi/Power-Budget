@@ -27,6 +27,7 @@ import {
 	saveAiHistory,
 	saveAiSkills,
 } from './ai';
+import { checkNodeCircuits } from './circuit-check';
 import { validateDesignPlan } from './design-plan';
 import {
 	applyFlowGraph,
@@ -312,6 +313,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return openFlowchartBoardSchematic({
 				scope: params?.scope,
 				refs: params?.refs,
+				targetPageUuid: params?.targetPageUuid,
 			});
 
 		case 'focusCircuit':
@@ -493,6 +495,15 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'designBrief':
 			return buildPowerTreeIR(params?.graph, params?.selectedNodeIds, params?.calcById);
+		case 'checkNodeCircuits': {
+			const target = params?.context;
+			if (!target?.projectId || !target.pageUuid || !Array.isArray(params?.nodes) || !params.nodes.length || params.nodes.length > 40)
+				throw new Error('请选择同一原理图页的 1–40 个已绑定节点');
+			const current = await getContext();
+			if (target.projectId !== current.projectId || target.pageUuid !== current.pageUuid || (target.schematicUuid && target.schematicUuid !== current.schematicUuid))
+				throw new Error('原理图检查目标已变化，请重新打开对应图页');
+			return checkNodeCircuits(params.nodes, current);
+		}
 
 		case 'applyNodeCircuits': {
 			const caps = getAiCapabilities();

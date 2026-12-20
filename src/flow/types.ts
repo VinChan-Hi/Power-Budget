@@ -42,6 +42,8 @@ export interface FlowBinding {
 	circuit?: FlowCircuitBinding;
 	/** 节点的“不通过”是否由缺件校验自动设置；恢复完整后可还原为待检测 */
 	statusAutoFailed?: boolean;
+	/** 仅自动网表检查可恢复此标记；人工标记优先于自动恢复。 */
+	checkAutoFailed?: boolean;
 	/** 上次生成到原理图的器件图元 ID */
 	primitiveId?: string;
 }
@@ -82,11 +84,38 @@ export interface FlowModuleNet {
 	kind?: string;
 }
 
+export interface CircuitCheckIssue {
+	severity: 'error' | 'warning' | 'unknown';
+	message: string;
+	primitiveId?: string;
+	designator?: string;
+	pin?: string;
+	expected?: string;
+	actual?: string;
+}
+
+export interface CircuitCheckReport {
+	nodeId: string;
+	checkedAt: string;
+	status: 'pass' | 'error' | 'warning' | 'unknown';
+	parts: { total: number; matched: number };
+	pins: { total: number; matched: number };
+	nets: { total: number; matched: number };
+	issues: CircuitCheckIssue[];
+	drc: { available: boolean; errors: number; warnings: number; items: CircuitCheckIssue[]; reason?: string };
+}
+
 /** 节点关联的一段原理图电路（通常来自选区捕获） */
 export interface FlowCircuitBinding {
 	projectId?: string;
 	moduleParts?: FlowModulePart[];
 	moduleNets?: FlowModuleNet[];
+	/** 设计目标与实际写入记录独立，部分写入也不丢失预期端点。 */
+	expectedNets?: FlowModuleNet[];
+	expectedParts?: Array<{ id: string; name: string; supplierId: string }>;
+	layoutTemplate?: string;
+	routing?: { direct: number; stubs: number; reused: number };
+	lastCheck?: CircuitCheckReport;
 	moduleComplete?: boolean;
 	primitiveIds: string[];
 	designators?: string[];

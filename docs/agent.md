@@ -1,5 +1,13 @@
 # Agent 协作：电源树流程图与原理图
 
+## 0.13.0 布局、自动布线与检查
+
+在 `action: "circuit"` 的每个模块中可加 `template: "auto" | "ldo" | "buck" | "mcu" | "generic"`。`parts[].function` 可填 `inputCap`、`outputCap`、`inductor`、`feedback`、`decoupling`、`crystal`、`reset`、`debug`。模板是布局偏好，不生成虚构的 BOM、引脚号或外围参数，用户可在确认卡中改选。Boost、Buck-Boost 等优先用通用模板。使用真实库和具名引脚连接，勿提交绘图坐标。
+
+- 保留已有图元；同一新网络先尝试短直连、L/Z/U 形正交绕行和明确顶点分支。禁止借用旧线中段或异网交叉；找不到安全直连或达到计算预算时保留预检合格的具名引线，连短线都无法安全放置时停止。`routing` 分别统计新直连线、具名短线和复用端点。
+- 设计基准 `expectedParts / expectedNets` 独立于实际 `moduleParts / moduleNets`。部分写入时保留未完成方案，补绘可参考任务书 `plannedParts / plannedNets`。`moduleComplete` 只描述绘制进度，不能当电气合格标志。已选但本次跳过的槽仍属于电源树。
+- 补绘后自动核验，或从检查器、右键按节点重新检查。核验前等待画布一致，读取 JLCEDA 网表文件或 EasyEDA 文本网表，调用非交互详细 DRC。一次批次覆盖同页节点，可识别同批不同预期网络被合并；不依赖位号模糊匹配，不改变用户手工连线。报告保存在 `binding.circuit.lastCheck`，只保留前 20 条全图 DRC 明细，计数基于全量。未能验证、警告、错误、核对一致分别呈现；旧版完整模块可用原记录复检，只有手工框或主件的节点不具备完整设计基准。
+
 ## 0.12.1 选型重选与框外区域
 
 - **选型卡操作**：每个候选槽独立选择已选候选、「重新选型」、「自定义」或「本次跳过」。自定义的 `query` 可填型号、C 编号或要求；客户端先调用元件库搜索，再把 `mode=reselect|custom`、`query`、`previous` 与 `matches` 作为 `coreReselection` 交给模型。重选请求只更新这些槽；不得改写树、原理图或已选好的槽。收到新候选后，客户端会还原已选项、按 original 槽过滤和恢复找不到候选的槽，防止候选覆盖。

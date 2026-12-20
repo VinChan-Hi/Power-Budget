@@ -1,9 +1,12 @@
 import type { DeviceSummary, FlowCircuitBinding, FlowGraph, FlowModuleNet, FlowModulePart, FlowNode, SchematicContext } from './types';
+import { circuitLayout, circuitPadding as pad } from './circuit-layout';
+import { routeCircuit } from './circuit-router';
 import { getContext, readSchematicPageGeometry, searchDevices } from './engine';
 
 export interface NodeCircuitPlan {
 	nodeId: string;
-	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string }>;
+	template?: 'auto' | 'ldo' | 'buck' | 'mcu' | 'generic';
+	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string; function?: string }>;
 	nets?: Array<{ name: string; pins: string[]; kind?: 'power' | 'ground' | 'signal' | 'local' }>;
 }
 
@@ -224,40 +227,10 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 	return { ...part, designator, box, anchor: { x: 0, y: 0 }, pins: g.pins };
 }
 
-// 按图框安全区逐行排布，器件的真实 fullBBox 额外保留出线、位号、值与网络名留白。
-const pad = 48;
-function locate(frame: Box, obstacles: Box[], parts: Part[]) {
-	const occupied = [...obstacles];
-	for (const p of parts) {
-		if (p.primitiveId) {
-			if (!inside(p.box, frame))
-				return false;
-			occupied.push(expand(p.box, pad));
-		}
-	}
-	for (const p of parts.filter(p => !p.primitiveId)) {
-		const w = p.box.maxX - p.box.minX + 2 * pad;
-		const h = p.box.maxY - p.box.minY + 2 * pad;
-		let found = false;
-		for (let y = frame.maxY - h - 5; y >= frame.minY + 5 && !found; y -= 10) {
-			for (let x = frame.minX + 5; x + w <= frame.maxX - 5; x += 10) {
-				const cell = rect(x, y, w, h);
-				if (occupied.some(b => overlap(cell, b)))
-					continue;
-				p.anchor = { x: x + pad - p.box.minX, y: y + pad - p.box.minY };
-				occupied.push(cell);
-				found = true;
-				break;
-			}
-		}
-		if (!found)
-			return false;
-	}
-	return true;
-}
+type Layout = ReturnType<typeof circuitLayout>;
 
 /** 图内找不到独立区域才启用。新模块在纸张右侧逐行扩展；已有主件只能原地扩展。 */
-function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box | null, previous: Box | undefined, w: number, h: number) {
+function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box | null, previous: Box | undefined, w: number, h: number, locate: Layout['locate']) {
 	const { sheet, usable } = page;
 	const clear = (box: Box) => !blocks.some(b => overlap(expand(box, 5), b));
 	for (const scale of [1, 1.3, 1.7, 2.2, 3, 5, 8, 12]) {
@@ -265,8 +238,8 @@ function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box |
 		const height = Math.ceil(h * scale / 10) * 10;
 		if (required) {
 			const base = previous && inside(required, previous) ? previous : expand(required, pad);
-			const lefts = [base.minX, required.minX - pad, required.maxX + pad - width];
-			const tops = [base.maxY, required.maxY + pad, required.minY - pad + height];
+			const lefts = [(required.minX + required.maxX - width) / 2, base.minX, required.minX - pad, required.maxX + pad - width];
+			const tops = [(required.minY + required.maxY + height) / 2, base.maxY, required.maxY + pad, required.minY - pad + height];
 			for (const x of lefts) {
 				for (const top of tops) {
 					const box = rect(x, top - height, width, height);
@@ -299,7 +272,7 @@ function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box |
 	}
 }
 
-function layout(node: FlowNode, parts: Part[], page: Page): Box {
+function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSize }: Layout): Box {
 	const old = node.binding?.circuit;
 	const ids = new Set(parts.map(p => p.primitiveId).filter(Boolean));
 	const saved = old?.frames?.[0];
@@ -321,10 +294,29 @@ function layout(node: FlowNode, parts: Part[], page: Page): Box {
 		const required = fixed.length ? union(fixed.map(p => p.box)) : null;
 		const w = Math.max(520, ...parts.map(p => p.box.maxX - p.box.minX + 120), required ? required.maxX - required.minX + 110 : 0);
 		const h = Math.max(340, ...parts.map(p => p.box.maxY - p.box.minY + 120), required ? required.maxY - required.minY + 110 : 0);
+		const preferred = preferredSize(parts);
+		const ideal = { w: Math.max(w, preferred.w), h: Math.max(h, preferred.h) };
 		const area = page.usable;
-		for (const factor of [1, 1.3, 1.7, 2.2, 3, 5]) {
-			const width = Math.min(area.maxX - area.minX, Math.ceil(w * factor / 10) * 10);
-			const height = Math.min(area.maxY - area.minY, Math.ceil(h * factor / 10) * 10);
+		const clear = (box: Box) => !blocked.some(b => overlap(expand(box, 5), b)) && !wires.some(b => overlap(box, b));
+		// 0.12.1 的虚拟框可能贴着安全区边界，已有主件也可能靠近框角。不要强制重新居中。
+		if (required && old?.bbox && inside(expand(required, 6), old.bbox)
+			&& (inside(old.bbox, area) || !overlap(old.bbox, page.sheet)) && clear(old.bbox) && locate(old.bbox, [], parts)) {
+			frame = old.bbox;
+		}
+		for (const size of [ideal, ...[1, 1.3, 1.7, 2.2, 3, 5].map(factor => ({ w: w * factor, h: h * factor }))]) {
+			if (frame)
+				break;
+			const width = Math.min(area.maxX - area.minX, Math.ceil(size.w / 10) * 10);
+			const height = Math.min(area.maxY - area.minY, Math.ceil(size.h / 10) * 10);
+			if (required) {
+				const x = Math.max(area.minX, Math.min(area.maxX - width, (required.minX + required.maxX - width) / 2));
+				const y = Math.max(area.minY, Math.min(area.maxY - height, (required.minY + required.maxY - height) / 2));
+				const centered = rect(x, y, width, height);
+				if (inside(expand(required, 6), centered) && clear(centered) && locate(centered, [], parts)) {
+					frame = centered;
+					break;
+				}
+			}
 			// 无固定器件时，同尺寸的空框只需试排一次；否则换位置可改变可用间隙。
 			let noFit = false;
 			for (let y = area.maxY - height; y >= area.minY && !frame && !noFit; y -= 20) {
@@ -332,7 +324,7 @@ function layout(node: FlowNode, parts: Part[], page: Page): Box {
 					const box = rect(x, y, width, height);
 					if (required && !inside(expand(required, 6), box))
 						continue;
-					if (blocked.some(b => overlap(expand(box, 5), b)) || wires.some(b => overlap(box, b)))
+					if (!clear(box))
 						continue;
 					if (!locate(box, [], parts)) {
 						if (required)
@@ -348,7 +340,7 @@ function layout(node: FlowNode, parts: Part[], page: Page): Box {
 				break;
 		}
 		if (!frame)
-			frame = overflowFrame(page, parts, [...blocked, ...wires], required, old?.bbox, w, h);
+			frame = overflowFrame(page, parts, [...blocked, ...wires], required, old?.bbox, ideal.w, ideal.h, locate);
 	}
 	check(frame, `${node.title} 无法在保留现有器件位置的情况下安全扩展，请移开附近的器件或走线后重试，未写入`);
 	page.obstacles.set(`reserved:${node.id}`, frame);
@@ -362,13 +354,17 @@ function layout(node: FlowNode, parts: Part[], page: Page): Box {
 
 interface Trace { ref: string; name: string; kind?: string; line: number[][]; existing?: string }
 
+function otherObstacles(job: Job, page: Page): Box[] {
+	const own = new Set(job.parts.map(p => p.primitiveId));
+	const frameId = job.node.binding?.circuit?.frames?.[0]?.primitiveId;
+	return [...page.obstacles].filter(([id, box]) => !own.has(id) && id !== frameId && id !== `reserved:${job.node.id}` && overlap(box, job.frame)).map(([, box]) => box);
+}
+
 // 每个端点用独立的具名正交引线，局部网也使用独立命名空间。禁止在手工线中段创建 T 接。
 function traces(job: Job, page: Page): Trace[] {
 	const result: Trace[] = [];
 	const used: Box[] = [];
-	const own = new Set(job.parts.map(p => p.primitiveId));
-	const frameId = job.node.binding?.circuit?.frames?.[0]?.primitiveId;
-	const blocked = [...page.obstacles].filter(([id]) => !own.has(id) && id !== frameId && id !== `reserved:${job.node.id}`).map(([, box]) => box);
+	const blocked = otherObstacles(job, page);
 	for (const net of job.nets) {
 		for (const ref of net.pins) {
 			const [id, num] = ref.split('.');
@@ -388,7 +384,10 @@ function traces(job: Job, page: Page): Trace[] {
 				const dx = pin.side === 'left' ? -1 : pin.side === 'right' ? 1 : 0;
 				const dy = pin.side === 'top' ? 1 : pin.side === 'bottom' ? -1 : 0;
 				check(dx || dy, `${ref} 出线方向未知`);
-				const end = { x: pin.x + dx * 35, y: pin.y + dy * 35 };
+				// 旧主件靠边时仅按边界缩短；绝不绕过引脚或手工线的碰撞检查。
+				const length = [35, 20, 10, 5].find(d => inside(expand(point({ x: pin.x + dx * d, y: pin.y + dy * d }), 0.3), job.frame));
+				check(length, `${ref} 引出线越界，请预留出线空间`);
+				const end = { x: pin.x + dx * length, y: pin.y + dy * length };
 				const path = expand(union([point(pin), point(end)]), 0.3);
 				check(inside(path, job.frame) && !blocked.some(b => overlap(b, path))
 					&& !job.parts.some(p => p !== part && overlap(p.box, path))
@@ -422,11 +421,13 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			&& (!old.pageUuid || old.pageUuid === ctx.pageUuid) && (!old.pageName || old.pageName === ctx.pageName)), `${node.title} 绑定在别的工程或图页`);
 		if (old?.primitiveIds?.length && !old.moduleParts?.length)
 			check(old.primitiveIds.length === 1 && old.primitiveIds[0] === node.binding?.primitiveId && !old.frames?.length, `${node.title} 已关联手工电路，未覆盖`);
+		check(plan.template === undefined || ['auto', 'ldo', 'buck', 'mcu', 'generic'].includes(plan.template), `${node.title} 布局模板无效`);
 		check(Array.isArray(plan.parts) && plan.parts.filter(p => p.role === 'primary').length === 1, `${node.title} 要求唯一主件`);
 		check(!old?.moduleParts?.some(p => !plan.parts.some(s => s.id === p.id && s.role === p.role && upper(s.supplierId) === upper(p.supplierId))), `${node.title} 不能移除或替换已有模块器件`);
 		const parts: Part[] = [];
 		for (const spec of plan.parts) {
 			check(spec.id && !spec.id.includes('.') && !parts.some(p => p.id === spec.id) && ['primary', 'support'].includes(spec.role), `错误或重复器件 ID ${spec.id}`);
+			check(spec.function === undefined || typeof spec.function === 'string', `${spec.id} 功能标注应为字符串`);
 			const key = `${upper(spec.supplierId)}:${upper(spec.name)}`;
 			if (!devices.has(key))
 				devices.set(key, await resolve(spec));
@@ -443,7 +444,8 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		for (const prev of old?.moduleNets || []) {
 			check(prev.pins.every(pin => nets.some(n => n.name === upper(prev.name) && n.pins.includes(pin))), `${node.title} 不能删除或改接已有网络 ${prev.name}`);
 		}
-		const frame = layout(node, parts, page);
+		const placement = circuitLayout(node, plan);
+		const frame = layout(node, parts, page, placement);
 		const priorFrame = old?.frames?.[0];
 		const circuit: FlowCircuitBinding = {
 			...identity(ctx),
@@ -456,6 +458,10 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			frames: priorFrame ? [{ primitiveId: priorFrame.primitiveId, x: frame.minX, y: frame.maxY, width: frame.maxX - frame.minX, height: frame.maxY - frame.minY }] : [],
 			bbox: { ...frame },
 			moduleComplete: false,
+			expectedParts: parts.map(({ id, name, supplierId }) => ({ id, name, supplierId })),
+			expectedNets: nets,
+			layoutTemplate: placement.template,
+			routing: { direct: 0, stubs: 0, reused: 0 },
 			moduleNets: [],
 			moduleParts: [],
 			capturedAt: new Date().toISOString(),
@@ -504,6 +510,7 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 		if (t.existing) {
 			record(result, t.existing);
 			recordNet(circuit, t);
+			circuit.routing!.reused++;
 		}
 	}
 	for (const p of parts.filter(p => !p.primitiveId).sort((a, b) => Number(b.role === 'primary') - Number(a.role === 'primary'))) {
@@ -524,7 +531,23 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 		p.pins = await readPins(ctx, p.primitiveId);
 		check(p.pins.every(pin => inside(point(pin), expand(p.box, 1))), `${p.id} 实际引脚超出预期符号外框，未继续布线`);
 	}
-	const lines = traces(job, page);
+	// 只有读回真实引脚几何且每根短线都能安全落笔后，才尝试桥接；已有接线只作障碍。
+	const stubs = traces(job, page);
+	const lines = routeCircuit({
+		traces: stubs,
+		bounds: frame,
+		bodies: [...otherObstacles(job, page), ...parts.map(p => p.box)],
+		wires: page.wires.map(w => w.box).filter(b => overlap(b, frame)),
+		pins: parts.flatMap(p => p.pins),
+	});
+	const pending = new Map(stubs.filter(t => !t.existing).map(t => [t.ref, t]));
+	for (const line of lines) {
+		for (const ref of line.refs) {
+			const trace = pending.get(ref);
+			check(trace?.name === line.name && pending.delete(ref), `布线端点重复或网络不符：${ref}`);
+		}
+	}
+	check(!pending.size, '布线遗漏端点，已停止写入');
 	const width = frame.maxX - frame.minX;
 	const height = frame.maxY - frame.minY;
 	if (phase === 'circuit' && !circuit.frames?.length) {
@@ -533,12 +556,14 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 		record(result, primitiveId);
 	}
 	for (const line of lines) {
-		if (!line.existing) {
-			const wire = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: line.line, net: line.name }), `连接 ${line.ref}`);
-			record(result, idOf(wire));
-			check(upper(wire.net) === line.name, `${line.ref} 实际网络名与方案不一致`);
-		}
-		recordNet(circuit, line);
+		// 按路由器给定的主干、分支顺序逐条提交，图元 ID 以每次实际返回为准。
+		const label = line.refs.join(' / ');
+		const wire = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: line.line, net: line.name }), `连接 ${label}`);
+		record(result, idOf(wire));
+		check(upper(wire.net) === line.name, `${label} 实际网络名与方案不一致`);
+		for (const ref of line.refs)
+			recordNet(circuit, { ...line, ref });
+		circuit.routing![line.direct ? 'direct' : 'stubs']++;
 	}
 	result.complete = true;
 	circuit.moduleComplete = phase === 'circuit';

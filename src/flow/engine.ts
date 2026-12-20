@@ -36,6 +36,7 @@ import type {
 	SchematicSnapshotPin,
 	SchematicSnapshotWire,
 } from './types';
+import { parsePinNets } from './circuit-check';
 import { PROP, ROLE_LABEL } from './types';
 
 const E = () => eda as any;
@@ -511,31 +512,6 @@ async function readSymbolBodyCenter(binding: FlowBinding | undefined): Promise<{
 	}
 	symbolBodyCenterCache.set(key, center);
 	return center;
-}
-
-/** 解析网表，返回 位号 → { 引脚号: 网络名 } */
-function parsePinNets(netlistText: string): Map<string, Record<string, string>> {
-	const map = new Map<string, Record<string, string>>();
-	if (!netlistText)
-		return map;
-	try {
-		const parsed = JSON.parse(netlistText);
-		const components = parsed.components && typeof parsed.components === 'object' ? parsed.components : {};
-		for (const component of Object.values<any>(components)) {
-			const designator = component?.props?.Designator;
-			if (!designator)
-				continue;
-			const nets: Record<string, string> = {};
-			const pinInfoMap = component.pinInfoMap && typeof component.pinInfoMap === 'object' ? component.pinInfoMap : {};
-			for (const [number, pin] of Object.entries<any>(pinInfoMap))
-				nets[number] = pin?.net || '';
-			map.set(designator, nets);
-		}
-	}
-	catch {
-		// 网表格式异常时忽略连通性，不影响器件回读
-	}
-	return map;
 }
 
 function sameCircuitPage(circuit: FlowCircuitBinding, ctx: SchematicContext): boolean {

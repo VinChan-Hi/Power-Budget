@@ -8,7 +8,7 @@ version: "1.0.0"
 
 ## 修改原理图（内置 Skill）
 
-下面的坐标操作只用于明确的局部编辑，不能用于替代节点电路设计。用户要求按电源树补绘整段电路时，优先按节点电路工作流提供无坐标的 `action: "circuit"`，保留核心件 ID，程序负责布置、引出线和划框。若该工作流未启用，先说明所需能力。
+下面的坐标操作只用于明确的局部编辑，不能用于替代节点电路设计。按电源树补绘整段电路时，优先用无坐标的 `action: "circuit"`，保留核心件 ID。模块 `template` 可为 `auto/ldo/buck/mcu/generic`，外围 `function` 使用 `inputCap/outputCap/inductor/feedback/decoupling/crystal/reset/debug` 等功能标记。程序负责排布、正交布线、划框和网表/DRC 检查。报告是上次核验的快照，请按实际端点解释问题，不能把写入完成视作验证通过。若该工作流未启用，先说明所需能力。
 
 当用户要求修改当前原理图（改参数/值、移动或旋转器件、改位号、替换型号、增删器件、增删导线或网络标记）时，输出 `operations` 数组（最多 80 项，按顺序逐项执行，任一项失败会停止后续操作），并在回复末尾输出唯一一个以 `powerbudget-schematic-action` 为语言标记的 fenced code block：
 

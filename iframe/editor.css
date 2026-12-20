@@ -866,6 +866,28 @@ button { color: inherit; }
 }
 
 .circuit-info.binding-issue { border-color: #e3a4a4; background: #fff4f4; color: #a9444f; }
+.pb-check-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pb-check-tools[hidden], .pb-check-tools [hidden] { display: none; }
+.pb-check-tools button, .pb-check-link { padding: 4px 8px; border: 1px solid #bbd7de; border-radius: 5px; background: #f3fafc; color: #27657d; font: inherit; font-size: 11px; cursor: pointer; }
+.pb-check-tools button:hover, .pb-check-link:hover { background: #e3f3f7; }
+#pb-check-dialog { width: min(540px, calc(100vw - 32px)); margin: auto; padding: 0 18px 16px; background: var(--panel-bg); color: var(--panel-text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 54px #151a2355; font-size: 12px; }
+#pb-check-dialog::backdrop { background: #10151d99; }
+#pb-check-dialog button:disabled { opacity: .48; cursor: not-allowed; }
+#pb-check-content { max-height: 60vh; overflow-y: auto; padding: 14px 2px 4px; line-height: 1.6; overflow-wrap: anywhere; }
+#pb-check-content h3 { margin: 0; font-size: 15px; }
+#pb-check-content small { display: block; color: #647185; font-size: 11px; }
+#pb-check-content summary { cursor: pointer; color: #3b6076; margin: 8px 0; }
+.pb-check-verdict { display: inline-block; margin: 10px 0; border-radius: 4px; padding: 3px 8px; color: #5b6677; background: #e9eef3; font-weight: 600; }
+.pb-check-verdict.pass { color: #226647; background: #e3f3e9; }
+.pb-check-verdict.error, #pb-check-content .error { color: #a6363b; background: #fcebec; }
+.pb-check-verdict.warning, #pb-check-content .warning { color: #885912; background: #fff2d8; }
+.pb-check-metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-bottom: 12px; }
+.pb-check-metrics > div { padding: 9px 10px; border: 1px solid var(--border-soft); border-radius: 7px; background: var(--card-bg); }
+.pb-check-metrics b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+.pb-check-issue { padding: 7px 9px; margin: 5px 0; border-radius: 5px; background: #edf1f4; }
+.pb-check-issue button { float: right; margin-left: 6px; }
+.pb-check-issue::after { content: ''; display: block; clear: both; }
+.ai-module-card .pb-check-link { align-self: flex-start; }
 
 .circuit-preview {
 	display: block;

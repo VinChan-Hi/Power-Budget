@@ -173,6 +173,10 @@
 								<button type="button" id="pb-focus-circuit">定位</button>
 								<button type="button" id="pb-clear-circuit">解除</button>
 							</div>
+							<div class="pb-check-tools" id="pb-check-tools" hidden>
+								<button type="button" id="pb-check-circuit">检查电路</button>
+								<button type="button" id="pb-view-check" hidden>查看报告</button>
+							</div>
 						</div>
 						<div class="property-section">
 							<div class="section-title">元件库检索 <span class="section-rule"></span></div>
@@ -209,7 +213,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.12.1</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.13.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -237,7 +241,7 @@
 					<div class="ai-design-bar" id="ai-design-bar" hidden>
 						<button class="ai-context-action" type="button" id="ai-design-brief" title="查看本地生成的节点任务书，不发送给模型">任务书</button>
 						<button class="ai-context-action" type="button" id="ai-design-cores">核心选型</button>
-						<button class="ai-context-action" type="button" id="ai-design-circuit">补绘电路</button>
+						<button class="ai-context-action" type="button" id="ai-design-circuit" title="按节点选择布局模板，自动布线并核对网表和 DRC">补绘电路</button>
 						<span id="ai-design-scope"></span>
 					</div>
 					<div class="ai-config-banner" id="ai-config-banner" hidden>
@@ -362,8 +366,14 @@
 					<div class="modal-actions"><button class="secondary-button" id="ai-history-close-footer" type="button">关闭</button></div>
 				</div>
 			</div>
+			<dialog id="pb-check-dialog" aria-labelledby="pb-check-title">
+				<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET · ERC / DRC</span><h2 id="pb-check-title">节点电路检查</h2></div><button type="button" class="icon-button" id="pb-close-check" aria-label="关闭检查报告">×</button></div>
+				<div id="pb-check-content" aria-live="polite"></div>
+				<div class="modal-actions"><button type="button" id="pb-check-ai" class="secondary-button">让 AI 分析…</button><button type="button" id="pb-recheck" class="primary-button">重新检查</button></div>
+			</dialog>
 			<div class="context-menu" id="node-context-menu" role="menu" hidden>
 				<button id="context-rename" role="menuitem">重命名</button>
+				<button id="context-check-circuit" role="menuitem" hidden>检查电路</button>
 				<button id="context-pass" class="status-option status-pass" role="menuitem" data-status="complete">标记为通过</button>
 				<button id="context-pending" class="status-option status-pending" role="menuitem" data-status="pending">标记为待检测</button>
 				<button id="context-fail" class="status-option status-fail" role="menuitem" data-status="failed">标记不通过</button>

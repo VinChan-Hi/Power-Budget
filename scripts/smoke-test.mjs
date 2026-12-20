@@ -794,12 +794,21 @@ if (!iframeEditor.includes('pbAiPrepareSchematicModifyOperations') || !iframeEdi
 	|| !builtinSkillSources.some(source => source.includes('nodeId') && source.includes('待检测'))
 	|| !agentPromptSource.includes('addComponent 操作里写上该节点的 nodeId'))
 	failures.push('缺少 0.11.4 应用修改后绑定流程图节点并设为待检测的实现');
-if (!iframeHtml.includes('<span class="footer-shortcut">0.12.1</span>') || !iframeHtml.includes('id="ai-design-brief"')
+if (!iframeHtml.includes(`<span class="footer-shortcut">${JSON.parse(metaBytes.toString('utf8')).version}</span>`) || !iframeHtml.includes('id="ai-design-brief"')
 	|| !iframeEditor.includes('pbAiAppendModuleCard') || !iframeEditor.includes('pbApplyModuleCard')
 	|| !code.includes('power-tree-ir') || !code.includes('PowerBudgetModuleId') || !code.includes('devicePins'))
 	failures.push('0.12.0 缺少电气任务书或节点电路工作流');
 if (!iframeEditor.includes('pbCoreSelectionBatch') || !iframeEditor.includes('pbMergeReselection') || !iframeEditor.includes('电源树和原理图') || !iframeEditor.includes('coreReselection') || !code.includes('overflowFrame') || !iframeEditor.includes('图框外'))
 	failures.push('0.12.1 缺少核心选型重选或图框外避让放置');
+if (!iframeHtml.includes('id="context-check-circuit"') || !iframeHtml.includes('id="pb-check-dialog"')
+	|| !iframeEditor.includes('pbCheckAfterDrawing') || !iframeEditor.includes('pb-layout-template')
+	|| !code.includes('routeCircuit') || !code.includes('circuitLayout') || !code.includes('checkNodeCircuits'))
+	failures.push('0.13.0 缺少节点检查报告、模板或路由引擎');
+const wrongPage = await context.powerBudgetHost.invoke('checkNodeCircuits', {
+	context: { ...status.context, pageUuid: 'not-the-active-page' }, nodes: [{ id: 'isolated' }],
+}).then(() => false, error => String(error).includes('检查目标已变化'));
+if (!wrongPage)
+	failures.push('节点检查没有阻止跨图页请求');
 const treeIr = await context.powerBudgetHost.invoke('designBrief', {
 	graph: { nodes: [{ id: 'src', role: 'positive', title: '5V', x: 1, y: 2 }, { id: 'load', role: 'process', title: 'MCU', x: 3, y: 4 }], edges: [{ from: 'src', to: 'load' }] },
 	selectedNodeIds: ['load'],
@@ -1206,6 +1215,21 @@ eda.sch_Netlist.getNetlist = async () => JSON.stringify({
 	},
 });
 const snapshot = await exported.powerBudgetReadSchematicSnapshot();
+// 0.13：通过打包后的真实桥接服务检查同一份模拟网表。仅一处错误属于该节点。
+const checkContext = await context.powerBudgetHost.invoke('context');
+snapshotParts[0].getState_Symbol = () => ({ uuid: 'sym-reg', libraryUuid: 'lib-reg' });
+eda.sch_Drc = { check: async () => [{ type: 'warn', rule: 'OTHER', primitives: [{ primitiveId: 'part-r3' }] }] };
+const checkPart = { id: 'core', primitiveId: 'part-u1', role: 'primary', name: 'AMS1117-3.3', supplierId: 'C2891839', designator: 'U1', symbolUuid: 'sym-reg', symbolLibraryUuid: 'lib-reg' };
+const [mismatch] = await context.powerBudgetHost.invoke('checkNodeCircuits', {
+	context: checkContext,
+	nodes: [{ id: 'reg', binding: { circuit: {
+		...checkContext, primitiveIds: ['part-u1'], moduleComplete: true, moduleParts: [checkPart], expectedParts: [checkPart],
+		expectedNets: [{ name: 'VIN_5V', pins: ['core.1'] }, { name: 'WRONG_NET', pins: ['core.2'] }],
+	} } }],
+});
+if (mismatch.status !== 'error' || mismatch.pins.matched !== 1 || mismatch.drc.warnings !== 1
+	|| mismatch.issues.length !== 1 || mismatch.issues[0].pin !== '2' || mismatch.issues[0].actual !== 'VOUT_3V3')
+	failures.push(`打包后的网表复核未定位预期错连：${JSON.stringify(mismatch)}`);
 const snapshotU1 = snapshot.components.find(component => component.designator === 'U1');
 if (snapshot.componentCount !== 2 || snapshot.wireCount !== 1 || snapshot.netFlagCount !== 1
 	|| !snapshotU1 || snapshotU1.name !== 'AMS1117-3.3' || snapshotU1.libraryUuid !== 'lib-reg'
