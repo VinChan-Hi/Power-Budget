@@ -15,6 +15,7 @@ import {
 	chatWithAi,
 	confirmAiSkill,
 	disableAiSkill,
+	getAiCapabilities,
 	getAiChatProgress,
 	getAiConfig,
 	getAiHistory,
@@ -26,6 +27,7 @@ import {
 	saveAiHistory,
 	saveAiSkills,
 } from './ai';
+import { validateDesignPlan } from './design-plan';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -45,8 +47,10 @@ import {
 	takePendingCircuitBinding,
 	validateCircuitBindings,
 } from './engine';
+import { applyNodeCircuits } from './node-circuit';
 import { exportFlowchartPdf } from './pdf';
 import { listFlowSamples } from './samples';
+import { buildPowerTreeIR } from './semantic';
 import {
 	openFlowchartFolder,
 	openLocalFlowchart,
@@ -252,7 +256,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return getContext();
 
 		case 'sync': {
-			const graph = await readFlowFromSchematic();
+			const graph = await readFlowFromSchematic(undefined, params?.graph);
 			if (graph.meta?.projectId)
 				await saveGraph(graph.meta.projectId, graph);
 			return graph;
@@ -287,7 +291,8 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			const projectId = String(params?.projectId ?? graph?.meta?.projectId ?? '');
 			if (!graph || !projectId)
 				throw new Error('缺少流程图或工程标识');
-			await saveGraph(projectId, graph);
+			if (!await saveGraph(projectId, graph))
+				throw new Error('扩展配置未能保存流程图快照');
 			return true;
 		}
 
@@ -485,6 +490,23 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'getFlowSamples':
 			return listFlowSamples();
+
+		case 'designBrief':
+			return buildPowerTreeIR(params?.graph, params?.selectedNodeIds, params?.calcById);
+
+		case 'applyNodeCircuits': {
+			const caps = getAiCapabilities();
+			if (params?.contextType !== 'fullAccess' || !caps.deviceSearch || !caps.schematicGenerate || !caps.schematicRead
+				|| !['cores', 'circuit'].includes(params?.phase) || (params?.phase === 'circuit' && !caps.schematicModify)) {
+				throw new Error('请切换至完全权限并启用元件库搜索、原理图读取及对应的生成/修改能力');
+			}
+			const current = await getContext();
+			const target = params.context;
+			if (!target || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
+				throw new Error('当前工程或图页与确认目标不一致，请重新确认');
+			validateDesignPlan(params.graph, params.modules, params.phase);
+			return applyNodeCircuits(params.graph, params.modules, current, params.phase);
+		}
 
 		case 'readSchematicSnapshot':
 			return readSchematicSnapshot();

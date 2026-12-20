@@ -1,0 +1,100 @@
+import type { NodeCircuitPlan } from './node-circuit';
+import type { FlowGraph } from './types';
+import { buildPowerTreeIR } from './semantic';
+
+/** Validate against the live graph, not ports invented by a model or an old conversation. */
+export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], phase: 'cores' | 'circuit') {
+	if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges) || !Array.isArray(plans) || !plans.length || plans.length > 40)
+		throw new Error('需要有效流程图和 1–40 个节点模块');
+	const ids = plans.map(m => m.nodeId);
+	if (new Set(ids).size !== plans.length || new Set(graph.nodes.map(n => n.id)).size !== graph.nodes.length)
+		throw new Error('请将同一节点的器件合并成一个模块，节点 ID 不得重复');
+	const ir = buildPowerTreeIR(graph, ids);
+	const plansByNode = new Map(plans.map(m => [m.nodeId, m]));
+	const signalNames = new Map<string, Set<string>>();
+	for (const m of plans) {
+		const task = ir.tasks.find(t => t.nodeId === m.nodeId);
+		if (!task || task.node.role === 'ground' || task.node.role === 'negative')
+			throw new Error(`节点 ${m.nodeId} 不存在或不是可设计的功能节点`);
+		if (!Array.isArray(m.parts) || !m.parts.length || m.parts.length > 80 || m.parts.filter(p => p.role === 'primary').length !== 1)
+			throw new Error(`${task.node.title}：需要一个主件，每个模块最多 80 件`);
+		const primary = m.parts.find(p => p.role === 'primary')!;
+		if (new Set(m.parts.map(p => p.id)).size !== m.parts.length || m.parts.some(p => typeof p.id !== 'string' || !/^[\w-]{1,48}$/.test(p.id)))
+			throw new Error(`${task.node.title}：器件实例 ID 必须唯一且仅含字母、数字、下划线或短横线`);
+		if (phase === 'cores') {
+			if (task.placed?.moduleComplete || task.placed?.moduleNets?.length)
+				throw new Error(`${task.node.title}：已布线，请使用补绘电路，不能重复放置核心件`);
+			if (m.nets?.length)
+				throw new Error('核心件确认阶段不能提交布线');
+			continue;
+		}
+		if (!Array.isArray(m.nets) || !m.nets.length)
+			throw new Error(`${task.node.title}：电路缺少网络`);
+		if (task.parts.length && !task.parts.some(p => (!p.name || p.name.toUpperCase() === primary.name.toUpperCase())
+			&& (!p.supplierId || p.supplierId === primary.supplierId.toUpperCase()))) {
+			throw new Error(`${task.node.title}：方案主件与已选核心器件不符，请重新核对选型`);
+		}
+		const { inputs, outputs, signals, ground } = task.ports;
+		if (signals.some(s => !s.netPrefix))
+			throw new Error(`${task.node.title}：存在无法区分的信号接口`);
+		const rails = [...inputs, ...outputs];
+		if (rails.some(port => !port.net))
+			throw new Error(`${task.node.title}：电源接口未决，请先核对多路输入、地与网络冲突，禁止直接并联`);
+		const power = new Set(rails.map(port => port.net!));
+		if (!inputs.length && task.node.binding?.vin && task.node.role !== 'positive')
+			power.add(task.node.binding.vin.toUpperCase());
+		if (!outputs.length && task.node.binding?.vout)
+			power.add(task.node.binding.vout.toUpperCase());
+		if ([...power].some(n => /^(?:PB_SIG_|PBLOCAL_)|^(?:GND|AGND|DGND|PGND|VSS|0V)$/.test(n) || ir.nodes.some(node => node.ground.net === n)))
+			throw new Error(`${task.node.title}：电源轨与信号、局部网络或参考地重名`);
+		if (task.node.role !== 'positive' && !inputs.length && !task.node.binding?.vin)
+			throw new Error(`${task.node.title}：请先明确供电来源`);
+		const used = new Set<string>();
+		for (const net of m.nets) {
+			const name = net.name.trim().toUpperCase();
+			if (!Array.isArray(net.pins) || !net.pins.length || used.has(name))
+				throw new Error(`${task.node.title}：网络 ${name} 重复或没有引脚`);
+			if (net.kind === 'power' && !power.has(name))
+				throw new Error(`${task.node.title}：电源 ${name} 与电源树不一致`);
+			if (net.kind === 'ground' && (!ground.net || ground.net !== name || power.has(name)))
+				throw new Error(`${task.node.title}：参考地 ${name} 未确认或与电源冲突`);
+			if (net.kind === 'signal') {
+				const port = signals.find(s => name.startsWith(`${s.netPrefix}_`) && name.length > s.netPrefix.length + 1);
+				if (!port)
+					throw new Error(`${task.node.title}：${name} 未对应已知信号接口与具体线名`);
+				const nodes = signalNames.get(name) ?? new Set<string>();
+				nodes.add(m.nodeId);
+				signalNames.set(name, nodes);
+			}
+			if (!net.kind || !['power', 'ground', 'signal', 'local'].includes(net.kind)
+				|| (net.kind === 'local' && (power.has(name) || name === ground.net || name.startsWith('PB_SIG_')))) {
+				throw new Error(`${task.node.title}：${name} 需要正确的网络类型`);
+			}
+			used.add(name);
+		}
+		for (const name of power) {
+			if (!m.nets.some(net => net.kind === 'power' && net.name.toUpperCase() === name))
+				throw new Error(`${task.node.title}：未连接电源端口 ${name}`);
+		}
+		if (!m.nets.some(net => net.kind === 'ground'))
+			throw new Error(`${task.node.title}：缺少参考地连接`);
+		for (const part of m.parts) {
+			if (!m.nets.some(net => net.pins.some(pin => pin.startsWith(`${part.id}.`))))
+				throw new Error(`${task.node.title}：${part.name} 没有任何引脚连接`);
+		}
+	}
+	for (const s of ir.signals) {
+		if (phase !== 'circuit' || (!plansByNode.has(s.from) && !plansByNode.has(s.to)))
+			continue;
+		const prefix = `${s.netPrefix}_`;
+		const lines = (id: string) => plansByNode.has(id)
+			? [...signalNames].filter(([name, set]) => name.startsWith(prefix) && set.has(id)).map(([name]) => name).sort()
+			: graph.nodes.find(n => n.id === id)?.binding?.circuit?.moduleNets?.filter(n => n.kind === 'signal' && n.name.startsWith(prefix)).map(n => n.name).sort();
+		const from = lines(s.from);
+		const to = lines(s.to);
+		if ((plansByNode.has(s.from) && !from?.length) || (plansByNode.has(s.to) && !to?.length)
+			|| (from?.length && to?.length && from.join('|') !== to.join('|'))) {
+			throw new Error(`信号接口 ${s.from} → ${s.to} 缺少具体线网或两端命名不一致`);
+		}
+	}
+}

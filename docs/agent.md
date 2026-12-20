@@ -1,5 +1,19 @@
 # Agent 协作：电源树流程图与原理图
 
+## 0.12.0 节点设计协议
+
+工程 v2 仍包含完整画布数据。内置对话和 `askAssistant` 默认读取的工程经宿主投影为 `power-tree-ir`，由 `nodes / edges / rails / signals / grounds / tasks / warnings` 组成。`designScope: "selected"` 只传 `flowchart.tasks`，包括目标、容量、实际预算需求、直接对端、参考地、信号、已放件、约束和未决项，不传整页快照。`getFlow` 保持原工程格式。任务书预览不请求模型。历史消息中原方案仍可查看，选中节点设计请求中历史绘图块会被摘要替换。
+
+**选型**：新图在 `powerbudget-flow` 的根对象加入 `coreChoices`，应用图后展示。已有图使用 `powerbudget-schematic-action` 的 `action: "cores"`。每一槽对应一个互斥选择；主槽 `core` 必填，关键晶振等可另设槽，普通外围进入下一步。以下均为协议示意，不是真实器件或可直接写入的设计：
+
+```json
+{"format":"power-budget-schematic-action","version":1,"action":"cores","coreChoices":[{"nodeId":"mcu","id":"core","label":"主控","options":[{"name":"真实库名","supplierId":"C编号","prefix":"U","reason":"规格、封装、取舍"}]}]}
+```
+
+**补绘**：同一动作块使用 `action: "circuit"` 和 `modules`。每个模块含 `nodeId`、`parts`、`nets`。器件用 `id/name/supplierId/role/prefix`，唯一 `primary` 与其余 `support`。使用 `searchDevices` 核准型号，`devicePins({supplierId})` 核对实际引脚名和编号，复用已放实例 ID。网络 `{kind,name,pins:["core.1","cin.1"]}`：`power` 严格复用电源轨；`ground` 用已确认的地；`signal` 使用接口 `netPrefix` 加 `_SCL` 等具体线名并与对端一致；`local` 至少两端，按节点与图页自动隔离。不要用坐标，也不要按协议名直接短接。参数不确定先问，不能臆测引脚、器件值或代替用户确认。
+
+**执行边界**：`applyNodeCircuits` 只接收当前工程、当前页、完全权限下确认的方案。每批最多 40 个模块，每个模块最多 80 件。放置使用单部件库几何和实际引脚；预留空间后补绘时创建真实矩形框，用 `moduleParts/moduleNets` 保留关联及已写端点。对已加载页查重，无法保证未加载图页没有重名位号。空间不足、未决端口、重绑手工区域或既有网络冲突时停止；不自动删旧图元、不覆盖用户布线。图框和已接线的恢复依赖保存的工程关联数据。写入完成不代表已通过网表或 DRC 验证。
+
 本扩展把「电源树流程图」作为 Agent 与嘉立创 EDA 之间的可控中间层：
 
 1. Agent 画出电源树（正极 → 变换 → 处理 → 负极，地网络分组）；

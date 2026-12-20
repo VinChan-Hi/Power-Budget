@@ -8,7 +8,7 @@ import type { AiSkillClarification, AiSkillCompatibilityStatus, AiSkillIssue } f
 import type { AiToolTrace } from './ai-tools';
 import type { BuiltinAiSkill } from './builtin-skills';
 import type { AiMcpConfig, AiMcpPublicConfig } from './mcp-client';
-import { AI_AGENT_DRAWING_PROMPT, AI_FULL_ACCESS_PROMPT, buildAiToolUsePrompt } from './agent-prompt';
+import { AI_AGENT_DRAWING_PROMPT, AI_FULL_ACCESS_PROMPT, AI_NODE_DESIGN_PROMPT, buildAiToolUsePrompt } from './agent-prompt';
 import {
 	aiSkillCapabilityKey,
 	buildAiSkillAdaptMessages,
@@ -19,6 +19,7 @@ import {
 } from './ai-skill-compat';
 import { buildAiToolResultMessage, classifyAiToolBudgetGroup, executeAiToolCall, extractAiToolCalls } from './ai-tools';
 import { getBuiltinAiSkills } from './builtin-skills';
+import { projectDesignContext } from './design-context';
 import { isValidAiMcpUrl, normalizeAiMcpConfig, publicAiMcpConfig } from './mcp-client';
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
@@ -130,6 +131,8 @@ export interface AiChatMessage {
 /** AI 回复生成时所基于的原理图页；用于点击「生成到原理图/应用修改」时切回对应图页。 */
 export interface AiMessageSchematicTarget {
 	projectId: string;
+	flowKey?: string;
+	focusIds?: string[];
 	boardName?: string;
 	schematicUuid?: string;
 	schematicName?: string;
@@ -200,7 +203,7 @@ const AI_SYSTEM_PROMPT = `你是「预算助手」（POWER BUDGET AI），运行
 - 根据用户提供的上下文（流程图、原理图、原理图和流程图的组合，或 Agent 绘图上下文），帮助分析电源树、检查整机功耗预算、解释节点和连线关系，并给出可执行的电源设计建议。
 - 引用节点时优先使用用户能看懂的节点标题（必要时补充节点 ID）；计算时写明假设、公式和单位。
 - 如果上下文缺少参数，请明确说明缺少什么，不要凭空编造数值。
-- 上下文 JSON 的 contextType/contextLabel 表示上下文类型：agentFlow 是「分析与绘电源树」，包含完整流程图和 7 个内置案例的精简参考数据 referenceCases；schematicFlow 是「仅电源分析」，包含完整流程图和当前可用的只读原理图上下文；fullAccess 是「完全权限」，额外附带 referenceCases，并可按当前已启用的 Skills 修改流程图或原理图。具体可用的内容以能力开关、已加载 Skills 与实际上下文 JSON 为准。
+- agentFlow 是「分析与绘电源树」，schematicFlow 是「仅电源分析」，fullAccess 是「完全权限」。电气语义 power-tree-ir 不包含画布坐标；referenceCases 按需附加。节点任务书在 flowchart.tasks，仅对选中节点设计；若只收到任务书，不得输出整图替换。具体能力以开关和实际上下文为准。
 - 可以使用 Markdown（标题、列表、表格、引用、代码块等）组织回答，界面会渲染这些格式。
 
 当前能力边界：
@@ -1137,6 +1140,10 @@ function normalizeMessageSchematicTarget(input: unknown): AiMessageSchematicTarg
 	if (!projectId || !pageUuid)
 		return undefined;
 	const target: AiMessageSchematicTarget = { projectId, pageUuid };
+	if (typeof data.flowKey === 'string')
+		target.flowKey = data.flowKey.slice(0, 100);
+	if (Array.isArray(data.focusIds))
+		target.focusIds = data.focusIds.filter((id: unknown) => typeof id === 'string').slice(0, 240);
 	const boardName = String(data.boardName ?? '').trim().slice(0, 200);
 	const schematicUuid = String(data.schematicUuid ?? '').trim().slice(0, 200);
 	const schematicName = String(data.schematicName ?? '').trim().slice(0, 300);
@@ -1715,7 +1722,7 @@ function sanitizeContextForCapabilities(context: unknown, capabilities: AiCapabi
 }
 
 /** 用户关闭对应原理图能力后，即使模型仍输出动作块，也不返回给界面执行。 */
-function filterDisabledSchematicActionBlocks(content: string, capabilities: AiCapabilities): string {
+function filterDisabledSchematicActionBlocks(content: string, capabilities: AiCapabilities, nodeTask = false): string {
 	const text = String(content ?? '');
 	const pattern = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
 	const ranges: Array<[number, number]> = [];
@@ -1731,10 +1738,17 @@ function filterDisabledSchematicActionBlocks(content: string, capabilities: AiCa
 		}
 		if (!action || typeof action !== 'object' || Array.isArray(action))
 			continue;
+		if (nodeTask && (language === 'powerbudget-flow' || language === 'power-budget-flow' || action.format === 'power-budget-flow-proposal')) {
+			ranges.push([match.index, match.index + match[0].length]);
+			continue;
+		}
 		if (!marked && action.format !== 'power-budget-schematic-action')
 			continue;
 		const kind = String(action.action || '').trim();
-		const blocked = (kind === 'generate' && !capabilities.schematicGenerate)
+		const blocked = (nodeTask && !['cores', 'circuit'].includes(kind))
+			|| (kind === 'generate' && !capabilities.schematicGenerate)
+			|| (kind === 'cores' && (!capabilities.deviceSearch || !capabilities.schematicRead || !capabilities.schematicGenerate))
+			|| (kind === 'circuit' && (!capabilities.deviceSearch || !capabilities.schematicModify || !capabilities.schematicGenerate))
 			|| (kind === 'modify' && !capabilities.schematicModify);
 		if (blocked)
 			ranges.push([match.index, match.index + match[0].length]);
@@ -1744,6 +1758,8 @@ function filterDisabledSchematicActionBlocks(content: string, capabilities: AiCa
 	let cleaned = text;
 	for (const [start, end] of ranges.sort((left, right) => right[0] - left[0]))
 		cleaned = cleaned.slice(0, start) + cleaned.slice(end);
+	if (nodeTask)
+		return `${cleaned.trim()}\n\n节点任务只接受已启用的核心选型或节点电路方案。已拦截其他动作，请重新生成。`.trim();
 	return `${cleaned.trim()}\n\n（当前配置已关闭对应的原理图 Agent 能力，相关动作块已被忽略；如需使用请在「配置 → Skills」中启用。）`.trim();
 }
 
@@ -1809,15 +1825,9 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 	const fullAccessMode = requestedContextType === 'fullAccess' || Boolean((params.context as any)?.fullAccess);
 	const agentMode = params.mode === 'agent' || requestedContextType === 'agentFlow'
 		|| requestedContextType === 'fullAccess' || Boolean((params.context as any)?.agentMode);
-	let contextText = '';
-	if (params.context !== undefined) {
-		try {
-			contextText = JSON.stringify(sanitizeContextForCapabilities(params.context, capabilities));
-		}
-		catch {
-			contextText = '';
-		}
-	}
+	const projected = projectDesignContext(sanitizeContextForCapabilities(params.context, capabilities));
+	const contextText = projected === undefined ? '' : JSON.stringify(projected);
+	const nodeTask = Boolean(fullAccessMode && projected?.designScope === 'selected' && projected.flowchart?.tasks?.length);
 	const importedSkills = fullAccessMode ? getUsableAiSkills(capabilities) : [];
 	const builtinSkills = getEnabledBuiltinSkills(requestedContextType, capabilities);
 	const mcpEnabled = fullAccessMode && mcpConfig.enabled;
@@ -1849,11 +1859,13 @@ ${budgetLines.join('\n')}
 	systemParts.push(`## 单次对话时限
 - ${timeLimitMinutes === null ? '不设上限，但用户可以随时暂停生成' : `${timeLimitMinutes} 分钟；到时自动停止生成并保留已生成内容`}。
 - 请合理规划搜索与回答长度，避免不必要地耗尽时间。`);
-	if (agentMode)
+	if (agentMode && !nodeTask)
 		systemParts.push(AI_AGENT_DRAWING_PROMPT);
-	if (fullAccessMode)
+	if (fullAccessMode && !nodeTask)
 		systemParts.push(AI_FULL_ACCESS_PROMPT);
-	if (builtinSkills.length)
+	if (fullAccessMode && capabilities.schematicGenerate && capabilities.schematicRead && capabilities.deviceSearch)
+		systemParts.push(AI_NODE_DESIGN_PROMPT);
+	if (builtinSkills.length && !nodeTask)
 		systemParts.push(buildBuiltinSkillsPrompt(builtinSkills));
 	if (importedSkills.length)
 		systemParts.push(buildImportedSkillsPrompt(importedSkills));
@@ -1864,10 +1876,15 @@ ${budgetLines.join('\n')}
 	const apiKey = String(stored.apiKey || '').trim();
 	const workingMessages: Array<{ role: string; content: string }> = [
 		{ role: 'system', content: systemContent },
-		...messages,
+		...messages.map((message) => {
+			if (!nodeTask || message.role !== 'assistant')
+				return message;
+			// Old full-tree replies can dwarf the task. The saved conversation itself is unchanged.
+			return { ...message, content: message.content.replace(/```power-?budget-(?:flow|schematic-action)[\s\S]*?```/gi, '（历史方案以当前节点任务书为准）') };
+		}),
 	];
 	const toolTrace: AiToolTrace[] = [];
-	const finalize = (content: string) => filterDisabledSchematicActionBlocks(content, capabilities);
+	const finalize = (content: string) => filterDisabledSchematicActionBlocks(content, capabilities, nodeTask);
 	let deviceSearchRounds = 0;
 	let webAccessRounds = 0;
 	let otherToolRounds = 0;

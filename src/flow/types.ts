@@ -60,8 +60,32 @@ export interface FlowCoreImport {
 	importedAt?: string;
 }
 
+/** 功能模块内的稳定器件 id 与 EDA 实例映射；仅主件携带 PowerBudgetNodeId。 */
+export interface FlowModulePart {
+	id: string;
+	role: 'primary' | 'support';
+	prefix?: string;
+	name: string;
+	supplierId: string;
+	primitiveId: string;
+	designator: string;
+	libraryUuid: string;
+	symbolUuid?: string;
+	symbolLibraryUuid?: string;
+}
+
+export interface FlowModuleNet {
+	name: string;
+	pins: string[];
+	kind?: string;
+}
+
 /** 节点关联的一段原理图电路（通常来自选区捕获） */
 export interface FlowCircuitBinding {
+	projectId?: string;
+	moduleParts?: FlowModulePart[];
+	moduleNets?: FlowModuleNet[];
+	moduleComplete?: boolean;
 	primitiveIds: string[];
 	designators?: string[];
 	frames?: Array<{ primitiveId: string; x: number; y: number; width: number; height: number }>;
@@ -409,6 +433,12 @@ export const ROLE_LABEL: Record<FlowRole, string> = {
 /** 属性键统一前缀，写入原理图器件后用于回读 */
 export const PROP = {
 	nodeId: 'PowerBudgetNodeId',
+	moduleId: 'PowerBudgetModuleId',
+	partId: 'PowerBudgetPartId',
+	partRole: 'PowerBudgetPartRole',
+	partName: 'PowerBudgetPartName',
+	libraryUuid: 'PowerBudgetLibraryUuid',
+	supplierId: 'PowerBudgetSupplierId',
 	role: 'PowerBudgetRole',
 	title: 'PowerBudgetTitle',
 	vin: 'PowerBudgetVin',

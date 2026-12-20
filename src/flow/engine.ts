@@ -14,11 +14,13 @@
 import type {
 	DeviceSummary,
 	FlowBinding,
+	FlowCircuitBinding,
 	FlowCoreImport,
 	FlowEdge,
 	FlowEdgeGeometry,
 	FlowEdgeSignal,
 	FlowGraph,
+	FlowModulePart,
 	FlowNode,
 	FlowNodePower,
 	FlowRole,
@@ -536,9 +538,65 @@ function parsePinNets(netlistText: string): Map<string, Record<string, string>> 
 	return map;
 }
 
-/** 从原理图回读流程图 */
-export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<FlowGraph> {
+function sameCircuitPage(circuit: FlowCircuitBinding, ctx: SchematicContext): boolean {
+	return (!circuit.projectId || circuit.projectId === ctx.projectId)
+		&& (!circuit.boardName || circuit.boardName === ctx.boardName)
+		&& (circuit.schematicUuid ? circuit.schematicUuid === ctx.schematicUuid : !circuit.schematicName || circuit.schematicName === ctx.schematicName)
+		&& (circuit.pageUuid ? circuit.pageUuid === ctx.pageUuid : !circuit.pageName || circuit.pageName === ctx.pageName);
+}
+
+/** 按图元 ID 更新位号，保留暂未读到的旧成员供缺件校验。 */
+function readModuleCircuit(ctx: SchematicContext, components: any[], saved?: FlowCircuitBinding): FlowCircuitBinding {
+	const parts = new Map<string, FlowModulePart>((saved?.moduleParts ?? []).map(part => [part.primitiveId, part]));
+	const ids = new Set(saved?.primitiveIds);
+	const renamed = new Map<string, string>();
+	for (const component of components) {
+		const props = otherProps(component);
+		const primitiveId = String(component.getState_PrimitiveId() || '');
+		if (!primitiveId)
+			continue;
+		const old = parts.get(primitiveId);
+		const device = component.getState_Component?.();
+		const symbol = component.getState_Symbol?.();
+		const designator = String(component.getState_Designator() || old?.designator || '');
+		if (old?.designator && old.designator !== designator)
+			renamed.set(old.designator, designator);
+		ids.add(primitiveId);
+		parts.set(primitiveId, {
+			...old,
+			id: props[PROP.partId] || old?.id || primitiveId,
+			role: old?.role || (props[PROP.partRole] === 'primary' || props[PROP.nodeId] ? 'primary' : 'support'),
+			name: props[PROP.partName] || props.DeviceName || old?.name || device?.name || component.getState_Name?.() || '',
+			supplierId: props[PROP.supplierId] || old?.supplierId || component.getState_SupplierId?.() || '',
+			libraryUuid: props[PROP.libraryUuid] || old?.libraryUuid || device?.libraryUuid || '',
+			symbolUuid: symbol?.uuid || old?.symbolUuid,
+			symbolLibraryUuid: symbol?.libraryUuid || old?.symbolLibraryUuid,
+			primitiveId,
+			designator,
+		});
+	}
+	const moduleParts = [...parts.values()];
+	const designators = (saved?.designators ?? []).map(name => renamed.get(name) ?? name);
+	return {
+		...saved,
+		projectId: ctx.projectId,
+		boardName: ctx.boardName,
+		schematicUuid: ctx.schematicUuid,
+		schematicName: ctx.schematicName,
+		pageUuid: ctx.pageUuid,
+		pageName: ctx.pageName,
+		primitiveIds: [...ids],
+		designators: [...new Set([...designators, ...moduleParts.map(part => part.designator)].filter(Boolean))],
+		count: ids.size,
+		moduleParts,
+	};
+}
+
+/** 从原理图回读流程图。优先以编辑器当前文档为基准，避免单页覆盖尚未保存的全树。 */
+export async function readFlowFromSchematic(ctx?: SchematicContext, currentGraph?: FlowGraph): Promise<FlowGraph> {
 	const context = ctx ?? await getContext();
+	if (currentGraph?.meta?.projectId && currentGraph.meta.projectId !== context.projectId)
+		throw new Error('当前流程图与原理图工程不一致，已取消同步');
 	await ensurePageOpen(context);
 	try {
 		unwrap(await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 }));
@@ -549,26 +607,69 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 
 	const components: any[] = await E().sch_PrimitiveComponent.getAll('part');
 	const nodes: FlowNode[] = [];
-	const stored = await readStoredGraph(context.projectId);
+	const stored = currentGraph ?? await readStoredGraph(context.projectId);
 	const storedNodes = new Map((stored?.nodes ?? []).map(node => [node.id, node]));
+	// 复用旧器件时不能要求其带有新标签，按同页已存的实例 ID 恢复模块归属。
+	const owners = new Map<string, { id: string; role: FlowModulePart['role'] }>();
+	for (const node of storedNodes.values()) {
+		const circuit = node.binding?.circuit;
+		if (circuit?.moduleParts && sameCircuitPage(circuit, context)) {
+			for (const part of circuit.moduleParts)
+				owners.set(part.primitiveId, { id: node.id, role: part.role });
+		}
+	}
+	const modules = new Map<string, { components: any[]; primaries: any[] }>();
+	const legacy: any[] = [];
+	for (const component of components) {
+		const props = otherProps(component);
+		const owner = owners.get(component.getState_PrimitiveId?.());
+		const moduleId = props[PROP.moduleId] || owner?.id;
+		if (!moduleId) {
+			if (props[PROP.nodeId])
+				legacy.push(component);
+			continue;
+		}
+		if (owner && owner.id !== moduleId)
+			continue;
+		const group = modules.get(moduleId) ?? { components: [], primaries: [] };
+		group.components.push(component);
+		if (props[PROP.partRole] === 'primary' || props[PROP.nodeId] === moduleId || owner?.role === 'primary')
+			group.primaries.push(component);
+		modules.set(moduleId, group);
+	}
+	// 支持新外围件搭配仅带 PowerBudgetNodeId 的旧主件。
+	for (const component of legacy) {
+		const group = modules.get(otherProps(component)[PROP.nodeId]);
+		group?.components.push(component);
+		group?.primaries.push(component);
+	}
+	const moduleSync = modules.size > 0 || stored?.nodes.some(node => node.binding?.circuit?.moduleParts !== undefined);
 	const pageGeometry = await readSchematicPageGeometry();
 	const placement = stored?.nodes?.length ? buildFlowSchematicPlacement(stored.nodes, pageGeometry) : undefined;
 
 	for (const component of components) {
 		const props = otherProps(component);
-		const nodeId = props[PROP.nodeId];
+		const nodeId = props[PROP.moduleId] || owners.get(component.getState_PrimitiveId?.())?.id || props[PROP.nodeId];
 		if (!nodeId)
+			continue;
+		const savedNode = storedNodes.get(nodeId);
+		const savedBinding = savedNode?.binding;
+		const savedCircuit = savedBinding?.circuit;
+		const group = modules.get(nodeId);
+		// 仅由唯一主件触发一次回读；无主件、多个主件或不同页时不替换已有绑定。
+		if (group && (group.primaries.length !== 1 || group.primaries[0] !== component))
+			continue;
+		if (moduleSync && savedCircuit && !sameCircuitPage(savedCircuit, context))
 			continue;
 		const role = (props[PROP.role] || 'process') as FlowRole;
 		const binding: FlowBinding = {
 			designator: component.getState_Designator(),
-			name: props.DeviceName || component.getState_Name(),
+			name: props[PROP.partName] || props.DeviceName || component.getState_Name?.(),
 			vin: props[PROP.vin],
 			vout: props[PROP.vout],
 			gndNet: props[PROP.gnd],
 		};
 		// 回读时保留原理图属性里没有保存的绑定字段（电路选区、库/符号、引脚覆盖等）
-		const savedBinding = storedNodes.get(nodeId)?.binding;
 		if (savedBinding) {
 			for (const [key, value] of Object.entries(savedBinding)) {
 				if (value === undefined || value === null || value === '')
@@ -576,6 +677,23 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 				if ((binding as Record<string, unknown>)[key] === undefined || (binding as Record<string, unknown>)[key] === '')
 					(binding as Record<string, unknown>)[key] = value;
 			}
+		}
+		if (group) {
+			const circuit = readModuleCircuit(context, group.components, savedCircuit);
+			const primary = circuit.moduleParts?.find(part => part.primitiveId === component.getState_PrimitiveId());
+			if (!primary)
+				continue;
+			binding.circuit = circuit;
+			binding.primitiveId = primary.primitiveId;
+			binding.name = primary.name || savedBinding?.name;
+			binding.libraryUuid = primary.libraryUuid || savedBinding?.libraryUuid;
+			binding.supplierId = primary.supplierId || savedBinding?.supplierId;
+			binding.symbolUuid = primary.symbolUuid || savedBinding?.symbolUuid;
+			binding.symbolLibraryUuid = primary.symbolLibraryUuid || savedBinding?.symbolLibraryUuid;
+		}
+		if (moduleSync && savedNode) {
+			storedNodes.set(nodeId, { ...savedNode, binding, primitiveId: component.getState_PrimitiveId() });
+			continue;
 		}
 		const anchorX = Number(component.getState_X()) || 0;
 		const anchorY = Number(component.getState_Y()) || 0;
@@ -596,7 +714,6 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 		else {
 			position = schematicToFlow(anchorX, anchorY);
 		}
-		const savedNode = storedNodes.get(nodeId);
 		nodes.push({
 			id: nodeId,
 			role,
@@ -612,25 +729,14 @@ export async function readFlowFromSchematic(ctx?: SchematicContext): Promise<Flo
 		});
 	}
 
-	let pinNets = new Map<string, Record<string, string>>();
-	try {
-		pinNets = parsePinNets(await E().sch_Netlist.getNetlist('EasyEDA'));
-	}
-	catch {
-		pinNets = new Map();
-	}
-
-	for (const node of nodes) {
-		const nets = node.binding?.designator ? pinNets.get(node.binding.designator!) : undefined;
-		if (!nets)
-			continue;
-		const values = Object.values(nets).filter(Boolean);
-		if (!node.binding!.vin && values.length)
-			node.binding!.vin = values[0];
-		if (!node.binding!.vout && values.length > 1)
-			node.binding!.vout = values[values.length - 1];
+	// 图页只能说明当前模块的实例，不能反推全树的拓扑、地容器、布线或未落图节点。
+	if (moduleSync && stored?.nodes.length) {
+		for (const node of nodes)
+			storedNodes.set(node.id, node);
+		return { ...stored, nodes: [...storedNodes.values()] };
 	}
 
+	// 仅按显式端口建边。网表的首末引脚不代表输入/输出。
 	const edges = buildEdges(nodes);
 	appendGroundNodes(nodes, edges);
 
@@ -1185,6 +1291,7 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const stored = mode === 'merge' ? previous : undefined;
 	const previousPower = new Map((previous?.nodes ?? []).map(node => [node.id, node.power]));
 	const previousCoreImports = new Map((previous?.nodes ?? []).map(node => [node.id, node.coreImports]));
+	const moduleNodes = new Map((previous?.nodes ?? []).filter(node => node.binding?.circuit?.moduleParts).map(node => [node.id, node]));
 	const previousSignals = new Map<string, FlowEdgeSignal>();
 	for (const edge of previous?.edges ?? []) {
 		if (edge.layer === 'signal' && edge.signal && Object.keys(edge.signal).length)
@@ -1202,6 +1309,15 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const added: string[] = [];
 	const updated: string[] = [];
 	for (const node of incoming.nodes) {
+		// Agent 的精简输入不含电路细节；同一节点未显式改绑时保留完整模块。
+		const prior = moduleNodes.get(node.id);
+		const device = prior?.binding;
+		if (prior?.role === node.role && device && node.binding?.circuit === undefined
+			&& (!node.binding?.name || node.binding.name === device.name)
+			&& (!node.binding?.libraryUuid || node.binding.libraryUuid === device.libraryUuid)
+			&& (!node.binding?.primitiveId || node.binding.primitiveId === device.primitiveId)) {
+			node.binding = { ...device, ...node.binding };
+		}
 		if (node.power === undefined) {
 			const savedPower = previousPower.get(node.id);
 			if (savedPower !== undefined)
@@ -2337,6 +2453,10 @@ export async function generateFromFlow(graph: FlowGraph, ctx?: SchematicContext)
 		result.warnings.push('未能读取当前原理图图框尺寸，已按 A4 默认图框安全区放置。');
 	for (const node of graph.nodes) {
 		const binding = node.binding ?? {};
+		if (binding.circuit?.moduleParts?.length) {
+			result.skipped.push({ nodeId: node.id, reason: '已关联节点模块，请使用 AI「补绘电路」，避免重复放置' });
+			continue;
+		}
 		const size = flowNodeSize(node);
 		const target = flowCenterToSchematic(
 			placement,

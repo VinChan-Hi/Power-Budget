@@ -45,6 +45,7 @@ export function classifyAiToolBudgetGroup(tool: unknown): AiToolBudgetGroup {
 	const normalized = String(tool ?? '').trim().toLowerCase();
 	if ([
 		'searchdevices',
+		'devicepins',
 		'lib_device.search',
 		'lib_device_search',
 		'device_search',
@@ -481,6 +482,22 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any, option
 				data: result.data,
 				...(result.ok ? {} : { error: result.error || `嘉立创 MCP 命令 ${path} 失败` }),
 			};
+		}
+		if (normalized === 'devicepins') {
+			if (options.deviceSearch === false)
+				throw new Error('元件库搜索能力已关闭');
+			const supplierId = String(args.supplierId ?? '').trim().toUpperCase();
+			if (!/^C\d+$/.test(supplierId))
+				throw new Error('devicePins 需要供应商 C 编号');
+			const exact = (await searchDevices(supplierId, 20)).filter(item => item.supplierId?.toUpperCase() === supplierId);
+			if (exact.length !== 1 || !exact[0].symbolUuid || !exact[0].symbolLibraryUuid)
+				throw new Error('未找到唯一的真实库符号，请重新核对编号');
+			const device = exact[0];
+			const geometry = await (eda as any).lib_Symbol.getGeometry(device.symbolUuid, device.symbolLibraryUuid);
+			if (!geometry?.pins?.length || geometry.subPartName)
+				throw new Error('缺少可用的单部件符号引脚，不可推测引脚编号');
+			const pins = geometry.pins.map((p: any) => ({ number: String(p.pinNumber), name: p.pinName, direction: p.direction }));
+			return { tool, ok: true, summary: `${device.name} · ${pins.length} 个引脚`, data: { name: device.name, supplierId, footprint: device.footprintName, pins } };
 		}
 		if (['searchdevices', 'lib_device.search', 'lib_device_search', 'device_search', 'search_components'].includes(normalized)) {
 			if (options.deviceSearch === false)

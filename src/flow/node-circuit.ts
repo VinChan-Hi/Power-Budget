@@ -1,0 +1,551 @@
+import type { DeviceSummary, FlowCircuitBinding, FlowGraph, FlowModuleNet, FlowModulePart, FlowNode, SchematicContext } from './types';
+import { getContext, readSchematicPageGeometry, searchDevices } from './engine';
+
+export interface NodeCircuitPlan {
+	nodeId: string;
+	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string }>;
+	nets?: Array<{ name: string; pins: string[]; kind?: 'power' | 'ground' | 'signal' | 'local' }>;
+}
+
+type Box = NonNullable<FlowCircuitBinding['bbox']>;
+interface Point { x: number; y: number }
+type Pin = Point & { pinNumber: string; side: string; bodyBBox?: Box };
+type Part = FlowModulePart & { anchor: Point; pins: Pin[]; box: Box };
+interface Wire { id: string; net: string; box: Box }
+interface Result { nodeId: string; parts: FlowModulePart[]; circuit: FlowCircuitBinding; complete: boolean }
+interface Job { node: FlowNode; parts: Part[]; nets: FlowModuleNet[]; frame: Box; result: Result }
+const api = () => eda as any;
+const upper = (v: unknown) => String(v ?? '').trim().toUpperCase();
+const text = (err: unknown) => err instanceof Error ? err.message : String(err);
+
+function check(test: unknown, message: string): asserts test {
+	if (!test)
+		throw new Error(message);
+}
+
+function source(response: any, what: string) {
+	check(response?.ok === true && response.value != null, `${what}：${response?.error?.message || response?.error?.code || 'Source API 未返回成功结果'}`);
+	return response.value;
+}
+
+function idOf(value: any): string {
+	const id = typeof value === 'string' ? value : value?.primitiveId;
+	check(typeof id === 'string' && id.trim(), 'EDA 未返回图元 ID，请先检查图页，不要直接重复执行');
+	return id;
+}
+
+function identity(ctx: SchematicContext) {
+	return { projectId: ctx.projectId, schematicName: ctx.schematicName, pageName: ctx.pageName };
+}
+
+async function assertTarget(ctx: SchematicContext) {
+	const current = await getContext();
+	const page = await api().dmt_Schematic.getCurrentSchematicPageInfo();
+	check(current.projectId === ctx.projectId && current.schematicUuid === ctx.schematicUuid && current.pageUuid === ctx.pageUuid
+		&& current.schematicName === ctx.schematicName && current.pageName === ctx.pageName && page?.uuid === ctx.pageUuid, '请重新打开方案对应的工程和原理图图页');
+}
+
+async function consistent() {
+	const state = await api().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 });
+	check(state?.ok === true && !state.timeout, state?.timeout ? '等待画布刷新超时' : '画布不可用，请激活原理图图页');
+}
+
+function bounds(b: Box): Box {
+	check(b && [b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) && b.minX <= b.maxX && b.minY <= b.maxY, '缺少可靠图元几何边界，已停止');
+	return b;
+}
+
+function rect(x: number, y: number, w: number, h: number): Box {
+	return bounds({ minX: x, minY: y, maxX: x + w, maxY: y + h });
+}
+
+function expand(b: Box, pad: number): Box {
+	return { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+}
+
+function overlap(a: Box, b: Box): boolean {
+	return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+}
+
+function inside(a: Box, b: Box): boolean {
+	return a.minX >= b.minX && a.maxX <= b.maxX && a.minY >= b.minY && a.maxY <= b.maxY;
+}
+
+function union(list: Box[]): Box {
+	return bounds({ minX: Math.min(...list.map(b => b.minX)), minY: Math.min(...list.map(b => b.minY)), maxX: Math.max(...list.map(b => b.maxX)), maxY: Math.max(...list.map(b => b.maxY)) });
+}
+
+function point(p: Point): Box {
+	return rect(p.x, p.y, 0, 0);
+}
+
+function readWires(raw: any[]): Wire[] {
+	const result: Wire[] = [];
+	for (const wire of raw) {
+		const id = idOf(wire.getState_PrimitiveId());
+		const net = upper(wire.getState_Net());
+		const line = wire.getState_Line();
+		check(Array.isArray(line) && line.length, `无法读取导线 ${id}`);
+		// 文档层既可返回折线坐标，也可能返回独立线段数组；不能把断开的段首尾相连。
+		const paths = !Array.isArray(line[0]) ? [line] : line.every(p => p.length === 2) ? [line.flat()] : line;
+		for (const path of paths) {
+			check(Array.isArray(path) && path.length >= 4 && path.length % 2 === 0 && path.every(Number.isFinite), `导线 ${id} 坐标不可用`);
+			for (let i = 2; i < path.length; i += 2) {
+				const [x, y, x2, y2] = path.slice(i - 2, i + 2);
+				result.push({ id, net, box: rect(Math.min(x, x2), Math.min(y, y2), Math.abs(x2 - x), Math.abs(y2 - y)) });
+			}
+		}
+	}
+	return result;
+}
+
+async function inspectPage() {
+	const page = await readSchematicPageGeometry();
+	check(page.source !== 'default', '无法读取实际图框，不能安全分配模块区域');
+	const current: any[] = await api().sch_PrimitiveComponent.getAll();
+	const loaded: any[] = await api().sch_PrimitiveComponent.getAll('part', true);
+	const rectangles: any[] = await api().sch_PrimitiveRectangle.getAll();
+	const wires = readWires(await api().sch_PrimitiveWire.getAll());
+	const obstacles = new Map<string, Box>();
+	const primitives = [...current.filter(c => c.getState_ComponentType() !== 'sheet'), ...rectangles];
+	for (const key of ['sch_PrimitiveText', 'sch_PrimitivePolygon', 'sch_PrimitiveCircle', 'sch_PrimitiveArc']) {
+		if (api()[key]?.getAll)
+			primitives.push(...await api()[key].getAll());
+	}
+	for (const item of primitives) {
+		const id = idOf(item.getState_PrimitiveId());
+		obstacles.set(id, bounds(await api().sch_Primitive.getPrimitivesBBox([id])));
+	}
+	const parts = current.filter(c => c.getState_ComponentType() === 'part');
+	const byId = new Map(parts.map(c => [String(c.getState_PrimitiveId()), c]));
+	const known = new Map([...loaded, ...parts].map(c => [String(c.getState_PrimitiveId()), c]));
+	const used = new Set([...known.values()].map(c => upper(c.getState_Designator())));
+	const frames = new Set(rectangles.map(r => String(r.getState_PrimitiveId())));
+	return { usable: bounds(page.usable), obstacles, wires, byId, known, used, frames };
+}
+
+type Page = Awaited<ReturnType<typeof inspectPage>>;
+
+async function readPins(ctx: SchematicContext, id: string): Promise<Pin[]> {
+	const pins = source(await api().sch_SourcePin.getGeometry({ ...identity(ctx), primitiveId: id }), `查询 ${id} 引脚`);
+	check(Array.isArray(pins) && pins.length, `图元 ${id} 没有可用的引脚几何`);
+	for (const pin of pins)
+		point(pin);
+	return pins;
+}
+
+function localPrefix(id: string, ctx: SchematicContext) {
+	// 图页 + 节点形成稳定命名空间；截短只用于展示，批内及已有网络仍单独检查冲突。
+	let code = 0;
+	for (const c of `${ctx.pageUuid}:${id}`)
+		code = (Math.imul(code, 31) + c.charCodeAt(0)) >>> 0;
+	return `PBLOCAL_${code.toString(36).toUpperCase()}_`;
+}
+
+function normalizeNets(plan: NodeCircuitPlan, ctx: SchematicContext): FlowModuleNet[] {
+	const prefix = localPrefix(plan.nodeId, ctx);
+	const names = new Set<string>();
+	const pins = new Set<string>();
+	return (plan.nets || []).map((raw) => {
+		const kind = raw.kind || 'local';
+		let name = upper(raw.name);
+		const baseName = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+		check(['power', 'ground', 'local', 'signal'].includes(kind) && /^[A-Z0-9_+./-]{1,64}$/.test(baseName), `网络 ${name} 类型或名称非法`);
+		if (kind === 'local' && !name.startsWith(prefix)) {
+			check(!name.startsWith('PBLOCAL_'), `禁止借用其它模块局部网络：${name}`);
+			name = prefix + name;
+		}
+		check(kind === 'local' || !name.startsWith('PBLOCAL_'), `共享网络 ${name} 不能用局部网络前缀`);
+		check(!names.has(name) && Array.isArray(raw.pins) && raw.pins.length >= (kind === 'local' ? 2 : 1), `网络 ${name} 重复或端点不足`);
+		names.add(name);
+		for (const ref of raw.pins) {
+			check(typeof ref === 'string' && /^[^.]+\.[A-Z0-9]+$/i.test(ref) && !pins.has(ref), `引脚 ${ref} 格式错误或重复分配`);
+			pins.add(ref);
+		}
+		return { name, kind, pins: [...raw.pins] };
+	});
+}
+
+async function resolve(part: NodeCircuitPlan['parts'][number]): Promise<DeviceSummary> {
+	check(/^C\d+$/i.test(part.supplierId) && part.name?.trim(), `${part.id} 需要真实型号和供应商编号`);
+	const list = await searchDevices(upper(part.supplierId), 30);
+	const exact = list.filter(d => upper(d.supplierId) === upper(part.supplierId) && upper(d.name) === upper(part.name));
+	check(exact.length <= 1, `${part.name} / ${part.supplierId} 对应多个元件库结果，未写入`);
+	const match = exact[0];
+	check(match?.libraryUuid && match.symbolUuid && match.symbolLibraryUuid, `${part.name} / ${part.supplierId} 无精确匹配或缺少符号，未写入`);
+	return match;
+}
+
+async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number], ctx: SchematicContext, page: Page, device: DeviceSummary): Promise<Part> {
+	const old = node.binding?.circuit?.moduleParts?.find(p => p.id === spec.id);
+	const main = spec.role === 'primary';
+	const refs = new Set([old?.primitiveId, main && node.binding?.primitiveId].filter(Boolean));
+	if (main && !old && !node.binding?.primitiveId) {
+		for (const entry of node.coreImports || []) {
+			if (entry.primitiveId && upper(entry.supplierId) === upper(spec.supplierId) && upper(entry.name) === upper(spec.name))
+				refs.add(entry.primitiveId);
+		}
+	}
+	for (const [id, item] of page.known) {
+		const props = item.getState_OtherProperty() || {};
+		if ((props.PowerBudgetModuleId === node.id && props.PowerBudgetPartId === spec.id)
+			|| (main && (props.PowerBudgetNodeId === node.id || (props.PowerBudgetCoreImportNodeId === node.id && upper(props.PowerBudgetCoreImportSupplier) === upper(spec.supplierId))))) {
+			refs.add(id);
+		}
+	}
+	check(refs.size <= 1, `${node.title} / ${spec.id} 对应多个图元，请先核对绑定`);
+	const existing = String([...refs][0] || '');
+	const part = { id: spec.id, role: spec.role, name: device.name, supplierId: upper(spec.supplierId), libraryUuid: device.libraryUuid, symbolUuid: device.symbolUuid, symbolLibraryUuid: device.symbolLibraryUuid, primitiveId: existing };
+	if (existing) {
+		check(page.byId.has(existing), `${node.title} 的 ${spec.id} 不在目标图页，不能重复创建`);
+		const detail = source(await api().sch_SourcePrimitiveComponent.get({ ...identity(ctx), primitiveId: existing }), `核对 ${existing}`);
+		const props = { ...page.byId.get(existing).getState_OtherProperty(), ...detail.properties };
+		const model = props.PowerBudgetPartName || props.PowerBudgetCoreImportName || props.DeviceName || props['Manufacturer Part'];
+		const supplier = props.PowerBudgetSupplierId || props.PowerBudgetCoreImportSupplier || props['Supplier Part'];
+		check(detail.primitiveId === existing && detail.designator && (model || supplier)
+			&& (!model || upper(model) === upper(part.name)) && (!supplier || upper(supplier) === part.supplierId)
+			&& (!props.PowerBudgetModuleId || props.PowerBudgetModuleId === node.id)
+			&& (!props.PowerBudgetNodeId || (main && props.PowerBudgetNodeId === node.id))
+			&& (!props.PowerBudgetPartId || props.PowerBudgetPartId === part.id)
+			&& (!props.PowerBudgetPartRole || props.PowerBudgetPartRole === part.role), `${node.title} / ${spec.id} 已有器件身份不符，不能覆盖`);
+		const pins = await readPins(ctx, existing);
+		return { ...part, designator: detail.designator, anchor: { x: detail.x, y: detail.y }, pins, box: union([page.obstacles.get(existing)!, ...pins.map(point)]) };
+	}
+	const g = await api().lib_Symbol.getGeometry(device.symbolUuid, device.symbolLibraryUuid);
+	check(g && !g.subPartName && Array.isArray(g.pins) && g.pins.length, `${part.name} 符号缺失或为多子部件，暂不支持自动放置`);
+	const box = union([bounds(g.fullBBox), ...g.pins.map(point), ...(g.textAnchors || []).map(point)]);
+	const prefix = upper(spec.prefix || 'U');
+	check(/^[A-Z]{1,6}$/.test(prefix), `${part.id} 位号前缀非法`);
+	let i = 1;
+	while (page.used.has(`${prefix}${i}`))
+		i++;
+	const designator = `${prefix}${i}`;
+	page.used.add(designator);
+	return { ...part, designator, box, anchor: { x: 0, y: 0 }, pins: g.pins };
+}
+
+// 按图框安全区逐行排布，器件的真实 fullBBox 额外保留出线、位号、值与网络名留白。
+const pad = 48;
+function locate(frame: Box, obstacles: Box[], parts: Part[]) {
+	const occupied = [...obstacles];
+	for (const p of parts) {
+		if (p.primitiveId) {
+			if (!inside(p.box, frame))
+				return false;
+			occupied.push(expand(p.box, pad));
+		}
+	}
+	for (const p of parts.filter(p => !p.primitiveId)) {
+		const w = p.box.maxX - p.box.minX + 2 * pad;
+		const h = p.box.maxY - p.box.minY + 2 * pad;
+		let found = false;
+		for (let y = frame.maxY - h - 5; y >= frame.minY + 5 && !found; y -= 10) {
+			for (let x = frame.minX + 5; x + w <= frame.maxX - 5; x += 10) {
+				const cell = rect(x, y, w, h);
+				if (occupied.some(b => overlap(cell, b)))
+					continue;
+				p.anchor = { x: x + pad - p.box.minX, y: y + pad - p.box.minY };
+				occupied.push(cell);
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+			return false;
+	}
+	return true;
+}
+
+function layout(node: FlowNode, parts: Part[], page: Page): Box {
+	const old = node.binding?.circuit;
+	const ids = new Set(parts.map(p => p.primitiveId).filter(Boolean));
+	const saved = old?.frames?.[0];
+	if (saved) {
+		check(page.frames.has(saved.primitiveId), `${node.title} 的模块框已删除，需核对后再补绘`);
+		ids.add(saved.primitiveId);
+	}
+	page.obstacles.delete(`reserved:${node.id}`);
+	const blocked = [...page.obstacles].filter(([id]) => !ids.has(id)).map(([, b]) => b);
+	const wires = page.wires.map(w => w.box);
+	const fixed = parts.filter(p => p.primitiveId);
+	let frame: Box | undefined;
+	if (saved) {
+		const box = page.obstacles.get(saved.primitiveId)!;
+		check(inside(box, page.usable) && locate(box, [...blocked, ...wires], parts), `${node.title} 预留区域不足或主件已移动，不能安全补绘`);
+		frame = box;
+	}
+	else {
+		const required = fixed.length ? union(fixed.map(p => p.box)) : null;
+		const w = Math.max(520, ...parts.map(p => p.box.maxX - p.box.minX + 120), required ? required.maxX - required.minX + 110 : 0);
+		const h = Math.max(340, ...parts.map(p => p.box.maxY - p.box.minY + 120), required ? required.maxY - required.minY + 110 : 0);
+		const area = page.usable;
+		for (const factor of [1, 1.3, 1.7, 2.2, 3, 5]) {
+			const width = Math.min(area.maxX - area.minX, Math.ceil(w * factor / 10) * 10);
+			const height = Math.min(area.maxY - area.minY, Math.ceil(h * factor / 10) * 10);
+			// 无固定器件时，同尺寸的空框只需试排一次；否则换位置可改变可用间隙。
+			let noFit = false;
+			for (let y = area.maxY - height; y >= area.minY && !frame && !noFit; y -= 20) {
+				for (let x = area.minX; x + width <= area.maxX; x += 20) {
+					const box = rect(x, y, width, height);
+					if (required && !inside(expand(required, 6), box))
+						continue;
+					if (blocked.some(b => overlap(expand(box, 5), b)) || wires.some(b => overlap(box, b)))
+						continue;
+					if (!locate(box, [], parts)) {
+						if (required)
+							continue;
+						noFit = true;
+						break;
+					}
+					frame = box;
+					break;
+				}
+			}
+			if (frame)
+				break;
+		}
+	}
+	check(frame, `${node.title} 找不到可容纳器件与走线的独立空白区域，未写入`);
+	page.obstacles.set(`reserved:${node.id}`, frame);
+	for (const p of parts.filter(p => !p.primitiveId)) {
+		const { x, y } = p.anchor;
+		p.box = rect(p.box.minX + x, p.box.minY + y, p.box.maxX - p.box.minX, p.box.maxY - p.box.minY);
+		p.pins = p.pins.map(pin => ({ ...pin, x: pin.x + x, y: pin.y + y }));
+	}
+	return frame;
+}
+
+interface Trace { ref: string; name: string; kind?: string; line: number[][]; existing?: string }
+
+// 每个端点用独立的具名正交引线，局部网也使用独立命名空间。禁止在手工线中段创建 T 接。
+function traces(job: Job, page: Page): Trace[] {
+	const result: Trace[] = [];
+	const used: Box[] = [];
+	const own = new Set(job.parts.map(p => p.primitiveId));
+	const frameId = job.node.binding?.circuit?.frames?.[0]?.primitiveId;
+	const blocked = [...page.obstacles].filter(([id]) => !own.has(id) && id !== frameId && id !== `reserved:${job.node.id}`).map(([, box]) => box);
+	for (const net of job.nets) {
+		for (const ref of net.pins) {
+			const [id, num] = ref.split('.');
+			const part = job.parts.find(p => p.id === id);
+			const matches = part?.pins.filter(p => String(p.pinNumber) === num);
+			check(part && matches?.length === 1, `${job.node.title}：${ref} 未对应唯一实际引脚`);
+			const pin = matches[0];
+			const touch = page.wires.filter(w => overlap(w.box, expand(point(pin), 0.25)));
+			const trace: Trace = { ref, name: net.name, kind: net.kind, line: [] };
+			if (touch.length) {
+				const box = touch[0].box;
+				const endpoint = (pin.x === box.minX && pin.y === box.minY) || (pin.x === box.maxX && pin.y === box.maxY);
+				check(touch.length === 1 && endpoint && touch[0].net === net.name && job.node.binding?.circuit?.primitiveIds.includes(touch[0].id), `${ref} 已有手工或不同网络接线，未覆盖`);
+				trace.existing = touch[0].id;
+			}
+			else {
+				const dx = pin.side === 'left' ? -1 : pin.side === 'right' ? 1 : 0;
+				const dy = pin.side === 'top' ? 1 : pin.side === 'bottom' ? -1 : 0;
+				check(dx || dy, `${ref} 出线方向未知`);
+				const end = { x: pin.x + dx * 35, y: pin.y + dy * 35 };
+				const path = expand(union([point(pin), point(end)]), 0.3);
+				check(inside(path, job.frame) && !blocked.some(b => overlap(b, path))
+					&& !job.parts.some(p => p !== part && overlap(p.box, path))
+					&& !part.pins.some(p => p !== pin && overlap(point(p), path))
+					&& !page.wires.some(w => overlap(w.box, path)) && !used.some(b => overlap(b, path)), `${ref} 引出线受阻或越界，请预留出线空间`);
+				if (pin.bodyBBox)
+					check(!overlap(expand(bounds(pin.bodyBBox), -0.5), path), `${ref} 引出线可能穿过器件本体`);
+				used.push(path);
+				trace.line = [[pin.x, pin.y], [end.x, end.y]];
+			}
+			result.push(trace);
+		}
+	}
+	return result;
+}
+
+async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: SchematicContext, phase: 'cores' | 'circuit', page: Page) {
+	const jobs: Job[] = [];
+	const devices = new Map<string, DeviceSummary>();
+	const localNames = new Set<string>();
+	for (const node of graph.nodes) {
+		const c = node.binding?.circuit;
+		if (c?.moduleParts?.length && c.pageUuid === ctx.pageUuid && c.bbox && !c.frames?.length)
+			page.obstacles.set(`reserved:${node.id}`, bounds(c.bbox));
+	}
+	for (const plan of plans) {
+		const node = graph.nodes.find(n => n.id === plan.nodeId);
+		check(node && !jobs.some(j => j.node.id === node.id), `节点 ${plan.nodeId} 不存在或重复`);
+		const old = node.binding?.circuit;
+		check(!old || ((!old.projectId || old.projectId === ctx.projectId) && (!old.schematicUuid || old.schematicUuid === ctx.schematicUuid)
+			&& (!old.pageUuid || old.pageUuid === ctx.pageUuid) && (!old.pageName || old.pageName === ctx.pageName)), `${node.title} 绑定在别的工程或图页`);
+		if (old?.primitiveIds?.length && !old.moduleParts?.length)
+			check(old.primitiveIds.length === 1 && old.primitiveIds[0] === node.binding?.primitiveId && !old.frames?.length, `${node.title} 已关联手工电路，未覆盖`);
+		check(Array.isArray(plan.parts) && plan.parts.filter(p => p.role === 'primary').length === 1, `${node.title} 要求唯一主件`);
+		check(!old?.moduleParts?.some(p => !plan.parts.some(s => s.id === p.id && s.role === p.role && upper(s.supplierId) === upper(p.supplierId))), `${node.title} 不能移除或替换已有模块器件`);
+		const parts: Part[] = [];
+		for (const spec of plan.parts) {
+			check(spec.id && !spec.id.includes('.') && !parts.some(p => p.id === spec.id) && ['primary', 'support'].includes(spec.role), `错误或重复器件 ID ${spec.id}`);
+			const key = `${upper(spec.supplierId)}:${upper(spec.name)}`;
+			if (!devices.has(key))
+				devices.set(key, await resolve(spec));
+			const p = await preparePart(node, spec, ctx, page, devices.get(key)!);
+			check(!p.primitiveId || ![...jobs.flatMap(j => j.parts), ...parts].some(prev => prev.primitiveId === p.primitiveId), `图元 ${p.primitiveId} 重复绑定`);
+			parts.push(p);
+		}
+		const nets = normalizeNets(plan, ctx);
+		check(phase === 'circuit' ? nets.length > 0 : nets.length === 0, `${node.title} 网络与请求阶段不符`);
+		for (const net of nets.filter(n => n.kind === 'local')) {
+			check(!localNames.has(net.name) && !page.wires.some(w => w.net === net.name && !old?.primitiveIds.includes(w.id)), `${net.name} 与已有局部网冲突`);
+			localNames.add(net.name);
+		}
+		for (const prev of old?.moduleNets || []) {
+			check(prev.pins.every(pin => nets.some(n => n.name === upper(prev.name) && n.pins.includes(pin))), `${node.title} 不能删除或改接已有网络 ${prev.name}`);
+		}
+		const frame = layout(node, parts, page);
+		const priorFrame = old?.frames?.[0];
+		const circuit: FlowCircuitBinding = {
+			...identity(ctx),
+			boardName: ctx.boardName,
+			schematicUuid: ctx.schematicUuid,
+			pageUuid: ctx.pageUuid,
+			primitiveIds: [],
+			designators: [],
+			count: 0,
+			frames: priorFrame ? [{ primitiveId: priorFrame.primitiveId, x: frame.minX, y: frame.maxY, width: frame.maxX - frame.minX, height: frame.maxY - frame.minY }] : [],
+			bbox: { ...frame },
+			moduleComplete: false,
+			moduleNets: [],
+			moduleParts: [],
+			capturedAt: new Date().toISOString(),
+		};
+		const result: Result = { nodeId: node.id, parts: circuit.moduleParts!, circuit, complete: false };
+		const job = { node, parts, nets, frame, result };
+		traces(job, page);
+		jobs.push(job);
+	}
+	return jobs;
+}
+
+function record(result: Result, id: string) {
+	const c = result.circuit;
+	if (!c.primitiveIds.includes(id))
+		c.primitiveIds.push(id);
+	c.count = c.primitiveIds.length;
+}
+
+function recordNet(circuit: FlowCircuitBinding, trace: Trace) {
+	let net = circuit.moduleNets!.find(n => n.name === trace.name);
+	if (!net) {
+		net = { name: trace.name, kind: trace.kind, pins: [] };
+		circuit.moduleNets!.push(net);
+	}
+	if (!net.pins.includes(trace.ref))
+		net.pins.push(trace.ref);
+}
+
+function recordPart(result: Result, p: Part) {
+	const { id, name, role, primitiveId, designator, supplierId, libraryUuid, symbolUuid, symbolLibraryUuid } = p;
+	result.parts.push({ id, name, role, primitiveId, designator, supplierId, libraryUuid, symbolUuid, symbolLibraryUuid });
+	result.circuit.designators!.push(designator);
+	record(result, primitiveId);
+}
+
+async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' | 'circuit') {
+	const { node, result, parts, frame } = job;
+	const { circuit } = result;
+	const target = identity(ctx);
+	for (const p of parts.filter(p => p.primitiveId))
+		recordPart(result, p);
+	for (const frame of circuit.frames || [])
+		record(result, frame.primitiveId);
+	for (const t of traces(job, page)) {
+		if (t.existing) {
+			record(result, t.existing);
+			recordNet(circuit, t);
+		}
+	}
+	for (const p of parts.filter(p => !p.primitiveId).sort((a, b) => Number(b.role === 'primary') - Number(a.role === 'primary'))) {
+		const properties = {
+			PowerBudgetModuleId: node.id,
+			PowerBudgetPartId: p.id,
+			PowerBudgetPartRole: p.role,
+			PowerBudgetSupplierId: p.supplierId,
+			PowerBudgetPartName: p.name,
+			PowerBudgetLibraryUuid: p.libraryUuid,
+			...(p.role === 'primary' ? { PowerBudgetNodeId: node.id, PowerBudgetRole: node.role, PowerBudgetTitle: node.title } : {}),
+		};
+		const placed = source(await api().sch_SourcePrimitiveComponent.add({ ...target, ...p.anchor, name: p.name, libraryUuid: p.libraryUuid, designator: p.designator, properties }), `放置 ${p.id}`);
+		p.primitiveId = idOf(placed);
+		p.designator = String(placed.designator || '');
+		recordPart(result, p);
+		check(p.designator && !p.designator.includes('?'), `${p.id} 未获得确定位号`);
+		p.pins = await readPins(ctx, p.primitiveId);
+		check(p.pins.every(pin => inside(point(pin), expand(p.box, 1))), `${p.id} 实际引脚超出预期符号外框，未继续布线`);
+	}
+	const lines = traces(job, page);
+	const width = frame.maxX - frame.minX;
+	const height = frame.maxY - frame.minY;
+	if (phase === 'circuit' && !circuit.frames?.length) {
+		const primitiveId = idOf(source(await api().sch_SourcePrimitiveRectangle.add({ ...target, x: frame.minX, y: frame.minY, width, height }), `划定 ${node.title} 区域`));
+		circuit.frames = [{ primitiveId, x: frame.minX, y: frame.maxY, width, height }];
+		record(result, primitiveId);
+	}
+	for (const line of lines) {
+		if (!line.existing) {
+			const wire = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: line.line, net: line.name }), `连接 ${line.ref}`);
+			record(result, idOf(wire));
+			check(upper(wire.net) === line.name, `${line.ref} 实际网络名与方案不一致`);
+		}
+		recordNet(circuit, line);
+	}
+	result.complete = true;
+	circuit.moduleComplete = phase === 'circuit';
+}
+
+let running = false;
+
+/** 所有模块共用一次预检。写入阶段绝不删除或移动已有图元；失败时返回精确到端点的成功清单。 */
+export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit') {
+	check(!running, '已有节点电路正在写入');
+	check(modules?.length && (phase === 'cores' || phase === 'circuit'), '空方案或无效阶段');
+	running = true;
+	try {
+		const E = api();
+		check(E.sch_SourcePrimitiveComponent?.add && E.sch_SourcePin?.getGeometry && E.sch_SourceDocument?.waitForPersistReady
+			&& E.sch_Document?.waitForAllDocsConsistent && (phase === 'cores' || (E.sch_SourcePrimitiveWire?.add && E.sch_SourcePrimitiveRectangle?.add)), '当前 EDA 版本缺少节点绘图或同步接口，未写入');
+		await assertTarget(context);
+		await consistent();
+		const page = await inspectPage();
+		const jobs = await prepare(graph, modules, context, phase, page);
+		await assertTarget(context);
+		const warnings: string[] = [];
+		const results: Result[] = [];
+		for (const job of jobs) {
+			try {
+				await draw(job, context, page, phase);
+				results.push(job.result);
+			}
+			catch (err) {
+				if (job.result.parts.length)
+					results.push(job.result);
+				warnings.push(`${job.node.title} 未完成，已停止后续模块：${text(err)}。已写入的图元保留，请核对。`);
+				break;
+			}
+		}
+		const barriers = await Promise.allSettled([
+			(async () => {
+				const response = await E.sch_SourceDocument.waitForPersistReady({ projectId: context.projectId, timeoutMs: 120000 });
+				check(response?.ok === true || response?.notApplicable === true, `落盘失败：${response?.error?.message || response?.error?.code || '未知状态'}`);
+			})(),
+			consistent().then(() => assertTarget(context)),
+		]);
+		for (const barrier of barriers) {
+			if (barrier.status === 'fulfilled')
+				continue;
+			warnings.push(`写入后未能确认同步：${text(barrier.reason)}，请核对图页后再继续`);
+			for (const r of results)
+				r.complete = r.circuit.moduleComplete = false;
+		}
+		return { modules: results, warnings };
+	}
+	finally {
+		running = false;
+	}
+}
