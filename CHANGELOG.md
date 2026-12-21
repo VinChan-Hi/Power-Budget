@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.15.18
+
+- **修复节点设计轮次模型误判引脚工具不可用**：`buildAiToolUsePrompt` 现在在「可用工具」下先列出本轮工具名索引（`searchDevices、deviceInfo、devicePins、instancePins、webSearch、...`），并把 `deviceInfo`、`devicePins`、`instancePins` 从 `searchDevices` 的内联说明改成**独立的顶级工具条目**。此前这些工具名只嵌在 `searchDevices` 条目正文中，模型按顶级条目枚举时漏掉，进而认为本轮无法查询引脚。
+- `instancePins` 仅在「元件库搜索」和「读取原理图」都开启时提供；节点设计提示词明确要求：只要工具名出现在「本轮工具名」清单中就直接用 `powerbudget-tool-call` 调用，不要因排版或本轮尚未调用而假定不可用。
+- 更新 AI prompt selftest，断言四个引脚工具均为独立顶级条目且出现在工具名索引中。
+
 ## 0.15.17
 
 - **修复 `devicePins` 对单部件符号误报「子部件 .1 缺少可核对的引脚」**：嘉立创 `lib.get()` 对单部件也会返回 `subPartNames:["<型号>.1"]`，但 `lib_Symbol.getGeometry(..., "<型号>.1")` 按文档对单部件不返回 `subPartName`；旧代码要求二者严格相等，导致电容、TVS、MOS、保险丝等普通单部件全部无法核对引脚。现在以库几何是否真正多单元判定：单部件直接返回 `pins`（`.1` 不当作单元），真正多单元（如 OPA2320 的两个单元）仍返回 `units` 并逐个核对。

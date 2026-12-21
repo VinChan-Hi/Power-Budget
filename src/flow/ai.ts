@@ -2012,6 +2012,7 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 	const toolPrompt = buildAiToolUsePrompt({
 		deviceSearch: capabilities.deviceSearch,
 		webAccess: capabilities.webAccess,
+		schematicRead: capabilities.schematicRead,
 		mcpAccess: mcpEnabled,
 		datasheetTools: Boolean(datasheetReader),
 		delegateDatasheet: delegate,

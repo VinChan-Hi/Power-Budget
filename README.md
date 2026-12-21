@@ -4,6 +4,10 @@
 
 嘉立创 EDA 专业版扩展工程，目标是用可读、可控的电源流程图辅助原理图设计。
 
+## 0.15.18：让模型明确看到引脚工具
+
+节点设计这一轮里 Agent 曾说「可用工具没有 deviceInfo/devicePins/instancePins」，其实不是 EDA 或运行时禁用，而是原来的工具说明把 `deviceInfo`、`devicePins` 嵌在 `searchDevices` 的正文里，只有 `searchDevices` 是顶级条目，模型枚举工具时看漏了。现在「可用工具」先给出**本轮工具名索引**，并把 `deviceInfo`、`devicePins`、`instancePins` 拆成独立条目；提示词也明确“工具名在清单里即可调用”。`instancePins` 仍只在元件库搜索和读取原理图都开启时提供。
+
 ## 0.15.17：单部件引脚核对与补绘复用修复
 
 修好了「Agent 已经读到数据手册、也愿意设计，但 `devicePins` 对普通电容/TVS/MOS/保险丝都报缺少可核对引脚」的问题。嘉立创的 `lib.get()` 对单部件也把 `subPartNames` 写成 `["<型号>.1"]`，而 `lib_Symbol.getGeometry(..., "<型号>.1")` 对单部件不返回 `subPartName`；旧逻辑把它当多单元严格比较，导致所有普通单部件都查不到引脚。现在按库几何是否真正带 `subPartName` 判断多单元：单部件直接给 `pins`，真正的多单元（如 OPA2320）仍按 `units` 核对。

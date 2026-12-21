@@ -184,6 +184,7 @@ export const AI_FULL_ACCESS_PROMPT = `## 完全权限模式（可改流程图、
 当前内置写操作覆盖流程图与原理图；如果系统提示额外提供了「嘉立创 MCP」工具，可按工具协议调用嘉立创原生 EDA API/CLI（包括 PCB、DRC、导出等），写入/控制操作会由宿主确认。没有提供 MCP 工具时，不包含直接生成或修改 PCB 的 API，也不能运行外部 CLI 或 Skill 附件脚本。导入的自定义 Skills 只提供规则/工作流说明，不等于自动获得脚本或 CLI 执行能力。若导入的 Skill 描述了这些能力而当前没有对应工具，请明确说明限制，给出能执行的部分与人工步骤，不要声称已执行。`;
 
 export const AI_NODE_DESIGN_PROMPT = `## 完全权限 · 节点电路工作流（优先于通用生成和修改指令）
+上方「可用工具（本轮工具名）」会明确列出本轮可用工具。引脚核对用 searchDevices / deviceInfo / devicePins（库器件）和 instancePins（当前图页已绑定实例）；只要工具名出现在该清单里就可以直接输出 powerbudget-tool-call 调用。不要因为本轮尚未调用、或因为工具名只出现在说明正文里，就假定它们不可用。库器件用 deviceInfo/devicePins，当前图页已绑定实例用 instancePins。
 instancePins 若返回 active-bound-instance 与 units，代表已核实同一位号下的多个真实单元；方案要分别列为不同 parts.id，主单元保留旧 id，另一单元作为 support 并写完整 subPartName，端点只用各单元的脚。不要求重复绑定或重复放置已核实的单元。
 对于多子部件器件，devicePins 的 units 按子部件返回真实引脚。parts[].subPartName 可明确选择实际存在的单个子部件，不填时由宿主按该实例所有端点唯一判定；不得把多部件引脚塞入同一实例。此流程不自动把多个子部件合为一个共用位号/封装，必须共用物理封装的多单元设计请在 EDA 中手动绑定后核实，不要用独立器件冒充。
 只输出一个动作。选型与补绘分两次，均使用 powerbudget-schematic-action 标记的严格 JSON 块，须用户确认。若存在未决电气条件先提问，禁止通过坐标或 MCP 绕过。designScope=selected 时即使看到整树也只能对 flowchart.tasks 所列 nodeId 给出方案。用户只要评审时不输出动作。信息不足可输出 powerbudget-question 块 {"format":"power-budget-question","question":"…","options":["…","…"],"allowCustom":true}。
@@ -201,6 +202,8 @@ instancePins 若返回 active-bound-instance 与 units，代表已核实同一�
 export interface AiToolPromptOptions {
 	deviceSearch?: boolean;
 	webAccess?: boolean;
+	/** 当前可读取原理图；为 true 时额外提供实例引脚工具 instancePins。 */
+	schematicRead?: boolean;
 	/** 仅「完全权限」且已启用本地嘉立创 MCP HTTP 桥接时为 true。 */
 	mcpAccess?: boolean;
 	/** 当前工程存在已授权 Agent 读取的数据手册时为 true；与 webAccess 开关无关。 */
@@ -211,10 +214,27 @@ export interface AiToolPromptOptions {
 const AI_TOOL_SEARCH_DEVICES_PROMPT = `- **searchDevices** — 嘉立创元件库搜索（型号/规格用 LIB_Device.search，有 C 编号优先用 searchByProperties 并核对结果）
   参数：keyword（型号/关键词），limit（1–20，默认 5）。
   返回：deviceName/name、uuid、libraryUuid、symbolUuid、symbolLibraryUuid、manufacturer、supplierId、description、footprintName。
-  **deviceInfo** 读精确库器件详情（含可放置的 libraryUuid、symbolUuid、symbolLibraryUuid 与手册链接）；**devicePins** 同时读库详情和库符号引脚 number、name、direction，不返回坐标。参数均为 supplierId（真实 C 编号），有多个匹配时再提供 model（完整库型号）或 libraryUuid。单部件符号返回 pins（"<型号>.1" 只是库的子部件显示名，不是多单元）；只有真正多单元（如双运放）才返回 units，parts[].subPartName 必须用其中的名称。两者检测库属性中的手册链接，bodyRead=false 明确表示未读取手册正文。
-  **选型和补绘先查库，不先网搜**。已有型号和 C 编号就直接查 deviceInfo/devicePins；新器件先在库中按规格找可放置型号。扩展可自动下载公开库手册并返回正文节选；仅在实际返回节选时视为读过。不重复搜索同一入口，不绕过手动资料的授权。主要服务电源原理图、供电与保护，不展开高速信号完整性、射频或 FPGA 专项设计；这些板卡的供电仍可分析。
-  若库符号缺失，已放置件优先用 **instancePins**（supplierId、designator）核对当前图页绑定实例的真实引脚。找不到手册时先解释已核对的引脚作用，再联网按「完整型号 + 引脚名 + pin function」查证不确定功能，不做宽泛型号搜索。用户未要求必须依据手册时，可基于真实引脚及已确认的拓扑、参数，提交可复核的部分补绘方案，说明未验证项。不得猜脚号、极性、绕组配对、补偿或额定值；缺少关键证据的部分不出可写方案。不把产品摘要当手册依据。
-  用途：器件选型、查询真实器件；给 powerbudget-flow 节点的 coreComponent 填真实 name、supplierId 填真实供应商编号（多个用 ; 分隔，顺序一致）；需要绑定时给 binding 填真实 name + libraryUuid（可带 symbolUuid + symbolLibraryUuid），给 addComponent/replaceComponent 提供真实 libraryUuid 与 name。**不要编造 libraryUuid、供应商编号或型号参数**；没找到就如实说明，或换关键词/让用户指定。`;
+
+- **deviceInfo** — 读精确库器件详情（不返回引脚）
+  参数：supplierId（真实 C 编号，必填）；model（完整库型号，可选）；libraryUuid（可选，有多个匹配时用于精确指定）。
+  返回：uuid、name、supplierId、libraryUuid、symbolUuid、symbolLibraryUuid、manufacturer、description、footprint、datasheet（库手册链接；bodyRead=false 明确表示未读取手册正文）。
+  用途：确认可放置库器件身份与手册线索，并为 addComponent/replaceComponent 提供 libraryUuid。
+
+- **devicePins** — 同时读库器件详情与库符号引脚（放置前核对引脚；不返回坐标）
+  参数：supplierId（真实 C 编号，必填）；model（完整库型号，可选）；libraryUuid（可选，有多个匹配时用于精确指定）。
+  返回：在 deviceInfo 字段基础上增加 pins[{number、name、direction}]；真正多单元器件返回 units[{subPartName、pins}]。
+  单部件符号的 subPartNames 即使显示为 ["<型号>.1"] 也仍按单部件返回 pins（不是多单元）；只有真正多单元（如双运放）才返回 units，parts[].subPartName 必须使用 units 中的名称。
+  用途：在补绘网表里写 实例id.真实引脚编号 前核对实际引脚；失败时不要猜脚号，可改用 instancePins 核对已放置实例，或说明缺证。
+  两者都检测库属性中的手册链接，bodyRead=false 明确表示未读取手册正文。
+
+**选型和补绘先查库，不先网搜**。已有型号和 C 编号就直接查 deviceInfo/devicePins；新器件先在库中按规格找可放置型号。扩展可自动下载公开库手册并返回正文节选；仅在实际返回节选时视为读过。不重复搜索同一入口，不绕过手动资料的授权。主要服务电源原理图、供电与保护，不展开高速信号完整性、射频或 FPGA 专项设计；这些板卡的供电仍可分析。
+若库符号缺失，已放置件优先用 **instancePins** 核对当前图页已绑定实例的真实引脚。找不到手册时先解释已核对的引脚作用，再联网按「完整型号 + 引脚名 + pin function」查证不确定功能，不做宽泛型号搜索。用户未要求必须依据手册时，可基于真实引脚及已确认的拓扑、参数，提交可复核的部分补绘方案，说明未验证项。不得猜脚号、极性、绕组配对、补偿或额定值；缺少关键证据的部分不出可写方案。不把产品摘要当手册依据。
+用途：器件选型、查询真实器件；给 powerbudget-flow 节点的 coreComponent 填真实 name、supplierId 填真实供应商编号（多个用 ; 分隔，顺序一致）；需要绑定时给 binding 填真实 name + libraryUuid（可带 symbolUuid + symbolLibraryUuid），给 addComponent/replaceComponent 提供真实 libraryUuid 与 name。**不要编造 libraryUuid、供应商编号或型号参数**；没找到就如实说明，或换关键词/让用户指定。`;
+
+const AI_TOOL_INSTANCE_PINS_PROMPT = `- **instancePins** — 读取当前图页已绑定实例的真实引脚（库符号不可用时优先；不依赖库符号）
+  参数：supplierId（真实 C 编号，必填）；designator（位号，可选；同名多实例时用于指定）。
+  返回：designator、name、supplierId、source（active-bound-instance）、pins[{number、name、direction}]；真正多单元封装还会返回 units[{subPartName、pins}]。只能核对当前图页、且已绑定在选定节点关联电路中的实例；未归属的旧器件不会返回。
+  用途：库符号缺引脚或已放置实例核对；不得用手册脚号替代实际符号脚号，找不到就说明缺证并停止该部分连线。`;
 
 const AI_TOOL_WEB_PROMPT = `- **webSearch** — 联网搜索公开网页（底层通过 eda.sys_ClientUrl.request 请求搜索页）
   参数：query，maxResults（1–8，默认 5）。
@@ -271,19 +291,35 @@ const AI_TOOL_CALL_RULES = `规则：
 export function buildAiToolUsePrompt(options: AiToolPromptOptions = {}): string {
 	const deviceSearch = options.deviceSearch !== false;
 	const webAccess = options.webAccess !== false;
+	const schematicRead = options.schematicRead !== false;
 	const mcpAccess = options.mcpAccess === true;
 	const datasheetTools = options.datasheetTools === true;
 	const tools: string[] = [];
-	if (deviceSearch)
+	const toolNames: string[] = [];
+	if (deviceSearch) {
 		tools.push(AI_TOOL_SEARCH_DEVICES_PROMPT);
-	if (webAccess)
+		toolNames.push('searchDevices', 'deviceInfo', 'devicePins');
+	}
+	if (deviceSearch && schematicRead) {
+		tools.push(AI_TOOL_INSTANCE_PINS_PROMPT);
+		toolNames.push('instancePins');
+	}
+	if (webAccess) {
 		tools.push(AI_TOOL_WEB_PROMPT);
-	if (datasheetTools)
+		toolNames.push('webSearch', 'searchDatasheet', 'searchPinFunction', 'webFetch');
+	}
+	if (datasheetTools) {
 		tools.push(AI_TOOL_DATASHEETS_PROMPT);
-	if (datasheetTools && options.delegateDatasheet)
+		toolNames.push('readDatasheet', 'readDatasheetPages', 'searchDatasheetContent', 'readDatasheetFigure', 'getDeviceKnowledge');
+	}
+	if (datasheetTools && options.delegateDatasheet) {
 		tools.push('- **delegateDatasheet** — 参数 {}。委派只读子智能体查阅本轮授权资料并提取典型应用电路、连接和推荐值及逐页引证。需要综合判断外围设计时优先调用，每轮对话最多一次。');
-	if (mcpAccess)
+		toolNames.push('delegateDatasheet');
+	}
+	if (mcpAccess) {
 		tools.push(AI_TOOL_MCP_PROMPT);
+		toolNames.push('lceda-pro.help', 'lceda-pro.discover', 'lceda-pro.call');
+	}
 	if (!tools.length)
 		return '';
 	const example = deviceSearch
@@ -303,7 +339,7 @@ export function buildAiToolUsePrompt(options: AiToolPromptOptions = {}): string 
 ${example}
 \`\`\`
 
-可用工具：
+可用工具（本轮工具名）：${toolNames.join('、')}。
 
 ${tools.join('\n\n')}
 

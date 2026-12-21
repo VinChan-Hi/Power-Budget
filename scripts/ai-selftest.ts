@@ -1,6 +1,6 @@
 import { adaptAiSkill, analyzeAiSkill, cancelAiChatGeneration, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiChatProgress, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 import { registerPowerBudgetExternalApi } from '../src/flow/external-api';
-import { AI_NODE_DESIGN_PROMPT } from '../src/flow/agent-prompt';
+import { AI_NODE_DESIGN_PROMPT, buildAiToolUsePrompt } from '../src/flow/agent-prompt';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
@@ -186,6 +186,18 @@ assert(fullAccessSystem.includes('addComponent') && fullAccessSystem.includes('n
 	'fullAccess prompt should explain addComponent nodeId binding and pending status');
 assert(AI_NODE_DESIGN_PROMPT.includes('未归属') && AI_NODE_DESIGN_PROMPT.includes('认领原图元') && AI_NODE_DESIGN_PROMPT.includes('不会重复放置'),
 	'node design prompt should explain adopting unowned existing parts instead of duplicating them');
+assert(AI_NODE_DESIGN_PROMPT.includes('上方「可用工具（本轮工具名）」') && AI_NODE_DESIGN_PROMPT.includes('不要因为本轮尚未调用'),
+	'node design prompt should explicitly state pin tools are available this turn');
+const allToolPrompt = buildAiToolUsePrompt({ deviceSearch: true, webAccess: true, schematicRead: true, datasheetTools: true, delegateDatasheet: true, mcpAccess: true });
+assert(allToolPrompt.includes('可用工具（本轮工具名）：searchDevices、deviceInfo、devicePins、instancePins、webSearch'),
+	'available-tool index must explicitly enumerate deviceInfo/devicePins/instancePins');
+for (const toolName of ['searchDevices', 'deviceInfo', 'devicePins', 'instancePins', 'webSearch', 'searchDatasheet', 'searchPinFunction', 'webFetch',
+	'readDatasheet', 'readDatasheetPages', 'searchDatasheetContent', 'readDatasheetFigure', 'getDeviceKnowledge', 'delegateDatasheet',
+	'lceda-pro.help', 'lceda-pro.discover', 'lceda-pro.call'])
+	assert(allToolPrompt.includes(`- **${toolName}**`), `tool prompt should expose ${toolName} as a top-level bullet`);
+const noSchematicTools = buildAiToolUsePrompt({ deviceSearch: true, webAccess: false, schematicRead: false });
+assert(!noSchematicTools.includes('- **instancePins**') && noSchematicTools.includes('- **devicePins**'),
+	'instancePins bullet must be gated by schematicRead while devicePins stays under deviceSearch');
 
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'schematicFlow', flowchart: {}, schematic: {} } });
