@@ -5916,12 +5916,19 @@
 			notify('当前上下文只提供分析；请切换到「分析与绘电源树」或「完全权限」后再应用流程图方案。');
 			return;
 		}
+		pbAiClearErrorFollowup(warningsElement);
 		const resolved = pbAgentResolveFlowProposal(proposal);
 		if (!resolved.ok) {
 			if (warningsElement) {
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
-				warningsElement.textContent = resolved.errors.join('\n');
+				const message = resolved.errors.join('\n');
+				warningsElement.textContent = message;
+				pbAiOfferErrorFollowup(warningsElement, {
+					message,
+					phase: 'flow',
+					nodeIds: resolved.graph?.nodes?.map(node => node.id).filter(Boolean) || [],
+				});
 			}
 			notify('这个 Agent 绘图方案还不能应用，请查看方案卡片中的错误。');
 			return;
@@ -5937,7 +5944,16 @@
 			return notify('当前写入范围仅限所选节点，替换整图前请切换到整棵电源树。');
 		if (resolved.graph.nodes.some(n => n.binding?.pairedNegativeId || n.binding?.returnNet || n.binding?.portOnly)) {
 			try { await pbRequest('validatePorts', { graph: resolved.graph }); }
-			catch (error) { return notify(`端口校验未通过：${error.message}`); }
+			catch (error) {
+				if (warningsElement) {
+					warningsElement.hidden = false;
+					warningsElement.classList.add('error');
+					const message = `端口校验未通过：${error.message}`;
+					warningsElement.textContent = message;
+					pbAiOfferErrorFollowup(warningsElement, { message, phase: 'flow', nodeIds: resolved.graph.nodes.map(node => node.id).filter(Boolean) });
+				}
+				return notify(`端口校验未通过：${error.message}`);
+			}
 		}
 		const currentNodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)').length;
 		const currentEdges = diagram.querySelectorAll('.wire[data-connection-id]').length;
@@ -5988,8 +6004,15 @@
 				pbLog(`Agent 绘图建模提示：${resolved.warnings.slice(0, 6).join('；')}`);
 		}
 		catch (error) {
-			notify(`应用 Agent 绘图失败：${String(error?.message || error)}`);
-			pbLog(`应用 Agent 绘图失败：${String(error?.message || error)}`);
+			const message = `应用 Agent 绘图失败：${String(error?.message || error)}`;
+			if (warningsElement) {
+				warningsElement.hidden = false;
+				warningsElement.classList.add('error');
+				warningsElement.textContent = message;
+				pbAiOfferErrorFollowup(warningsElement, { message, phase: 'flow' });
+			}
+			notify(message);
+			pbLog(message);
 		}
 	}
 
@@ -6229,6 +6252,83 @@
 
 	const PB_CIRCUIT_TEMPLATES = { auto: '自动识别', ldo: 'LDO 线性稳压', buck: 'Buck 降压', mcu: 'MCU 最小系统', protection: '输入保护 / 共模滤波', buckboost: '四开关升降压', generic: '通用模块' };
 
+	function pbAiClearErrorFollowup(anchor) {
+		if (!anchor?.parentElement)
+			return;
+		anchor.parentElement.querySelectorAll(':scope > .ai-error-followup').forEach(item => item.remove());
+	}
+
+	function pbAiErrorFollowupPrompt(errorMessage, { phase = '', nodeIds = [], target = null, detail = '' } = {}) {
+		const actionLabel = phase === 'cores' ? '核心选型/放置'
+			: phase === 'circuit' ? '节点电路补绘'
+				: phase === 'generate' ? '从电源树生成原理图'
+					: phase === 'modify' ? '原理图修改'
+						: phase === 'check' ? '节点网表/DRC 检查'
+							: phase === 'flow' ? '流程图方案应用'
+								: 'AI 原理图动作';
+		const targetText = target ? `「${pbAiSchematicTargetLabel(target)}」` : '当前原理图页';
+		const titles = [...new Set(nodeIds.map(id => pbNode(id)).filter(Boolean).map(node => `${pbAiNodeTitle(node)}（${node.dataset.nodeId}）`))];
+		const lines = [
+			`刚才的「${actionLabel}」操作在${targetText}校验/执行时失败${titles.length ? `（${titles.join('、')}）` : ''}。`,
+			`报错：${String(errorMessage || '').trim() || '未知错误'}`,
+		];
+		if (detail)
+			lines.push(String(detail));
+		lines.push(
+			'',
+			'请不要把怎么修复交给我来决定。请根据当前流程图、原理图上下文、上面的报错和已有工具结果，自行定位原因，并直接给出修正后的完整 powerbudget-schematic-action 动作块。',
+			'如果是信号接口报错：逐条检查报错里所有接口的 netPrefix；本轮涉及的每个节点都要在 nets 中为每个接口写出 kind:"signal"、名称严格为 netPrefix_线名 的线网；若对端也参与本方案，两端线名必须完全一致。对端本轮未参与时也要为本端补上线网；一次把所有报错接口补齐或统一，不要用 local/power/ground 代替，也不要把线名或接法交给我选择。',
+			'如果是引脚、器件、布局或网表检查报错：按报错修正对应器件、引脚、网络或布局；保留当前图中已经正确写入并存在的器件与绑定，不要重复放置，也不要删除用户原有图元。',
+			'如果报错发生在写入过程中，请先根据当前图页和绑定读回实际状态，再提交只补齐剩余部分的方案；不要凭空假设未写入的器件已经存在。',
+			'只有确实缺少必须的实物证据或安全关键参数时，才明确列出需要什么证据；不要用“请确认/请选择/线名怎么起”把技术修复方案推回给我。用户的确认只用于应用你的新方案。',
+		);
+		return lines.join('\n');
+	}
+
+	function pbAiOfferErrorFollowup(anchor, options = {}) {
+		if (!anchor?.parentElement)
+			return;
+		pbAiClearErrorFollowup(anchor);
+		const box = document.createElement('div');
+		box.className = 'ai-error-followup';
+		const question = document.createElement('div');
+		question.className = 'ai-error-followup-question';
+		question.textContent = '遇到问题，是否再次询问？';
+		const hint = document.createElement('div');
+		hint.className = 'ai-error-followup-hint';
+		hint.textContent = '让 Agent 根据报错和当前上下文自动分析并给出修正方案，不需要你决定怎么改。';
+		const actions = document.createElement('div');
+		actions.className = 'ai-error-followup-actions';
+		const yes = document.createElement('button');
+		yes.type = 'button';
+		yes.className = 'ai-error-followup-ask';
+		yes.dataset.aiErrorAsk = '1';
+		yes.textContent = '再次询问 Agent';
+		const no = document.createElement('button');
+		no.type = 'button';
+		no.className = 'ai-error-followup-dismiss';
+		no.textContent = '暂不';
+		yes.addEventListener('click', () => {
+			if (pbAiBusy) {
+				hint.textContent = 'Agent 正在回复，请稍候再试。';
+				return;
+			}
+			yes.disabled = true;
+			no.disabled = true;
+			hint.textContent = '已把报错发给 Agent，正在分析并生成修正方案…';
+			const prompt = pbAiErrorFollowupPrompt(options.message, options);
+			void pbSendAiMessage(prompt).catch((error) => {
+				hint.textContent = `发送失败：${String(error?.message || error)}`;
+				yes.disabled = false;
+				no.disabled = false;
+			});
+		});
+		no.addEventListener('click', () => box.remove());
+		actions.append(yes, no);
+		box.append(question, hint, actions);
+		anchor.insertAdjacentElement('afterend', box);
+	}
+
 	function pbAiAppendModuleCard(parent, action, target) {
 		const cores = action.action === 'cores';
 		const card = pbDesignElement(parent, 'div', '', 'ai-schematic-action ai-module-card');
@@ -6333,7 +6433,13 @@
 			}
 		}
 		catch (error) {
-			pbDesignElement(card, 'div', error.message, 'ai-schematic-action-warnings error');
+			const warning = pbDesignElement(card, 'div', error.message, 'ai-schematic-action-warnings error');
+			pbAiOfferErrorFollowup(warning, {
+				message: String(error.message || error),
+				phase: action.action,
+				nodeIds: Array.isArray(rows) ? rows.map(row => row?.nodeId).filter(Boolean) : [],
+				target,
+			});
 			return;
 		}
 		pbDesignElement(card, 'small', `目标：${target ? pbAiSchematicTargetLabel(target) : '当前原理图页'} · ${cores ? '重选时先保存已选项。联合放置须完全权限，只放核心件，不接线' : '保留已放器件，按模板排布、自动接线并划框，完成后核对网表与 DRC。模板不改变电气连接'}。图内空间不足时可放至图框外。`);
@@ -6360,6 +6466,7 @@
 			pbAiUpdateChatActions();
 			card.querySelectorAll('select,input').forEach(field => { field.disabled = true; });
 			status.hidden = true;
+			pbAiClearErrorFollowup(status);
 			try {
 				if (treeOnly) {
 					const batch = pbCoreSelectionBatch(slots, mode);
@@ -6396,7 +6503,14 @@
 			catch (error) {
 				status.hidden = false;
 				status.className = 'ai-schematic-action-warnings error';
-				status.textContent = String(error.message || error);
+				const message = String(error.message || error);
+				status.textContent = message;
+				pbAiOfferErrorFollowup(status, {
+					message,
+					phase: action.action,
+					nodeIds: Array.isArray(rows) ? rows.map(row => row?.nodeId).filter(Boolean) : slots.map(slot => slot.nodeId),
+					target,
+				});
 			}
 			finally {
 				if (button.dataset.aiSchematicDone !== '1')
@@ -6788,6 +6902,7 @@
 
 	async function pbCheckAfterDrawing(nodes, context, status) {
 		const original = status.textContent;
+		pbAiClearErrorFollowup(status);
 		status.textContent = `${original}\n正在读取实际网表和全图 DRC…`;
 		try {
 			const reports = await pbCheckBoundNodes(nodes, context);
@@ -6801,10 +6916,26 @@
 				button.addEventListener('click', () => void pbOpenCheckReport(node, false));
 			}
 			pbLog(summary.join('；'));
+			const errorIssues = reports.flatMap(report => (report.issues || [])
+				.filter(issue => issue?.severity === 'error')
+				.map(issue => `${pbAiNodeTitle(pbNode(report.nodeId)) || report.nodeId}：${pbCheckIssueText(issue)}`));
+			if (errorIssues.length || reports.some(report => Number(report.drc?.errors) > 0)) {
+				pbAiOfferErrorFollowup(status, {
+					message: [...errorIssues, ...summary, pbDrcSummary(reports[0].drc)].join('\n'),
+					phase: 'check',
+					nodeIds: nodes.map(node => node.dataset.nodeId),
+				});
+			}
 		}
 		catch (error) {
 			status.classList.remove('info');
-			status.textContent = `${original}\n检查未完成：${error.message}。不必重复放置，可右键节点重新检查。`;
+			const message = `${original}\n检查未完成：${error.message}。不必重复放置，可右键节点重新检查。`;
+			status.textContent = message;
+			pbAiOfferErrorFollowup(status, {
+				message,
+				phase: 'check',
+				nodeIds: nodes.map(node => node.dataset.nodeId),
+			});
 		}
 	}
 
@@ -6968,13 +7099,16 @@
 			notify('请等待当前 EDA 操作完成后再生成原理图。');
 			return;
 		}
+		pbAiClearErrorFollowup(warningsElement);
 		const graph = pbGraph();
 		const bindable = graph.nodes.filter(node => node.binding?.name && node.binding?.libraryUuid);
 		if (!bindable.length) {
+			const message = '当前流程图没有已绑定到 EDA 元件库的节点，无法生成到原理图。请在节点右侧「元件库检索」搜索并点击具体器件；「核心器件」和「描述」仅用于记录与 AI 分析，不会代替库绑定。';
 			if (warningsElement) {
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
-				warningsElement.textContent = '当前流程图没有已绑定到 EDA 元件库的节点，无法生成到原理图。请在节点右侧「元件库检索」搜索并点击具体器件；「核心器件」和「描述」仅用于记录与 AI 分析，不会代替库绑定。';
+				warningsElement.textContent = message;
+				pbAiOfferErrorFollowup(warningsElement, { message, phase: 'generate', target });
 			}
 			notify('当前流程图没有已绑定 EDA 元件库的节点');
 			return;
@@ -7012,7 +7146,9 @@
 				if (warningsElement) {
 					warningsElement.hidden = false;
 					warningsElement.classList.add('error');
-					warningsElement.textContent = '生成未完成，请查看 EDA 编辑器日志中的具体原因。';
+					const message = '生成未完成，请查看 EDA 编辑器日志中的具体原因。';
+					warningsElement.textContent = message;
+					pbAiOfferErrorFollowup(warningsElement, { message, phase: 'generate', target });
 				}
 				button.textContent = originalText;
 			}
@@ -7021,7 +7157,9 @@
 			if (warningsElement) {
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
-				warningsElement.textContent = `生成失败：${String(error?.message || error)}`;
+				const message = `生成失败：${String(error?.message || error)}`;
+				warningsElement.textContent = message;
+				pbAiOfferErrorFollowup(warningsElement, { message, phase: 'generate', target });
 			}
 			button.textContent = originalText;
 		}
@@ -7258,12 +7396,15 @@
 			notify('请等待当前 EDA 操作完成后再修改原理图。');
 			return;
 		}
+		pbAiClearErrorFollowup(warningsElement);
 		const rawOperations = Array.isArray(action?.operations) ? action.operations : [];
 		if (!rawOperations.length) {
+			const message = 'Agent 原理图修改动作缺少 operations。';
 			if (warningsElement) {
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
-				warningsElement.textContent = 'Agent 原理图修改动作缺少 operations。';
+				warningsElement.textContent = message;
+				pbAiOfferErrorFollowup(warningsElement, { message, phase: 'modify', target });
 			}
 			return;
 		}
@@ -7337,7 +7478,14 @@
 					warningsElement.hidden = false;
 					warningsElement.classList.add('error');
 					warningsElement.classList.remove('info');
-					warningsElement.textContent = `已应用 ${applied} 项，${failed} 项失败。${boundSummary}${detail ? `\n${detail}` : ''}`;
+					const message = `已应用 ${applied} 项，${failed} 项失败。${boundSummary}${detail ? `\n${detail}` : ''}`;
+					warningsElement.textContent = message;
+					pbAiOfferErrorFollowup(warningsElement, {
+						message,
+						phase: 'modify',
+						nodeIds: bindingResult.bound.map(item => item.nodeId),
+						target,
+					});
 				}
 				if (applied > 0) {
 					button.textContent = '部分应用';
@@ -7357,7 +7505,9 @@
 				warningsElement.hidden = false;
 				warningsElement.classList.add('error');
 				warningsElement.classList.remove('info');
-				warningsElement.textContent = `原理图修改失败：${String(error?.message || error)}`;
+				const message = `原理图修改失败：${String(error?.message || error)}`;
+				warningsElement.textContent = message;
+				pbAiOfferErrorFollowup(warningsElement, { message, phase: 'modify', target });
 			}
 			button.textContent = originalText;
 			notify(`原理图修改失败：${String(error?.message || error)}`);

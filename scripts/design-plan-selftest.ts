@@ -36,6 +36,11 @@ validateDesignPlan(graph, [plan, peer], 'circuit', ['a', 'b']);
 assert.throws(() => validateDesignPlan(graph, [plan, peer], 'circuit', ['a']), /未选中节点只读/);
 assert.throws(() => validateDesignPlan(graph, [plan], 'circuit', []), /所选节点/);
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, nets: plan.nets!.slice(0, -1) }, peer], 'circuit'), /两端命名/);
+assert.throws(() => validateDesignPlan(graph, [{ ...plan, nets: plan.nets!.slice(0, 2) }], 'circuit'), error => {
+	const message = String((error as Error)?.message || error);
+	return message.includes('信号接口 a → b') && message.includes(prefix) && message.includes('未给出匹配的 signal 网')
+		&& message.includes('kind:"signal"') && message.includes('对端本轮未纳入方案') && message.includes('不要用 local/power/ground');
+});
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, nets: plan.nets!.slice(1) }], 'circuit'), /电源端口/);
 assert.throws(() => validateDesignPlan(graph, [plan], 'cores'), /布线/);
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, parts: [{ ...plan.parts[0], supplierId: 'C666' }] }], 'circuit'), /已选核心/);

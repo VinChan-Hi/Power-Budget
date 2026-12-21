@@ -164,6 +164,7 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 				throw new Error(`${task.node.title}：${part.name} 没有任何引脚连接`);
 		}
 	}
+	const signalErrors: string[] = [];
 	for (const s of ir.signals) {
 		if (phase !== 'circuit' || (!plansByNode.has(s.from) && !plansByNode.has(s.to)))
 			continue;
@@ -175,7 +176,10 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 		const to = lines(s.to);
 		if ((plansByNode.has(s.from) && !from?.length) || (plansByNode.has(s.to) && !to?.length)
 			|| (from?.length && to?.length && from.join('|') !== to.join('|'))) {
-			throw new Error(`信号接口 ${s.from} → ${s.to} 缺少具体线网或两端命名不一致`);
+			const describe = (id: string, lineNames?: string[]) => `${id} ${lineNames?.length ? `已有 ${lineNames.join('、')}` : '未给出匹配的 signal 网'}`;
+			signalErrors.push(`信号接口 ${s.from} → ${s.to} 缺少具体线网或两端命名不一致（要求 kind:"signal"、名称严格为 ${prefix}<线名>，如 ${prefix}ENABLE；${describe(s.from, from)}；${describe(s.to, to)}）。若对端本轮未纳入方案，也必须为本端补上该接口的 signal 线网；若两端都在本方案中，两端必须使用完全相同的线名。不要用 local/power/ground 代替信号网。`);
 		}
 	}
+	if (signalErrors.length)
+		throw new Error(signalErrors.join('\n'));
 }

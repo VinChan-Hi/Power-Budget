@@ -60,7 +60,7 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
  {nodeId:'src',id:'mos',options:[{name:'NEW-MOS',supplierId:'C6'}]}]};
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
-const calls=[],chats=[],snapshots=[],checks=[],locations=[];let confirmed=false,reads=0;
+const calls=[],chats=[],snapshots=[],checks=[],locations=[];let confirmed=false,reads=0,planValidationError='';
 const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
 const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
  if(p.projectId!=='p')throw Error('missing project scope');
@@ -100,6 +100,7 @@ window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'save':snapshots.push(clone(p.graph));return true;
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
+ case 'validateNodeCircuitPlan':{if(planValidationError)throw new Error(planValidationError);return true;}
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
  case 'validatePorts':return true;
  case 'collapseWindow':collapsedCount++;return true;
@@ -250,7 +251,23 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(q('#pb-all-suppliers').firstElementChild.textContent==='C2'&&q('#pb-all-suppliers').firstElementChild.tagName==='STRONG'&&q('#pb-all-suppliers').lastElementChild.textContent==='C3','core code bold first');
  q('#pb-bind-circuit').click();await wait(()=>collapsedCount===2,'rebind collapse');selectionPage='other';await wait(()=>restoredCount===2,'page switch cancels');
  check(byId('infilt').binding.circuit.primitiveIds.join(',')==='r1,p2','existing association preserved');
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch'];
+ // 校验报错后提供“遇到问题，是否再次询问？”，由 Agent 根据报错自我修复（不把技术选择交回用户）
+ planValidationError='信号接口 mcu → main_buckboost 缺少具体线网或两端命名不一致（要求 kind:"signal"、名称严格为 PB_SIG__MCU_MAIN_BUCKBOOST_ON_BE96E196_<线名>；mcu 未给出匹配的 signal 网；main_buckboost 未给出匹配的 signal 网）';
+ const errorPlan={nodeId:'infilt',template:'mcu',parts:[{id:'core',role:'primary',name:'CAP2',supplierId:'C2'}],nets:[{name:'PGND',kind:'ground',pins:['core.2']},{name:'BAT_NEG',kind:'return',pins:['core.1']}]};
+ replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'circuit',modules:[errorPlan]}]);
+ const chatsBeforeError=chats.length,callsBeforeError=calls.length;
+ send('补绘选中节点');await wait(()=>chats.length===chatsBeforeError+1,'error plan request');await sleep(350);
+ const errCard=[...doc.querySelectorAll('.ai-module-card')].at(-1);
+ const errApply=errCard?.querySelector('button[data-ai-schematic-action="circuit"]');check(Boolean(errApply),'error plan card');
+ errApply.click();await wait(()=>errCard.querySelector('.ai-error-followup'),'error followup');
+ check(errCard.textContent.includes('遇到问题，是否再次询问？')&&errCard.textContent.includes('再次询问 Agent')&&calls.length===callsBeforeError,'error should offer ask-agent without writes: '+JSON.stringify({calls:calls.length,before:callsBeforeError,text:errCard.textContent.slice(-400)}));
+ replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'circuit',modules:[errorPlan]}]);
+ errCard.querySelector('.ai-error-followup-ask').click();
+ await wait(()=>chats.length===chatsBeforeError+2,'ask agent retry');await sleep(300);
+ const retryText=String(chats.at(-1).messages?.at(-1)?.content||'');
+ check(retryText.includes('信号接口 mcu → main_buckboost')&&retryText.includes('不要把怎么修复交给我来决定')&&retryText.includes('netPrefix')&&retryText.includes('kind:"signal"')&&Boolean(errCard.querySelector('.ai-error-followup-ask')?.disabled),'error should be forwarded for Agent self-fix: '+retryText.slice(0,240));
+ planValidationError='';
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))
