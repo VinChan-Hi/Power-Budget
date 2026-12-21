@@ -1240,7 +1240,7 @@
 		if (!nodeDescription)
 			return;
 		const node = selectedNodeId ? pbNode(selectedNodeId) : null;
-		const description = pbNodeDescription(node);
+		const description = pbNodeDescriptionFirstLine(pbNodeDescription(node));
 		nodeDescription.textContent = description;
 		nodeDescription.hidden = !description;
 	}
@@ -1589,6 +1589,11 @@
 		if (typeof stored === 'string' && stored.trim())
 			return stored.trim();
 		return (node.querySelector('.node-meta')?.textContent || '').trim();
+	}
+
+	/** 节点画布与属性栏摘要只显示描述第一行（当作题目）；换行后的全文只进入“完整描述”编辑区。 */
+	function pbNodeDescriptionFirstLine(value) {
+		return String(value || '').replace(/\r\n?/g, '\n').trim().split('\n')[0].trim();
 	}
 
 	function pbNodeCoreComponent(node) {
@@ -2102,7 +2107,7 @@
 	function pbApplyNodeDescription(node, description) {
 		if (!node)
 			return;
-		const text = String(description || '').trim();
+		const text = pbNodeDescriptionFirstLine(description);
 		let meta = node.querySelector('.node-meta');
 		const role = node.dataset.node;
 		// 正极/负极节点较矮，不显示第二行；描述只在右侧检查器展示
@@ -6496,7 +6501,10 @@
 				if (slots.some(s => ['custom', 'reselect'].includes(s.select.value)))
 					throw new Error('请先点「重新选型」获取候选，或将不放置的项改为「本次跳过」。');
 				const modules = cores ? pbChosenCoreModules(slots) : rows.map(row => ({ ...row, template: templateInputs.get(row.nodeId).value }));
-				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs, selectionModules: cores ? modules : null });
+				// 预画框会把 frames/frameLabels 写回绑定，这是预期的流程变化；继续生成时以当前流程键为准。
+				if (button.dataset.aiFrameReady === '1')
+					key = pbDesignFlowKey();
+				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs, selectionModules: cores ? modules : null, framesReady: button.dataset.aiFrameReady === '1' });
 				if (button.dataset.aiSchematicDone === '1')
 					actions.querySelectorAll('button').forEach(item => { item.dataset.aiSchematicDone = '1'; });
 			}
@@ -6513,7 +6521,7 @@
 				});
 			}
 			finally {
-				if (button.dataset.aiSchematicDone !== '1')
+				if (button.dataset.aiSchematicDone !== '1' && button.dataset.aiFrameReady !== '1')
 					card.querySelectorAll('select,input').forEach(field => { field.disabled = false; });
 				pbBusy = false;
 				pbAiUpdateChatActions();
@@ -6699,7 +6707,79 @@
 		});
 	}
 
-	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules }) {
+	const pbFramePreviewState = new WeakMap();
+
+	function pbClearFrameCancel(card) {
+		card?.querySelectorAll('.pb-frame-cancel').forEach(item => item.remove());
+	}
+
+	function pbFramePreviewText(previews, warnings = []) {
+		const lines = ['已画出黑线框。接下来的原理图将在此黑线框内生成。'];
+		for (const preview of previews) {
+			const conflicts = [...new Set((preview.conflicts || []).map(item => item.designator).filter(Boolean))];
+			const prefix = previews.length > 1 ? `「${preview.title}」` : '';
+			if (conflicts.length)
+				lines.push(`${prefix}请将框内无关元件：${conflicts.join('、')}移动，或将此框连同核心器件移动到其他空白区域。`);
+			else
+				lines.push(`${prefix}框内没有无关器件${preview.wireCount ? `，但有 ${preview.wireCount} 段既有导线，请确认或移开` : ''}。`);
+			if (conflicts.length && preview.wireCount)
+				lines.push(`另外框内还有 ${preview.wireCount} 段既有导线，请一并移开。`);
+		}
+		lines.push('调整好后点击「继续生成」；生成不会自动移动或删除框内外的已有器件。');
+		lines.push(...warnings);
+		return lines.join('\n');
+	}
+
+	async function pbCancelFramePreview(button, status, card) {
+		const state = pbFramePreviewState.get(button);
+		if (!state)
+			return;
+		card?.querySelectorAll('.pb-frame-cancel').forEach(item => { item.disabled = true; });
+		try {
+			const result = await pbRequest('discardNodeCircuitFrames', {
+				context: state.context,
+				rectangleIds: state.rectangleIds,
+				textIds: state.textIds,
+			}, 120000);
+			for (const [nodeId, oldBinding] of state.previous) {
+				const node = pbNode(nodeId);
+				if (!node)
+					continue;
+				if (oldBinding && Object.keys(oldBinding).length)
+					node.dataset.binding = JSON.stringify(oldBinding);
+				else
+					delete node.dataset.binding;
+			}
+			saveScene();
+			pbMarkDirty();
+			pbRenderBindingFields();
+			pbRenderNodeInfoFields();
+			try {
+				await pbRequest('save', { graph: pbGraph(), projectId: state.context.projectId });
+				await pbRefreshRevision();
+			}
+			catch (error) {
+				notify(`取消后的流程图快照未保存，请手动保存：${error.message}`);
+			}
+			delete button.dataset.aiFrameReady;
+			button.textContent = state.originalText || '应用修改';
+			card?.querySelectorAll('select,input').forEach(field => { field.disabled = false; });
+			pbClearFrameCancel(card);
+			pbAiClearErrorFollowup(status);
+			status.hidden = false;
+			status.className = 'ai-schematic-action-warnings';
+			status.textContent = `已取消本次生成，预画黑线框已移除。${result?.warnings?.length ? `\n${result.warnings.join('\n')}` : ''}`;
+			pbFramePreviewState.delete(button);
+		}
+		catch (error) {
+			status.hidden = false;
+			status.className = 'ai-schematic-action-warnings error';
+			status.textContent = `取消并移除黑线框失败：${String(error?.message || error)}。黑线框仍可继续使用，或手动删除。`;
+			card?.querySelectorAll('.pb-frame-cancel').forEach(item => { item.disabled = false; });
+		}
+	}
+
+	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false }) {
 		if (!pbAiCapabilityEnabled('deviceSearch') || !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicGenerate')
 			|| (phase === 'circuit' && !pbAiCapabilityEnabled('schematicModify')))
 			throw new Error('请在配置中开启元件库搜索、读取原理图、生成及相应修改能力。');
@@ -6737,8 +6817,74 @@
 			await pbRequest('validateNodeCircuitPlan', { graph, phase, modules, selectedNodeIds: target?.focusIds });
 			verify();
 		}
+		if (phase === 'circuit' && !framesReady) {
+			const originalText = button.textContent;
+			const card = button.closest('.ai-module-card');
+			status.hidden = false;
+			status.className = 'ai-schematic-action-warnings';
+			status.textContent = '正在为节点绘制黑线框并核对框内元件…';
+			pbClearFrameCancel(card);
+			const result = await pbRequest('previewNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType }, 600000);
+			const previews = Array.isArray(result?.modules) ? result.modules : [];
+			if (!previews.length)
+				throw new Error(result?.warnings?.join('\n') || '没有画出生效的黑线框，请重试。');
+			const previous = new Map();
+			for (const preview of previews) {
+				const node = pbNode(preview.nodeId);
+				if (!node || !preview.frame || !preview.bbox)
+					throw new Error(`模块 ${preview.nodeId} 的预画框结果不完整，请核对图页后重试。`);
+				const oldBinding = pbBindingOf(node);
+				previous.set(preview.nodeId, JSON.parse(JSON.stringify(oldBinding)));
+				const oldCircuit = oldBinding.circuit || {};
+				const nextCircuit = {
+					...oldCircuit,
+					projectId: context.projectId,
+					schematicUuid: context.schematicUuid,
+					pageUuid: context.pageUuid,
+					pageName: context.pageName,
+					boardName: context.boardName,
+					frames: [preview.frame],
+					frameLabels: preview.frameLabel ? [preview.frameLabel] : [],
+					bbox: preview.bbox,
+					moduleComplete: oldCircuit.moduleComplete === true,
+				};
+				node.dataset.binding = JSON.stringify({ ...oldBinding, circuit: nextCircuit });
+			}
+			saveScene();
+			pbMarkDirty();
+			pbRenderBindingFields();
+			pbRenderNodeInfoFields();
+			const warnings = [...(result.warnings || [])];
+			try {
+				await pbRequest('save', { graph: pbGraph(), projectId: context.projectId });
+				await pbRefreshRevision();
+			}
+			catch (error) {
+				warnings.push(`快照保存失败，请手动保存工程：${error.message}`);
+			}
+			pbFramePreviewState.set(button, {
+				previous,
+				context,
+				originalText,
+				rectangleIds: previews.filter(item => item.createdFrame).map(item => item.frame.primitiveId),
+				textIds: previews.filter(item => item.createdLabel && item.frameLabel).map(item => item.frameLabel.primitiveId),
+			});
+			button.dataset.aiFrameReady = '1';
+			button.textContent = '继续生成';
+			card?.querySelectorAll('select,input').forEach(field => { field.disabled = true; });
+			status.hidden = false;
+			status.className = 'ai-schematic-action-warnings';
+			status.textContent = pbFramePreviewText(previews, warnings);
+			if (card) {
+				const cancel = pbDesignElement(card, 'button', '取消并移除黑线框', 'pb-frame-cancel');
+				cancel.type = 'button';
+				cancel.addEventListener('click', () => void pbCancelFramePreview(button, status, card));
+			}
+			pbLog(status.textContent);
+			return;
+		}
 		const label = pbAiSchematicTargetLabel(context);
-		const confirmed = await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
+		const confirmed = phase === 'circuit' && framesReady ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
 		if (!confirmed)
 			return;
 		const ensured = await pbAiPrepareSchematicActionTarget(context, status);
@@ -6756,6 +6902,9 @@
 			if (!applied.length)
 				throw new Error(result?.warnings?.join('\n') || '没有可绑定的器件，请核对原理图。');
 			button.dataset.aiSchematicDone = '1';
+			delete button.dataset.aiFrameReady;
+			pbFramePreviewState.delete(button);
+			button.closest('.ai-module-card')?.querySelectorAll('.pb-frame-cancel').forEach(item => item.remove());
 			if (doc !== activeDocument)
 				throw new Error('写入后活动流程图已改变，未覆盖其他图。请切回原图核对后同步。');
 			snapshot();

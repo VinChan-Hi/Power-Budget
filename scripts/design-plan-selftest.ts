@@ -175,20 +175,20 @@ const filterGraph: FlowGraph = {
 	edges: [{ from: 'bat', to: 'infilt' }, { from: 'infilt', to: 'load' }],
 };
 const filterPorts = buildPowerTreeIR(filterGraph, ['infilt']).tasks[0].ports;
-assert.equal(filterPorts.outputs[0].net, 'PB_PWR_INFILT_43DC2F5B');
+assert.equal(filterPorts.outputs[0].net, 'FILTER');
 const filterPlan = { nodeId: 'infilt', parts: [{ ...plan.parts[0] }], nets: [
 	{ name: 'BAT+', kind: 'power', pins: ['core.1'] }, { name: 'BAT_NEG', kind: 'return', pins: ['core.2'] },
 	{ name: 'VPROT', kind: 'local', pins: ['core.3', 'core.4'] },
 ] };
 const fence = (modules: object[]) => `\`\`\`powerbudget-schematic-action\n${JSON.stringify({ action: 'circuit', modules })}\n\`\`\``;
 const draft = fence([filterPlan]);
-assert.deepEqual(checkCircuitProposalPorts(draft, filterGraph).issues, ['输入滤波 / 防反接：未连接电源输出端口 PB_PWR_INFILT_43DC2F5B']);
+assert.deepEqual(checkCircuitProposalPorts(draft, filterGraph).issues, ['输入滤波 / 防反接：未连接电源输出端口 FILTER']);
 assert.doesNotMatch(checkCircuitProposalPorts(draft, filterGraph).content, /VPROT|powerbudget/);
 const complete = fence([{ ...filterPlan, nets: [...filterPlan.nets, { name: filterPorts.outputs[0].net, kind: 'power', pins: ['core.5'] }] }]);
 assert.equal(checkCircuitProposalPorts(complete, filterGraph).content, complete);
 modelReply = draft;
 const blockedOutput = await chatWithAi({ context: { ...payload, flowchart: filterGraph, selectedNodeIds: ['infilt'] }, messages: [{ role: 'user', content: '补绘输入滤波' }] });
 assert.match(JSON.parse(request).messages.at(-1).content, /草案未通过端口预检/);
-assert.match(blockedOutput.content, /未连接电源输出端口 PB_PWR_INFILT_43DC2F5B/);
+assert.match(blockedOutput.content, /未连接电源输出端口 FILTER/);
 assert.doesNotMatch(blockedOutput.content, /```powerbudget/);
 console.log('Design plan: scoped AI request, pin lookup, shared supply, signal interfaces and rejection checks passed');

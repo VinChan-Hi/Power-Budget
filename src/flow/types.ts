@@ -151,6 +151,8 @@ export interface FlowCircuitBinding {
 	primitiveIds: string[];
 	designators?: string[];
 	frames?: Array<{ primitiveId: string; x: number; y: number; width: number; height: number }>;
+	/** 框左下角的流程图节点标注（标题 · 角色），随模块框一起生成与维护。 */
+	frameLabels?: Array<{ primitiveId: string; text: string }>;
 	bbox?: { minX: number; minY: number; maxX: number; maxY: number };
 	count?: number;
 	/** 所属原理图 UUID（新数据包含；旧数据可能只有名称） */

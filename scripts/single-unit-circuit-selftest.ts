@@ -1,4 +1,4 @@
-﻿import type { FlowGraph } from '../src/flow/types';
+import type { FlowGraph } from '../src/flow/types';
 import assert from 'node:assert/strict';
 import { applyNodeCircuits } from '../src/flow/node-circuit';
 
@@ -9,6 +9,7 @@ const pinGeometry = [{ pinNumber: '1', x: -20, y: 0, side: 'left' }, { pinNumber
 const parts: any[] = [];
 const wires: any[] = [];
 const frames: any[] = [];
+const labels: any[] = [];
 const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primitiveId, getState_ComponentType: () => 'part',
 	getState_Designator: () => data.designator, getState_OtherProperty: () => data.properties || {}, getState_Net: () => data.net, getState_Line: () => data.line,
 	getState_SupplierId: () => data.supplierId, getState_Symbol: () => data.symbolUuid ? { uuid: data.symbolUuid, libraryUuid: data.symbolLibraryUuid } : undefined });
@@ -42,8 +43,11 @@ const library: Record<string, { name: string; supplierId: string; symbol: string
 	sch_PrimitiveComponent: { getAll: () => parts },
 	sch_PrimitiveRectangle: { getAll: () => frames },
 	sch_PrimitiveWire: { getAll: () => wires },
+	sch_PrimitiveText: { getAll: () => labels, modify: () => true },
 	sch_Primitive: { getPrimitivesBBox: ([id]: string[]) => {
-		const p = [...parts, ...frames].find(p => p.primitiveId === id);
+		const p = [...parts, ...frames, ...labels].find(p => p.primitiveId === id);
+		if (p?.text)
+			return { minX: p.x, minY: p.y - 16, maxX: p.x + String(p.text).length * 16, maxY: p.y + 4 };
 		return p.width ? { minX: p.x, minY: p.y, maxX: p.x + p.width, maxY: p.y + p.height }
 			: { minX: p.x - 20, minY: p.y - 20, maxX: p.x + 10, maxY: p.y + 10 };
 	} },
@@ -74,6 +78,19 @@ const library: Record<string, { name: string; supplierId: string; symbol: string
 		frames.push(frame);
 		return ok(frame.primitiveId);
 	} },
+	sch_SourcePrimitiveText: {
+		add: (r: any) => {
+			const id = `label-${labels.length}`;
+			labels.push({ ...r, primitiveId: id, getState_PrimitiveId: () => id, getState_Text: () => r.text });
+			return ok(id);
+		},
+		remove: (r: any) => {
+			const index = labels.findIndex(label => label.primitiveId === r.primitiveId);
+			if (index >= 0)
+				labels.splice(index, 1);
+			return ok(true);
+		},
+	},
 	sch_SourceDocument: { waitForPersistReady: () => ok({ notApplicable: true }) },
 	sch_Document: { waitForAllDocsConsistent: () => ({ ok: true }) },
 };
@@ -104,7 +121,7 @@ assert.equal(drawn.parts.find(p => p.id === 'cin')?.subPartName, undefined);
 assert(wires.length >= 2, 'FB and GND should be wired');
 
 // 3) 旧版 modify 放下、没有 PowerBudget 归属标记的电容应被认领，而不是重复放置。
-parts.length = wires.length = frames.length = 0;
+parts.length = wires.length = frames.length = labels.length = 0;
 graph.nodes[0].binding = undefined;
 const orphanCap = item({ name: 'CAP', libraryUuid: 'lib', symbolUuid: 'sym-cap', symbolLibraryUuid: 'lib', primitiveId: 'orphan-cap',
 	designator: 'C1', x: 300, y: 300, width: 0, properties: {}, supplierId: 'C456', libraryUuidValue: 'lib' });

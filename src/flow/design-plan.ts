@@ -99,6 +99,7 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 		const { inputs, outputs, signals, ground, inputReturn } = task.ports;
 		if (signals.some(s => !s.netPrefix))
 			throw new Error(`${task.node.title}：存在无法区分的信号接口`);
+		const signalPrefixes = signals.map(s => `${s.netPrefix}_`).filter(prefix => prefix.length > 1);
 		const rails = [...inputs, ...outputs];
 		if (rails.some(port => !port.net))
 			throw new Error(`${task.node.title}：电源接口未决，请先核对多路输入、地与网络冲突，禁止直接并联`);
@@ -139,7 +140,7 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 				signalNames.set(name, nodes);
 			}
 			if (!net.kind || !['power', 'ground', 'return', 'signal', 'local'].includes(net.kind)
-				|| (net.kind === 'local' && (power.has(name) || name === ground.net || returnNets.has(name) || name.startsWith('PB_SIG_')))) {
+				|| (net.kind === 'local' && (power.has(name) || name === ground.net || returnNets.has(name) || name.startsWith('PB_SIG_') || signalPrefixes.some(prefix => name.startsWith(prefix))))) {
 				throw new Error(`${task.node.title}：${name} 需要正确的网络类型`);
 			}
 			used.add(name);

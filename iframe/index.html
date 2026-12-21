@@ -164,7 +164,7 @@
 							<label class="form-field"><span>核心器件编号（选型输入）</span><input id="node-supplier-id" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="C 编号可用 ; 分隔，回车查询并回填核心器件" /></label>
 							<div class="form-field"><span>全部器件 · 关联原理图</span><div id="pb-all-devices" class="pb-device-inventory" role="list"></div></div>
 							<div class="form-field"><span>供应商编号 · 核心在前</span><div id="pb-all-suppliers" class="pb-device-inventory pb-device-codes"></div></div>
-							<label class="form-field"><span>描述</span><textarea id="node-description-input" rows="3" maxlength="200" placeholder="补充节点功能、器件方案或设计备注"></textarea></label>
+							<label class="form-field"><span>完整描述</span><textarea id="node-description-input" rows="4" maxlength="200" placeholder="第一行是题目，显示在节点和属性栏摘要；按回车换行后的内容仅在本完整描述中可见"></textarea></label>
 							<div class="pb-power-hint node-binding-status" id="node-binding-status"></div>
 							<div class="pb-check-tools"><button type="button" id="pb-edit-ports">端口与设计条件</button><button type="button" id="pb-relink">核对器件绑定</button></div>
 							<div id="pb-port-summary" class="pb-power-hint" hidden></div>
@@ -217,7 +217,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.19</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.20</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

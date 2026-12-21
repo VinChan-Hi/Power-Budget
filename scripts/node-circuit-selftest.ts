@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { validateDesignPlan } from '../src/flow/design-plan';
 import { reviewDrawing } from '../src/flow/drawing-review';
 import { generateFromFlow } from '../src/flow/engine';
-import { applyNodeCircuits } from '../src/flow/node-circuit';
+import { applyNodeCircuits, previewNodeCircuits } from '../src/flow/node-circuit';
 
 const context = { projectId: 'project', projectName: 'Test', schematicName: 'S', schematicUuid: 's', pageName: 'P', pageUuid: 'p' };
 const graph: FlowGraph = { nodes: ['reg', 'reg2'].map(id => ({ id, title: id, role: 'convert', x: 0, y: 0 })), edges: [] };
@@ -20,6 +20,7 @@ const pins = [{ pinNumber: '1', x: -20, y: 0, side: 'left' }, { pinNumber: '2', 
 const parts: any[] = [];
 const wires: any[] = [];
 const frames: any[] = [];
+const labels: any[] = [];
 let failWire = 1;
 let settled = true;
 let librarySummaryMissing = false;
@@ -39,10 +40,16 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 	sch_PrimitiveWire: { getAll: () => wires },
 	sch_Primitive: {
 		getPrimitivesBBox: ([id]: string[]) => {
-			const p = [...parts, ...frames].find(p => p.primitiveId === id);
+			const p = [...parts, ...frames, ...labels].find(p => p.primitiveId === id);
+			if (p.text)
+				return { minX: p.x, minY: p.y - 16, maxX: p.x + String(p.text).length * 16, maxY: p.y + 4 };
 			return p.width ? { minX: p.x, minY: p.y, maxX: p.x + p.width, maxY: p.y + p.height }
 				: { minX: p.x - 20, minY: p.y - 20, maxX: p.x + 10, maxY: p.y + 10 };
 		},
+	},
+	sch_PrimitiveText: {
+		getAll: () => labels,
+		modify: () => true,
 	},
 	sch_SourcePrimitiveComponent: {
 		add: (p: any) => {
@@ -64,11 +71,33 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 		wires.push(wire);
 		return ok(wire);
 	} },
-	sch_SourcePrimitiveRectangle: { add: (r: any) => {
-		const frame = item({ ...r, primitiveId: `frame-${frames.length}` });
-		frames.push(frame);
-		return ok(frame.primitiveId);
-	} },
+	sch_SourcePrimitiveRectangle: {
+		add: (r: any) => {
+			const frame = item({ ...r, primitiveId: `frame-${frames.length}` });
+			frames.push(frame);
+			return ok(frame.primitiveId);
+		},
+		remove: (r: any) => {
+			const index = frames.findIndex(frame => frame.primitiveId === r.primitiveId);
+			if (index >= 0)
+				frames.splice(index, 1);
+			return ok(true);
+		},
+	},
+	sch_SourcePrimitiveText: {
+		add: (r: any) => {
+			const id = `label-${labels.length}`;
+			const label = { ...r, primitiveId: id, getState_PrimitiveId: () => id, getState_Text: () => r.text };
+			labels.push(label);
+			return ok(id);
+		},
+		remove: (r: any) => {
+			const index = labels.findIndex(label => label.primitiveId === r.primitiveId);
+			if (index >= 0)
+				labels.splice(index, 1);
+			return ok(true);
+		},
+	},
 	sch_SourceDocument: { waitForPersistReady: () => settled ? ok({ notApplicable: true }) : { ok: false, error: { code: 'PERSIST_TIMEOUT' } } },
 	sch_Document: { waitForAllDocsConsistent: () => ({ ok: true }) },
 };
@@ -106,7 +135,7 @@ assert.deepEqual(partial.circuit.routing, { direct: 1, stubs: 0, reused: 0 });
 assert(parts[1].x < parts[0].x, 'input capacitor left of core');
 assert.equal(partial.parts.length, 2);
 assert.deepEqual(partial.parts.map(p => p.name), ['LDO', 'CAP']);
-assert.equal(partial.circuit.primitiveIds.length, 4);
+assert.equal(partial.circuit.primitiveIds.length, 5);
 assert(!parts[1].properties.PowerBudgetNodeId && parts[1].properties.PowerBudgetPartId === 'cin');
 assert.equal(partial.circuit.frames?.[0].y, frames[0].y + frames[0].height);
 assert.equal(partial.circuit.frames?.[0].x, frames[0].x);
@@ -114,10 +143,10 @@ graph.nodes[0].binding.circuit = partial.circuit;
 failWire = -1;
 const c = (await run(full)).modules[0];
 assert(c.complete && c.circuit.moduleComplete);
-assert.match(wires[0].net, /^PBLOCAL_.*_FB$/);
+assert.equal(wires[0].net, 'REG_FB');
 assert.equal(wires[1].net, 'GND');
 assert(wires[1].line[0][1] > wires[1].line[1][1]);
-assert.equal(c.circuit.primitiveIds.length, 5);
+assert.equal(c.circuit.primitiveIds.length, 6);
 assert.deepEqual(c.circuit.routing, { direct: 1, stubs: 0, reused: 2 });
 assert.deepEqual(c.circuit.moduleNets, c.circuit.expectedNets);
 graph.nodes[0].binding.circuit = c.circuit;
@@ -217,7 +246,7 @@ const segments = wires.flatMap(w => w.line.slice(1).map((p: number[], i: number)
 wires.splice(0, 2, item({ ...wires[0], line: segments }));
 const multiRepeat = (await runMulti()).modules[0];
 assert.deepEqual(multiRepeat.circuit.routing, { direct: 0, stubs: 0, reused: 3 });
-assert.equal(multiRepeat.circuit.primitiveIds.length, 5, 'three parts, one frame, one wire group');
+assert.equal(multiRepeat.circuit.primitiveIds.length, 6, 'three parts, one frame, one caption, one wire group');
 assert.deepEqual([parts.length, wires.length, frames.length], [3, 1, 1]);
 
 // A shared connector belongs to the positive node. No placement, even in a cores batch, until both numbers exist exactly once.
@@ -334,6 +363,39 @@ assert.deepEqual([parts.length, wires.length, frames.length], dualCounts);
 await assert.rejects(run({ ...dual, nets: [{ ...dual.nets[0], pins: ['core.1', 'cin.1'] }, dual.nets[1]] }), /不含方案的全部引脚/);
 assert((await run(dual)).modules[0].complete);
 assert.deepEqual([parts.length, wires.length, frames.length], dualCounts, 'continue without duplicating the unit');
+
+// 生成前预画框：只写黑线框与“标题 · 角色”框标注，列出框内无关器件；继续生成时复用同一个框和标注。
+parts.length = wires.length = frames.length = labels.length = 0;
+const pvCore = item({ primitiveId: 'pvcore', x: 300, y: 300, width: 20, height: 20, designator: 'U1', name: 'LDO', supplierId: 'C123', libraryUuid: 'lib',
+	properties: { PowerBudgetNodeId: 'pv', PowerBudgetSupplierId: 'C123', PowerBudgetPartName: 'LDO' } });
+const pvOther = item({ primitiveId: 'pvother', x: 332, y: 300, width: 20, height: 20, designator: 'U9', name: 'OTHER', properties: {} });
+parts.push(pvCore, pvOther);
+const pvGraph: FlowGraph = {
+	nodes: [{ id: 'pv', title: '预览节点', role: 'process', x: 0, y: 0, binding: { gndNet: 'GND', primitiveId: 'pvcore', name: 'LDO', supplierId: 'C123', libraryUuid: 'lib' } }],
+	edges: [],
+};
+const pvPlan: NodeCircuitPlan = { nodeId: 'pv', parts: [{ ...primary }], nets: [{ name: 'GND', kind: 'ground', pins: ['core.2'] }] };
+const pvPreview = await previewNodeCircuits(pvGraph, [pvPlan], context);
+assert.equal(wires.length, 0, 'preview must not draw wires');
+assert.equal(frames.length, 1, 'preview must draw exactly one black frame');
+assert.equal(labels.length, 1, 'preview must place one frame caption');
+assert.equal(pvPreview.modules[0].frameLabel.text, '预览节点 · 处理');
+assert.equal(labels[0].text, '预览节点 · 处理');
+assert.equal(pvPreview.modules[0].conflicts.some(conflict => conflict.designator === 'U9'), true, 'unrelated parts inside the preview frame must be listed');
+assert.equal(pvPreview.modules[0].createdFrame && pvPreview.modules[0].createdLabel, true);
+pvGraph.nodes[0].binding!.circuit = {
+	projectId: context.projectId, schematicUuid: context.schematicUuid, pageUuid: context.pageUuid, pageName: context.pageName,
+	frames: [pvPreview.modules[0].frame], frameLabels: [pvPreview.modules[0].frameLabel], bbox: pvPreview.modules[0].bbox,
+	moduleComplete: false,
+};
+// 用户把框内无关器件 U9 移走后继续生成：必须复用预画的框和标注，不能重复创建。
+parts.splice(parts.findIndex(part => part.primitiveId === 'pvother'), 1);
+const pvResult = (await applyNodeCircuits(pvGraph, [pvPlan], context, 'circuit')).modules[0];
+assert(pvResult.complete && pvResult.circuit.moduleComplete);
+assert.equal(frames.length, 1);
+assert.equal(labels.length, 1);
+assert.equal(pvResult.circuit.frameLabels?.[0].primitiveId, pvPreview.modules[0].frameLabel.primitiveId);
+assert.equal(pvResult.circuit.frames?.[0].primitiveId, pvPreview.modules[0].frame.primitiveId);
 
 const geometry = { minX: -100, maxX: 100, minY: -100, maxY: 100 };
 const bad = reviewDrawing({ frame: geometry, sheet: geometry, reused: 0, parts: [{ id: 'a', box: body }, { id: 'b', box: body }],

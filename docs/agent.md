@@ -1,5 +1,12 @@
 # Agent 协作：电源树流程图与原理图
 
+## 0.15.20 短网络名、预画框与节点名标注
+
+- **网络短名**：`buildPowerTreeIR` 的 `rails[].net` 用节点短名：正极源 `PWR`，`aux_buck`→`BUCK`，`main_buckboost`→`BUCKBOOST`，`input_filter`→`IN_FILTER`，`output_shunt`→`OUT_SHUNT` 等；`signals[].netPrefix` 用 `<短起点>_<短终点>`（双向按短名排序，`mcu↔dac`→`DAC_MCU`，`mcu→main_buckboost`→`MCU_BUCKBOOST`），实际线名为 `<netPrefix>_<线名>`。局部网由 `node-circuit` 自动加节点短名前缀（`MCU_NRST`、`DAC_VREFIO`），Agent 的 `nets[].name` 只写短功能名即可；旧模块的 `PBLOCAL_...` 名称保留。旧哈希电源/信号网络若已存在于 `moduleNets`，IR 会继续使用旧名以保持连通；新接入/新生成才用短名，冲突时 `_2`。
+- **预画框与标注**：节点电路先调用 `previewNodeCircuits`（不放置器件、不布导线），围绕已有/被认领器件画黑线框并在左下角写 `节点标题 · 角色`（`positive/convert/process/negative/ground` → 正极/变换/处理/负极/地网络），`frame`/`frameLabels` 写入 `binding.circuit`。UI 列出框内无关元件；用户移动后调用 `applyNodeCircuits`，若仍有冲突会把器件位号和框外器件列在错误里；`discardNodeCircuitFrames` 可移除本次新建的框和标注。`frameLabels` 是模块自身图元，不应当作障碍物或重复创建。
+- **描述展示**：`FlowNode.description` 仍是完整文本（≤200 字）；节点 SVG 与属性栏摘要仅显示第一行（按 `
+` 切分），完整文本只在「完整描述」textarea 显示/编辑。
+
 ## 0.15.0 读取范围与写入范围分离
 
 `fullAccess` 的 `flowchart.nodes` 始终包含全树，含 `selected`、`bound`、`readOnly`；`bound` 是绑定记录，不代表刚核实原理图。`designScope: "selected"` 时只对 `flowchart.tasks` 中的节点提交动作，整个树仅提供拓扑参考。选中范围不传整页原理图快照。`action: "ports"` 只预填端口表单，仍需预览并确认写回电源树；不能借此替其他节点提交变更。

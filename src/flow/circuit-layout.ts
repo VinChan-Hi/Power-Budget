@@ -1,5 +1,6 @@
 import type { NodeCircuitPlan } from './node-circuit';
 import type { FlowCircuitBinding, FlowNode } from './types';
+import { shortNodeBase } from './net-names';
 
 type Box = NonNullable<FlowCircuitBinding['bbox']>;
 type Template = Exclude<NodeCircuitPlan['template'], undefined | 'auto'>;
@@ -89,9 +90,14 @@ function partFunction(p: Spec, plan: NodeCircuitPlan, node: FlowNode) {
 				return 'inputCap';
 			if (supply.some(n => /^VOUT/i.test(n.name) || n.name.toUpperCase() === node.binding?.vout?.toUpperCase()))
 				return 'outputCap';
-			if (node.role === 'convert' && supply.length === 1 && /^PB_PWR_/i.test(supply[0].name)) {
+			if (node.role === 'convert' && supply.length === 1) {
 				const own = node.id.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 22);
-				return supply[0].name.toUpperCase().startsWith(`PB_PWR_${own}_`) ? 'outputCap' : 'inputCap';
+				const name = supply[0].name.toUpperCase();
+				const base = shortNodeBase(node);
+				if (name === base || name.startsWith(`${base}_`) || name.startsWith(`PB_PWR_${own}_`))
+					return 'outputCap';
+				if (/^PB_PWR_/i.test(name))
+					return 'inputCap';
 			}
 			return 'decoupling';
 		}

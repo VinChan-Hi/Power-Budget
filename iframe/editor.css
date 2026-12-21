@@ -403,6 +403,9 @@ button { color: inherit; }
 .ai-error-followup-actions button { min-height: 24px; padding: 4px 9px; border: 1px solid #9fc7d4; border-radius: 4px; background: #fff; color: #266e89; font: inherit; cursor: pointer; }
 .ai-error-followup-actions button.ai-error-followup-ask { border-color: #2a819c; background: #2a819c; color: #fff; }
 .ai-error-followup-actions button:disabled { cursor: default; opacity: .55; }
+.pb-frame-cancel { align-self: flex-start; margin: 2px 0 1px; min-height: 25px; padding: 4px 9px; border: 1px solid #b8cbd2; border-radius: 4px; background: #fff; color: #496571; font: inherit; font-size: 10px; cursor: pointer; }
+.pb-frame-cancel:hover { background: #f2f8fa; }
+.pb-frame-cancel:disabled { cursor: default; opacity: .55; }
 .ai-schematic-action-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
 .ai-schematic-action-apply { height: 27px; padding: 0 10px; border: 1px solid #2c7f9e; border-radius: 6px; background: #2c7f9e; color: #ffffff; cursor: pointer; font-family: inherit; font-size: 10px; font-weight: 600; }
 .ai-schematic-action-apply:hover { background: #236b85; border-color: #236b85; }

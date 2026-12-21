@@ -1,5 +1,6 @@
 /** 面向设计的电气投影。工程仍保存完整图形；这里只读几何以确定地容器成员。 */
 import type { FlowEdge, FlowEdgeSignal, FlowGraph, FlowNode, FlowNodePower } from './types';
+import { shortNodeNames } from './net-names';
 
 export interface Rail {
 	id: string;
@@ -277,7 +278,7 @@ function inspectPorts(graph: FlowGraph, byId: Map<string, SemanticNode>, rails: 
 }
 
 /** 只把供电边按驱动端合并。多输入不是并联许可，地/负极回流也不是另一条电源轨。 */
-function supplyRails(byId: Map<string, SemanticNode>, supply: SemanticEdge[], groundNames: Set<string>) {
+function supplyRails(byId: Map<string, SemanticNode>, supply: SemanticEdge[], groundNames: Set<string>, shortNames: Map<string, string>) {
 	const sinks = new Map<string, Set<string>>();
 	const drivers = new Map<string, Set<string>>();
 	for (const { from, to } of supply) {
@@ -289,6 +290,11 @@ function supplyRails(byId: Map<string, SemanticNode>, supply: SemanticEdge[], gr
 		drivers.get(to)!.add(from);
 	}
 	const owners = new Map<string, Set<string>>();
+	const existingPowerNets = new Set([...byId.values()].flatMap(node => node.placed?.moduleNets || [])
+		.filter(net => net.kind === 'power')
+		.map(net => text(net.name).toUpperCase())
+		.filter(Boolean));
+	const autoNames = new Set<string>();
 	const rails: Rail[] = [];
 	for (const sourceId of [...sinks.keys()].sort()) {
 		const source = byId.get(sourceId)!;
@@ -328,7 +334,17 @@ function supplyRails(byId: Map<string, SemanticNode>, supply: SemanticEdge[], gr
 				issues.push('多路输出需确认各通道的端口和网络名，不得默认合并');
 		}
 		const id = safeId('PB_PWR', sourceId);
-		const net = names[0] || id;
+		const legacyNet = existingPowerNets.has(id);
+		let net = names[0] || (legacyNet ? id : shortNames.get(sourceId) || 'PWR');
+		if (!names.length && !legacyNet) {
+			// 短名优先；只有与参考地或已有自动网碰撞时才加 _2。
+			let candidate = net;
+			let suffix = 2;
+			while (groundNames.has(candidate) || autoNames.has(candidate))
+				candidate = `${net}_${suffix++}`;
+			net = candidate;
+			autoNames.add(net);
+		}
 		for (const name of names.length ? names : [net]) {
 			if (!owners.has(name))
 				owners.set(name, new Set());
@@ -349,7 +365,7 @@ function supplyRails(byId: Map<string, SemanticNode>, supply: SemanticEdge[], gr
 	return rails;
 }
 
-function signalInterfaces(edges: SemanticEdge[], byId: Map<string, SemanticNode>, warnings: string[]) {
+function signalInterfaces(edges: SemanticEdge[], byId: Map<string, SemanticNode>, warnings: string[], shortNames: Map<string, string>) {
 	// 编辑器可重建 edge.id；仅相同端点、方向和功能的并行接口需要它来消歧。
 	const links = edges.map((edge) => {
 		const { from, to, direction, signal } = edge;
@@ -360,22 +376,42 @@ function signalInterfaces(edges: SemanticEdge[], byId: Map<string, SemanticNode>
 	const counts = new Map<string, number>();
 	for (const { key } of links)
 		counts.set(key, (counts.get(key) || 0) + 1);
-	const seen = new Set<string>();
-	const ambiguous = new Set<string>();
-	const identities = links.map(({ edge, key }) => {
+	const existingSignalNets = unique([...byId.values()].flatMap(node => node.placed?.moduleNets || [])
+		.filter(net => net.kind === 'signal')
+		.map(net => text(net.name).toUpperCase())
+		.filter(Boolean));
+	const usedPrefixes = new Set<string>();
+	const prefixByIndex = new Map<number, string>();
+	const ambiguousIndexes = new Set<number>();
+	for (const [index, { edge, key }] of links.entries()) {
 		const repeated = counts.get(key)! > 1;
 		const identity = repeated ? JSON.stringify([key, edge.id]) : key;
-		const prefix = safeId('PB_SIG', identity);
-		if (seen.has(prefix) || (repeated && !edge.id))
-			ambiguous.add(prefix);
-		seen.add(prefix);
-		return { id: safeId('LINK', identity), netPrefix: prefix };
-	});
-	return links.map(({ edge }, index) => {
+		const legacyPrefix = safeId('PB_SIG', identity);
+		const legacyExists = existingSignalNets.some(name => name.startsWith(`${legacyPrefix}_`));
+		if (repeated && !edge.id) {
+			ambiguousIndexes.add(index);
+			continue;
+		}
+		const a = (shortNames.get(edge.from) || edge.from).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+		const b = (shortNames.get(edge.to) || edge.to).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+		const ends = edge.direction === 'two-way' ? [a, b].sort() : [a, b];
+		const shortPrefix = `${ends[0]}_${ends[1]}`;
+		const base = legacyExists ? legacyPrefix : shortPrefix;
+		let prefix = base;
+		let suffix = 2;
+		while (usedPrefixes.has(prefix))
+			prefix = `${base}_${suffix++}`;
+		usedPrefixes.add(prefix);
+		prefixByIndex.set(index, prefix);
+	}
+	return links.map(({ edge, key }, index) => {
 		const { from, to, direction, signal } = edge;
-		const { id, netPrefix } = identities[index];
+		const repeated = counts.get(key)! > 1;
+		const identity = repeated ? JSON.stringify([key, edge.id]) : key;
+		const id = safeId('LINK', identity);
+		const netPrefix = prefixByIndex.get(index) || '';
 		const port = { id, from, to, direction, signal, netPrefix, kind: 'interface' as const, directWire: false as const };
-		if (ambiguous.has(netPrefix)) {
+		if (ambiguousIndexes.has(index)) {
 			warnings.push(`信号接口无法消歧：${from} → ${to}，请确认每个接口的唯一标识，不得自动合并`);
 			return { ...port, netPrefix: '', existingNets: undefined };
 		}
@@ -439,7 +475,8 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 		else
 			supply.push(edge);
 	}
-	const signals = signalInterfaces(signalEdges, byId, warnings);
+	const shortNames = shortNodeNames(graph.nodes);
+	const signals = signalInterfaces(signalEdges, byId, warnings, shortNames);
 	const groundNames = new Set(['GND', 'AGND', 'DGND', 'PGND', 'VSS', '0V']);
 	for (const n of nodes) {
 		if (n.ground.net)
@@ -447,7 +484,7 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 		else if (n.ground.candidates.length || n.binding?.gndNet)
 			warnings.push(`${n.id}：参考地不明确，候选 ${n.ground.candidates.join('、') || '无'}，不得自动短接`);
 	}
-	const rails = supplyRails(byId, supply, groundNames);
+	const rails = supplyRails(byId, supply, groundNames, shortNames);
 	const { issues, inputReturns } = inspectPorts(graph, byId, rails);
 	const portIssues = [...issues].flatMap(([id, errors]) => errors.map(error => `${id}：${error}`));
 	warnings.push(...portIssues);

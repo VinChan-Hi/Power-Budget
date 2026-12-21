@@ -54,7 +54,7 @@ import {
 	takePendingCircuitBinding,
 	validateCircuitBindings,
 } from './engine';
-import { applyNodeCircuits } from './node-circuit';
+import { applyNodeCircuits, discardNodeCircuitFrames, previewNodeCircuits } from './node-circuit';
 import { exportFlowchartPdf } from './pdf';
 import { reconcileBinding } from './reconcile-binding';
 import { listFlowSamples } from './samples';
@@ -572,6 +572,37 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				}
 				throw error;
 			}
+		}
+
+		case 'previewNodeCircuits': {
+			const caps = getAiCapabilities();
+			if (params?.contextType !== 'fullAccess' || !caps.deviceSearch || !caps.schematicGenerate || !caps.schematicRead || !caps.schematicModify)
+				throw new Error('请切换至完全权限并启用元件库搜索、原理图读取及生成/修改能力');
+			const current = await getContext();
+			const target = params.context;
+			if (!target || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
+				throw new Error('当前工程或图页与确认目标不一致，请重新确认');
+			try {
+				validateDesignPlan(params.graph, params.modules, 'circuit', params.selectedNodeIds);
+				await verifyPlanSources(current.projectId, params.modules);
+				return await previewNodeCircuits(params.graph, params.modules, current);
+			}
+			catch (error) {
+				if (Array.isArray(params.modules) && params.graph?.nodes && params.modules.length <= 40) {
+					const ids = params.modules.map((m: any) => m?.nodeId).filter(Boolean);
+					if (ids.length)
+						await recordDesignBlock(params.graph, ids, current, String((error as Error)?.message || error)).catch(() => {});
+				}
+				throw error;
+			}
+		}
+
+		case 'discardNodeCircuitFrames': {
+			const current = await getContext();
+			const target = params?.context;
+			if (!target || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
+				throw new Error('当前工程或图页已变化，无法移除预画框');
+			return await discardNodeCircuitFrames(params?.rectangleIds || [], params?.textIds || [], current);
 		}
 
 		case 'readSchematicSnapshot':

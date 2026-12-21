@@ -34,7 +34,8 @@ for (const { payload, id } of samples) {
 	}
 	for (const signal of ir.signals) {
 		assert.equal(signal.directWire, false);
-		assert.match(signal.netPrefix, /^PB_SIG_[A-Z0-9_]+$/);
+		assert.match(signal.netPrefix, /^[A-Z][A-Z0-9_]*$/);
+		assert(!signal.netPrefix.startsWith('PB_'), 'new signal prefixes must be short readable names');
 		for (const t of ir.tasks.filter(t => [signal.from, signal.to].includes(t.nodeId)))
 			assert(t.ports.signals.some(s => s.netPrefix === signal.netPrefix));
 	}
@@ -138,9 +139,9 @@ assert.equal(buildPowerTreeIR(graph, ['target']).tasks[0].ports.inputs[0].net, n
 delete graph.nodes[2].binding!.vin;
 graph.edges[1].from = '主电源_1';
 const safe = buildPowerTreeIR(graph).rails.filter(r => r.net);
-assert.equal(safe.length, 2);
-assert.notEqual(safe[0].net, safe[1].net);
-assert(safe.every(r => /^PB_PWR_[A-Z0-9_]+$/.test(r.net!)));
+	assert.equal(safe.length, 2);
+	assert.notEqual(safe[0].net, safe[1].net);
+	assert(safe.every(r => /^PWR(?:_\d+)?$/.test(r.net!)), 'short generated power names should be PWR/PWR_2');
 graph.nodes[0].binding = { vout: 'VSYS' };
 graph.nodes[1].binding = { vout: 'vsys' };
 assert(buildPowerTreeIR(graph).rails.every(r => !r.net), 'independent drivers cannot share a net');
