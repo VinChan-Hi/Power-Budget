@@ -2,12 +2,13 @@ import type { DesignReference, DeviceSummary, FlowCircuitBinding, FlowGraph, Flo
 import { circuitLayout, circuitPadding as pad } from './circuit-layout';
 import { routeCircuit } from './circuit-router';
 import { reviewDrawing, unknownDrawingReview } from './drawing-review';
-import { getContext, readSchematicPageGeometry, searchDevices } from './engine';
+import { getContext, readLibraryDatasheetLinks, readSchematicPageGeometry, searchDevices } from './engine';
+import { verifyNativePackage } from './multipart';
 
 export interface NodeCircuitPlan {
 	nodeId: string;
 	template?: 'auto' | 'ldo' | 'buck' | 'buckboost' | 'protection' | 'mcu' | 'generic';
-	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string; function?: string }>;
+	parts: Array<{ id: string; name: string; supplierId: string; role: 'primary' | 'support'; prefix?: string; function?: string; subPartName?: string }>;
 	nets?: Array<{ name: string; pins: string[]; kind?: 'power' | 'ground' | 'return' | 'signal' | 'local' }>;
 	/** 数据手册出处：只接受形状合法的条目，docId 仅允许 [a-z0-9-]，quote 截断到 400 字符。 */
 	references?: DesignReference[];
@@ -165,6 +166,55 @@ async function readPins(ctx: SchematicContext, id: string): Promise<Pin[]> {
 	return pins;
 }
 
+function unitName(value: unknown) {
+	return String(value ?? '').trim();
+}
+
+function pinSignature(pins: Pin[]): string {
+	return JSON.stringify(pins.map(pin => String(pin.pinNumber).trim()).sort());
+}
+
+/**
+ * Some Source versions return all package pads for a single visible unit. Only select
+ * unique numbers that the exact library unit actually exposes; never wire the other pads.
+ */
+function selectUnitPins(actual: Pin[], expected: Pin[]): Pin[] | undefined {
+	const wanted = new Set(expected.map(p => String(p.pinNumber).trim()));
+	if (!wanted.size || wanted.has('') || wanted.size !== expected.length)
+		return undefined;
+	const selected = actual.filter(p => wanted.has(String(p.pinNumber).trim()));
+	return pinSignature(selected) === pinSignature(expected) ? selected : undefined;
+}
+
+/** Source can omit the unit name even when pins are present. Require positive identity from a real readback. */
+async function verifyPlacedUnit(ctx: SchematicContext, part: Part): Promise<Pin[]> {
+	let mismatch = '';
+	for (let attempt = 0; attempt < 2; attempt++) {
+		if (attempt) {
+			await assertTarget(ctx);
+			await consistent();
+		}
+		const target = { ...identity(ctx), primitiveId: part.primitiveId };
+		const detail = source(await api().sch_SourcePrimitiveComponent.get(target), `核对子部件 ${part.id}`);
+		const actual = await readPins(ctx, part.primitiveId);
+		let names = [unitName(detail.subPartName)].filter(Boolean);
+		if (!names.length || attempt) {
+			const visible = await api().sch_PrimitiveComponent.getAll('part', false);
+			const instance = visible.find((p: any) => String(p.getState_PrimitiveId?.()) === part.primitiveId);
+			names = [...names, unitName(instance?.getState_SubPartName?.())].filter(Boolean);
+		}
+		const actualNumbers = pinSignature(actual);
+		const expectedNumbers = pinSignature(part.pins);
+		const selected = selectUnitPins(actual, part.pins);
+		if (names.length && names.every(name => name === part.subPartName) && selected
+			&& selected.every(pin => inside(point(pin), expand(part.box, 1)))) {
+			return selected;
+		}
+		mismatch = `预期子部件 ${part.subPartName}、脚号 ${expectedNumbers}；读回子部件 ${names.join('/') || '未返回'}、脚号 ${actualNumbers}`;
+	}
+	throw new Error(`${part.designator} ${mismatch}，未继续布线。请保留现有图元并核对绑定`);
+}
+
 function localPrefix(id: string, ctx: SchematicContext) {
 	// 图页 + 节点形成稳定命名空间；截短只用于展示，批内及已有网络仍单独检查冲突。
 	let code = 0;
@@ -228,22 +278,38 @@ function checkReturn(node: FlowNode, nets: FlowModuleNet[]) {
 }
 
 async function resolve(part: NodeCircuitPlan['parts'][number]): Promise<DeviceSummary> {
-	check(/^C\d+$/i.test(part.supplierId) && part.name?.trim(), `${part.id} 需要真实型号和供应商编号`);
+	check(/^C\d+$/.test(upper(part.supplierId)), `${part.id} 需要真实供应商 C 编号`);
 	const list = await searchDevices(upper(part.supplierId), 30);
-	const exact = list.filter(d => upper(d.supplierId) === upper(part.supplierId) && upper(d.name) === upper(part.name));
-	check(exact.length <= 1, `${part.name} / ${part.supplierId} 对应多个元件库结果，未写入`);
+	const exact = list.filter(d => upper(d.supplierId) === upper(part.supplierId) && d.name?.trim() && d.libraryUuid);
+	check(exact.length <= 1, `${part.supplierId} 对应多个可放置库器件，未写入`);
 	const match = exact[0];
-	check(match?.libraryUuid && match.symbolUuid && match.symbolLibraryUuid, `${part.name} / ${part.supplierId} 无精确匹配或缺少符号，未写入`);
-	return match;
+	check(match?.libraryUuid, `${part.supplierId} 未找到精确匹配的可放置库器件，未写入`);
+	if (match.symbolUuid && match.symbolLibraryUuid)
+		return match;
+	const { symbol } = await readLibraryDatasheetLinks(match);
+	check(symbol?.uuid && symbol.libraryUuid, `${part.name} / ${part.supplierId} 已匹配库器件，但没有可核对的符号关联，未放置`);
+	return { ...match, symbolUuid: symbol.uuid, symbolLibraryUuid: symbol.libraryUuid };
 }
 
-async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number], ctx: SchematicContext, page: Page, device: DeviceSummary): Promise<Part> {
+async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number], ctx: SchematicContext, page: Page, devices: Map<string, DeviceSummary>, requiredPins: string[], claimedPrimitiveIds: Set<string> = new Set()): Promise<Part> {
+	check(spec.subPartName === undefined || (typeof spec.subPartName === 'string' && spec.subPartName.trim() === spec.subPartName && spec.subPartName.length > 0 && spec.subPartName.length <= 64), `${spec.id} 子部件名称无效`);
+	check(/^C\d+$/.test(upper(spec.supplierId)), `${spec.id} 需要真实供应商 C 编号`);
 	const old = node.binding?.circuit?.moduleParts?.find(p => p.id === spec.id);
 	const main = spec.role === 'primary';
 	const refs = new Set([old?.primitiveId, main && node.binding?.primitiveId].filter(Boolean));
+	if (!refs.size && !node.binding?.circuit?.moduleParts?.length) {
+		const circuit = node.binding?.circuit;
+		for (const p of circuit?.selectedDevices || []) {
+			const currentUnit = page.byId.get(p.primitiveId)?.getState_SubPartName?.();
+			if (circuit?.primitiveIds.includes(p.primitiveId) && upper(p.supplierId) === upper(spec.supplierId)
+				&& (!spec.subPartName || unitName(currentUnit) === spec.subPartName)) {
+				refs.add(p.primitiveId);
+			}
+		}
+	}
 	if (main && !old && !node.binding?.primitiveId) {
 		for (const entry of node.coreImports || []) {
-			if (entry.primitiveId && upper(entry.supplierId) === upper(spec.supplierId) && upper(entry.name) === upper(spec.name))
+			if (entry.primitiveId && upper(entry.supplierId) === upper(spec.supplierId))
 				refs.add(entry.primitiveId);
 		}
 	}
@@ -254,26 +320,149 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 			refs.add(id);
 		}
 	}
+	// 兼容旧版/Agent 用通用 modify 放下、尚未带 PowerBudget 归属标记的外围器件：
+	// 同供应商、同前缀、当前页且无任何节点归属的唯一候选，可直接认领，避免补绘时重复放置。
+	if (!refs.size) {
+		const prefix = upper(spec.prefix || '');
+		const orphanCandidates = [...page.byId.entries()].filter(([id, item]) => {
+			if (claimedPrimitiveIds.has(id))
+				return false;
+			const props = item.getState_OtherProperty?.() || {};
+			if (props.PowerBudgetModuleId || props.PowerBudgetPartId || props.PowerBudgetNodeId || props.PowerBudgetCoreImportNodeId)
+				return false;
+			const supplier = upper(item.getState_SupplierId?.() || props['Supplier Part'] || props.PowerBudgetSupplierId);
+			if (!supplier || supplier !== upper(spec.supplierId))
+				return false;
+			return !prefix || upper(item.getState_Designator?.()).startsWith(prefix);
+		});
+		if (orphanCandidates.length === 1)
+			refs.add(orphanCandidates[0][0]);
+	}
+	// Adopt an already placed sibling only when EDA reports the same package
+	// designator and explicit multi-part group. Never manufacture that group.
+	if (!refs.size && !main && spec.subPartName) {
+		const anchorId = node.binding?.primitiveId || node.binding?.circuit?.moduleParts?.find(p => p.role === 'primary')?.primitiveId;
+		const anchor = anchorId ? page.byId.get(anchorId) : undefined;
+		const anchorUnit = unitName(anchor?.getState_SubPartName?.());
+		const props = anchor?.getState_OtherProperty?.() || {};
+		const group = unitName(props['Multi-Part Group']);
+		const ref = unitName(anchor?.getState_Designator?.());
+		const supplier = upper(anchor?.getState_SupplierId?.() || props['Supplier Part'] || props.PowerBudgetSupplierId);
+		if (anchorUnit && anchorUnit !== spec.subPartName && supplier === upper(spec.supplierId)) {
+			const packageParts = [...page.known.values()].filter(p => unitName(p.getState_Designator?.()) === ref);
+			const confirmed = ref && await verifyNativePackage(api(), packageParts);
+			for (const [id, item] of page.known) {
+				if ((confirmed || group) && ref && id !== anchorId && unitName(item.getState_Designator?.()) === ref
+					&& unitName(item.getState_SubPartName?.()) === spec.subPartName
+					&& unitName(item.getState_OtherProperty?.()?.['Multi-Part Group']) === group) {
+					refs.add(id);
+				}
+			}
+			check(refs.size > 0, `${ref || anchorId} 尚无可验证同封装的 ${spec.subPartName}；请用嘉立创原生放置并核对多部件分组，不会另放一颗`);
+		}
+	}
 	check(refs.size <= 1, `${node.title} / ${spec.id} 对应多个图元，请先核对绑定`);
 	const existing = String([...refs][0] || '');
-	const part = { id: spec.id, role: spec.role, name: device.name, supplierId: upper(spec.supplierId), libraryUuid: device.libraryUuid, symbolUuid: device.symbolUuid, symbolLibraryUuid: device.symbolLibraryUuid, primitiveId: existing };
 	if (existing) {
 		check(page.byId.has(existing), `${node.title} 的 ${spec.id} 不在目标图页，不能重复创建`);
 		const detail = source(await api().sch_SourcePrimitiveComponent.get({ ...identity(ctx), primitiveId: existing }), `核对 ${existing}`);
-		const props = { ...page.byId.get(existing).getState_OtherProperty(), ...detail.properties };
-		const model = props.PowerBudgetPartName || props.PowerBudgetCoreImportName || props.DeviceName || props['Manufacturer Part'];
-		const supplier = props.PowerBudgetSupplierId || props.PowerBudgetCoreImportSupplier || props['Supplier Part'];
-		check(detail.primitiveId === existing && detail.designator && (model || supplier)
-			&& (!model || upper(model) === upper(part.name)) && (!supplier || upper(supplier) === part.supplierId)
+		const primitive = page.byId.get(existing);
+		const props = { ...primitive.getState_OtherProperty(), ...detail.properties };
+		const instance = primitive.getState_Component?.();
+		const symbol = primitive.getState_Symbol?.();
+		const model = String(instance?.name || props.DeviceName || props['Manufacturer Part'] || props.PowerBudgetPartName || props.PowerBudgetCoreImportName || spec.name || spec.supplierId).trim();
+		const numbers = [primitive.getState_SupplierId?.(), props.PowerBudgetSupplierId, props.PowerBudgetCoreImportSupplier, props['Supplier Part']].map(upper).filter(Boolean);
+		const part = { id: spec.id, role: spec.role, name: model, supplierId: upper(spec.supplierId), primitiveId: existing, libraryUuid: instance?.libraryUuid || props.PowerBudgetLibraryUuid || old?.libraryUuid || (main && node.binding?.libraryUuid) || '', symbolUuid: symbol?.uuid || old?.symbolUuid || (main && node.binding?.symbolUuid) || undefined, symbolLibraryUuid: symbol?.libraryUuid || old?.symbolLibraryUuid || (main && node.binding?.symbolLibraryUuid) || undefined };
+		check(detail.primitiveId === existing && detail.designator && numbers.length && numbers.every(id => id === part.supplierId)
 			&& (!props.PowerBudgetModuleId || props.PowerBudgetModuleId === node.id)
 			&& (!props.PowerBudgetNodeId || (main && props.PowerBudgetNodeId === node.id))
 			&& (!props.PowerBudgetPartId || props.PowerBudgetPartId === part.id)
 			&& (!props.PowerBudgetPartRole || props.PowerBudgetPartRole === part.role), `${node.title} / ${spec.id} 已有器件身份不符，不能覆盖`);
-		const pins = await readPins(ctx, existing);
-		return { ...part, designator: detail.designator, anchor: { x: detail.x, y: detail.y }, pins, box: union([page.obstacles.get(existing)!, ...pins.map(point)]) };
+		let pins = await readPins(ctx, existing);
+		const reportedSubPartName = unitName(detail.subPartName) || unitName(primitive.getState_SubPartName?.()) || undefined;
+		// 嘉立创的单部件符号也会把 SubPartName 报成 "<型号>.1"，但 getGeometry() 无子部件参数时
+		// 不会返回 subPartName。只有库几何确实带 subPartName 时才算多单元，不能把单部件的 .1 当多单元严格校验。
+		let multiUnit = false;
+		let geometryChecked = false;
+		if (part.symbolUuid && part.symbolLibraryUuid) {
+			try {
+				const libraryGeometry = await api().lib_Symbol.getGeometry(part.symbolUuid, part.symbolLibraryUuid);
+				multiUnit = Boolean(libraryGeometry?.subPartName);
+				geometryChecked = true;
+			}
+			catch { /* 无法确认单元类型时沿用旧行为。 */ }
+		}
+		if (!geometryChecked)
+			multiUnit = Boolean(spec.subPartName || old?.subPartName);
+		const subPartName = multiUnit ? reportedSubPartName : undefined;
+		check(!spec.subPartName || spec.subPartName === reportedSubPartName, `${detail.designator} 已有子部件与方案不符，不会替换`);
+		check(!old?.subPartName || old.subPartName === reportedSubPartName, `${detail.designator} 原绑定子部件为 ${old?.subPartName}，实际为 ${reportedSubPartName || '未核实'}；请核对后再续绘，不会重放`);
+		if (subPartName) {
+			const key = upper(spec.supplierId);
+			if (!devices.has(key) && !(part.symbolUuid && part.symbolLibraryUuid))
+				devices.set(key, await resolve(spec));
+			const device = devices.get(key);
+			const g = await api().lib_Symbol.getGeometry(part.symbolUuid || device?.symbolUuid, part.symbolLibraryUuid || device?.symbolLibraryUuid, subPartName);
+			const filtered = g?.subPartName === subPartName && Array.isArray(g.pins) ? selectUnitPins(pins, g.pins) : undefined;
+			check(filtered, `${detail.designator} 无法核实 ${subPartName} 的可见引脚，请保留图元并核对符号`);
+			const visiblePins = await primitive.getAllPins?.();
+			if (Array.isArray(visiblePins) && visiblePins.length) {
+				check(filtered.every(pin => visiblePins.filter(v => String(v.getState_PinNumber?.()).trim() === String(pin.pinNumber).trim()
+					&& Math.abs(Number(v.getState_X?.()) - pin.x) < 0.01 && Math.abs(Number(v.getState_Y?.()) - pin.y) < 0.01).length === 1), `${detail.designator} ${subPartName} 的源数据脚位与画布端点不符，未继续布线`);
+			}
+			check(requiredPins.every(number => filtered.some(p => String(p.pinNumber).trim() === number)), `${detail.designator} ${subPartName} 不含方案的全部引脚；请先用嘉立创原生功能补齐同封装的其他子部件，再分别绑定和补绘`);
+			pins = filtered;
+		}
+		else {
+			const missingPins = requiredPins.filter(number => !pins.some(p => String(p.pinNumber).trim() === number));
+			check(!missingPins.length, `${detail.designator} 不含方案的全部引脚（缺少 ${missingPins.map(number => `${spec.id}.${number}`).join('、') || '未知'}）；请核对符号实际引脚后再补绘`);
+		}
+		return { ...part, ...(subPartName ? { subPartName } : {}), designator: detail.designator, anchor: { x: detail.x, y: detail.y }, pins, box: union([page.obstacles.get(existing)!, ...pins.map(point)]) };
 	}
-	const g = await api().lib_Symbol.getGeometry(device.symbolUuid, device.symbolLibraryUuid);
-	check(g && !g.subPartName && Array.isArray(g.pins) && g.pins.length, `${part.name} 符号缺失或为多子部件，暂不支持自动放置`);
+	const key = upper(spec.supplierId);
+	if (!devices.has(key))
+		devices.set(key, await resolve(spec));
+	const device = devices.get(key)!;
+	const part = { id: spec.id, role: spec.role, name: device.name, supplierId: upper(spec.supplierId), libraryUuid: device.libraryUuid, symbolUuid: device.symbolUuid, symbolLibraryUuid: device.symbolLibraryUuid, primitiveId: '' };
+	const getGeometry = (unit?: string) => unit === undefined
+		? api().lib_Symbol.getGeometry(device.symbolUuid, device.symbolLibraryUuid)
+		: api().lib_Symbol.getGeometry(device.symbolUuid, device.symbolLibraryUuid, unit);
+	let g = await getGeometry();
+	const hasPins = (geometry: any) => Array.isArray(geometry?.pins) && geometry.pins.length > 0
+		&& requiredPins.every(pin => geometry.pins.filter((p: Pin) => String(p.pinNumber) === pin).length === 1);
+	let effectiveSubPartName = spec.subPartName;
+	if (effectiveSubPartName && !g?.subPartName) {
+		// 单部件符号的 "<型号>.1" 只是显示名，getGeometry 不带 subPartName；按单部件处理。
+		const { subPartNames } = await readLibraryDatasheetLinks(device);
+		if (subPartNames?.length === 1 && subPartNames[0] === effectiveSubPartName)
+			effectiveSubPartName = undefined;
+	}
+	if (effectiveSubPartName || (g?.subPartName && requiredPins.length) || !g) {
+		const { subPartNames } = await readLibraryDatasheetLinks(device);
+		if (effectiveSubPartName) {
+			check(subPartNames?.includes(effectiveSubPartName) || (!subPartNames && g?.subPartName === effectiveSubPartName), `${part.name} 未核实子部件 ${effectiveSubPartName}，未放置`);
+			g = await getGeometry(effectiveSubPartName);
+			check(g?.subPartName === effectiveSubPartName && hasPins(g), `${part.name} 的子部件 ${effectiveSubPartName} 不包含方案全部引脚`);
+		}
+		else if (subPartNames?.length) {
+			const matches = [];
+			for (const unit of subPartNames) {
+				if (!requiredPins.length && unit !== subPartNames[0])
+					break;
+				const candidate = g?.subPartName === unit ? g : await getGeometry(unit);
+				const singleUnitAlias = subPartNames.length === 1 && candidate?.pins?.length && !candidate.subPartName;
+				check(singleUnitAlias || (candidate?.subPartName === unit && Array.isArray(candidate.pins) && candidate.pins.length), `${part.name} 子部件 ${unit} 的符号几何不可用`);
+				if (hasPins(candidate))
+					matches.push(candidate);
+			}
+			check(matches.length === 1, `${part.name} 的引脚无法唯一确定一个子部件（可能跨部件），请按引脚表拆分或指定子部件`);
+			g = matches[0];
+		}
+		else if (g?.subPartName && requiredPins.length) {
+			throw new Error(`${part.name} 缺少完整子部件列表，无法自动判定归属；请核对并指定子部件 ${g.subPartName}`);
+		}
+	}
+	check(g && Array.isArray(g.pins) && g.pins.length, `${part.name} 缺少可用的符号几何，未放置`);
 	const box = union([bounds(g.fullBBox), ...g.pins.map(point), ...(g.textAnchors || []).map(point)]);
 	const prefix = upper(spec.prefix || 'U');
 	check(/^[A-Z]{1,6}$/.test(prefix), `${part.id} 位号前缀非法`);
@@ -282,7 +471,7 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 		i++;
 	const designator = `${prefix}${i}`;
 	page.used.add(designator);
-	return { ...part, designator, box, anchor: { x: 0, y: 0 }, pins: g.pins };
+	return { ...part, subPartName: g.subPartName || undefined, designator, box, anchor: { x: 0, y: 0 }, pins: g.pins };
 }
 
 type Layout = ReturnType<typeof circuitLayout>;
@@ -466,10 +655,25 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 	const jobs: Job[] = [];
 	const devices = new Map<string, DeviceSummary>();
 	const localNames = new Set<string>();
+	const claimedPrimitiveIds = new Set<string>();
 	for (const node of graph.nodes) {
 		const c = node.binding?.circuit;
-		if (c?.moduleParts?.length && c.pageUuid === ctx.pageUuid && c.bbox && !c.frames?.length)
-			page.obstacles.set(`reserved:${node.id}`, bounds(c.bbox));
+		if (c?.moduleParts?.length && c.pageUuid === ctx.pageUuid && c.bbox && !c.frames?.length) {
+			// 旧 bbox 可能是早期布局留下的坐标，若它已经不能包住当前实际模块器件，
+			// 就不能再作为其他模块的禁区，否则会把整页堵死；以当前实际图元位置为准重新布局。
+			const ownedIds = c.moduleParts.map(p => p.primitiveId).filter(Boolean) as string[];
+			const currentBoxes = ownedIds.map(id => page.obstacles.get(id)).filter(Boolean);
+			if (ownedIds.length && currentBoxes.length === ownedIds.length && currentBoxes.every(box => inside(box!, c.bbox!)))
+				page.obstacles.set(`reserved:${node.id}`, bounds(c.bbox));
+		}
+		if (node.binding?.primitiveId)
+			claimedPrimitiveIds.add(node.binding.primitiveId);
+		for (const id of c?.primitiveIds || [])
+			claimedPrimitiveIds.add(id);
+		for (const entry of node.coreImports || []) {
+			if (entry.primitiveId)
+				claimedPrimitiveIds.add(entry.primitiveId);
+		}
 	}
 	for (const plan of plans) {
 		const node = graph.nodes.find(n => n.id === plan.nodeId);
@@ -483,8 +687,11 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		const old = node.binding?.circuit;
 		check(!old || ((!old.projectId || old.projectId === ctx.projectId) && (!old.schematicUuid || old.schematicUuid === ctx.schematicUuid)
 			&& (!old.pageUuid || old.pageUuid === ctx.pageUuid) && (!old.pageName || old.pageName === ctx.pageName)), `${node.title} 绑定在别的工程或图页`);
-		if (old?.primitiveIds?.length && !old.moduleParts?.length)
-			check(old.primitiveIds.length === 1 && old.primitiveIds[0] === node.binding?.primitiveId && !old.frames?.length, `${node.title} 已关联手工电路，未覆盖`);
+		if (old?.primitiveIds?.length && !old.moduleParts?.length) {
+			const knownParts = new Set(old.selectedDevices?.map(p => p.primitiveId));
+			check(!old.frames?.length && ((old.primitiveIds.length === 1 && old.primitiveIds[0] === node.binding?.primitiveId)
+				|| old.primitiveIds.every(id => knownParts.has(id) && page.byId.has(id))), `${node.title} 已关联手工电路或存在未识别图元，未覆盖`);
+		}
 		check(plan.template === undefined || ['auto', 'ldo', 'buck', 'buckboost', 'protection', 'mcu', 'generic'].includes(plan.template), `${node.title} 布局模板无效`);
 		check(Array.isArray(plan.parts) && plan.parts.filter(p => p.role === 'primary').length === 1, `${node.title} 要求唯一主件`);
 		check(!old?.moduleParts?.some(p => !plan.parts.some(s => s.id === p.id && s.role === p.role && upper(s.supplierId) === upper(p.supplierId))), `${node.title} 不能移除或替换已有模块器件`);
@@ -492,13 +699,20 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		for (const spec of plan.parts) {
 			check(spec.id && !spec.id.includes('.') && !parts.some(p => p.id === spec.id) && ['primary', 'support'].includes(spec.role), `错误或重复器件 ID ${spec.id}`);
 			check(spec.function === undefined || typeof spec.function === 'string', `${spec.id} 功能标注应为字符串`);
-			const key = `${upper(spec.supplierId)}:${upper(spec.name)}`;
-			if (!devices.has(key))
-				devices.set(key, await resolve(spec));
-			const p = await preparePart(node, spec, ctx, page, devices.get(key)!);
+			const requiredPins = [...new Set((plan.nets || []).flatMap(net => (net.pins || []).filter(ref => typeof ref === 'string' && ref.startsWith(`${spec.id}.`)).map(ref => ref.slice(spec.id.length + 1))))];
+			const p = await preparePart(node, spec, ctx, page, devices, requiredPins, claimedPrimitiveIds);
+			check(!p.primitiveId || !graph.nodes.some(other => other.id !== node.id && (other.binding?.primitiveId === p.primitiveId
+				|| other.binding?.circuit?.primitiveIds?.includes(p.primitiveId) || other.coreImports?.some(i => i.primitiveId === p.primitiveId))), `图元 ${p.primitiveId} 已属于其他节点`);
 			check(!p.primitiveId || ![...jobs.flatMap(j => j.parts), ...parts].some(prev => prev.primitiveId === p.primitiveId), `图元 ${p.primitiveId} 重复绑定`);
+			if (p.primitiveId)
+				claimedPrimitiveIds.add(p.primitiveId);
 			parts.push(p);
 		}
+		for (const p of parts.filter(p => p.subPartName && !p.primitiveId)) {
+			check(!parts.some(other => other !== p && other.subPartName && other.subPartName !== p.subPartName && other.supplierId === p.supplierId), `${p.name} 的不同子部件需要先由嘉立创原生功能放在同一物理封装内；不会为各子部件分别创建独立器件`);
+		}
+		if (old?.primitiveIds?.length && !old.moduleParts?.length)
+			check(old.primitiveIds.every(id => parts.some(p => p.primitiveId === id)), `${node.title} 方案未复用手动绑定的全部器件，未写入`);
 		const nets = normalizeNets(plan, ctx);
 		check(phase === 'circuit' ? nets.length > 0 : nets.length === 0, `${node.title} 网络与请求阶段不符`);
 		checkConnector(node, parts.find(p => p.role === 'primary')!, nets);
@@ -562,7 +776,7 @@ function recordNet(circuit: FlowCircuitBinding, trace: Trace) {
 
 function recordPart(result: Result, p: Part) {
 	const { id, name, role, primitiveId, designator, supplierId, libraryUuid, symbolUuid, symbolLibraryUuid } = p;
-	result.parts.push({ id, name, role, primitiveId, designator, supplierId, libraryUuid, symbolUuid, symbolLibraryUuid });
+	result.parts.push({ id, name, role, primitiveId, designator, supplierId, libraryUuid, symbolUuid, symbolLibraryUuid, ...(p.subPartName ? { subPartName: p.subPartName } : {}) });
 	result.circuit.designators!.push(designator);
 	record(result, primitiveId);
 }
@@ -592,12 +806,12 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 			PowerBudgetLibraryUuid: p.libraryUuid,
 			...(p.role === 'primary' ? { PowerBudgetNodeId: node.id, PowerBudgetRole: node.role, PowerBudgetTitle: node.title } : {}),
 		};
-		const placed = source(await api().sch_SourcePrimitiveComponent.add({ ...target, ...p.anchor, name: p.name, libraryUuid: p.libraryUuid, designator: p.designator, properties }), `放置 ${p.id}`);
+		const placed = source(await api().sch_SourcePrimitiveComponent.add({ ...target, ...p.anchor, name: p.name, libraryUuid: p.libraryUuid, designator: p.designator, properties, ...(p.subPartName ? { subPartName: p.subPartName } : {}) }), `放置 ${p.id}`);
 		p.primitiveId = idOf(placed);
 		p.designator = String(placed.designator || '');
 		recordPart(result, p);
 		check(p.designator && !p.designator.includes('?'), `${p.id} 未获得确定位号`);
-		p.pins = await readPins(ctx, p.primitiveId);
+		p.pins = p.subPartName ? await verifyPlacedUnit(ctx, p) : await readPins(ctx, p.primitiveId);
 		checkConnector(node, p, job.nets);
 		check(p.pins.every(pin => inside(point(pin), expand(p.box, 1))), `${p.id} 实际引脚超出预期符号外框，未继续布线`);
 	}

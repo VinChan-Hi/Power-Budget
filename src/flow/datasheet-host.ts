@@ -6,7 +6,8 @@
  */
 import type { DatasheetKey } from './datasheets';
 import { searchWeb } from './ai-tools';
-import { analyzeDatasheetFigure, downloadDatasheet, getVisionConfig, saveVisionConfig } from './datasheet-network';
+import { completeAutoDatasheet, normalizeDatasheetDevice, peekAutoDatasheet } from './auto-datasheet';
+import { analyzeDatasheetFigure, datasheetSource, downloadDatasheet, getVisionConfig, saveVisionConfig } from './datasheet-network';
 import {
 	checkDatasheetFigureSource,
 	deleteDatasheet,
@@ -17,18 +18,10 @@ import {
 	saveDatasheetFigure,
 	setDatasheetAccess,
 } from './datasheets';
+import { readLibraryDatasheetLinks, searchDevices } from './engine';
 
-/** 统一器件键：型号去首尾空格、合并空白；C 编号大写。面板、宿主、子智能体共用同一规则。 */
-export function normalizeDatasheetDevice(model: unknown, supplierId: unknown): { model: string; supplierId?: string } {
-	const modelText = String(model ?? '').trim().replace(/\s+/g, ' ');
-	if (!modelText || modelText.length > 256)
-		throw new Error('请填写有效的器件型号（不超过 256 字符）');
-	const supplier = String(supplierId ?? '').trim().toUpperCase().slice(0, 256);
-	const result: { model: string; supplierId?: string } = { model: modelText };
-	if (supplier)
-		result.supplierId = supplier;
-	return result;
-}
+/** 统一器件键：面板、宿主、子智能体共用同一规则。 */
+export { normalizeDatasheetDevice } from './auto-datasheet';
 
 async function checkProject(expected: unknown): Promise<string> {
 	const info = await eda.dmt_Project.getCurrentProjectInfo();
@@ -41,6 +34,7 @@ async function checkProject(expected: unknown): Promise<string> {
 
 export interface DatasheetHostOptions {
 	webAccess: boolean;
+	deviceSearch?: boolean;
 }
 
 export async function invokeDatasheetHost(params: any, options: DatasheetHostOptions): Promise<any> {
@@ -49,6 +43,10 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 	switch (action) {
 		case 'project':
 			return { projectId };
+		case 'autoPeek':
+			return peekAutoDatasheet(projectId, params?.requestId, options.webAccess === true);
+		case 'autoComplete':
+			return completeAutoDatasheet(projectId, params?.requestId, params?.ticket, params?.pages, options.webAccess === true);
 		case 'visionConfig':
 			return getVisionConfig();
 		case 'saveVisionConfig':
@@ -66,6 +64,23 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 	}
 	const key: DatasheetKey = { projectId, ...normalizeDatasheetDevice(params?.model, params?.supplierId) };
 	switch (action) {
+		case 'library': {
+			if (options.deviceSearch === false)
+				throw new Error('请先开启元件库搜索能力。');
+			const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toUpperCase();
+			const candidates = (await searchDevices(key.supplierId || key.model, 20)).filter(d => normalize(d.name) === normalize(key.model)
+				&& (!key.supplierId || d.supplierId?.toUpperCase() === key.supplierId));
+			if (candidates.length !== 1)
+				return { links: [], note: candidates.length ? '有多个同名匹配，请核对型号及 C 编号，或在嘉立创库下载后本地导入。' : '未找到精确库器件，请核对完整型号及 C 编号。' };
+			const { links, detailStatus } = await readLibraryDatasheetLinks(candidates[0]);
+			await checkProject(projectId);
+			return { links, note: links.length ? '已找到入口，尚未读取 PDF 正文。' : detailStatus === 'checked' ? '当前库接口未返回手册入口；可在原生放置器件面板下载。' : '库详情未能核实，不能断定没有手册。' };
+		}
+		case 'openManual':
+			if (!options.webAccess)
+				throw new Error('联网已关闭，可在嘉立创器件库下载后本地导入。');
+			eda.sys_Window.open(datasheetSource(String(params?.url || '')).href, '_blank' as Parameters<typeof eda.sys_Window.open>[1]);
+			return true;
 		case 'search':
 			if (options.webAccess !== true)
 				throw new Error('联网搜索已关闭，请先在「配置 → 可关闭能力」中开启联网搜索与网页读取。');
@@ -78,8 +93,8 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 				title: String(params?.title || ''),
 				url: params?.url ? String(params.url) : undefined,
 				revision: params?.revision ? String(params.revision) : undefined,
-				// 新导入和替换都需要针对新 PDF 单独授权。
-				allowAi: false,
+				// 用户发起的导入默认供 Agent 阅读；后续仍可撤回。
+				allowAi: true,
 				pages: params?.pages,
 				base64: String(params?.base64 || ''),
 			};

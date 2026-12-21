@@ -161,7 +161,7 @@ const eda = {
 	sch_Netlist: { getNetlist: async () => JSON.stringify({ components: {} }) },
 	sch_SelectControl: {
 		getAllSelectedPrimitives_PrimitiveId: async () => ['prim-1', 'prim-2'],
-		getAllSelectedPrimitives: async () => [{ getState_Designator: () => 'U1' }],
+		getAllSelectedPrimitives: async () => [{ getState_Designator: () => 'U1', getState_PrimitiveId: () => 'prim-1', getState_ComponentType: () => 'part', getState_Name: () => 'AMS1117-3.3', getState_SupplierId: () => 'C2891839' }],
 		clearSelected: async () => true,
 		doSelectPrimitives: async () => true,
 	},
@@ -355,6 +355,8 @@ const merged = await exported.powerBudgetApplyFlow({
 const storedFlow = await exported.powerBudgetGetFlow();
 openDocumentCalls.length = 0;
 const selection = await exported.powerBudgetCaptureSelection();
+if (selection.selectedPartCount !== 1 || selection.selectedDevices?.[0]?.supplierId !== 'C2891839' || selection.selectedDevices?.[0]?.name !== 'AMS1117-3.3')
+	failures.push('手动选区器件清单未读到正式型号与供应商编号');
 const captureOpenCalls = [...openDocumentCalls];
 const focused = await exported.powerBudgetFocusCircuit(selection.primitiveIds);
 const focusOpenCalls = [...openDocumentCalls];
@@ -482,6 +484,21 @@ if (!focusOpenCalls.includes('page-2'))
 	failures.push('定位绑定电路时未打开目标图页');
 
 // 自定义 Skills 宿主桥：保存 / 读取 / 解析 frontmatter；仅作为配置存储，不依赖当前图页。
+const windowRects = [];
+const modifyWindow = eda.sys_IFrame.modifyIFrame;
+eda.sys_IFrame.modifyIFrame = async (_id, rect) => { windowRects.push(rect); return true; };
+await context.powerBudgetHost.invoke('collapseWindow');
+const rejectedCompactReset = await context.powerBudgetHost.invoke('resetWindowPositions');
+await context.powerBudgetHost.invoke('restoreWindow');
+await context.powerBudgetHost.invoke('resetWindowPositions');
+await context.powerBudgetHost.invoke('collapseWindow');
+await context.powerBudgetHost.invoke('restoreWindow');
+eda.sys_IFrame.modifyIFrame = modifyWindow;
+const [, , expandedReset, collapsedAfterReset] = windowRects;
+if (rejectedCompactReset !== false || windowRects.length !== 5 || expandedReset?.x !== 80 || expandedReset.y !== 60 || expandedReset.width <= 380
+	|| collapsedAfterReset?.x !== 80 || collapsedAfterReset.y !== 60 || collapsedAfterReset.width !== 380)
+	failures.push('展开菜单复位应重设展开和收起的坐标，不改变各自尺寸');
+
 const skillBridgeSaved = await context.powerBudgetHost.invoke('aiSaveSkills', {
 	skills: [{ source: 'bridge-skill.md', content: '---\nname: bridge-skill\ndescription: bridge test\n---\n# Bridge Skill\nDo it.' }],
 });

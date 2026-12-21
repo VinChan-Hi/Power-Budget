@@ -79,6 +79,7 @@
 						<button class="tool-button utility-button" id="tools-menu-button" title="工具菜单" aria-label="工具菜单">☷</button>
 						<div class="tools-menu" id="tools-menu" hidden>
 							<button id="tool-fit">适应画布 <kbd>F</kbd></button>
+							<button id="tool-reset-window" type="button">恢复位置</button>
 							<button id="tool-grid">显示 / 隐藏网格</button>
 						</div>
 					</div>
@@ -160,7 +161,9 @@
 						<div class="property-section" id="pb-node-info-section">
 							<div class="section-title">节点说明 <span class="section-rule"></span></div>
 							<label class="form-field"><span>核心器件</span><input id="node-core-component" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="型号可用 ; 分隔，回车查询并确认（如 TPS55288RPMRQ1; AMS1117-3.3）" /></label>
-							<label class="form-field"><span>供应商编号</span><input id="node-supplier-id" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="C 编号可用 ; 分隔，回车查询并回填核心器件（如 C2891839; C529355）" /></label>
+							<label class="form-field"><span>核心器件编号（选型输入）</span><input id="node-supplier-id" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="C 编号可用 ; 分隔，回车查询并回填核心器件" /></label>
+							<div class="form-field"><span>全部器件 · 关联原理图</span><div id="pb-all-devices" class="pb-device-inventory" role="list"></div></div>
+							<div class="form-field"><span>供应商编号 · 核心在前</span><div id="pb-all-suppliers" class="pb-device-inventory pb-device-codes"></div></div>
 							<label class="form-field"><span>描述</span><textarea id="node-description-input" rows="3" maxlength="200" placeholder="补充节点功能、器件方案或设计备注"></textarea></label>
 							<div class="pb-power-hint node-binding-status" id="node-binding-status"></div>
 							<div class="pb-check-tools"><button type="button" id="pb-edit-ports">端口与设计条件</button><button type="button" id="pb-relink">核对器件绑定</button></div>
@@ -171,8 +174,7 @@
 							<div class="circuit-info" id="pb-circuit-info">未关联</div>
 							<img id="pb-circuit-preview" class="circuit-preview" alt="关联电路预览" hidden />
 							<div class="circuit-actions">
-								<button type="button" id="pb-capture-circuit">读取 EDA 当前选区</button>
-								<button type="button" id="pb-focus-circuit">定位</button>
+								<button type="button" id="pb-bind-circuit">绑定</button>
 								<button type="button" id="pb-clear-circuit">解除</button>
 							</div>
 							<div class="pb-check-tools" id="pb-check-tools" hidden>
@@ -215,7 +217,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.0</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.17</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -342,6 +344,8 @@
 								<label class="form-field"><span>联网搜索轮数</span><input id="ai-web-search-rounds" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="不设上限" /></label>
 							</div>
 							<div class="ai-time-limit-field"><label class="form-field"><span>单次对话时限（分钟）</span><input id="ai-conversation-time-limit" type="number" min="1" max="1440" step="1" inputmode="numeric" placeholder="不设上限" /></label></div>
+							<label class="form-field"><span>本地模型并发（1–8，默认 2）</span><input id="ai-model-concurrency" type="number" min="1" max="8" step="1" inputmode="numeric" /></label>
+							<div class="pb-power-hint">预算助手和文本子智能体共用队列。遇服务端限流自动退避，最多重试 3 次。本地并发不会提高服务商额度；频繁限流可改为 1。</div>
 							<div class="pb-power-hint">搜索轮数按模型发起的一轮工具调用计算：同一轮的多个同类搜索只算 1 轮，每轮最多 4 次调用。默认各 15 轮；留空表示不限制该类搜索轮数。单次对话时限默认 30 分钟；留空表示不设上限（仍可随时暂停生成）。MCP 等其他工具仍受 3 轮 / 6 次保护。</div>
 						</div>
 					</div>
@@ -399,6 +403,7 @@
 			<span class="pb-collapsed-dot"></span>
 			<span class="pb-collapsed-title">流程图</span>
 			<button type="button" id="pb-bind-selection" title="绑定当前选中的原理图到流程图节点" aria-label="绑定当前选中的原理图到流程图节点">绑定</button>
+			<button type="button" id="pb-abort-target-bind" hidden>取消</button>
 			<button type="button" id="pb-expand">展开</button>
 		</div>
 		<script src="./markdown-it.min.js"></script>

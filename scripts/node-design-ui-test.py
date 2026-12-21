@@ -67,11 +67,12 @@ const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
  if(p.action==='search')return {results:[{title:'候选',url:'https://example.org/tps.pdf',snippet:'测试'}]};
  const list=()=>[...dsDocs.keys()].filter(k=>k.startsWith(key+'\u0000')).map(k=>{const v=dsDocs.get(k),fig=dsFigures.get(k)||{};return {...v,figurePages:Object.keys(fig).map(Number)}});
  if(p.action==='list')return list();
- if(p.action==='save'){const id=p.id||('doc-'+dsDocs.size);const meta={id,title:p.title,pageCount:p.pages.length,readablePages:p.pages.filter(t=>String(t).trim()).length,allowAi:p.allowAi===true,updatedAt:new Date().toISOString(),figurePages:[],sizeBytes:Math.round(p.base64.length*3/4),indexedChars:p.pages.join('').length,source:p.url?'url':'local',url:p.url,revision:p.revision};dsDocs.set(key+'\u0000'+id,{...meta,pages:p.pages,base64:p.base64});dsSaved.push(meta);return meta;}
+ if(p.action==='save'){const id=p.id||('doc-'+dsDocs.size);const meta={id,title:p.title,pageCount:p.pages.length,readablePages:p.pages.filter(t=>String(t).trim()).length,allowAi:true,updatedAt:new Date().toISOString(),figurePages:[],sizeBytes:Math.round(p.base64.length*3/4),indexedChars:p.pages.join('').length,source:p.url?'url':'local',url:p.url,revision:p.revision};dsDocs.set(key+'\u0000'+id,{...meta,pages:p.pages,base64:p.base64});dsSaved.push(meta);return meta;}
  if(p.action==='pdf'){const v=dsDocs.get(key+'\u0000'+p.id);return v?v.base64:'';}
  if(p.action==='access'){const k=key+'\u0000'+p.id,v=dsDocs.get(k);v.allowAi=p.allowAi===true;dsAccess.push({id:p.id,allowAi:p.allowAi});return {...v,allowAi:v.allowAi};}
  if(p.action==='delete'){dsDocs.delete(key+'\u0000'+p.id);return true;}
  if(p.action==='download')return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
+ if(p.action==='library')return {links:['https://example.org/tps.pdf'],note:'已找到入口，尚未读取 PDF 正文。'};
  if(p.action==='visionConfig')return dsVision;
  if(p.action==='saveVisionConfig'){dsVision={baseUrl:p.baseUrl||'',model:p.model||'',configured:false,hasApiKey:false};return dsVision;}
  if(p.action==='figure'){sentPages.push(p);const k=key+'\u0000'+p.id,fig=dsFigures.get(k)||{},summary='典型应用电路 VIN→VOUT';fig[p.page]=summary;dsFigures.set(k,fig);return {summary,meta:list().find(m=>m.id===p.id)};}
@@ -83,7 +84,8 @@ const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
   if(tool==='getDeviceKnowledge'){const items=[];v.pages.forEach((t,i)=>{if(/typical/i.test(String(t)))items.push({topic:'典型应用',page:i+1,text:String(t),source:'text'});});return {id:p.id,title:v.title,pageCount:v.pageCount,pages:items.map(i=>({page:i.page,text:i.text,source:'text'})),knowledge:items,note:'以下为原文节选'};}
   return {id:p.id,title:v.title,pageCount:v.pageCount,pages:[],note:'no match'};}
  return {};};
-const clone=x=>JSON.parse(JSON.stringify(x));
+ let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
+ const clone=x=>JSON.parse(JSON.stringify(x));
 window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
  case 'status':return {context:clone(page),revision:1};
@@ -100,6 +102,10 @@ window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'confirm':return confirmed;
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
  case 'validatePorts':return true;
+ case 'collapseWindow':collapsedCount++;return true;
+ case 'restoreWindow':restoredCount++;return true;
+ case 'readSelectionState':return {...page,pageUuid:selectionPage,primitiveIds:[...selectionIds]};
+ case 'captureSelection':return {...page,pageUuid:selectionPage,primitiveIds:[...selectionIds],count:selectionIds.length,selectedPartCount:selectionIds.length,selectedDevices:selectionIds.map(id=>id==='p2'?{primitiveId:id,designator:'U2',name:'CAP2',supplierId:'C2'}:{primitiveId:id,designator:'R1',name:'RES',supplierId:'C3'})};
  case 'datasheet':return dsHost(p);
  case 'applyNodeCircuits':{
   calls.push(clone(p));const full=p.phase==='circuit';
@@ -177,12 +183,12 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   // Chromium --dump-dom can advance virtual timers without painting another iframe frame.
   // Give PDF.js a deterministic animation clock, keeping its real parser and canvas renderer.
   w.requestAnimationFrame=fn=>w.setTimeout(()=>fn(w.performance.now()),16);w.cancelAnimationFrame=id=>w.clearTimeout(id);
-  const dt=new w.DataTransfer();dt.items.add(new w.File([Uint8Array.from(atob(PDF_B64),c=>c.charCodeAt(0))],'tps.pdf',{type:'application/pdf'}));
-  const dsFile=q('#pb-ds-file');dsFile.files=dt.files;dsFile.dispatchEvent(new w.Event('change',{bubbles:true}));
+   q('#pb-ds-library').click();await wait(()=>q('#pb-ds-candidates button')?.textContent==='尝试导入 PDF','library link');
+   check(!dsSaved.length&&!dsAccess.length,'lookup neither imports nor authorizes');q('#pb-ds-candidates button').click();
   await wait(()=>dsSaved.length===1,'datasheet import saved');
-  check(dsSaved[0].allowAi===false&&dsSaved[0].pageCount===2&&dsSaved[0].title==='tps.pdf','default no AI, parsed 2 pages');
+    check(dsSaved[0].allowAi===true&&dsSaved[0].pageCount===2&&dsSaved[0].url==='https://example.org/tps.pdf','default AI access, parsed 2 pages');
   await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view');
-  check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('Rev.A')&&q('#pb-ds-ai-ask').disabled,'doc meta');
+   check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('Rev.A')&&!q('#pb-ds-ai-ask').disabled,'doc meta');
   await wait(()=>!q('#pb-ds-page-img').hidden,'page render');
   await wait(()=>q('#pb-ds-text').textContent.includes('Typical'),'page text');
   q('#pb-ds-knowledge').click();await wait(()=>q('#pb-ds-hits').textContent.includes('典型应用'),'knowledge hits');
@@ -193,9 +199,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   confirmed=true;q('#pb-ds-analyze').click();await wait(()=>sentPages.length,'single figure request');
   check(sentPages.length===1&&sentPages[0].page===2&&sentPages[0].image.startsWith('data:image/jpeg;base64,')&&sentPages[0].updatedAt===dsSaved[0].updatedAt&&sentPages[0].visionModel==='mock-vision','page consent scope');
   q('#pb-ds-prev').click();await wait(()=>q('#pb-ds-figure').hidden,'old figure cleared');q('#pb-ds-next').click();await wait(()=>q('#pb-ds-figure').textContent.includes('VIN→VOUT'),'saved summary');
-  q('#pb-ds-back').click();
-  await wait(()=>q('#pb-ds-docs .pb-ds-allow input'),'allow toggle');q('#pb-ds-docs .pb-ds-allow input').click();
-  await wait(()=>dsAccess.length===1,'access call');check(dsAccess[0].allowAi===true,'allowAi on');
+    check(!dsAccess.length,'default access needs no extra clicks');
+   q('#pb-ds-back').click();
   const ask=()=>[...doc.querySelectorAll('.pb-ds-card-actions button')].find(b=>b.textContent==='AI 分析');
   await wait(()=>ask()?.matches(':enabled'),'authorized analysis');q('#pb-ds-agent-enabled').click();ask().click();await wait(()=>!dsDlg.open,'close after draft');
   check(w.getComputedStyle(dsDlg).display==='none','closed dialog remains visible');
@@ -204,7 +209,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   replies.push(['schematic-action',{...circuit,modules:[{...modulePlan,references:[ref]}]}]);send(q('#chat-input').value);
   await wait(()=>q('.ai-design-reference'),'citation');check(chats.at(-1).datasheetAgentEnabled===false&&chats.at(-1).datasheetFocus.docId==='doc-0','agent setting or focus');
   q('.ai-design-reference').click();await wait(()=>dsDlg.open&&!q('#pb-ds-doc-view').hidden&&q('#pb-ds-page-input').value==='2'&&q('#pb-ds-text').textContent.includes('Pin 1 FB'),'open original page');
-  q('#pb-ds-close').click();res.realPdf='2 pages, search, consent, JPEG, authorization, draft, citation';
+   q('#pb-ds-close').click();res.realPdf='library lookup/import, 2 pages, search, consent, JPEG, authorization, draft, citation';
  }
  else{
   q('#pb-ds-vision-config').click();await sleep(150);
@@ -236,7 +241,16 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('#pb-port-pinOut').value='1';q('#pb-port-pinGnd').value='2';q('#pb-node-apply').click();
  await wait(()=>q('#pb-node-apply').textContent==='确认写回电源树','pair preview');q('#pb-node-apply').click();await wait(()=>!form.open,'pair saved');
  clickNode('neg');check(byId('bat2s').binding.pairedNegativeId==='neg'&&q('#node-core-component').disabled&&q('#node-binding-status').textContent.includes('共用')&&!byId('neg').binding.primitiveId,'negative reference, no duplicate part');
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector'];
+ clickNode('infilt');q('#node-core-component').value='CAP2';q('#node-core-component').dispatchEvent(new w.Event('input'));
+ q('#node-supplier-id').value='C2';q('#node-supplier-id').dispatchEvent(new w.Event('input'));
+ selectionIds=['old'];q('#pb-bind-circuit').click();await wait(()=>collapsedCount===1,'binding collapse');
+ await sleep(750);check(!byId('infilt').binding.circuit,'old selection must not bind automatically');
+ selectionIds=['r1','p2'];await wait(()=>restoredCount===1&&byId('infilt').binding.circuit?.selectedDevices?.length===2,'stable selection binding');
+ check(q('#pb-all-devices').textContent.includes('CAP2')&&q('#pb-all-devices').textContent.includes('RES'),'all devices inventory');
+ check(q('#pb-all-suppliers').firstElementChild.textContent==='C2'&&q('#pb-all-suppliers').firstElementChild.tagName==='STRONG'&&q('#pb-all-suppliers').lastElementChild.textContent==='C3','core code bold first');
+ q('#pb-bind-circuit').click();await wait(()=>collapsedCount===2,'rebind collapse');selectionPage='other';await wait(()=>restoredCount===2,'page switch cancels');
+ check(byId('infilt').binding.circuit.primitiveIds.join(',')==='r1,p2','existing association preserved');
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))

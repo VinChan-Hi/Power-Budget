@@ -7,6 +7,11 @@ export interface DatasheetKey {
 	supplierId?: string;
 }
 
+interface EvictedDatasheet extends DatasheetKey {
+	id: string;
+	title: string;
+}
+
 export interface DatasheetMeta extends DatasheetKey {
 	id: string;
 	title: string;
@@ -20,6 +25,10 @@ export interface DatasheetMeta extends DatasheetKey {
 	sizeBytes: number;
 	indexedChars: number;
 	source: 'local' | 'url';
+	/** 自动缓存的首次保存时间；授权和读图不重排淘汰顺序。 */
+	cachedAt?: string;
+	/** 仅新增成功时返回，不入库。 */
+	evicted?: EvictedDatasheet;
 	temporary?: boolean;
 	warning?: string;
 }
@@ -32,6 +41,8 @@ export interface DatasheetInput {
 	allowAi: boolean;
 	pages: string[];
 	base64: string;
+	/** 仅新增时生效；手动保存及替换不会自动淘汰资料。 */
+	autoCache?: boolean;
 }
 
 export interface DatasheetRequest {
@@ -73,10 +84,11 @@ const MAX_FIGURES = 2 * MIB;
 const CHUNK = 128 * 1024;
 const MAX_STORED = 48 * MIB;
 const MAX_SESSION = 64 * MIB;
-const MAX_DOCS = 12;
+const MAX_DOCS = 10;
 const PREFIX = 'powerBudget.datasheets.v1.';
 const CORRUPT = '资料缓存不完整或已损坏，请重新导入';
 const DENIED = '资料不存在或不属于当前工程和器件';
+const UNKNOWN_CAPACITY = '无法核对插件的手册总数，暂不能新增。已保存的手册不会被删除；请在支持读取扩展全部配置的宿主中重试。';
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function field(value: string, name: string, max: number): string {
@@ -137,7 +149,12 @@ interface Library {
 	key: DatasheetKey;
 	name: string;
 	entries: Entry[];
+	raw: unknown;
 	unavailable: boolean;
+}
+interface CacheSlot {
+	lib: Library;
+	entry: Entry;
 }
 const parts: Part[] = ['pdf', 'text', 'figures'];
 const session = new Map<string, { entry: Entry; data: Data }>();
@@ -154,6 +171,91 @@ function chunkKey(lib: Library, entry: Entry, part: Part, index: number): string
 	return `${lib.name}.${entry.meta.id}.${part}.${entry[part].version}.${index}`;
 }
 
+function validCacheDate(value: unknown): value is string {
+	return typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+
+function readDirectory(raw: unknown, key: DatasheetKey): Entry[] {
+	try {
+		const entries: Entry[] = JSON.parse(String(raw));
+		// 容量只限制新增。升级前同一个器件就可能保存了 11～12 本，仍需正常读、改和删。
+		if (!Array.isArray(entries) || new Set(entries.map(e => e.meta.id)).size !== entries.length)
+			throw new Error(CORRUPT);
+		for (const entry of entries) {
+			const m = entry.meta;
+			if (m.projectId !== key.projectId || m.model !== key.model || m.supplierId !== key.supplierId
+				|| typeof m.id !== 'string' || !/^[a-z0-9-]+$/.test(m.id) || typeof m.allowAi !== 'boolean' || m.temporary
+				|| typeof m.updatedAt !== 'string' || !Number.isFinite(Date.parse(m.updatedAt))
+				|| (m.cachedAt !== undefined && !validCacheDate(m.cachedAt))
+				|| !Number.isInteger(m.pageCount) || m.pageCount < 1 || m.pageCount > MAX_PAGES
+				|| parts.some(p => !/^[a-z0-9-]+$/.test(entry[p].version) || !Number.isInteger(entry[p].length) || entry[p].length <= 0)
+				|| size(entry) > MAX_STORED) {
+				throw new Error(CORRUPT);
+			}
+		}
+		return entries;
+	}
+	catch {
+		throw new Error('资料目录损坏或器件标识不匹配，已拒绝访问');
+	}
+}
+
+function capacity(lib: Library, autoCache: boolean): { cachedAt?: string; victim?: CacheSlot } {
+	let count = 0;
+	let oldest: CacheSlot | undefined;
+	let earliest = Infinity;
+	let latest = -Infinity;
+	const countEntries = (owner: Library) => {
+		count += owner.entries.length;
+		if (!autoCache)
+			return;
+		for (const entry of owner.entries) {
+			if (entry.meta.cachedAt === undefined)
+				continue;
+			const time = Date.parse(entry.meta.cachedAt);
+			if (!oldest || time < earliest || (time === earliest && sessionKey(owner.name, entry.meta.id) < sessionKey(oldest.lib.name, oldest.entry.meta.id))) {
+				oldest = { lib: owner, entry };
+				earliest = time;
+			}
+			latest = Math.max(latest, time);
+		}
+	};
+	try {
+		// 官方同步 API。只计 v1 目录中的条目，不遍历 PDF/索引内容，也不把孤立分块计为手册。
+		const configs = eda.sys_Storage.getExtensionAllUserConfigs();
+		if (Object.prototype.toString.call(configs) !== '[object Object]')
+			throw new Error(UNKNOWN_CAPACITY);
+		// 单键和全量快照不一致时拒绝落盘；不能用空目录覆盖已有手册。
+		if (!lib.unavailable && (configs[lib.name] ?? undefined) !== (lib.raw ?? undefined))
+			throw new Error(UNKNOWN_CAPACITY);
+		for (const name of Object.keys(configs)) {
+			if (!name.startsWith(`${PREFIX}%5B`) || !name.endsWith('%5D'))
+				continue;
+			const tuple: unknown = JSON.parse(decodeURIComponent(name.slice(PREFIX.length)));
+			if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every(v => typeof v === 'string'))
+				throw new Error(CORRUPT);
+			const key = scope({ projectId: tuple[0], model: tuple[1], supplierId: tuple[2] });
+			if (libraryName(key) !== name)
+				throw new Error(CORRUPT);
+			const raw = configs[name];
+			const entries = readDirectory(raw, key);
+			countEntries({ key, name, raw, entries, unavailable: false });
+		}
+		for (const { entry } of session.values()) {
+			const name = libraryName(entry.meta);
+			countEntries({ key: entry.meta, name, entries: [entry], raw: undefined, unavailable: false });
+		}
+	}
+	catch {
+		// 无法辨认旧目录时不能把它当成空目录，否则降级到临时缓存也可能超额。
+		throw new Error(UNKNOWN_CAPACITY);
+	}
+	// 不驱逐手动或旧版手册，也不为新增自动资料批量清理已超额的旧库。
+	if (count >= MAX_DOCS && !(count === MAX_DOCS && oldest))
+		throw new Error(`本插件最多保存 ${MAX_DOCS} 本手册（跨工程和器件，含临时手册），请先手动删除不再需要的手册。`);
+	return autoCache ? { cachedAt: new Date(Math.max(Date.now(), latest + 1)).toISOString(), victim: count === MAX_DOCS ? oldest : undefined } : {};
+}
+
 function open(key: DatasheetKey): Library {
 	const name = libraryName(key);
 	let raw: unknown;
@@ -164,33 +266,12 @@ function open(key: DatasheetKey): Library {
 	catch {
 		unavailable = true;
 	}
-	let entries: Entry[] = [];
-	if (raw !== undefined && raw !== null) {
-		try {
-			entries = JSON.parse(String(raw));
-			if (!Array.isArray(entries) || entries.length > MAX_DOCS || new Set(entries.map(e => e.meta.id)).size !== entries.length)
-				throw new Error(CORRUPT);
-			for (const entry of entries) {
-				const m = entry.meta;
-				if (m.projectId !== key.projectId || m.model !== key.model || m.supplierId !== key.supplierId
-					|| typeof m.id !== 'string' || !/^[a-z0-9-]+$/.test(m.id) || typeof m.allowAi !== 'boolean' || m.temporary
-					|| typeof m.updatedAt !== 'string' || !Number.isFinite(Date.parse(m.updatedAt))
-					|| !Number.isInteger(m.pageCount) || m.pageCount < 1 || m.pageCount > MAX_PAGES
-					|| parts.some(p => !/^[a-z0-9-]+$/.test(entry[p].version) || !Number.isInteger(entry[p].length) || entry[p].length <= 0)
-					|| size(entry) > MAX_STORED) {
-					throw new Error(CORRUPT);
-				}
-			}
-		}
-		catch {
-			throw new Error('资料目录损坏或器件标识不匹配，已拒绝访问');
-		}
-	}
+	const entries = raw === undefined || raw === null ? [] : readDirectory(raw, key);
 	for (const { entry } of session.values()) {
 		if (libraryName(entry.meta) === name)
 			entries.push(entry);
 	}
-	return { key, name, entries, unavailable };
+	return { key, name, entries, raw, unavailable };
 }
 
 // 一次只执行一个目录事务。每次重新读授权，不缓存持久化目录或已授权的查询结果。
@@ -275,25 +356,60 @@ function obsolete(lib: Library, old: Entry, next?: Entry): string[] {
 	return keys;
 }
 
-function keepTemporary(lib: Library, entry: Entry, changed: Partial<Data>, reason: string): DatasheetMeta {
+function evictionResult(result: DatasheetMeta, victim: CacheSlot): DatasheetMeta {
+	const { projectId, model, supplierId, id, title } = victim.entry.meta;
+	result.evicted = { projectId, model, ...(supplierId ? { supplierId } : {}), id, title };
+	return result;
+}
+
+async function unlinkCached(victim: CacheSlot): Promise<void> {
+	const { lib, entry } = victim;
+	if (eda.sys_Storage.getExtensionUserConfig(lib.name) !== lib.raw)
+		throw new Error('最旧自动缓存所在目录已变更');
+	const entries = lib.entries.filter(e => e !== entry);
+	if (entries.length)
+		await put(lib.name, JSON.stringify(entries));
+	else if (!await eda.sys_Storage.deleteExtensionUserConfig(lib.name))
+		throw new Error('最旧自动缓存目录无法删除');
+}
+
+async function finishEviction(result: DatasheetMeta, victim: CacheSlot): Promise<DatasheetMeta> {
+	if (victim.entry.meta.temporary)
+		session.delete(sessionKey(victim.lib.name, victim.entry.meta.id));
+	else if (!await cleanup(obsolete(victim.lib, victim.entry)))
+		result.warning = `${result.warning ?? ''}已淘汰最旧自动缓存，但部分旧缓存块未清除。`;
+	return evictionResult(result, victim);
+}
+
+async function keepTemporary(lib: Library, entry: Entry, changed: Partial<Data>, reason: string, victim?: CacheSlot): Promise<DatasheetMeta> {
 	const key = sessionKey(lib.name, entry.meta.id);
 	const previous = session.get(key);
-	let total = size(entry) - (previous ? size(previous.entry) : 0);
+	let total = size(entry) - (previous ? size(previous.entry) : 0) - (victim?.entry.meta.temporary ? size(victim.entry) : 0);
 	for (const item of session.values())
 		total += size(item.entry);
 	if (total > MAX_SESSION)
 		throw new Error(`${reason}，且会话缓存超过 64 Mi 字符，请先删除旧资料`);
 	entry.meta = { ...entry.meta, temporary: true, warning: `${reason}。仅本次会话可用，重启后需重新导入。` };
+	if (victim && !victim.entry.meta.temporary) {
+		try {
+			await unlinkCached(victim);
+		}
+		catch {
+			throw new Error(`${reason}，且无法安全淘汰最旧的自动缓存；本次未保存新手册`);
+		}
+	}
 	session.set(key, { entry, data: { ...previous?.data, ...changed } as Data });
-	return copy(entry.meta);
+	const result = copy(entry.meta);
+	return victim ? finishEviction(result, victim) : result;
 }
 
 /** 先写新版本块，再一次性切换目录。已持久化资料禁止用临时授权覆盖，防止重启后恢复旧授权。 */
-async function commit(lib: Library, old: Entry | undefined, meta: DatasheetMeta, changed: Partial<Data>): Promise<DatasheetMeta> {
+async function commit(lib: Library, old: Entry | undefined, meta: DatasheetMeta, changed: Partial<Data>, victim?: CacheSlot): Promise<DatasheetMeta> {
 	const version = token();
 	const block = (part: Part): Block => changed[part] === undefined ? old![part] : { version, length: changed[part].length };
 	const next: Entry = { meta, pdf: block('pdf'), text: block('text'), figures: block('figures') };
-	const entries = lib.entries.filter(e => !e.meta.temporary && e !== old);
+	const sameDirectory = victim && !victim.entry.meta.temporary && victim.lib.name === lib.name;
+	const entries = lib.entries.filter(e => !e.meta.temporary && e !== old && !(sameDirectory && e.meta.id === victim.entry.meta.id));
 	entries.push(next);
 	const over = entries.reduce((sum, e) => sum + size(e), 0) > MAX_STORED;
 	const staged: string[] = [];
@@ -317,27 +433,48 @@ async function commit(lib: Library, old: Entry | undefined, meta: DatasheetMeta,
 				reason += '，部分未提交缓存块未清除';
 			if (old)
 				throw new Error(`${reason}；更新失败，原资料和授权未改变`);
-			return keepTemporary(lib, next, changed, reason);
+			return keepTemporary(lib, next, changed, reason, victim);
 		}
 		const result = copy(meta);
+		if (victim) {
+			if (!sameDirectory && !victim.entry.meta.temporary) {
+				// 多个器件目录不能一起写入。先提交新目录；淘汰目录切换失败则恢复新目录，旧块始终保留到切换成功。
+				try {
+					await unlinkCached(victim);
+				}
+				catch {
+					try {
+						if (typeof lib.raw === 'string')
+							await put(lib.name, lib.raw);
+						else if (!await eda.sys_Storage.deleteExtensionUserConfig(lib.name))
+							throw new Error('目录回滚失败');
+					}
+					catch {
+						throw new Error('淘汰及新目录回滚失败；旧手册未主动清除，新手册可能已保存，请检查缓存容量');
+					}
+					const cleaned = await cleanup(staged);
+					throw new Error(`无法安全淘汰最旧的自动缓存；本次未保存新手册${cleaned ? '' : '，部分未提交缓存块未清除'}`);
+				}
+			}
+			return finishEviction(result, victim);
+		}
 		if (old && !await cleanup(obsolete(lib, old, next)))
 			result.warning = '已更新，但部分旧缓存块未清除';
 		return result;
 	}
 	if (old && !old.meta.temporary)
 		throw new Error(`${reason}；更新失败，原资料和授权未改变`);
-	return keepTemporary(lib, next, changed, reason);
+	return keepTemporary(lib, next, changed, reason, victim);
 }
 
 export async function listDatasheets(key: DatasheetKey): Promise<DatasheetMeta[]> {
 	return transaction(key, lib => lib.entries.map(e => copy(e.meta)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
 }
 
-export async function saveDatasheet(key: DatasheetKey, input: DatasheetInput): Promise<DatasheetMeta> {
+/** beforeOpen 在本次写入排到队首后执行，可重新核对工程或请求有效性。 */
+export async function saveDatasheet(key: DatasheetKey, input: DatasheetInput, beforeOpen?: () => Promise<unknown>): Promise<DatasheetMeta> {
 	return transaction(key, (lib) => {
 		const old = input.id === undefined ? undefined : find(lib, input.id);
-		if (!old && lib.entries.length >= MAX_DOCS)
-			throw new Error(`每个器件最多保存 ${MAX_DOCS} 份资料`);
 		if (typeof input.allowAi !== 'boolean')
 			throw new Error('请明确指定是否允许 Agent 读取');
 		const title = field(input.title, '资料标题', 256);
@@ -365,15 +502,18 @@ export async function saveDatasheet(key: DatasheetKey, input: DatasheetInput): P
 			revision,
 			pageCount: pages.length,
 			readablePages,
-			allowAi: !old && input.allowAi,
+			allowAi: input.allowAi,
 			updatedAt: nextUpdatedAt(old),
 			figurePages: [],
 			sizeBytes: pdfSize(base64),
 			indexedChars,
 			source: url ? 'url' : 'local',
 		};
-		return commit(lib, old, meta, { pdf: base64, text: JSON.stringify(pages), figures: JSON.stringify(pages.map(() => '')) });
-	});
+		const { cachedAt, victim } = old ? {} : capacity(lib, input.autoCache === true);
+		if (cachedAt !== undefined)
+			meta.cachedAt = cachedAt;
+		return commit(lib, old, meta, { pdf: base64, text: JSON.stringify(pages), figures: JSON.stringify(pages.map(() => '')) }, victim);
+	}, beforeOpen);
 }
 
 export async function deleteDatasheet(key: DatasheetKey, id: string): Promise<void> {

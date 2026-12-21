@@ -1,8 +1,10 @@
+import powerDesignSource from '../../Skill/power-design/SKILL.md';
 import schematicGenerateSource from '../../Skill/schematic-generate/SKILL.md';
 import schematicModifySource from '../../Skill/schematic-modify/SKILL.md';
 import schematicReadSource from '../../Skill/schematic-read/SKILL.md';
 
-export type BuiltinSkillId = 'schematicRead' | 'schematicGenerate' | 'schematicModify';
+export const POWER_DESIGN_SKILL_ID = 'powerDesign';
+export type BuiltinSkillId = 'schematicRead' | 'schematicGenerate' | 'schematicModify' | typeof POWER_DESIGN_SKILL_ID;
 
 export interface BuiltinAiSkill {
 	id: BuiltinSkillId;
@@ -42,8 +44,37 @@ export const BUILTIN_AI_SKILLS: BuiltinAiSkill[] = [
 		content: stripFrontmatter(schematicModifySource),
 		source: 'Skill/schematic-modify/SKILL.md',
 	},
+	{
+		id: POWER_DESIGN_SKILL_ID,
+		name: '电源原理图设计与额定校核',
+		description: '按真实器件证据完成 LDO、Buck、四开关 Buck-Boost 及直流输入保护与滤波的选型、补绘和审查。',
+		content: stripFrontmatter(powerDesignSource),
+		source: 'Skill/power-design/SKILL.md',
+	},
 ];
 
 export function getBuiltinAiSkills(): BuiltinAiSkill[] {
 	return BUILTIN_AI_SKILLS;
+}
+
+interface PowerDesignTask {
+	node?: {
+		role?: string;
+		title?: string;
+		description?: string;
+		power?: { processLoad?: boolean };
+		binding?: { designNotes?: string; portOnly?: boolean };
+	};
+}
+
+const powerDesignTerms = /\b(?:ldo|buck(?:[\s_/-]*boost)?|tvs|dc[\s/-]*dc|voltage regulator|power (?:supply|filter|schematic)|input (?:protection|filter)|reverse[\s-]+polarity|ideal[\s-]+diode|common[\s-]+mode[\s-]+(?:choke|filter))\b|电源(?:原理图|电路|输入保护|滤波)|输入(?:保护|滤波)|稳压|降压|升降压|降升压|四开关|反接|倒灌|理想二极管|瞬态抑制|浪涌保护|共模(?:滤波|电感|扼流)/i;
+
+/** Caller supplies only the selected task entries and enforces the actual schematic/review scope. */
+export function shouldLoadPowerDesignSkill(question: string, tasks: readonly PowerDesignTask[] = []): boolean {
+	return powerDesignTerms.test(question) || tasks.some(({ node }) => {
+		if (!node || node.binding?.portOnly || node.role === 'negative' || node.role === 'ground')
+			return false;
+		return node.role === 'convert' || (node.role === 'process' && node.power?.processLoad === false)
+			|| powerDesignTerms.test([node.title, node.description, node.binding?.designNotes].join(' '));
+	});
 }

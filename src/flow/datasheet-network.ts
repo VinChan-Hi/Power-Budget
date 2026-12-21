@@ -1,9 +1,22 @@
 /** 手册网络边界：匿名取 PDF；仅在用户单页授权后使用独立的视觉配置。 */
 const VISION_KEY = 'powerBudget.datasheetVision';
 const PDF_LIMIT = 20 * 1024 * 1024;
+const LANDING_LIMIT = 512 * 1024;
 const JPEG_LIMIT = 4 * 1024 * 1024;
 const REPLY_LIMIT = 512 * 1024;
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const LCSC_ITEM = 'https://item.szlcsc.com';
+const LCSC_PDF = 'https://atta.szlcsc.com/upload/public/pdf/source/';
+const NETWORK_ERROR = '请求失败。请检查网络、扩展外部交互权限和目标站点跨域（CORS）设置；不支持跳转。';
+const LCSC_MANUAL = '可在浏览器打开立创原页，下载 PDF 后本地导入。';
+
+// 2026-12-21 实测 [LCSC_ITEM + 下列路径] 的原始 HTML iframe#myPdfIframe，及其无签名 PDF。
+// 原页未提供 CORS 响应头；仅为这两个已核验的完整型号/目录入口保留已知公开地址，
+// 不根据型号、ID 或签名下载接口推测其他直链。原页可读取时以实际 iframe 为准。
+const LCSC_PUBLIC_PDFS = new Map([
+	['/datasheet/ACM1513-551-2PL-TLHF/112698.html', `${LCSC_PDF}20241219/8F2ADFFF428C51A6BDEB93B8272F9382.pdf`],
+	['/datasheet/SMBJ10CA-E3%2F5B/2071386.html', `${LCSC_PDF}20210504/294C802C60AB6C7A75E8934FCA9AC73C.pdf`],
+]);
 
 interface VisionConfig { baseUrl: string; model: string; configured: boolean; hasApiKey: boolean }
 interface StoredVision { baseUrl: string; model: string; apiKey: string }
@@ -11,8 +24,9 @@ interface Figure { image: string; model: string; page: number; title?: string }
 
 // 仅把本模块生成的错误带回界面。宿主异常、服务端错误正文可能含请求头、图片或密钥。
 class RequestError extends Error {}
+class RequestTransportError extends RequestError {}
 
-function publicHttps(value: string): { href: string; pathname: string } {
+export function publicHttps(value: string): { href: string; pathname: string } {
 	const invalid = new Error('仅允许公网 HTTPS 域名（443 端口），不得包含凭据、令牌或本地地址。');
 	if (typeof value !== 'string' || value.length > 4096 || /[\p{Cc}\s\\]/u.test(value))
 		throw invalid;
@@ -54,6 +68,7 @@ async function request<T>(
 	timeoutMs: number,
 	read: (response: Response) => Promise<T>,
 	post?: { apiKey: string; body: string },
+	accept = 'application/pdf',
 ): Promise<T> {
 	if (typeof clientUrl?.request !== 'function')
 		throw new Error('宿主不支持外部请求。');
@@ -68,16 +83,22 @@ async function request<T>(
 		}, timeoutMs);
 	});
 	async function run(): Promise<T> {
-		const response: Response = await clientUrl.request(url, post ? 'POST' : 'GET', post?.body, {
-			headers: post
-				? { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${post.apiKey}` }
-				: { Accept: 'application/pdf' },
-			redirect: 'error',
-			credentials: 'omit',
-			referrerPolicy: 'no-referrer',
-			cache: 'no-store',
-			...(controller ? { signal: controller.signal } : {}),
-		});
+		let response: Response;
+		try {
+			response = await clientUrl.request(url, post ? 'POST' : 'GET', post?.body, {
+				headers: post
+					? { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${post.apiKey}` }
+					: { Accept: accept },
+				redirect: 'error',
+				credentials: 'omit',
+				referrerPolicy: 'no-referrer',
+				cache: 'no-store',
+				...(controller ? { signal: controller.signal } : {}),
+			});
+		}
+		catch {
+			throw new RequestTransportError(NETWORK_ERROR);
+		}
 		if (expired || response.redirected || (response.url && response.url !== url) || (response.status >= 300 && response.status < 400))
 			throw new RequestError('不接受重定向，请提供最终 HTTPS 地址。');
 		if (response.status !== 200 || response.ok === false)
@@ -91,15 +112,15 @@ async function request<T>(
 		controller?.abort();
 		if (error instanceof RequestError)
 			throw error;
-		throw new Error('请求失败。请检查网络、扩展外部交互权限和目标站点跨域（CORS）设置；不支持跳转。');
+		throw new RequestError(NETWORK_ERROR);
 	}
 	finally {
 		clearTimeout(timer!);
 	}
 }
 
-async function readBytes(response: Response, limit: number): Promise<Uint8Array> {
-	const tooLarge = new RequestError(limit === PDF_LIMIT ? 'PDF 不能超过 20 MiB。' : '视觉模型响应过大。');
+async function readBytes(response: Response, limit: number, error = '视觉模型响应过大。'): Promise<Uint8Array> {
+	const tooLarge = new RequestError(error);
 	if (Number(response.headers?.get?.('content-length')) > limit)
 		throw tooLarge;
 	const reader = response.body?.getReader?.();
@@ -157,11 +178,63 @@ function encodeBase64(bytes: Uint8Array): string {
 	return parts.join('');
 }
 
-export async function downloadDatasheet(url: string, clientUrl: any): Promise<{ base64: string; title: string; url: string }> {
-	const target = publicHttps(url.trim());
-	const bytes = await request(clientUrl, target.href, 30000, response => readBytes(response, PDF_LIMIT));
-	if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-')
-		throw new Error('未检测到 PDF 签名，请提供手册的直接下载链接。');
+/** 浏览器 PDF 阅读器的地址只作为输入包装；从不向扩展协议发请求。 */
+export function datasheetSource(url: string): ReturnType<typeof publicHttps> {
+	let input = url.trim();
+	const wrapped = /^chrome-extension:\/\/[a-p]{32}\/[^?#]*\?file=([^&#]+)(?:#.*)?$/i.exec(input);
+	if (wrapped) {
+		try {
+			input = /^https:\/\//i.test(wrapped[1]) ? wrapped[1] : decodeURIComponent(wrapped[1]);
+		}
+		catch {
+			throw new Error('PDF 阅读器链接编码无效，请复制原始 HTTPS 地址。');
+		}
+	}
+	if (/^https:\/\/www\.ti\.com\/(?:cn\/)?lit\/ds\/symlink\/lm74700-q1\.pd$/i.test(input))
+		input += 'f';
+	return publicHttps(input);
+}
+
+export async function downloadDatasheet(url: string, clientUrl: any): Promise<{ base64: string; title: string; url: string; resolvedUrl?: string }> {
+	const source = datasheetSource(url);
+	let target = source;
+	let bytes: Uint8Array;
+	if (isLcscLanding(target)) {
+		try {
+			let page: string | Uint8Array;
+			try {
+				page = await request(clientUrl, target.href, 15000, readLcscLanding, undefined, 'text/html, application/pdf;q=0.9');
+			}
+			catch (error) {
+				// 请求 API 的网络错误无法区分 CORS/离线/跳转拒绝。映射是独立的公开直链，
+				// 不跟随跳转、不换代理、也不作为显式 HTTP 错误或可读异常 HTML 的兜底。
+				const known = error instanceof RequestTransportError && LCSC_PUBLIC_PDFS.get(target.pathname.replace(/%(?:25)?2f/gi, '%2F'));
+				if (!known)
+					throw error;
+				page = known;
+			}
+			if (typeof page === 'string') {
+				target = publicHttps(page);
+				bytes = await request(clientUrl, target.href, 30000, readPdf);
+			}
+			else {
+				bytes = page;
+			}
+		}
+		catch (error) {
+			throw new Error(`${error instanceof RequestError ? error.message : '无法打开立创手册。'}${LCSC_MANUAL}`);
+		}
+	}
+	else {
+		try {
+			bytes = await request(clientUrl, target.href, 30000, readPdf);
+		}
+		catch (error) {
+			if (/^https:\/\/www\.ti\.com\//.test(target.href) && error instanceof RequestTransportError)
+				throw new Error('TI 原件无法由当前扩展请求，可能是站点未允许跨域（CORS）或网络受限。请点「打开原页下载」，在浏览器保存 PDF 后本地导入。');
+			throw error;
+		}
+	}
 	let title = target.pathname.split('/').pop() || 'datasheet.pdf';
 	try {
 		title = decodeURIComponent(title);
@@ -170,7 +243,88 @@ export async function downloadDatasheet(url: string, clientUrl: any): Promise<{ 
 		// 无法解码的文件名沿用原文。
 	}
 	title = title.replace(/[\p{Cc}/\\]/gu, ' ').trim().slice(0, 180) || 'datasheet.pdf';
-	return { base64: encodeBase64(bytes), title, url: target.href };
+	return { base64: encodeBase64(bytes), title, url: source.href, ...(target.href !== source.href ? { resolvedUrl: target.href } : {}) };
+}
+
+function isLcscLanding({ href, pathname }: ReturnType<typeof publicHttps>): boolean {
+	return href === `${LCSC_ITEM}${pathname}`
+		&& /^\/datasheet\/[\w+.()~%-]+\/\d{1,12}\.html$/.test(pathname)
+		&& !/%(?!(?:25)?2f)/i.test(pathname);
+}
+
+function isPdf(bytes: Uint8Array): boolean {
+	return String.fromCharCode(...bytes.subarray(0, 5)) === '%PDF-';
+}
+
+async function readPdf(response: Response): Promise<Uint8Array> {
+	const bytes = await readBytes(response, PDF_LIMIT, 'PDF 不能超过 20 MiB。');
+	if (!isPdf(bytes))
+		throw new RequestError('未检测到 PDF 签名，请提供手册的直接下载链接。');
+	return bytes;
+}
+
+function lcscIframePdf(html: string): string | undefined {
+	// EDA 不一定有 DOMParser。仅识别静态标签；忽略注释、脚本、模板及文本元素，
+	// 不执行脚本、不读取跳转、JSON 签名、链接、或其他 iframe。
+	const tags = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<(\/?)([a-z][\w:-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+	let templates = 0;
+	let result: string | undefined;
+	for (let tag = tags.exec(html); tag; tag = tags.exec(html)) {
+		const name = tag[2]?.toLowerCase();
+		if (!name)
+			continue;
+		if (name === 'template')
+			templates = Math.max(0, templates + (tag[1] ? -1 : 1));
+		if (tag[1])
+			continue;
+		if (name === 'iframe' && !templates) {
+			const attrs = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+)))?/g;
+			const ids: string[] = [];
+			const sources: string[] = [];
+			for (const attr of tag[3].matchAll(attrs)) {
+				const key = attr[1].toLowerCase();
+				if (key === 'id' || key === 'src')
+					(key === 'id' ? ids : sources).push(attr[2] ?? attr[3] ?? attr[4] ?? '');
+			}
+			if (ids.includes('myPdfIframe')) {
+				if (result || ids.length !== 1 || sources.length !== 1 || tag[3].trimEnd().endsWith('/') || !sources[0].startsWith(LCSC_PDF))
+					return undefined;
+				const candidate = /^(\d{8}\/[A-Fa-f0-9]{32}\.pdf)(?:#page=\d{1,10}&amp;view=fitH)?$/.exec(sources[0].slice(LCSC_PDF.length));
+				if (!candidate)
+					return undefined;
+				result = LCSC_PDF + candidate[1];
+			}
+		}
+		if (name === 'plaintext')
+			break;
+		if (/^(?:script|style|iframe|xmp|textarea|title|noembed|noframes|noscript)$/.test(name)) {
+			const close = new RegExp(`</${name}\\s*>`, 'gi');
+			close.lastIndex = tags.lastIndex;
+			if (!close.exec(html))
+				return undefined;
+			tags.lastIndex = close.lastIndex;
+		}
+	}
+	return result;
+}
+
+async function readLcscLanding(response: Response): Promise<string | Uint8Array> {
+	const type = response.headers?.get?.('content-type')?.split(';', 1)[0].trim().toLowerCase();
+	if (type === 'application/pdf')
+		return readPdf(response);
+	const bytes = await readBytes(response, LANDING_LIMIT, '立创手册预览页响应过大。');
+	if (isPdf(bytes))
+		return bytes;
+	if (type !== 'text/html')
+		throw new RequestError('立创未返回可识别的手册预览页。');
+	// 只需 ASCII 标签和 URL；不依赖宿主提供 TextDecoder，保留所有字节的分隔位置。
+	const parts = [];
+	for (let start = 0; start < bytes.length; start += 8192)
+		parts.push(String.fromCharCode(...bytes.subarray(start, start + 8192)));
+	const resolved = lcscIframePdf(parts.join(''));
+	if (!resolved)
+		throw new RequestError('未在立创预览页找到可验证的公开 PDF 地址。');
+	return resolved;
 }
 
 function visionEndpoint(baseUrl: string): string {

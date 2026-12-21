@@ -18,6 +18,7 @@ import { saveDatasheet, saveDatasheetFigure, setDatasheetAccess, verifyPlanSourc
 const store = new Map<string, string>();
 (globalThis as any).eda = {
 	sys_Storage: {
+		getExtensionAllUserConfigs: () => Object.fromEntries(store),
 		getExtensionUserConfig: (key: string) => store.get(key),
 		async setExtensionUserConfig(key: string, value: string) {
 			store.set(key, value);
@@ -213,6 +214,16 @@ await assert.rejects(verifyPlanSources(projectId, [{ ...parsed.modules[0], refer
 assert.equal(parsed.modules[1].references, undefined);
 assert.doesNotMatch(sanitizeDesignReferences(content, []), /"references"/, '无证据时删除所有引用');
 assert.doesNotMatch(sanitizeDesignReferences(content, [], true), /```powerbudget-schematic-action/, '明确依手册设计但无证据时拦截卡片');
+const fallbackPlan = JSON.parse(actionBlock);
+fallbackPlan.modules.splice(1);
+const fallbackModule = fallbackPlan.modules[0];
+delete fallbackModule.references;
+fallbackModule.nets = [{ name: 'GND', pins: ['core.2'] }];
+const pinMap = new Map([['C111', { name: 'TPS-A', pins: [{ number: '1', name: 'VCAP' }, { number: '2', name: 'GND' }] }]]);
+const fallbackBlock = () => `\`\`\`powerbudget-schematic-action\n${JSON.stringify(fallbackPlan)}\n\`\`\``;
+assert.match(sanitizeDesignReferences(fallbackBlock(), [], false, pinMap), /core\.2/);
+fallbackModule.nets[0].pins = ['core.9'];
+assert.doesNotMatch(sanitizeDesignReferences(fallbackBlock(), [], false, pinMap), /```powerbudget-schematic-action/);
 assert.doesNotMatch(sanitizeDesignReferences(content.replace('"source":"figure"', '"source":"text"'), evidence), /COUT 10/, '不能把图摘当正文');
 const noRefs = '```power-budget-schematic-action\n' + JSON.stringify({ format: 'power-budget-schematic-action', action: 'cores', coreChoices: [] }) + '\n```';
 assert.equal(sanitizeDesignReferences(noRefs, evidence), noRefs, '无 references 字段的块不改写');

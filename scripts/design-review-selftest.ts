@@ -34,6 +34,7 @@ const symbol = {
 		},
 	},
 	sys_Storage: {
+		getExtensionAllUserConfigs: () => Object.fromEntries(settings),
 		getExtensionUserConfig: (key: string) => {
 			reads.push(key);
 			return settings.get(key);

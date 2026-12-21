@@ -1,5 +1,6 @@
 import { adaptAiSkill, analyzeAiSkill, cancelAiChatGeneration, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiChatProgress, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 import { registerPowerBudgetExternalApi } from '../src/flow/external-api';
+import { AI_NODE_DESIGN_PROMPT } from '../src/flow/agent-prompt';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
@@ -183,6 +184,8 @@ assert(fullAccessSystem.includes('分析与绘电源树模式') && fullAccessSys
 assert(fullAccessSystem.includes('addComponent') && fullAccessSystem.includes('nodeId')
 	&& fullAccessSystem.includes('待检测') && fullAccessSystem.includes('PowerBudgetNodeId'),
 	'fullAccess prompt should explain addComponent nodeId binding and pending status');
+assert(AI_NODE_DESIGN_PROMPT.includes('未归属') && AI_NODE_DESIGN_PROMPT.includes('认领原图元') && AI_NODE_DESIGN_PROMPT.includes('不会重复放置'),
+	'node design prompt should explain adopting unowned existing parts instead of duplicating them');
 
 requests.length = 0;
 await chatWithAi({ messages: [{ role: 'user', content: '分析' }], context: { contextType: 'schematicFlow', flowchart: {}, schematic: {} } });

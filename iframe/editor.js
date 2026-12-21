@@ -206,6 +206,7 @@
 		mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
 		searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 		conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
+		modelConcurrency: 2,
 	};
 	let pbAiCapabilityDraft = { ...AI_DEFAULT_CAPABILITIES };
 	let pbAiConversation = [];
@@ -1856,13 +1857,14 @@
 		const locked = Boolean(pbPortOwner(node) || pbBindingOf(node).portOnly);
 		coreInput.disabled = supplierInput.disabled = locked;
 		document.querySelector('#pb-relink').disabled = locked;
-		document.querySelector('#pb-capture-circuit').disabled = Boolean(pbPortOwner(node));
+		document.querySelector('#pb-bind-circuit').disabled = Boolean(pbPortOwner(node));
 		const b = pbBindingOf(node);
 		const summary = document.querySelector('#pb-port-summary');
 		summary.textContent = [b.gndNet && `参考地 ${b.gndNet}`, b.returnNet && `输入回流 ${b.returnNet}`,
 			b.pairedNegativeId && `共用负极：${pbAiNodeTitle(pbNode(b.pairedNegativeId)) || b.pairedNegativeId} · 正 ${b.pinOut} / 负 ${b.pinGnd}`, b.designNotes].filter(Boolean).join('\n');
 		summary.hidden = !summary.textContent;
 		pbRenderNodeBindingStatus();
+		pbRenderDeviceInventory(node);
 	}
 
 	function pbBeginNodeInfoEdit() {
@@ -3009,6 +3011,25 @@
 		app.classList.toggle('no-grid', !checkbox.checked);
 		toolsMenu.hidden = true;
 	});
+	for (const id of ['tool-reset-window']) {
+		document.getElementById(id)?.addEventListener('click', async (event) => {
+			const button = event.currentTarget;
+			button.disabled = true;
+			toolsMenu.hidden = true;
+			try {
+				if (!await pbRequest('resetWindowPositions'))
+					throw new Error('EDA 未确认窗口位置变更');
+				pbSyncCollapsedState();
+				notify('已恢复展开和收起窗口的初始位置');
+			}
+			catch (error) {
+				notify(`复位失败：${error.message}`);
+			}
+			finally {
+				button.disabled = false;
+			}
+		});
+	}
 	document.addEventListener('click', (event) => {
 		if (!event.target.closest('#node-context-menu'))
 			hideContextMenu();
@@ -3081,6 +3102,7 @@
 				mcp: pbAiNormalizeMcpConfig(config?.mcp),
 				searchRoundLimits: pbAiNormalizeSearchRoundLimits(config?.searchRoundLimits),
 				conversationTimeLimitMinutes: pbAiNormalizeConversationTimeLimit(config?.conversationTimeLimitMinutes),
+				modelConcurrency: Number(config?.modelConcurrency) || 2,
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
@@ -3093,6 +3115,7 @@
 				mcp: { enabled: false, url: AI_DEFAULT_MCP_URL, hasToken: false },
 				searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 				conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
+				modelConcurrency: 2,
 			};
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
@@ -4072,6 +4095,7 @@
 		if (webSearchRoundsInput)
 			webSearchRoundsInput.value = searchRoundLimits.webAccess === null ? '' : String(searchRoundLimits.webAccess);
 		const conversationTimeLimitInput = document.querySelector('#ai-conversation-time-limit');
+		document.querySelector('#ai-model-concurrency').value = String(pbAiConfig.modelConcurrency || 2);
 		if (conversationTimeLimitInput) {
 			const minutes = pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes);
 			conversationTimeLimitInput.value = minutes === null ? '' : String(minutes);
@@ -4183,6 +4207,13 @@
 			webAccess: webSearchRounds.value,
 		};
 		const conversationTimeLimitMinutes = conversationTimeLimit.value;
+		const concurrencyInput = document.querySelector('#ai-model-concurrency');
+		if (!/^[1-8]$/.test(concurrencyInput.value)) {
+			pbAiConfigError('本地模型并发须为 1–8 的整数');
+			concurrencyInput.focus();
+			return;
+		}
+		const modelConcurrency = Number(concurrencyInput.value);
 		pbAiConfigSaving = true;
 		const submit = document.querySelector('#ai-config-form button[type="submit"]');
 		if (submit) {
@@ -4193,7 +4224,7 @@
 			const previousCapsKey = JSON.stringify(pbAiNormalizeCapabilities(pbAiConfig.capabilities));
 			const previousMcpEnabled = Boolean(pbAiConfig.mcp?.enabled);
 			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
-			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes });
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes, modelConcurrency });
 			const savedCapabilities = pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities);
 			const savedMcp = pbAiNormalizeMcpConfig(saved?.mcp ?? {
 				enabled: mcp.enabled,
@@ -4211,6 +4242,7 @@
 				mcp: savedMcp,
 				searchRoundLimits: savedSearchRoundLimits,
 				conversationTimeLimitMinutes: savedConversationTimeLimit,
+				modelConcurrency: Number(saved?.modelConcurrency) || modelConcurrency,
 			};
 			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
 			if (JSON.stringify(savedCapabilities) !== previousCapsKey || savedMcp.enabled !== previousMcpEnabled)
@@ -6404,7 +6436,7 @@
 		return { accepted, requests };
 	}
 
-	// 所有已选项先按型号和 C 编号精确核实。这里不调用原理图 API，也不制造已放置记录。
+	// 所有已选项按 C 编号精确核实并采用库名称。不调用原理图 API，不制造放置记录。
 	async function pbBindCoreChoices(batch, groundInputs, verify) {
 		const groups = new Map();
 		const cache = new Map();
@@ -6412,8 +6444,7 @@
 			const supplierId = pbNormalizeSupplierId(option.supplierId);
 			if (!cache.has(supplierId))
 				cache.set(supplierId, await pbRequest('search', { keyword: supplierId, limit: 30 }));
-			const matches = cache.get(supplierId).filter(d => d.libraryUuid && pbNormalizeSupplierId(d.supplierId) === supplierId
-				&& String(d.name).trim().toUpperCase() === option.name.trim().toUpperCase());
+			const matches = cache.get(supplierId).filter(d => d.libraryUuid && d.name && pbNormalizeSupplierId(d.supplierId) === supplierId);
 			if (matches.length !== 1)
 				throw new Error(`${label}：${option.name} / ${supplierId} 未匹配唯一库器件，请重新选型或跳过该项。`);
 			const group = groups.get(nodeId) || [];
@@ -6438,7 +6469,8 @@
 				saved.set(part.id, part);
 			}
 			if (primary) {
-				const changed = (binding.name && binding.name !== primary.name) || (binding.supplierId && pbNormalizeSupplierId(binding.supplierId) !== primary.supplierId);
+				const boundNumber = pbNormalizeSupplierId(binding.supplierId);
+				const changed = boundNumber ? boundNumber !== primary.supplierId : (binding.name && binding.name !== primary.name);
 				if (changed && binding.circuit?.primitiveIds?.length)
 					throw new Error(`${pbAiNodeTitle(node)} 已关联原理图，请先核对旧器件并解除关联再更换主件。`);
 				if (changed) {
@@ -6587,6 +6619,10 @@
 			const parts = phase === 'cores' ? m.parts.map(p => `${p.name} / ${p.supplierId}`).join('、') : `${PB_CIRCUIT_TEMPLATES[m.template]} · ${m.parts.find(p => p.role === 'primary')?.name || '缺主件'} 等 ${m.parts.length} 件、${m.nets.length} 个网络，划定区域`;
 			return `${node.title}：${parts}${ground ? `，参考地 ${ground}` : ''}`;
 		});
+		if (phase === 'circuit') {
+			await pbRequest('validateNodeCircuitPlan', { graph, phase, modules, selectedNodeIds: target?.focusIds });
+			verify();
+		}
 		const label = pbAiSchematicTargetLabel(context);
 		const confirmed = await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
 		if (!confirmed)
@@ -8596,6 +8632,7 @@
 		if (!generation)
 			return;
 		generation.finished = true;
+		generation.autoDatasheetRelease?.();
 		if (generation.pollTimer) {
 			window.clearTimeout(generation.pollTimer);
 			generation.pollTimer = 0;
@@ -8610,6 +8647,7 @@
 			return;
 		generation.finalized = true;
 		generation.finished = true;
+		generation.autoDatasheetRelease?.();
 		if (generation.pollTimer) {
 			window.clearTimeout(generation.pollTimer);
 			generation.pollTimer = 0;
@@ -8672,11 +8710,89 @@
 		const visible = pbAiProgressVisibleText(progress.content);
 		pending.textElement.textContent = visible || status || '正在生成…';
 		pending.textElement.classList.remove('ai-markdown');
+		if (pending.thinking?.details.open)
+			pending.thinking.reasoning.scrollTop = pending.thinking.reasoning.scrollHeight;
+		pbAiScrollToBottom();
+		if (!generation.scrollFrame) {
+			generation.scrollFrame = requestAnimationFrame(() => {
+				generation.scrollFrame = 0;
+				if (pbAiGeneration === generation && !generation.finished)
+					pbAiScrollToBottom();
+			});
+		}
+	}
+
+	async function pbAiPollAutoDatasheet(generation) {
+		const current = () => pbAiGeneration === generation && !generation.finished && !generation.stopRequested
+			&& generation.projectId === pbAiHistoryProjectId;
+		if (!current() || generation.autoDatasheetBusy || Date.now() < (generation.autoDatasheetNextPoll || 0))
+			return;
+		generation.autoDatasheetBusy = true;
+		generation.autoDatasheetNextPoll = Date.now() + 1000;
+		const scope = { requestId: generation.requestId, projectId: generation.projectId };
+		let deadlineTimer = 0;
+		try {
+			const job = await pbRequest('datasheet', { action: 'autoPeek', ...scope }, 5000);
+			if (!job || !current() || job.requestId !== scope.requestId || job.projectId !== scope.projectId
+				|| typeof job.ticket !== 'string' || typeof job.base64 !== 'string') {
+				return;
+			}
+			const finish = pages => pbRequest('datasheet', { action: 'autoComplete', ...scope, ticket: job.ticket, pages }, 60000);
+			let expired = false;
+			let reader;
+			let closing;
+			const release = () => {
+				expired = true;
+				if (reader)
+					return closing ||= reader.destroy().catch(() => {});
+			};
+			generation.autoDatasheetRelease = release;
+			deadlineTimer = window.setTimeout(release, Math.max(0, Math.min(55000, Number(job.ttlMs) || 0)));
+			let pages = [];
+			try {
+				const raw = atob(job.base64);
+				const bytes = new Uint8Array(raw.length);
+				for (let i = 0; i < raw.length; i++)
+					bytes[i] = raw.charCodeAt(i);
+				reader = await window.pbPdfReader.open(bytes);
+				let total = 0;
+				for (let page = 1; page <= reader.pageCount; page++) {
+					if (!current() || expired)
+						return;
+					const text = (await reader.text(page).catch(() => '')).slice(0, 65536);
+					total += text.length;
+					if (total > 8 * 1024 * 1024)
+						throw new Error('PDF 正文索引超过上限。');
+					pages.push(text);
+					if (page % 10 === 0)
+						await new Promise(resolve => window.setTimeout(resolve, 0));
+				}
+			}
+			catch {
+				pages = null;
+			}
+			finally {
+				// Closing a finished parser does not invalidate the completion ticket.
+				if (reader)
+					await (closing ||= reader.destroy().catch(() => {}));
+			}
+			if (current() && !expired)
+				await finish(pages);
+		}
+		catch {
+			// The host expires the request; no automatic retry or permission changes.
+		}
+		finally {
+			window.clearTimeout(deadlineTimer);
+			generation.autoDatasheetRelease = null;
+			generation.autoDatasheetBusy = false;
+		}
 	}
 
 	async function pbAiPollGeneration(generation) {
 		if (!generation || generation.finished || pbAiGeneration !== generation)
 			return;
+		void pbAiPollAutoDatasheet(generation);
 		try {
 			const progress = await pbRequest('aiChatProgress', { requestId: generation.requestId }, 10000);
 			if (generation.finished || pbAiGeneration !== generation)
@@ -8706,6 +8822,7 @@
 		if (generation.finished || generation.stopRequested)
 			return;
 		generation.stopRequested = true;
+		generation.autoDatasheetRelease?.();
 		pbAiStopPending = false;
 		pbAiSyncStopUi();
 		if (generation.pending?.thinking)
@@ -8734,6 +8851,7 @@
 		const pending = pbAiAppendAssistantMessage('正在准备上下文…', { pending: true });
 		const generation = {
 			requestId: pbAiNewRequestId(),
+			projectId,
 			startedAt: Date.now(),
 			stopRequested: false,
 			finished: false,
@@ -11562,12 +11680,43 @@
 			}
 		}
 		else {
-			info.textContent = '未关联：在原理图里选中一段电路或矩形框后点「读取 EDA 当前选区」';
+			info.textContent = '未关联：点击「绑定」收起小窗，再到当前原理图点选或框选器件。';
 		}
 		if (circuit?.designReferences && circuit.projectId === pbContext?.projectId)
 			pbShowDesignReferences(info, pbAiDesignReferences({ parts: circuit.moduleParts, references: circuit.designReferences }));
 		pbRenderCircuitPreview(circuit);
 		pbRenderNodeBindingStatus();
+		pbRenderDeviceInventory(node);
+	}
+
+	function pbRenderDeviceInventory(node) {
+		const list = document.querySelector('#pb-all-devices');
+		const codes = document.querySelector('#pb-all-suppliers');
+		const owner = pbPortOwner(node) || node;
+		const core = pbNodeCoreParts(owner);
+		const circuit = pbBindingOf(owner).circuit;
+		const coreCodes = new Set(core.map(p => pbNormalizeSupplierId(p.supplierId)).filter(Boolean));
+		const key = p => String(p.supplierId || '').trim().toUpperCase();
+		const rows = [...new Map([...(circuit?.moduleParts || []), ...(circuit?.selectedDevices || [])]
+			.filter(p => p?.name && key(p)).map(p => [p.primitiveId || `${p.designator}|${p.name}|${key(p)}`, p])).values()];
+		rows.sort((a, b) => Number(coreCodes.has(key(b))) - Number(coreCodes.has(key(a))) || String(a.designator || '').localeCompare(String(b.designator || ''), undefined, { numeric: true }));
+		list.replaceChildren();
+		codes.replaceChildren();
+		if (!rows.length)
+			list.textContent = '暂无同时包含型号和供应商编号的关联器件';
+		for (const row of rows) {
+			const line = document.createElement('div');
+			line.setAttribute('role', 'listitem');
+			line.textContent = [row.designator, row.name, row.supplierId].filter(Boolean).join(' · ');
+			list.append(line);
+		}
+		for (const code of new Set([...coreCodes, ...rows.map(key)])) {
+			const tag = document.createElement(coreCodes.has(code) ? 'strong' : 'span');
+			tag.textContent = code;
+			codes.append(tag);
+		}
+		if (!codes.childElementCount)
+			codes.textContent = '—';
 	}
 
 	function pbCircuitSummary(circuit) {
@@ -11711,32 +11860,107 @@
 
 	/* ---------- 关联电路 ---------- */
 
-	async function pbCaptureCircuit() {
-		const node = pbNode(pbSelectedId);
-		if (!node) {
-			notify('先在画布上选择一个节点');
+	let pbTargetBind = null;
+	const pbSelectionPage = s => JSON.stringify([s.projectId, s.schematicUuid, s.pageUuid]);
+	const pbSelectionKey = s => JSON.stringify([...new Set(s.primitiveIds)].sort());
+
+	async function pbFinishTargetBind(session, message, restore = true) {
+		if (pbTargetBind !== session)
 			return;
-		}
+		pbTargetBind = null;
+		clearTimeout(session.timer);
+		document.querySelector('#pb-abort-target-bind').hidden = true;
 		try {
-			const selection = await pbRequest('captureSelection');
-			if (!selection || !selection.count) {
-				notify('请先在原理图里选中一段电路');
-				pbLog('读取选区为空：先在原理图框选，再回来绑定');
+			if (restore && await pbRequest('restoreWindow', { rect: pbCurrentRect() }) === false)
+				throw new Error('窗口未响应，请点「展开」');
+			window.setTimeout(pbSyncCollapsedState, 150);
+		}
+		catch (error) { pbSetCollapsedMessage(error.message); }
+		if (message)
+			notify(message);
+	}
+
+	async function pbListenTargetBind(session, manual = false) {
+		if (pbTargetBind !== session || session.reading)
+			return;
+		session.reading = true;
+		clearTimeout(session.timer);
+		try {
+			if (Date.now() >= session.expires || activeDocument !== session.doc || !session.node.isConnected)
+				return await pbFinishTargetBind(session, '绑定已取消：等待超时或目标节点已变化。');
+			const state = await pbRequest('readSelectionState', {}, 3000);
+			if (pbTargetBind !== session)
 				return;
+			if (pbSelectionPage(state) !== session.page)
+				return await pbFinishTargetBind(session, '图页已切换，未绑定。请在目标图页重新操作。');
+			const key = pbSelectionKey(state);
+			if (key !== session.last) {
+				session.last = key;
+				session.stableSince = Date.now();
+				if (key !== session.initial)
+					session.changed = true;
 			}
-			const guard = pbEnsureBoardForCircuit(selection);
-			if (!guard.ok) {
-				notify(guard.message);
-				pbLog(guard.message);
-				return;
+			if (state.primitiveIds.length && (manual || (session.changed && Date.now() - session.stableSince >= 450 && session.skipped !== key))) {
+				const selection = await pbRequest('captureSelection', {}, 5000);
+				if (pbTargetBind !== session || activeDocument !== session.doc || !session.node.isConnected)
+					return;
+				if (pbSelectionPage(selection) !== session.page || pbSelectionKey(selection) !== key)
+					return;
+				if (!selection.selectedPartCount) {
+					session.skipped = key;
+					pbSetCollapsedMessage('请点选或框选器件');
+					return;
+				}
+				const guard = pbEnsureBoardForCircuit(selection);
+				if (!guard.ok)
+					return await pbFinishTargetBind(session, guard.message);
+				snapshot();
+				pbSetBinding(session.node, { ...pbBindingOf(session.node), circuit: selection });
+				updateSelection(session.node);
+				await pbFinishTargetBind(session, `已绑定 ${selection.selectedPartCount} 个器件，识别 ${selection.selectedDevices?.length || 0} 条型号与编号。`);
 			}
-			pbSetBinding(node, { ...pbBindingOf(node), circuit: selection });
-			pbRenderBindingFields();
-			pbLog(`已关联电路：${pbCircuitSummary(selection)}`);
+			else if (manual) {
+				pbSetCollapsedMessage('当前没有选中器件');
+			}
 		}
 		catch (error) {
-			pbLog(`读取选区失败：${error.message}`);
-			notify(`读取选区失败：${error.message}`);
+			if (/选区或图页已变化/.test(error.message))
+				session.stableSince = Date.now();
+			else
+				await pbFinishTargetBind(session, `绑定已取消：${error.message}`);
+		}
+		finally {
+			session.reading = false;
+			if (pbTargetBind === session)
+				session.timer = setTimeout(() => void pbListenTargetBind(session), 230);
+		}
+	}
+
+	async function pbStartTargetBind() {
+		const node = pbNode(selectedNodeId);
+		if (!node || selectedNodeIds.size !== 1 || pbPortOwner(node) || pbTargetBind || pbPickCircuit || pbBusy || pbAiBusy)
+			return notify('请单独选择一个可绑定节点，并结束其他操作。');
+		const doc = activeDocument;
+		const original = pbBindingOf(node).circuit;
+		try {
+			if (original?.primitiveIds?.length && !await pbConfirmAction('将替换节点原有的关联及检查记录，不删除或修改原理图器件。', '重新绑定', '继续', '取消'))
+				return;
+			const state = await pbRequest('readSelectionState', {}, 5000);
+			if (activeDocument !== doc || pbNode(selectedNodeId) !== node || pbTargetBind || !state?.pageUuid || pbBindingOf(node).circuit?.capturedAt !== original?.capturedAt)
+				return;
+			const session = { node, doc, page: pbSelectionPage(state), initial: pbSelectionKey(state), last: pbSelectionKey(state), expires: Date.now() + 60000 };
+			pbTargetBind = session;
+			pbPrepareCollapsed('点选或框选原理图器件');
+			document.querySelector('#pb-abort-target-bind').hidden = false;
+			if (!await pbRequest('collapseWindow', { width: window.innerWidth, height: window.innerHeight, rect: pbCurrentRect() }))
+				return await pbFinishTargetBind(session, '小窗未能收起，绑定已取消。', false);
+			void pbListenTargetBind(session);
+		}
+		catch (error) {
+			if (pbTargetBind?.node === node)
+				await pbFinishTargetBind(pbTargetBind, error.message);
+			else
+				notify(`无法监听选区：${error.message}`);
 		}
 	}
 
@@ -12063,7 +12287,7 @@
 	}
 
 	async function pbPollPendingBind() {
-		if (pbPickCircuit)
+		if (pbPickCircuit || pbTargetBind)
 			return;
 		try {
 			const pending = await pbRequest('takePendingBind');
@@ -13788,11 +14012,10 @@
 	document.querySelector('#pb-relink').addEventListener('click', () => void pbNodeSetup(true));
 	for (const id of ['pb-node-close', 'pb-node-cancel'])
 		document.getElementById(id).onclick = () => document.querySelector('#pb-node-dialog').close();
-	document.querySelector('#pb-capture-circuit')?.addEventListener('click', pbCaptureCircuit);
+	document.querySelector('#pb-bind-circuit')?.addEventListener('click', pbStartTargetBind);
 	document.querySelector('#pb-check-circuit').addEventListener('click', () => void pbOpenCheckReport(pbNode(pbSelectedId), true));
 	document.querySelector('#pb-view-check').addEventListener('click', () => void pbOpenCheckReport(pbNode(pbSelectedId), false));
 	document.querySelector('#pb-close-check').addEventListener('click', () => document.querySelector('#pb-check-dialog').close());
-	document.querySelector('#pb-focus-circuit')?.addEventListener('click', pbFocusCircuit);
 	document.querySelector('#pb-clear-circuit')?.addEventListener('click', pbClearCircuit);
 	document.querySelector('#eda-search-button')?.addEventListener('click', pbSearch);
 	pbSearchInput?.addEventListener('keydown', (event) => {
@@ -14137,6 +14360,8 @@
 	}
 
 	document.querySelector('#pb-bind-selection')?.addEventListener('click', async () => {
+		if (pbTargetBind)
+			return pbListenTargetBind(pbTargetBind, true);
 		try {
 			const selection = await pbRequest('captureSelection');
 			if (!selection?.count)
@@ -14149,7 +14374,10 @@
 			notify(`读取选区失败：${error.message}`);
 		}
 	});
+	document.querySelector('#pb-abort-target-bind').onclick = () => pbTargetBind && void pbFinishTargetBind(pbTargetBind, '已取消绑定');
 	document.querySelector('#pb-expand')?.addEventListener('click', async () => {
+		if (pbTargetBind)
+			return pbFinishTargetBind(pbTargetBind, '已展开，未保存新的绑定');
 		try {
 			const restored = await pbRequest('restoreWindow', { rect: pbCurrentRect() });
 			window.setTimeout(pbSyncCollapsedState, 150);

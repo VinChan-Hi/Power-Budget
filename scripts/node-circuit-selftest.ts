@@ -22,13 +22,17 @@ const wires: any[] = [];
 const frames: any[] = [];
 let failWire = 1;
 let settled = true;
+let librarySummaryMissing = false;
 const ok = (value: any) => ({ ok: true, value });
 const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primitiveId, getState_ComponentType: () => 'part',
 	getState_Designator: () => data.designator, getState_OtherProperty: () => data.properties, getState_Net: () => data.net, getState_Line: () => data.line });
 (globalThis as any).eda = {
 	dmt_Project: { getCurrentProjectInfo: () => ({ uuid: 'project', data: [{ itemType: 'Schematic', uuid: 's', name: 'S', page: [{ uuid: 'p', name: 'P' }] }] }) },
 	dmt_Schematic: { getCurrentSchematicPageInfo: () => ({ uuid: 'p', titleBlockData: { Width: 1600, Height: 1100 } }) },
-	lib_Device: { search: (id: string) => [primary, cap].filter(p => p.supplierId === id).map(p => ({ ...p, libraryUuid: 'lib', symbol: { uuid: 'sym', libraryUuid: 'lib' } })) },
+	lib_Device: {
+		search: (id: string) => [primary, cap].filter(p => p.supplierId === id && !(librarySummaryMissing && p === primary)).map(p => ({ ...p, uuid: p.id, libraryUuid: 'lib', ...(librarySummaryMissing ? {} : { symbol: { uuid: 'sym', libraryUuid: 'lib' } }) })),
+		get: (uuid: string, libraryUuid: string) => ({ uuid, libraryUuid, association: { symbol: { uuid: 'sym', libraryUuid: 'lib' } } }),
+	},
 	lib_Symbol: { getGeometry: () => ({ bodyBBox: body, fullBBox: { ...body, minX: -20, minY: -20 }, pins, textAnchors: [] }) },
 	sch_PrimitiveComponent: { getAll: () => parts },
 	sch_PrimitiveRectangle: { getAll: () => frames },
@@ -84,7 +88,9 @@ assert(a.circuit.bbox.maxX < 1600 && a.circuit.bbox.maxY < 1100, 'prefer the tit
 assert.equal(frames.length, 0, 'cores reserve expandable virtual space');
 assert.equal(parts[0].properties.PowerBudgetNodeId, 'reg');
 graph.nodes[0].binding = { primitiveId: a.parts[0].primitiveId, circuit: a.circuit };
-const b = await run(full);
+librarySummaryMissing = true; // U3 不依赖库搜索，新增电容从详情补齐符号
+const b = await run({ ...full, parts: [{ ...primary, name: '主件显示别名' }, { ...cap, name: '电容显示别名' }] });
+librarySummaryMissing = false;
 assert.match(b.warnings.join(), /wire failed/);
 const partial = b.modules[0];
 assert.equal(partial.complete, false);
@@ -99,6 +105,7 @@ assert.deepEqual(partial.circuit.expectedParts, [primary, cap].map(({ id, name, 
 assert.deepEqual(partial.circuit.routing, { direct: 1, stubs: 0, reused: 0 });
 assert(parts[1].x < parts[0].x, 'input capacitor left of core');
 assert.equal(partial.parts.length, 2);
+assert.deepEqual(partial.parts.map(p => p.name), ['LDO', 'CAP']);
 assert.equal(partial.circuit.primitiveIds.length, 4);
 assert(!parts[1].properties.PowerBudgetNodeId && parts[1].properties.PowerBudgetPartId === 'cin');
 assert.equal(partial.circuit.frames?.[0].y, frames[0].y + frames[0].height);
@@ -275,6 +282,58 @@ battery.nodes[2].binding!.circuit = receiver.circuit;
 const pairCounts = [parts.length, wires.length, frames.length];
 assert((await runBattery()).modules.every(m => m.complete));
 assert.deepEqual([parts.length, wires.length, frames.length], pairCounts);
+
+// A dual symbol may require unit B while the library default displays A.
+parts.length = wires.length = frames.length = 0;
+const edaApi = (globalThis as any).eda;
+const originalSearch = edaApi.lib_Device.search;
+const originalGet = edaApi.lib_Device.get;
+const originalGeometry = edaApi.lib_Symbol.getGeometry;
+const originalPinGeometry = edaApi.sch_SourcePin.getGeometry;
+const originalComponentGet = edaApi.sch_SourcePrimitiveComponent.get;
+const dualParts = (unit: string) => pins.map((p, index) => ({ ...p, pinNumber: String(index + (unit === 'B' ? 5 : 1)) }));
+edaApi.lib_Device.search = (id: string) => id === 'C999' ? [{ name: 'OPA2320AID', uuid: 'dual', libraryUuid: 'lib', supplierId: id, symbol: { uuid: 'dual-symbol', libraryUuid: 'lib' } }] : originalSearch(id);
+edaApi.lib_Device.get = (uuid: string, lib: string) => uuid === 'dual' ? { uuid, libraryUuid: lib, subPartNames: ['A', 'B'] } : originalGet(uuid, lib);
+edaApi.lib_Symbol.getGeometry = (id: string, lib: string, unit = 'A') => id === 'dual-symbol'
+	? { ...originalGeometry(), subPartName: unit, pins: dualParts(unit) }
+	: originalGeometry(id, lib);
+edaApi.sch_SourcePin.getGeometry = ({ primitiveId }: any) => {
+	const item = parts.find(p => p.primitiveId === primitiveId);
+	const real = originalPinGeometry({ primitiveId });
+	if (!item?.subPartName)
+		return real;
+	const visible = real.value.map((p: any, i: number) => ({ ...p, pinNumber: dualParts(item.subPartName)[i].pinNumber }));
+	// Source sometimes reports all package pins, including pins outside this unit's bounds.
+	const otherUnit = dualParts(item.subPartName === 'A' ? 'B' : 'A');
+	return ok([...visible, ...otherUnit.map(p => ({ ...p, x: p.x + item.x + 900, y: p.y + item.y + 900 }))]);
+};
+// Some hosts provide the unit on the canvas object but omit it from Source get.
+edaApi.sch_SourcePrimitiveComponent.get = (query: any) => {
+	const result = originalComponentGet(query);
+	const p = result.value;
+	if (!p?.subPartName)
+		return result;
+	p.getState_SubPartName = () => p.subPartName;
+	return ok({ ...p, subPartName: undefined });
+};
+graph.nodes.forEach(n => { delete n.binding; });
+const dual = { ...full, parts: [{ ...primary, name: 'OPA2320AID', supplierId: 'C999' }, cap], nets: [
+	{ name: 'FB', kind: 'local' as const, pins: ['core.5', 'cin.1'] }, { name: 'GND', kind: 'ground' as const, pins: ['core.6', 'cin.2'] },
+] };
+await assert.rejects(run({ ...dual, nets: [dual.nets[0], { ...dual.nets[1], pins: ['core.2', 'cin.2'] }] }), /无法唯一确定/);
+assert.equal(parts.length, 0);
+const dualResult = (await run(dual)).modules[0];
+assert(dualResult.complete);
+assert.equal(dualResult.parts.find(p => p.id === 'core')?.subPartName, 'B');
+assert.equal(parts.find(p => p.name === 'OPA2320AID').subPartName, 'B');
+assert.equal(parts.find(p => p.name === 'CAP').subPartName, undefined);
+graph.nodes[0].binding = { primitiveId: dualResult.parts[0].primitiveId, circuit: dualResult.circuit };
+const dualCounts = [parts.length, wires.length, frames.length];
+await assert.rejects(run({ ...dual, parts: [{ ...dual.parts[0], subPartName: 'B' }, cap, { ...dual.parts[0], id: 'amplifier-a', role: 'support', subPartName: 'A' }] }), /不会另放一颗/);
+assert.deepEqual([parts.length, wires.length, frames.length], dualCounts);
+await assert.rejects(run({ ...dual, nets: [{ ...dual.nets[0], pins: ['core.1', 'cin.1'] }, dual.nets[1]] }), /不含方案的全部引脚/);
+assert((await run(dual)).modules[0].complete);
+assert.deepEqual([parts.length, wires.length, frames.length], dualCounts, 'continue without duplicating the unit');
 
 const geometry = { minX: -100, maxX: 100, minY: -100, maxY: 100 };
 const bad = reviewDrawing({ frame: geometry, sheet: geometry, reused: 0, parts: [{ id: 'a', box: body }, { id: 'b', box: body }],

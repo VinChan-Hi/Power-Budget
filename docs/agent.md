@@ -38,7 +38,7 @@
 {"format":"power-budget-schematic-action","version":1,"action":"cores","coreChoices":[{"nodeId":"mcu","id":"core","label":"主控","options":[{"name":"真实库名","supplierId":"C编号","prefix":"U","reason":"规格、封装、取舍"}]}]}
 ```
 
-**补绘**：同一动作块使用 `action: "circuit"` 和 `modules`。每个模块含 `nodeId`、`parts`、`nets`。器件用 `id/name/supplierId/role/prefix`，唯一 `primary` 与其余 `support`。使用 `searchDevices` 核准型号，`devicePins({supplierId})` 核对实际引脚名和编号，复用已放实例 ID。网络 `{kind,name,pins:["core.1","cin.1"]}`：`power` 严格复用电源轨；`ground` 用已确认的地；`signal` 使用接口 `netPrefix` 加 `_SCL` 等具体线名并与对端一致；`local` 至少两端，按节点与图页自动隔离。不要用坐标，也不要按协议名直接短接。参数不确定先问，不能臆测引脚、器件值或代替用户确认。
+**补绘**：同一动作块使用 `action: "circuit"` 和 `modules`。每个模块含 `nodeId`、`parts`、`nets`。器件用 `id/name/supplierId/role/prefix`，唯一 `primary` 与其余 `support`。使用 `searchDevices` 核准型号，`devicePins({supplierId})` 核对实际引脚名和编号，复用已放实例 ID。0.15.17 起单部件库符号即使 `subPartNames` 为 `["<型号>.1"]` 也返回 `pins`（不再是 `units` 或错误）；`deviceInfo` / `devicePins` 含 `libraryUuid`、`symbolUuid`、`symbolLibraryUuid`。补绘可认领当前页没有 PowerBudget 归属但供应商编号唯一匹配的旧外围件，方案 parts 应把它们一并列出，不要重复放置。网络 `{kind,name,pins:["core.1","cin.1"]}`：`power` 严格复用电源轨；`ground` 用已确认的地；`signal` 使用接口 `netPrefix` 加 `_SCL` 等具体线名并与对端一致；`local` 至少两端，按节点与图页自动隔离。不要用坐标，也不要按协议名直接短接。参数不确定先问，不能臆测引脚、器件值或代替用户确认。
 
 **执行边界**：`applyNodeCircuits` 只接收当前工程、当前页、完全权限下确认的方案。每批最多 40 个模块，每个模块最多 80 件。放置使用单部件库几何和实际引脚；预留空间后补绘时创建真实矩形框，用 `moduleParts/moduleNets` 保留关联及已写端点。对已加载页查重，无法保证未加载图页没有重名位号。空间不足、未决端口、重绑手工区域或既有网络冲突时停止；不自动删旧图元、不覆盖用户布线。图框和已接线的恢复依赖保存的工程关联数据。写入完成不代表已通过网表或 DRC 验证。
 

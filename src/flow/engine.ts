@@ -12,6 +12,7 @@
  * - 器件自定义属性可通过 properties 写入，并能在 getState_OtherProperty() 读回。
  */
 import type {
+	BoundSchematicDevice,
 	DeviceSummary,
 	FlowBinding,
 	FlowCircuitBinding,
@@ -37,6 +38,8 @@ import type {
 	SchematicSnapshotWire,
 } from './types';
 import { parsePinNets } from './circuit-check';
+import { publicHttps } from './datasheet-network';
+import { verifyNativePackage } from './multipart';
 import { PROP, ROLE_LABEL } from './types';
 
 const E = () => eda as any;
@@ -262,19 +265,108 @@ export async function searchDevices(keyword: string, limit = 20): Promise<Device
 	const key = (keyword || '').trim();
 	if (!key)
 		return [];
-	const list = unwrap<any[]>(await E().lib_Device.search(key, undefined, undefined, undefined, limit, 1)) || [];
-	return list.map(item => ({
+	const lib = E().lib_Device;
+	const exactId = /^C\d+$/i.test(key) ? key.toUpperCase() : '';
+	const normalize = (list: any[]) => list.map(item => ({
 		name: item.name,
 		uuid: item.uuid,
-		libraryUuid: item.libraryUuid,
+		libraryUuid: item.libraryUuid || item.symbol?.libraryUuid || '',
 		symbolUuid: item.symbol?.uuid ?? item.symbolUuid,
-		symbolLibraryUuid: item.symbol?.libraryUuid ?? item.libraryUuid,
+		symbolLibraryUuid: item.symbol?.libraryUuid || item.libraryUuid || '',
 		symbolName: item.symbol?.name ?? item.symbolName ?? item.name,
-		supplierId: item.supplierId,
-		manufacturer: item.manufacturer,
+		supplierId: String(item.otherProperty?.['Supplier Part'] || item.supplierId || '').trim() || undefined,
+		manufacturer: item.otherProperty?.Manufacturer || item.manufacturer,
 		description: item.description,
 		footprintName: item.footprint?.name ?? item.footprintName,
+		...libraryDatasheetFields(item.otherProperty),
 	}));
+	if (exactId && typeof lib.searchByProperties === 'function') {
+		try {
+			const exact = normalize(unwrap<any[]>(await lib.searchByProperties({ supplierId: exactId }, undefined, undefined, undefined, limit, 1)) || []);
+			const matching = exact.filter(item => item.supplierId?.toUpperCase() === exactId);
+			const hydrated: DeviceSummary[] = [];
+			for (const item of matching) {
+				if (item.libraryUuid) {
+					hydrated.push(item);
+					continue;
+				}
+				// searchByProperties 是精确命中，但结果通常不带 libraryUuid/symbol.libraryUuid；
+				// 用同 uuid 的 lib.get 补齐，避免退化为关键词搜索而漏掉精确 C 编号。
+				try {
+					const detail = unwrap<any>(await lib.get(item.uuid));
+					if (!detail || detail.uuid !== item.uuid || !detail.libraryUuid)
+						continue;
+					const symbol = detail.association?.symbol;
+					const extra = libraryDatasheetFields(detail.property?.otherProperty, detail.property);
+					hydrated.push({
+						...item,
+						libraryUuid: detail.libraryUuid,
+						symbolUuid: symbol?.uuid || item.symbolUuid,
+						symbolLibraryUuid: symbol?.libraryUuid || detail.libraryUuid,
+						symbolName: symbol?.name || item.symbolName,
+						supplierId: item.supplierId || String(detail.property?.supplierId || detail.property?.otherProperty?.['Supplier Part'] || '').trim() || undefined,
+						manufacturer: item.manufacturer || detail.property?.manufacturer || detail.property?.otherProperty?.Manufacturer,
+						description: item.description || detail.description,
+						footprintName: item.footprintName || detail.association?.footprint?.name,
+						...extra,
+						...(item.datasheetLinks ? { datasheetLinks: item.datasheetLinks } : {}),
+					});
+				}
+				catch { /* 该条无法补齐时跳过，仍由下方常规搜索兜底。 */ }
+			}
+			if (hydrated.some(item => item.name && item.libraryUuid))
+				return hydrated;
+		}
+		catch { /* 精确查询不可用时用常规搜索，结果仍严格按 C 编号过滤。 */ }
+	}
+	const list = normalize(unwrap<any[]>(await lib.search(key, undefined, undefined, undefined, limit, 1)) || []);
+	return exactId ? list.filter(item => item.supplierId?.toUpperCase() === exactId) : list;
+}
+
+function libraryDatasheetFields(...fields: unknown[]): { datasheetLinks?: string[] } {
+	const urls = new Set<string>();
+	for (const field of fields) {
+		if (!field || typeof field !== 'object')
+			continue;
+		for (const [label, value] of Object.entries(field)) {
+			if (typeof value !== 'string' || !/^(?:data[\s_-]*sheet(?:[\s_-]*(?:url|link))?|pdf|数据手册(?:链接)?|规格书(?:链接)?|技术文档)$/i.test(label.trim()))
+				continue;
+			for (const url of value.slice(0, 4096).match(/https:\/\/[^\s"'<>\])]+/gi) || []) {
+				try {
+					urls.add(publicHttps(url).href);
+				}
+				catch { /* 非公网 HTTPS 属性不作为资料候选。 */ }
+				if (urls.size >= 4)
+					return { datasheetLinks: [...urls] };
+			}
+		}
+	}
+	return urls.size ? { datasheetLinks: [...urls] } : {};
+}
+
+/** 详情链接只是线索，不下载、不自动授权、也不是手册正文。 */
+export async function readLibraryDatasheetLinks(device: DeviceSummary): Promise<{ links: string[]; detailStatus: string; subPartNames?: string[]; symbol?: { uuid: string; libraryUuid: string } }> {
+	const lib = E().lib_Device;
+	if (typeof lib.get !== 'function' || !device.uuid)
+		return { links: device.datasheetLinks || [], detailStatus: 'unavailable' };
+	try {
+		const detail = unwrap<any>(device.libraryUuid ? await lib.get(device.uuid, device.libraryUuid) : await lib.get(device.uuid));
+		if (detail?.uuid !== device.uuid || (device.libraryUuid && detail?.libraryUuid !== device.libraryUuid))
+			return { links: device.datasheetLinks || [], detailStatus: 'identity-unverified' };
+		const id = detail.property?.otherProperty?.['Supplier Part'] || detail.property?.supplierId;
+		if (id && String(id).trim().toUpperCase() !== device.supplierId?.toUpperCase())
+			return { links: device.datasheetLinks || [], detailStatus: 'identity-unverified' };
+		const extra = libraryDatasheetFields(detail.property?.otherProperty, detail.property);
+		const symbol = detail.association?.symbol;
+		const subPartNames = Array.isArray(detail.subPartNames) && detail.subPartNames.length <= 16
+			&& detail.subPartNames.every((n: unknown) => typeof n === 'string' && n.trim() && n.length <= 64)
+			? [...new Set<string>(detail.subPartNames)]
+			: undefined;
+		return { links: [...new Set([...(device.datasheetLinks || []), ...(extra.datasheetLinks || [])])].slice(0, 4), detailStatus: 'checked', subPartNames, ...(typeof symbol?.uuid === 'string' && typeof symbol?.libraryUuid === 'string' ? { symbol: { uuid: symbol.uuid, libraryUuid: symbol.libraryUuid } } : {}) };
+	}
+	catch {
+		return { links: device.datasheetLinks || [], detailStatus: 'unavailable' };
+	}
 }
 
 /** 读取工艺属性（兼容 getState_OtherProperty 与直接字段） */
@@ -1425,6 +1517,8 @@ export interface CircuitBBox {
 
 /** 原理图选区快照，用于把流程图节点绑定到一段电路 */
 export interface CircuitSelection {
+	selectedDevices?: BoundSchematicDevice[];
+	selectedPartCount?: number;
 	primitiveIds: string[];
 	designators: string[];
 	/** 选区里包含的矩形框，用于定位与区域截图 */
@@ -1444,20 +1538,130 @@ export interface CircuitSelection {
 	capturedAt: string;
 }
 
-/** 读取原理图当前选区（器件位号 + 矩形框 + 包围盒） */
-export async function captureSelection(): Promise<CircuitSelection> {
+async function selectionContext() {
 	const info = await E().dmt_Project.getCurrentProjectInfo();
 	if (!info)
 		throw new Error('请先在嘉立创 EDA 专业版中打开一个工程');
 	const context = await getActiveSchematicContext(info);
 	if (!context)
 		throw new Error('当前激活的不是原理图图页，请先切换到要绑定的原理图并选中电路');
+	return context;
+}
+
+function schematicDevice(p: any): BoundSchematicDevice | undefined {
+	if (p.getState_ComponentType?.() && p.getState_ComponentType() !== 'part')
+		return undefined;
+	const props = p.getState_OtherProperty?.() || {};
+	const clean = (v: unknown) => typeof v === 'string' ? v.trim().slice(0, 240) : '';
+	const primitiveId = clean(p.getState_PrimitiveId?.());
+	const name = clean(props['Manufacturer Part']) || clean(p.getState_Component?.()?.name) || clean(p.getState_Name?.());
+	const supplierId = clean(p.getState_SupplierId?.()) || clean(props['Supplier Part']) || clean(props[PROP.supplierId]);
+	if (primitiveId && name && supplierId)
+		return { primitiveId, name, supplierId, designator: clean(p.getState_Designator?.()) };
+	return undefined;
+}
+
+export async function readSelectionState() {
+	const { projectId, schematicUuid, pageUuid } = await selectionContext();
+	const primitiveIds: string[] = await E().sch_SelectControl.getAllSelectedPrimitives_PrimitiveId() ?? [];
+	return { projectId, schematicUuid, pageUuid, primitiveIds: [...new Set(primitiveIds)].sort() };
+}
+
+/** 一次读取当前激活图页的真实器件，不切页、不写入。返回无坐标的核对结果供 Agent。 */
+export async function verifyActiveBoundDevices(projectId: string, nodes: FlowNode[]) {
+	const scope = await selectionContext();
+	if (!projectId || scope.projectId !== projectId)
+		return [];
+	const applicable = nodes.filter(n => n.binding?.circuit?.projectId === projectId && n.binding.circuit.schematicUuid === scope.schematicUuid && n.binding.circuit.pageUuid === scope.pageUuid).slice(0, 100);
+	if (!applicable.length)
+		return [];
+	const parts: any[] = await E().sch_PrimitiveComponent.getAll('part', false);
+	if (!Array.isArray(parts))
+		return [];
+	const known = new Map(parts.map(p => [p.getState_PrimitiveId(), p]));
+	const latest = await selectionContext();
+	if (latest.projectId !== projectId || latest.schematicUuid !== scope.schematicUuid || latest.pageUuid !== scope.pageUuid)
+		return [];
+	return applicable.map((n) => {
+		const c = n.binding!.circuit!;
+		const expected = [...new Set([...(c.selectedDevices ?? []), ...(c.moduleParts ?? [])].map(p => p.primitiveId))];
+		const devices = [...new Set(c.primitiveIds)].flatMap((id) => {
+			const p = known.get(id);
+			const value = p && schematicDevice(p);
+			return value ? [{ name: value.name, supplierId: value.supplierId, designator: value.designator }] : [];
+		});
+		return { nodeId: n.id, schematicName: scope.schematicName, pageName: scope.pageName, devices, missingRecordedDevices: expected.filter(id => !known.has(id)).length };
+	});
+}
+
+/** 仅核对传入节点在当前图页已经绑定的实际器件，不按相似位号或型号猜实例。 */
+export async function readActiveBoundPins(projectId: string, nodes: FlowNode[], supplierId: string, designator?: string) {
+	const scope = await selectionContext();
+	if (!projectId || scope.projectId !== projectId)
+		return undefined;
+	const ids = new Set(nodes.flatMap((n) => {
+		const c = n.binding?.circuit;
+		return c?.projectId === projectId && c.schematicUuid === scope.schematicUuid && c.pageUuid === scope.pageUuid ? c.primitiveIds : [];
+	}));
+	if (!ids.size)
+		return undefined;
+	const components: any[] = await E().sch_PrimitiveComponent.getAll('part', false);
+	const matches = components.map(schematicDevice).filter((p): p is BoundSchematicDevice => Boolean(p && ids.has(p.primitiveId)
+		&& p.supplierId.toUpperCase() === supplierId && (!designator || p.designator.toUpperCase() === designator.toUpperCase())));
+	const refs = [...new Set(matches.map(p => p.designator))];
+	if (refs.length === 1 && refs[0]) {
+		const siblings = components.filter(p => p.getState_Designator?.() === refs[0]);
+		if (siblings.length > 1 && await verifyNativePackage(E(), siblings)) {
+			const units = await Promise.all(siblings.map(async p => ({
+				subPartName: p.getState_SubPartName(),
+				pins: (await p.getAllPins()).map((pin: any) => ({ number: String(pin.getState_PinNumber()), name: String(pin.getState_PinName() || '') })),
+			})));
+			const latest = await selectionContext();
+			if (latest.projectId !== projectId || latest.pageUuid !== scope.pageUuid || latest.schematicUuid !== scope.schematicUuid)
+				return undefined;
+			return { designator: refs[0], name: matches[0].name, supplierId, source: 'active-bound-instance', units, pins: units.flatMap(u => u.pins) };
+		}
+	}
+	if (matches.length !== 1)
+		return undefined;
+	const part = matches[0];
+	let geometry: any[] = [];
+	try {
+		geometry = unwrap<any[]>(await E().sch_SourcePin.getGeometry({ projectId, schematicName: scope.schematicName, pageName: scope.pageName, primitiveId: part.primitiveId })) || [];
+	}
+	catch { /* 部分符号没有几何数据，仍可能读取编辑器里的引脚属性。 */ }
+	const component = components.find(p => p.getState_PrimitiveId?.() === part.primitiveId);
+	if (component?.getState_SubPartName?.() || !geometry.length || geometry.some(p => !String(p.pinName ?? '').trim())) {
+		const rawPins = await component?.getAllPins?.();
+		if (Array.isArray(rawPins) && rawPins.length)
+			geometry = rawPins.map(p => ({ pinNumber: p.getState_PinNumber?.(), pinName: p.getState_PinName?.() }));
+	}
+	const latest = await selectionContext();
+	if (latest.projectId !== projectId || latest.pageUuid !== scope.pageUuid || latest.schematicUuid !== scope.schematicUuid || !Array.isArray(geometry) || !geometry.length)
+		return undefined;
+	const pins = geometry.map(p => ({ number: String(p.pinNumber ?? '').trim(), name: String(p.pinName ?? '').trim(), direction: p.direction }));
+	if (pins.some(p => !p.number) || new Set(pins.map(p => p.number)).size !== pins.length)
+		return undefined;
+	return { designator: part.designator, name: part.name, supplierId: part.supplierId, source: 'active-bound-instance', pins };
+}
+
+/** 读取原理图当前选区（器件位号 + 矩形框 + 包围盒） */
+export async function captureSelection(): Promise<CircuitSelection> {
+	const context = await selectionContext();
 	// 这里不能调用 openDocument/ensurePageOpen：否则会把用户从刚切到的图页拉回第一张图页
 	const ids: string[] = await E().sch_SelectControl.getAllSelectedPrimitives_PrimitiveId() ?? [];
 	const primitives: any[] = await E().sch_SelectControl.getAllSelectedPrimitives() ?? [];
 	const designators: string[] = [];
+	const selectedDevices: BoundSchematicDevice[] = [];
+	let selectedPartCount = 0;
 	for (const primitive of primitives) {
 		try {
+			const kind = primitive?.getState_ComponentType?.();
+			if (kind === 'part' || (!kind && primitive?.getState_SupplierId))
+				selectedPartCount++;
+			const device = schematicDevice(primitive);
+			if (device && ids.includes(device.primitiveId))
+				selectedDevices.push(device);
 			const designator = typeof primitive?.getState_Designator === 'function' ? primitive.getState_Designator() : '';
 			if (designator)
 				designators.push(designator);
@@ -1492,7 +1696,14 @@ export async function captureSelection(): Promise<CircuitSelection> {
 			}
 		: undefined;
 
+	const latest = await readSelectionState();
+	if (latest.projectId !== context.projectId || latest.schematicUuid !== context.schematicUuid || latest.pageUuid !== context.pageUuid
+		|| JSON.stringify(latest.primitiveIds) !== JSON.stringify([...new Set(ids)].sort())) {
+		throw new Error('选区或图页已变化，请停止移动鼠标后重试');
+	}
 	return {
+		selectedDevices,
+		selectedPartCount,
 		primitiveIds: [...ids],
 		designators,
 		frames,
@@ -1894,6 +2105,7 @@ interface CircuitCandidateMatch {
 	total: number;
 	matched: number;
 	missingDesignators: string[];
+	unresolved?: boolean;
 }
 
 async function matchCircuitCandidate(
@@ -1916,30 +2128,72 @@ async function matchCircuitCandidate(
 		return { total: designators.length, matched: designators.length, missingDesignators: [] };
 	}
 	let matched = 0;
+	let unresolved = false;
 	const missingDesignators: string[] = [];
-	for (const designator of designators) {
-		const key = `${candidate.entry.name}|${candidate.page.name}|${designator}`;
-		let lookup: any;
-		if (cache.has(key)) {
-			lookup = cache.get(key);
-		}
-		else {
-			lookup = await source.get({
+	const lookup = async (field: 'primitiveId' | 'designator', value: string) => {
+		const key = JSON.stringify([candidate.entry.uuid, candidate.page.uuid, field, value]);
+		if (!cache.has(key)) {
+			cache.set(key, await source.get({
 				projectId,
 				schematicName: candidate.entry.name,
 				pageName: candidate.page.name,
-				designator,
-			});
-			cache.set(key, lookup);
+				[field]: value,
+			}));
 		}
-		const actualPrimitiveId = lookup?.ok && lookup.value ? String(lookup.value.primitiveId || '') : '';
-		const exists = Boolean(actualPrimitiveId) && (!primitiveIds.size || primitiveIds.has(actualPrimitiveId));
+		return cache.get(key);
+	};
+	const keyForRef = (v: unknown) => String(v || '').trim().toUpperCase();
+	const records = new Map<string, Map<string, { subPartName?: string }>>();
+	for (const part of [...(Array.isArray(circuit.moduleParts) ? circuit.moduleParts : []), ...(Array.isArray(circuit.selectedDevices) ? circuit.selectedDevices : [])]) {
+		const ref = keyForRef(part?.designator);
+		const id = String(part?.primitiveId || '');
+		if (!ref || !primitiveIds.has(id))
+			continue;
+		const group = records.get(ref) || new Map();
+		if (!group.has(id))
+			group.set(id, { subPartName: part.subPartName });
+		records.set(ref, group);
+	}
+	const counted = new Set<string>();
+	for (const designator of designators) {
+		const ref = keyForRef(designator);
+		let exists = false;
+		const saved = records.get(ref);
+		const matchesId = (result: any, id: string, unit?: string) => result?.ok && result.value?.primitiveId === id
+			&& keyForRef(result.value.designator) === ref && (!unit || result.value.subPartName === unit);
+		if (saved?.size) {
+			for (const [id, part] of saved) {
+				if (!counted.has(id) && matchesId(await lookup('primitiveId', id), id, part.subPartName)) {
+					counted.add(id);
+					exists = true;
+					break;
+				}
+			}
+		}
+		else {
+			const result = await lookup('designator', designator);
+			const id = String(result?.ok ? result.value?.primitiveId || '' : '');
+			exists = Boolean(id) && (!primitiveIds.size || primitiveIds.has(id)) && !counted.has(id);
+			if (exists)
+				counted.add(id);
+			if (result?.error?.code === 'DUPLICATE_DESIGNATOR') {
+				// Legacy bindings may only have a flat list of primitive IDs (including wires).
+				for (const candidateId of primitiveIds) {
+					if (!counted.has(candidateId) && matchesId(await lookup('primitiveId', candidateId), candidateId)) {
+						counted.add(candidateId);
+						exists = true;
+						break;
+					}
+				}
+				unresolved ||= !primitiveIds.size;
+			}
+		}
 		if (exists)
 			matched++;
 		else
 			missingDesignators.push(designator);
 	}
-	return { total: designators.length, matched, missingDesignators };
+	return { total: designators.length, matched, missingDesignators, unresolved };
 }
 
 /**
@@ -2002,7 +2256,7 @@ export async function validateCircuitBindings(
 			status = best.matched > 0 || best.total === 0 ? 'foreign' : 'missing';
 		else if (!best.total || best.matched === best.total)
 			status = 'ok';
-		else if (best.matched > 0)
+		else if (best.matched > 0 || best.unresolved)
 			status = 'changed';
 		else
 			status = 'missing';

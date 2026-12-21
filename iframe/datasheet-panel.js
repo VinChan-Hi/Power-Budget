@@ -114,11 +114,13 @@
 						<input id="pb-ds-revision" maxlength="128" placeholder="版本（可选，如 Rev.B）" aria-label="资料版本">
 						<button type="button" class="secondary-button" id="pb-ds-import-file">导入本地 PDF</button>
 						<input id="pb-ds-file" type="file" accept="application/pdf,.pdf" hidden>
+						<button type="button" class="secondary-button" id="pb-ds-library">查库手册</button>
 						<button type="button" class="secondary-button" id="pb-ds-auto-search" title="联网搜索器件型号，不自动下载">自动搜索候选</button>
 						<button type="button" class="secondary-button" id="pb-ds-vision-config">视觉模型配置</button>
 						<span class="pb-ds-url-row">
 							<input id="pb-ds-url" maxlength="4096" placeholder="粘贴公网 HTTPS 的 PDF 直链，或选择搜索候选" aria-label="PDF 直链">
 							<button type="button" class="secondary-button" id="pb-ds-download">下载并解析</button>
+							<button type="button" class="secondary-button" id="pb-ds-open-url">打开原页下载</button>
 						</span>
 					</div>
 					<div class="pb-ds-hits" id="pb-ds-candidates"></div>
@@ -130,6 +132,7 @@
 						<button type="button" class="secondary-button" id="pb-ds-back">← 返回列表</button>
 						<div class="pb-ds-doc-title-wrap"><b id="pb-ds-doc-title"></b><small id="pb-ds-doc-meta"></small></div>
 						<div class="pb-ds-doc-actions">
+							<button type="button" class="secondary-button" id="pb-ds-allow-current" hidden>授权 Agent 读取</button>
 							<button type="button" class="secondary-button" id="pb-ds-knowledge">知识档案</button>
 							<button type="button" class="primary-button" id="pb-ds-ai-ask">AI 分析</button>
 						</div>
@@ -190,6 +193,12 @@
 		};
 		el('download').onclick = () => importPdf();
 		el('auto-search').onclick = searchCandidates;
+		el('open-url').onclick = () => run('正在打开原始地址…', async () => {
+			await host('openManual', { url: el('url').value.trim() });
+			return '请从原页保存 PDF 后导入本地文件。';
+		});
+		el('library').onclick = searchLibraryManuals;
+		el('allow-current').onclick = allowCurrentManual;
 		el('cancel-update').onclick = () => setUpdate(null);
 		el('vision-config').onclick = openVisionConfig;
 		el('prev').onclick = () => goPage(state.doc.page - 1);
@@ -335,6 +344,8 @@
 				head.append(make('span', 'pb-ds-badge pb-ds-badge-figure', `已读图 ${meta.figurePages.length} 页`));
 			if (meta.temporary)
 				head.append(make('span', 'pb-ds-badge pb-ds-badge-warn', '仅本次会话'));
+			if (meta.cachedAt)
+				head.append(make('span', 'pb-ds-badge', '自动缓存 · 满额可淘汰'));
 			const updated = new Date(meta.updatedAt).toLocaleString('zh-CN', { hour12: false });
 			card.append(head, make('small', 'pb-ds-card-meta', `共 ${meta.pageCount} 页 · 可读 ${meta.readablePages} 页 · ${Math.ceil(meta.sizeBytes / 1024)} KiB · 更新于 ${updated}`));
 			if (meta.url) {
@@ -419,6 +430,44 @@
 		}, true);
 	}
 
+	function searchLibraryManuals() {
+		return run('正在查嘉立创器件库…', async (job) => {
+			const box = el('candidates');
+			box.replaceChildren();
+			const { links, note } = await host('library');
+			if (!job.current())
+				return;
+			for (const url of links || []) {
+				const row = make('div', 'pb-ds-hit-note', url);
+				row.append(button('尝试导入 PDF', () => {
+					el('url').value = url;
+					void importPdf(undefined, true);
+				}), button('打开原页下载', () => run('正在打开手册入口…', async () => {
+					await host('openManual', { url });
+					return '若打开的是预览页，请下载 PDF 后选择「导入本地 PDF」。';
+				})));
+				box.append(row);
+			}
+			return note;
+		});
+	}
+
+	function allowCurrentManual() {
+		return run('等待资料授权…', async (job) => {
+			const doc = state.doc;
+			if (!doc || doc.meta.allowAi || !await confirmAction(`允许 Agent 读取《${doc.meta.title}》的正文和已保存图摘？相关片段可能发送给已配置的对话模型。`, '授权读取') || !job.current() || state.doc !== doc)
+				return;
+			Object.assign(doc.meta, await host('access', { id: doc.meta.id, allowAi: true }));
+			if (!job.current() || state.doc !== doc)
+				return;
+			el('doc-meta').textContent += ' · 已授权 Agent 读取';
+			el('allow-current').hidden = true;
+			setAskAccess(el('ai-ask'), doc.meta);
+			renderDocs();
+			return '已授权。点击「AI 分析」预填提问，再发送给 Agent。';
+		});
+	}
+
 	function bytesToBase64(bytes) {
 		const parts = [];
 		for (let i = 0; i < bytes.length; i += 0x8000)
@@ -441,7 +490,7 @@
 		return window.pbPdfReader.open(bytes);
 	}
 
-	function importPdf(file) {
+	function importPdf(file, fromLibrary = false) {
 		return run(file ? '正在读取 PDF…' : '正在下载 PDF…', async (job) => {
 			if (!state.device)
 				throw new Error('请先选择或填写器件型号。');
@@ -456,9 +505,16 @@
 			}
 			else {
 				url = el('url').value.trim();
-				if (!/^https:\/\//i.test(url))
-					throw new Error('请先粘贴公网 HTTPS 的 PDF 直链。');
-				({ title, url, base64 } = await host('download', { url }, 60000));
+				if (!url)
+					throw new Error('请先粘贴 PDF 原始 HTTPS 地址或浏览器 PDF 阅读器链接。');
+				try {
+					({ title, url, base64 } = await host('download', { url }, 60000));
+				}
+				catch (error) {
+					if (fromLibrary)
+						throw new Error(`${message(error)} 可点「打开原页下载」，下载 PDF 后本地导入。`);
+					throw error;
+				}
 				if (!job.current())
 					return;
 				bytes = base64ToBytes(base64);
@@ -506,14 +562,14 @@
 			if (failed || clipped)
 				warnings.push(`正文索引：${failed} 页提取失败，${clipped} 页过长被截断。原始 PDF 不受影响。`);
 			if (existing)
-				warnings.push(`替换《${existing.title}》将清除旧读图摘要并关闭 Agent 读取授权。`);
+				warnings.push(`替换《${existing.title}》将清除旧读图摘要，新版正文默认可供 Agent 读取。`);
 			if (warnings.length && !await confirmAction(`${warnings.join('\n')}\n是否继续？`, existing ? '确认替换' : '继续导入'))
 				return '已取消导入。';
 			if (!job.current())
 				return;
 			progress('正在保存资料…');
 			const saved = await host('save', {
-				id: existing?.id, revision, url, allowAi: false, pages, base64: base64 || bytesToBase64(bytes),
+				id: existing?.id, revision, url, pages, base64: base64 || bytesToBase64(bytes),
 				title: String(title || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 256) || 'datasheet.pdf',
 			}, 180000);
 			if (!job.current())
@@ -522,7 +578,7 @@
 			setUpdate(null);
 			renderDocs();
 			await openDoc(saved, job);
-			return `资料已${existing ? '更新' : '保存'}${saved.temporary ? '（仅本次会话）' : ''}。请核对后返回列表开启读取授权。`;
+			return `资料已${existing ? '更新' : '保存'}${saved.temporary ? '（仅本次会话）' : ''}。Agent 可直接读取正文；可在列表中关闭。`;
 		}, true);
 	}
 
@@ -566,6 +622,7 @@
 		warning.hidden = !focus.updatedAt || focus.updatedAt === meta.updatedAt;
 		warning.textContent = warning.hidden ? '' : '这份资料在引用后已更新，可能已被替换。当前显示最新版本，请重新核对页码与内容。';
 		setAskAccess(el('ai-ask'), meta);
+		el('allow-current').hidden = Boolean(meta.allowAi);
 		el('page-total').textContent = `/ ${reader.pageCount}`;
 		el('page-input').max = String(reader.pageCount);
 		goPage(focus.page || 1);

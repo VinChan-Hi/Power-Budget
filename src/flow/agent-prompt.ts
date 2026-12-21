@@ -184,6 +184,8 @@ export const AI_FULL_ACCESS_PROMPT = `## 完全权限模式（可改流程图、
 当前内置写操作覆盖流程图与原理图；如果系统提示额外提供了「嘉立创 MCP」工具，可按工具协议调用嘉立创原生 EDA API/CLI（包括 PCB、DRC、导出等），写入/控制操作会由宿主确认。没有提供 MCP 工具时，不包含直接生成或修改 PCB 的 API，也不能运行外部 CLI 或 Skill 附件脚本。导入的自定义 Skills 只提供规则/工作流说明，不等于自动获得脚本或 CLI 执行能力。若导入的 Skill 描述了这些能力而当前没有对应工具，请明确说明限制，给出能执行的部分与人工步骤，不要声称已执行。`;
 
 export const AI_NODE_DESIGN_PROMPT = `## 完全权限 · 节点电路工作流（优先于通用生成和修改指令）
+instancePins 若返回 active-bound-instance 与 units，代表已核实同一位号下的多个真实单元；方案要分别列为不同 parts.id，主单元保留旧 id，另一单元作为 support 并写完整 subPartName，端点只用各单元的脚。不要求重复绑定或重复放置已核实的单元。
+对于多子部件器件，devicePins 的 units 按子部件返回真实引脚。parts[].subPartName 可明确选择实际存在的单个子部件，不填时由宿主按该实例所有端点唯一判定；不得把多部件引脚塞入同一实例。此流程不自动把多个子部件合为一个共用位号/封装，必须共用物理封装的多单元设计请在 EDA 中手动绑定后核实，不要用独立器件冒充。
 只输出一个动作。选型与补绘分两次，均使用 powerbudget-schematic-action 标记的严格 JSON 块，须用户确认。若存在未决电气条件先提问，禁止通过坐标或 MCP 绕过。designScope=selected 时即使看到整树也只能对 flowchart.tasks 所列 nodeId 给出方案。用户只要评审时不输出动作。信息不足可输出 powerbudget-question 块 {"format":"power-budget-question","question":"…","options":["…","…"],"allowCustom":true}。
 正极、负极、地网络无需核心件。portOnly=true、负极和地网络不得独立提交 cores 或 circuit。正负共用器件时只给正极一次，binding.pairedNegativeId 指向负极，pinOut 和 pinGnd 是同一主件的两个真实不同脚，分别接输出 power 和地 ground。负极的 pairedPositiveId 是正极拥有者；只选到负极时可说明归属，不得替它写正极。既有绑定冲突时指引「核对器件绑定」，不得删除、复制或猜测替换实例。
 已确认的端口尚未落地时，可先提交单独的端口预览卡（只预填电源树，不写原理图）：{"format":"power-budget-schematic-action","version":1,"action":"ports","nodeId":"原节点id","gndNet":"PGND","returnNet":"BAT_NEG"}。仅在受电节点确需独立回流时填 returnNet，唯一上游负端未定义时须由用户在预览中另行确认。正极共享端子可填 pairedNegativeId、pinOut、pinGnd、gndNet。不要把用户口头确认等同于已写入。
@@ -192,6 +194,7 @@ export const AI_NODE_DESIGN_PROMPT = `## 完全权限 · 节点电路工作流�
 每节点主槽 core，其他关键件用独立 id，1–4 个候选。先 searchDevices，按供电和性能选型，不让用户逐一选普通阻容、排针或 Type-C 插座，用户明确要求除外；重要晶振可列为关键件。不可虚构 C 编号。不得提前选定或宣称已放置。
 2. 补全节点/完整原理图（需要读取、生成和修改能力）：复用已确认的核心件，查证数据手册及真实器件，每种器件用 devicePins 核实引脚。放置和布线由程序完成，禁止输出坐标。每个模块完整列出原有主件及全部外围 parts，沿用 placed.moduleParts 的 id、角色、型号和编号。仅主件为 primary，其他均 support。外围按需自动选用，不逐项征询。示例（换成真实数据，引脚仅示意）：
 {"format":"power-budget-schematic-action","version":1,"action":"circuit","summary":"设计依据与待复核条件","modules":[{"nodeId":"mcu","template":"mcu","parts":[{"id":"core","role":"primary","name":"已选型号","supplierId":"C编号","prefix":"U"},{"id":"cin","role":"support","function":"decoupling","name":"库名","supplierId":"C编号","prefix":"C"}],"nets":[{"kind":"power","name":"输入轨的net","pins":["core.1","cin.1"]},{"kind":"ground","name":"GND","pins":["core.2","cin.2"]}]}]}
+如果当前图页已有未归属（没有 PowerBudgetModuleId/PowerBudgetPartId/PowerBudgetNodeId 等标记）但型号/供应商编号匹配的已放器件（例如旧版用通用 modify 放下的外围电容/TVS/MOS），也要把它们列入对应模块的 parts（可自定 id，沿用真实 name、supplierId、prefix），程序会用唯一供应商候选认领原图元，不会重复放置；不要把同一器件再放一遍。未列入方案的旧器件不会自动删除，不要声称已删除。
 每模块用 template 指定布局意图：ldo、buck、mcu、protection（输入保护和共模滤波）、buckboost（明确的四开关升降压）、generic（其它拓扑）、auto。不要把 Boost 或共模电感当作 Buck。按实际功能填写 parts[].function：inputCap / outputCap / inductor / feedback / decoupling / crystal / reset / debug；输入保护可用 connector / fuse / tvs / reverseMos / commonModeChoke / gate；四开关可用 inputHigh / inputLow / outputHigh / outputLow / inputBoot / outputBoot / sense / compensation。模板只改变位置，不推测元件参数和引脚。接线前按器件核对手册，特别是绕组配对及温升不能靠库编号推断。仅在 ports.inputReturn 明确时使用 kind=return 原网名，禁止将它与 ground 或局部网混合；ports.returns 只是预算回流边。图面计划与实际网表、DRC 是独立检查，“未能验证”不是通过。用户发来报告时区分本节点和全图错误，按位号与引脚解释修复方法，不自动修改电路。
 网络用 实例id.真实引脚编号，单个引脚只能属于一个网络，核对全部电源、地、使能、反馈及必要外设。power 必须逐一使用 ports.inputs/outputs 或 rails 的原 net；ground 用 ports.ground.net，未指定须先确认，不能合并地；signal 用两端共享的 netPrefix 加下划线和实际线名（如 _SCL、_SDA），协议不是一根线；local 是模块独有网络，至少两个端点，不加前缀。供电轨为 null 时停止并说明原因。整图按模块分批，优先选中节点。不确定端口、器件、参数或已有手工电路时先问。不得以写入成功替代网表核验、DRC 或人工审核。`;
 
@@ -205,10 +208,12 @@ export interface AiToolPromptOptions {
 	delegateDatasheet?: boolean;
 }
 
-const AI_TOOL_SEARCH_DEVICES_PROMPT = `- **searchDevices** — 嘉立创元件库搜索（底层调用 LIB_Device.search）
+const AI_TOOL_SEARCH_DEVICES_PROMPT = `- **searchDevices** — 嘉立创元件库搜索（型号/规格用 LIB_Device.search，有 C 编号优先用 searchByProperties 并核对结果）
   参数：keyword（型号/关键词），limit（1–20，默认 5）。
   返回：deviceName/name、uuid、libraryUuid、symbolUuid、symbolLibraryUuid、manufacturer、supplierId、description、footprintName。
-  另有工具 **devicePins**，参数 supplierId（真实 C 编号），返回符号引脚 number、name、direction，不返回坐标。
+  **deviceInfo** 读精确库器件详情（含可放置的 libraryUuid、symbolUuid、symbolLibraryUuid 与手册链接）；**devicePins** 同时读库详情和库符号引脚 number、name、direction，不返回坐标。参数均为 supplierId（真实 C 编号），有多个匹配时再提供 model（完整库型号）或 libraryUuid。单部件符号返回 pins（"<型号>.1" 只是库的子部件显示名，不是多单元）；只有真正多单元（如双运放）才返回 units，parts[].subPartName 必须用其中的名称。两者检测库属性中的手册链接，bodyRead=false 明确表示未读取手册正文。
+  **选型和补绘先查库，不先网搜**。已有型号和 C 编号就直接查 deviceInfo/devicePins；新器件先在库中按规格找可放置型号。扩展可自动下载公开库手册并返回正文节选；仅在实际返回节选时视为读过。不重复搜索同一入口，不绕过手动资料的授权。主要服务电源原理图、供电与保护，不展开高速信号完整性、射频或 FPGA 专项设计；这些板卡的供电仍可分析。
+  若库符号缺失，已放置件优先用 **instancePins**（supplierId、designator）核对当前图页绑定实例的真实引脚。找不到手册时先解释已核对的引脚作用，再联网按「完整型号 + 引脚名 + pin function」查证不确定功能，不做宽泛型号搜索。用户未要求必须依据手册时，可基于真实引脚及已确认的拓扑、参数，提交可复核的部分补绘方案，说明未验证项。不得猜脚号、极性、绕组配对、补偿或额定值；缺少关键证据的部分不出可写方案。不把产品摘要当手册依据。
   用途：器件选型、查询真实器件；给 powerbudget-flow 节点的 coreComponent 填真实 name、supplierId 填真实供应商编号（多个用 ; 分隔，顺序一致）；需要绑定时给 binding 填真实 name + libraryUuid（可带 symbolUuid + symbolLibraryUuid），给 addComponent/replaceComponent 提供真实 libraryUuid 与 name。**不要编造 libraryUuid、供应商编号或型号参数**；没找到就如实说明，或换关键词/让用户指定。`;
 
 const AI_TOOL_WEB_PROMPT = `- **webSearch** — 联网搜索公开网页（底层通过 eda.sys_ClientUrl.request 请求搜索页）
@@ -218,8 +223,11 @@ const AI_TOOL_WEB_PROMPT = `- **webSearch** — 联网搜索公开网页（底�
 
 - **searchDatasheet** — 参数 model（完整型号）。联网查找 PDF 候选，摘要只作线索；请用户在数据手册面板核实厂商、版本后导入授权，不得据此声称读过原件。
 
+- **searchPinFunction** — 参数 supplierId、pin（已核验的实际引脚名）。手册不可读时优先使用，自动按完整型号和该引脚功能搜索。结果仅供核对，不得据摘要推断脚号或未证实的应用参数。
+  用嘉立创返回的引脚名称查手册同名条目，保留「名称 → 编号」对应关系；手册有多封装时先核对完整后缀和封装。如果手册编号与实际符号不一致，停止该器件连线并提示核对，不改用猜测编号。
+
 - **webFetch** — 读取指定公网网页正文
-  参数：url（http/https）。返回：title、text、contentType、truncated，或 error。
+  参数：url（公网 HTTPS 最终地址，不自动跟随重定向）。返回：title、text、contentType、truncated，或 error。
   用途：打开搜索结果或用户给的网页核对细节；不能读取本地/内网地址；PDF 链接只返回引导（需用户到「数据手册」面板导入），不能直接把链接当正文。`;
 
 const AI_TOOL_DATASHEETS_PROMPT = `- **readDatasheet** — 阅读已授权数据手册的默认概览

@@ -114,6 +114,12 @@ for (const length of [pdf.length, pdf.length + 1, pdf.length + 2, 131072, 20 * 1
 	assert.ok(!JSON.stringify(call).includes(apiKey));
 }
 reply = () => ({ status: 200, arrayBuffer: async () => pdf.buffer });
+const viewer = 'chrome-extension://bnjoienjhhclcabnkbhhfndecoipmcdg/background/jgpdf/layout/index.html?file=';
+const tiPdf = 'https://www.ti.com/lit/ds/symlink/lm74700-q1.pdf';
+assert.equal((await downloadDatasheet(viewer + tiPdf.slice(0, -1), client)).url, tiPdf);
+assert.equal((await downloadDatasheet(viewer + encodeURIComponent(tiPdf), client)).url, tiPdf);
+await assert.rejects(downloadDatasheet(viewer + 'file:///private.pdf', client), /HTTPS/);
+assert.equal(calls.at(-1)?.url, tiPdf);
 assert.equal((await downloadDatasheet(pdfUrl, client)).base64, Buffer.from(pdf).toString('base64'));
 reply = () => new Response('<html>', { headers: { 'Content-Type': 'application/pdf' } });
 await assert.rejects(downloadDatasheet(pdfUrl, client), /PDF 签名/);
@@ -138,12 +144,125 @@ reply = () => new Response(new ReadableStream({
 await assert.rejects(downloadDatasheet(pdfUrl, client), /20 MiB/);
 assert.ok(cancelled);
 
+// 最小真页结构：只选预览 iframe，忽略被签名的下载接口、认证附件和其他嵌入标签。
+const lcsc = 'https://item.szlcsc.com/datasheet/';
+const attachment = 'https://atta.szlcsc.com/upload/public/pdf/source/';
+const landing1 = `${lcsc}ACM1513-551-2PL-TLHF/112698.html`;
+const landing2 = `${lcsc}SMBJ10CA-E3%2F5B/2071386.html`;
+const embedded1 = `${attachment}20241219/8F2ADFFF428C51A6BDEB93B8272F9382.pdf`;
+const embedded2 = `${attachment}20210504/294C802C60AB6C7A75E8934FCA9AC73C.pdf`;
+const iframe = (src: string) => `<iframe id="myPdfIframe" src="${src}#page=1&amp;view=fitH" class="h-screen w-full border-0"></iframe>`;
+const html = (body: string) => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+const recentCalls = (from: number) => calls.slice(from).map(call => call.url);
+for (const [landing, embedded] of [[landing1, embedded1], [landing2, embedded2]]) {
+	const from = calls.length;
+	reply = () => calls.at(-1)?.url === landing
+		? html(`<!DOCTYPE html><h1>数据手册</h1>${iframe(embedded)}<script id="__NEXT_DATA__" type="application/json">{"pdfFileDetailVO":{"fileUrl":"${embedded}","urlSign":"?Signature=private"},"certification":"${attachment}20261110/B90B8C61375A8603C23ECEE3CED9BB01.pdf"}</script>`)
+		: new Response(pdf, { headers: { 'Content-Type': 'application/pdf' } });
+	assert.deepEqual(await downloadDatasheet(`${landing}#page=9`, client), {
+		base64: Buffer.from(pdf).toString('base64'), url: landing, resolvedUrl: embedded, title: embedded.split('/').at(-1),
+	});
+	assert.deepEqual(recentCalls(from), [landing, embedded]);
+	for (const call of calls.slice(from)) {
+		assert.equal(call.method, 'GET');
+		assert.equal(call.data, undefined);
+		assert.equal(call.options.redirect, 'error');
+		assert.equal(call.options.credentials, 'omit');
+		assert.equal(call.options.referrerPolicy, 'no-referrer');
+		assert.equal(call.options.headers.Authorization, undefined);
+	}
+}
+// A different supported landing uses the actual iframe, not an ID/model guess or static mapping.
+const otherLanding = `${lcsc}OTHER-PART/123456.html`;
+let from = calls.length;
+reply = () => calls.at(-1)?.url === otherLanding
+	? html(`<!-- ${iframe(embedded2)} --><template>${iframe(embedded2)}</template><textarea>${iframe(embedded2)}</textarea><script>const fake = '${iframe(embedded2)}';</script>${iframe(embedded1)}`)
+	: new Response(pdf);
+assert.equal((await downloadDatasheet(otherLanding, client)).resolvedUrl, embedded1);
+assert.deepEqual(recentCalls(from), [otherLanding, embedded1]);
+
+// Browser CORS may hide the HTML. Only the exact reviewed full model and ID may use the unsigned known PDF.
+for (const [landing, embedded] of [[landing1, embedded1], [landing2, embedded2], ...['%2f', '%252F', '%252f'].map(slash => [landing2.replace('%2F', slash), embedded2])]) {
+	const from = calls.length;
+	reply = () => {
+		if (calls.at(-1)?.url === landing)
+			throw new TypeError('Failed to fetch (CORS)');
+		return new Response(pdf);
+	};
+	const result = await downloadDatasheet(landing, client);
+	assert.equal(result.url, landing);
+	assert.equal(result.resolvedUrl, embedded);
+	assert.deepEqual(recentCalls(from), [landing, embedded]);
+}
+for (const landing of [otherLanding, landing1.replace('112698', '112699'), landing1.replace('ACM1513', 'ACM1514'), landing2.replace('%2F', '%25252F'), `${landing2}?other=value`]) {
+	const from = calls.length;
+	reply = () => { throw new Error(`Network ${apiKey}`); };
+	await assert.rejects(downloadDatasheet(landing, client), (error: Error) => /CORS/.test(error.message) && !error.message.includes(apiKey));
+	assert.deepEqual(recentCalls(from), [landing]);
+}
+from = calls.length;
+reply = () => { throw new TypeError('CORS blocked'); };
+await assert.rejects(downloadDatasheet(otherLanding, client), /CORS.*本地导入/);
+assert.deepEqual(recentCalls(from), [otherLanding]);
+
+for (const body of [
+	`<a href="${embedded1}">PDF</a>`,
+	`<pre>&lt;iframe id="myPdfIframe" src="${embedded1}"&gt;</pre>`,
+	`<iframe id="other" src="${embedded1}"></iframe>`,
+	`<iframe data-id="myPdfIframe" src="${embedded1}"></iframe>`,
+	`<iframe id="myPdfIframe" src="${embedded1}" src="${embedded1}"></iframe>`,
+	`<iframe id="myPdfIframe" src="${embedded1}"/><iframe id="myPdfIframe" src="${embedded2}"></iframe>`,
+	iframe('https://evil.example.com/a.pdf'),
+	iframe(embedded1.replace('atta.szlcsc.com', 'atta.szlcsc.com.evil.example.com')),
+	iframe(embedded1.replace('/source/', '/source/../')),
+	iframe(embedded1.replace('/source/', '/source/x%2F')),
+	iframe(`${embedded1}?Signature=private`),
+	iframe(`${embedded1}?tracking=1`),
+	iframe(embedded1) + iframe(embedded2),
+]) {
+	const from = calls.length;
+	reply = () => html(body);
+	await assert.rejects(downloadDatasheet(landing1, client), /公开 PDF 地址.*本地导入/);
+	assert.deepEqual(recentCalls(from), [landing1]);
+}
+
+for (const invalid of [
+	() => new Response('', { status: 302, headers: { Location: embedded1 } }),
+	() => new Response('', { status: 403 }),
+	() => ({ status: 200, url: embedded1 }),
+	() => new Response(iframe(embedded1), { headers: { 'Content-Type': 'text/plain' } }),
+	() => html(' '.repeat(512 * 1024 + 1)),
+]) {
+	const from = calls.length;
+	reply = invalid;
+	await assert.rejects(downloadDatasheet(landing1, client), /本地导入/);
+	assert.deepEqual(recentCalls(from), [landing1]);
+}
+for (const invalid of [
+	() => html('<html>Not PDF</html>'),
+	() => new Response('', { status: 302, headers: { Location: 'https://evil.example.com/a.pdf' } }),
+	() => new Response(pdf, { headers: { 'Content-Length': '20971521' } }),
+]) {
+	const from = calls.length;
+	reply = () => calls.at(-1)?.url === landing1 ? html(iframe(embedded1)) : invalid();
+	await assert.rejects(downloadDatasheet(landing1, client), /本地导入/);
+	assert.deepEqual(recentCalls(from), [landing1, embedded1]);
+}
+from = calls.length;
+const unrelated = 'https://example.com/datasheet/ACM1513-551-2PL-TLHF/112698.html';
+reply = () => html(iframe(embedded1));
+await assert.rejects(downloadDatasheet(unrelated, client), /PDF 签名/);
+assert.deepEqual(recentCalls(from), [unrelated]);
+
 const originalTimeout = globalThis.setTimeout;
 try {
 	(globalThis as any).setTimeout = (fn: () => void) => originalTimeout(fn, 1);
 	reply = () => new Promise(() => {});
 	await assert.rejects(downloadDatasheet(pdfUrl, client), /超时/);
 	assert.equal(calls.at(-1)?.options.signal.aborted, true);
+	const from = calls.length;
+	await assert.rejects(downloadDatasheet(landing1, client), /超时.*本地导入/);
+	assert.deepEqual(recentCalls(from), [landing1]);
 	reply = () => ({ status: 200, arrayBuffer: () => new Promise(() => {}) });
 	await assert.rejects(downloadDatasheet(pdfUrl, client), /超时/);
 	reply = () => ({ status: 200, text: () => new Promise(() => {}) });
@@ -217,6 +336,7 @@ const mockStorage = new Map<string, any>();
 	sys_ClientUrl: client,
 	sys_Storage: {
 		getExtensionUserConfig: (key: string) => mockStorage.get(key),
+		getExtensionAllUserConfigs: () => Object.fromEntries(mockStorage),
 		setExtensionUserConfig: async (key: string, value: any) => {
 			mockStorage.set(key, value);
 			return true;
@@ -256,6 +376,14 @@ try {
 	assert.equal(calls.length, 2);
 	for (const call of calls)
 		assert.ok(call.url.endsWith(`q=${encodeURIComponent(search.query)}`));
+	const page = new Uint8Array(Buffer.from(iframe(embedded2), 'utf8'));
+	reply = () => calls.at(-1)?.url === landing2
+		? { status: 200, url: landing2, headers: { get: () => 'text/html; charset=utf-8' }, arrayBuffer: async () => page.buffer }
+		: { status: 200, url: embedded2, arrayBuffer: async () => pdf.buffer };
+	const resolved = await invoke('download', { url: landing2 }, true);
+	assert.equal(resolved.url, landing2);
+	assert.equal(resolved.resolvedUrl, embedded2);
+	assert.equal(resolved.base64, Buffer.from(pdf).toString('base64'));
 	reply = () => ({ status: 200, url: pdfUrl, arrayBuffer: async () => pdf.buffer });
 	const downloaded = await invoke('download', { url: `${pdfUrl}#page=2` }, true);
 	assert.equal(downloaded.base64, Buffer.from(pdf).toString('base64'));
@@ -263,7 +391,7 @@ try {
 	const inputDoc = { ...device, ...downloaded, pages: ['第一页', '第二页'], allowAi: true };
 	const saved = await invoke('save', inputDoc);
 	const doc = { ...device, id: saved.id };
-	assert.equal(saved.allowAi, false);
+	assert.equal(saved.allowAi, true);
 	assert.equal(saved.supplierId, 'C123');
 	assert.equal(await invoke('pdf', doc), downloaded.base64);
 	const confirmed = { ...doc, page: 2, image: figure.image, updatedAt: saved.updatedAt, baseUrl: config.baseUrl, visionModel: config.model };
@@ -322,7 +450,7 @@ try {
 	};
 	await assert.rejects(invoke('figure', { ...confirmed, updatedAt: allowed.updatedAt }), /版本/);
 	const [fresh] = await invoke('list', device);
-	assert.equal(fresh.allowAi, false);
+	assert.equal(fresh.allowAi, true);
 	assert.deepEqual(fresh.figurePages, []);
 	assert.equal((await readFigure()).pages[0].figure, undefined);
 	await invoke('delete', doc);
@@ -331,4 +459,4 @@ try {
 finally {
 	Object.assign(globalThis, globals);
 }
-console.log('datasheet-network selftest OK: anonymous PDF, timeout, redirects, sandbox host, project, search, vision consent and races');
+console.log('datasheet-network selftest OK: anonymous PDF, LCSC landing and CORS fallback, timeout, redirects, sandbox host, project, search, vision consent and races');

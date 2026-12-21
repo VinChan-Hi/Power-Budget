@@ -402,7 +402,7 @@ export function buildDatasheetAgentReportMessage(report: DatasheetAgentReport): 
  * 规范化/过滤主模型动作块中的 modules[].references：只保留与本次会话证据白名单
  * （docId+页码+原文包含关系）匹配的出处，未匹配的一律丢弃，防止模型编造引用。
  */
-export function sanitizeDesignReferences(content: string, evidence: DatasheetAgentEvidence[], requireEvidence = false): string {
+export function sanitizeDesignReferences(content: string, evidence: DatasheetAgentEvidence[], requireEvidence = false, fallbackPins?: ReadonlyMap<string, { name: string; pins: Array<{ number: string }> }>): string {
 	const pattern = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
 	return content.replace(pattern, (block, language: string, body: string) => {
 		let action: any;
@@ -452,6 +452,20 @@ export function sanitizeDesignReferences(content: string, evidence: DatasheetAge
 		}
 		if (requireEvidence && action.action === 'circuit' && (!action.modules.length || action.modules.some((m: any) => !Array.isArray(m?.references) || !m.references.length)))
 			return '本轮没有为每个模块取得可核对的手册出处，未提供可写入的电路卡。请核对器件型号、资料授权和相关页后重试。';
+		if (fallbackPins && action.action === 'circuit' && action.modules.some((m: any) => {
+			if (m?.references?.length)
+				return false;
+			if (!Array.isArray(m?.parts) || !Array.isArray(m?.nets))
+				return true;
+			return m.nets.some((net: any) => !Array.isArray(net?.pins) || net.pins.some((endpoint: unknown) => {
+				const [id, pin] = String(endpoint).split('.');
+				const part = m.parts.find((p: any) => p?.id === id);
+				const verified = fallbackPins.get(String(part?.supplierId || '').toUpperCase());
+				return !verified || verified.name.toUpperCase() !== String(part?.name || '').toUpperCase() || !verified.pins.some(p => p.number === pin);
+			}));
+		})) {
+			return '无手册依据的模块仍含未核对的器件引脚，已拦截写入卡。请先核对真实的引脚名称与编号；可单独提交证据齐全的模块。';
+		}
 		if (!changed)
 			return block;
 		return `\`\`\`${language}\n${JSON.stringify(action).replaceAll('`', '\\u0060')}\n\`\`\``;

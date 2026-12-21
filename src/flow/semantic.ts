@@ -50,15 +50,17 @@ function selectedParts(node: FlowNode) {
 function placementSummary(node: FlowNode) {
 	const circuit = node.binding?.circuit;
 	const moduleParts = circuit?.moduleParts?.map(part => ({
-		...strings(part, ['id', 'name', 'supplierId', 'role', 'designator']),
+		...strings(part, ['id', 'name', 'supplierId', 'role', 'designator', 'subPartName']),
 		prefix: text(part.prefix) || text(part.designator).match(/^[A-Z]{1,6}(?=\d)/i)?.[0],
 	}));
 	const moduleNets = circuit?.moduleNets?.map(net => ({ ...strings(net, ['name', 'kind']), pins: net.pins.map(text).filter(Boolean) }));
 	const coreImports = node.coreImports?.filter(part => part.primitiveId).map(part => strings(part, ['name', 'supplierId', 'designator']));
 	const designators = unique((circuit?.designators || []).map(text));
-	if (!moduleParts?.length && !moduleNets?.length && !designators.length && !coreImports?.length && !circuit?.primitiveIds?.length)
+	const selectedDevices = circuit?.selectedDevices?.map(p => strings(p, ['name', 'supplierId', 'designator']));
+	if (!selectedDevices?.length && !moduleParts?.length && !moduleNets?.length && !designators.length && !coreImports?.length && !circuit?.primitiveIds?.length)
 		return null;
 	return {
+		...(selectedDevices?.length ? { selectedDevices, selectedDevicesSource: 'saved-selection' } : {}),
 		...(designators.length ? { designators } : {}),
 		...(moduleParts?.length ? { moduleParts } : {}),
 		...(moduleNets?.length ? { moduleNets } : {}),

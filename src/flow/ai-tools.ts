@@ -9,7 +9,8 @@ import type { DatasheetRequest, DatasheetResult } from './datasheets';
  * 调用由扩展执行，结果作为下一条内部消息回传给模型，直到模型给出最终回答。
  */
 import type { AiMcpConfig } from './mcp-client';
-import { searchDevices } from './engine';
+import { publicHttps } from './datasheet-network';
+import { readLibraryDatasheetLinks, searchDevices } from './engine';
 import { callJlcMcpTool, resolveJlcMcpSession } from './mcp-client';
 
 export interface AiToolCall {
@@ -34,6 +35,8 @@ export interface AiToolRuntimeOptions {
 	/** 请求作用域的只读资料 reader：只覆盖当前工程 + 白名单器件中已授权的资料（forAi=true）。 */
 	datasheetReader?: (docId: string, request: DatasheetRequest) => Promise<DatasheetResult>;
 	delegateDatasheet?: () => Promise<string>;
+	readInstancePins?: (supplierId: string, designator?: string) => Promise<unknown>;
+	pinFunctionDevice?: (supplierId: string) => { name: string; pins: Array<{ name: string }> } | undefined;
 }
 
 export interface ExtractedAiToolCalls {
@@ -50,6 +53,8 @@ export function classifyAiToolBudgetGroup(tool: unknown): AiToolBudgetGroup {
 	if ([
 		'searchdevices',
 		'devicepins',
+		'deviceinfo',
+		'instancepins',
 		'lib_device.search',
 		'lib_device_search',
 		'device_search',
@@ -59,6 +64,7 @@ export function classifyAiToolBudgetGroup(tool: unknown): AiToolBudgetGroup {
 	}
 	if ([
 		'websearch',
+		'searchpinfunction',
 		'searchdatasheet',
 		'web_search',
 		'internet_search',
@@ -305,16 +311,6 @@ export async function searchWeb(query: string, maxResults: number, clientUrl: an
 	return { query, engine: 'bing-rss', results: [], error: `联网搜索失败：${errors.join('；')}` };
 }
 
-function isPrivateWebHost(hostname: string): boolean {
-	const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-	if (!host || host === 'localhost' || host === '::1' || host === '0.0.0.0' || host.endsWith('.local') || host.endsWith('.internal'))
-		return true;
-	if (/^(?:127\.|10\.|192\.168\.|169\.254\.)/.test(host))
-		return true;
-	const match = /^172\.(\d+)\./.exec(host);
-	return Boolean(match && Number(match[1]) >= 16 && Number(match[1]) <= 31);
-}
-
 function htmlToReadableText(html: string): { title: string; text: string } {
 	const titleMatch = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i.exec(html);
 	const title = titleMatch ? stripHtmlFragment(titleMatch[1]) : '';
@@ -331,23 +327,20 @@ function htmlToReadableText(html: string): { title: string; text: string } {
 }
 
 async function fetchWebPage(url: string, clientUrl: any): Promise<unknown> {
-	let parsed: URL;
-	try {
-		parsed = new URL(url);
-	}
-	catch {
-		throw new Error('URL 无效');
-	}
-	if (!/^https?:$/.test(parsed.protocol))
-		throw new Error('仅支持 http/https 公网地址');
-	if (isPrivateWebHost(parsed.hostname))
-		throw new Error('不允许访问 localhost 或内网/本地地址');
-	const response = await requestWithTimeout(clientUrl, parsed.toString(), {
-		headers: { Accept: 'text/html, text/plain, application/json, application/xhtml+xml;q=0.9, */*;q=0.5' },
-	}, 28000);
+	const parsed = publicHttps(url);
+	const response = /\.pdf$/i.test(parsed.pathname)
+		? undefined
+		: await requestWithTimeout(clientUrl, parsed.href, {
+				headers: { Accept: 'text/html, text/plain, application/json, application/xhtml+xml;q=0.9, */*;q=0.5' },
+				redirect: 'error',
+				credentials: 'omit',
+				referrerPolicy: 'no-referrer',
+			}, 28000);
+	if (response?.redirected || (response?.url && response.url !== parsed.href))
+		throw new Error('网页发生重定向，请使用最终 HTTPS 地址。');
 	const contentType = String(response?.headers?.get?.('content-type') || '').toLowerCase();
-	if (contentType.includes('pdf') || /\.pdf(?:$|[?#])/i.test(parsed.pathname + parsed.search))
-		return { url: parsed.toString(), title: '', contentType: contentType || 'application/pdf', text: '', truncated: false, note: '该链接是 PDF。请告诉用户：可在「数据手册」面板按此链接下载导入（需要联网下载能力），或自行下载后导入；导入并开启「允许 Agent 读取」后，你才能通过 readDatasheet 等工具读取原文。不要假装读过 PDF 内容。' };
+	if (!response || contentType.includes('pdf'))
+		return { url: parsed.href, title: '', contentType: contentType || 'application/pdf', text: '', truncated: false, note: '该链接是 PDF。请告诉用户：可在「数据手册」面板按此链接下载导入（需要联网下载能力），或自行下载后导入；导入并开启「允许 Agent 读取」后，你才能通过 readDatasheet 等工具读取原文。不要假装读过 PDF 内容。' };
 	let raw: string;
 	try {
 		raw = await responseText(response);
@@ -362,7 +355,7 @@ async function fetchWebPage(url: string, clientUrl: any): Promise<unknown> {
 		const maxChars = 9000;
 		const truncated = readable.text.length > maxChars;
 		return {
-			url: parsed.toString(),
+			url: parsed.href,
 			title: readable.title,
 			contentType: contentType || 'text/html',
 			text: readable.text.slice(0, maxChars),
@@ -371,7 +364,7 @@ async function fetchWebPage(url: string, clientUrl: any): Promise<unknown> {
 	}
 	const text = collapseText(raw).slice(0, 9000);
 	return {
-		url: parsed.toString(),
+		url: parsed.href,
 		title: '',
 		contentType: contentType || 'text/plain',
 		text,
@@ -488,21 +481,93 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any, option
 				...(result.ok ? {} : { error: result.error || `嘉立创 MCP 命令 ${path} 失败` }),
 			};
 		}
-		if (normalized === 'devicepins') {
+		if (normalized === 'instancepins') {
+			const supplierId = String(args.supplierId || '').trim().toUpperCase();
+			if (!/^C\d+$/.test(supplierId) || !options.readInstancePins)
+				throw new Error('需要真实 C 编号和当前图页的原理图读取权限。');
+			const result = await options.readInstancePins(supplierId, args.designator ? String(args.designator).trim() : undefined);
+			return result
+				? { tool, ok: true, summary: '已核对当前绑定实例引脚', data: result }
+				: { tool, ok: false, error: '未能唯一核对当前图页的已绑定实例，或没有可靠的引脚；请核对实际位号。' };
+		}
+		if (normalized === 'devicepins' || normalized === 'deviceinfo') {
 			if (options.deviceSearch === false)
 				throw new Error('元件库搜索能力已关闭');
 			const supplierId = String(args.supplierId ?? '').trim().toUpperCase();
 			if (!/^C\d+$/.test(supplierId))
-				throw new Error('devicePins 需要供应商 C 编号');
+				throw new Error(`${tool} 需要供应商 C 编号`);
 			const exact = (await searchDevices(supplierId, 20)).filter(item => item.supplierId?.toUpperCase() === supplierId);
-			if (exact.length !== 1 || !exact[0].symbolUuid || !exact[0].symbolLibraryUuid)
-				throw new Error('未找到唯一的真实库符号，请重新核对编号');
-			const device = exact[0];
-			const geometry = await (eda as any).lib_Symbol.getGeometry(device.symbolUuid, device.symbolLibraryUuid);
-			if (!geometry?.pins?.length || geometry.subPartName)
-				throw new Error('缺少可用的单部件符号引脚，不可推测引脚编号');
-			const pins = geometry.pins.map((p: any) => ({ number: String(p.pinNumber), name: p.pinName, direction: p.direction }));
-			return { tool, ok: true, summary: `${device.name} · ${pins.length} 个引脚`, data: { name: device.name, supplierId, footprint: device.footprintName, pins } };
+			const candidates = exact.filter(item => (!args.model || item.name.toUpperCase() === String(args.model).trim().toUpperCase())
+				&& (!args.libraryUuid || item.libraryUuid === args.libraryUuid));
+			if (candidates.length !== 1)
+				return { tool, ok: false, error: '未找到唯一匹配的库器件，请先用 searchDevices 核对完整型号、封装和所属库。', data: { candidates: exact.slice(0, 6) } };
+			const device = candidates[0];
+			const { symbol, subPartNames, ...datasheet } = await readLibraryDatasheetLinks(device);
+			const symbolUuid = symbol?.uuid || device.symbolUuid || '';
+			const symbolLibraryUuid = symbol?.libraryUuid || device.symbolLibraryUuid || '';
+			const libraryUuid = device.libraryUuid || symbol?.libraryUuid || '';
+			const data = {
+				uuid: device.uuid,
+				name: device.name,
+				supplierId,
+				...(libraryUuid ? { libraryUuid } : {}),
+				...(symbolUuid ? { symbolUuid } : {}),
+				...(symbolLibraryUuid ? { symbolLibraryUuid } : {}),
+				...(device.manufacturer ? { manufacturer: device.manufacturer } : {}),
+				...(device.description ? { description: device.description } : {}),
+				footprint: device.footprintName,
+				datasheet: { ...datasheet, source: 'lceda-library', bodyRead: false, note: datasheet.links.length ? '库已提供手册链接；链接不是原文。先读已授权本地手册，若未导入请给用户直链，在手册面板导入并授权。不必再搜索同一链接。' : '库接口本轮未返回可用手册链接，不代表网页端没有附件。先查授权本地资料，仍缺证据才用外网或请用户提供。' },
+			};
+			if (normalized === 'deviceinfo')
+				return { tool, ok: true, summary: `${device.name} · 库详情手册链接 ${datasheet.links.length} 条`, data };
+			if (!symbolUuid || !symbolLibraryUuid)
+				return { tool, ok: false, error: `缺少可核对的符号 · 库手册入口 ${datasheet.links.length} 条`, data };
+			const getGeometry = (unit?: string) => unit === undefined
+				? (eda as any).lib_Symbol.getGeometry(symbolUuid, symbolLibraryUuid)
+				: (eda as any).lib_Symbol.getGeometry(symbolUuid, symbolLibraryUuid, unit);
+			let geometry: any;
+			let geometryError = '';
+			try {
+				geometry = await getGeometry();
+			}
+			catch (error) {
+				geometryError = String((error as Error)?.message || error);
+			}
+			// 嘉立创的 lib.get 对单部件符号也会给出一个 "<型号>.1" 的 subPartNames；
+			// 但 getGeometry(..., name) 对单部件按文档不返回 subPartName。不能把单部件当多单元。
+			const unitNames = Array.isArray(subPartNames) ? subPartNames.filter(Boolean) : [];
+			const multipleUnits = Boolean(geometry?.subPartName) || unitNames.length > 1;
+			if (!multipleUnits) {
+				if (!geometry?.pins?.length && unitNames.length === 1) {
+					try {
+						geometry = await getGeometry(unitNames[0]);
+					}
+					catch (error) {
+						geometryError = String((error as Error)?.message || error);
+					}
+				}
+				if (!geometry?.pins?.length) {
+					return { tool, ok: false, error: `缺少可用的单部件符号引脚，不可推测引脚编号${geometryError ? `（${geometryError}）` : ''} · 库手册入口 ${datasheet.links.length} 条`, data };
+				}
+				const pins = geometry.pins.map((p: any) => ({ number: String(p.pinNumber), name: p.pinName, direction: p.direction }));
+				return { tool, ok: true, summary: `${device.name} · ${pins.length} 个引脚 · 库手册链接 ${datasheet.links.length} 条`, data: { ...data, pins } };
+			}
+			const targetUnits = unitNames.length ? unitNames : (geometry?.subPartName ? [String(geometry.subPartName)] : []);
+			if (!targetUnits.length)
+				return { tool, ok: false, error: '缺少完整子部件列表，无法核对多单元符号引脚', data };
+			const units = [];
+			try {
+				for (const name of targetUnits) {
+					const unit = geometry?.subPartName === name ? geometry : await getGeometry(name);
+					if (!unit?.pins?.length || (unit.subPartName && unit.subPartName !== name))
+						return { tool, ok: false, error: `子部件 ${name} 缺少可核对的引脚`, data };
+					units.push({ subPartName: name, pins: unit.pins.map((p: any) => ({ number: String(p.pinNumber), name: p.pinName, direction: p.direction })) });
+				}
+			}
+			catch {
+				return { tool, ok: false, error: `读取库符号失败 · 库手册入口 ${datasheet.links.length} 条`, data };
+			}
+			return { tool, ok: true, summary: `${device.name} · 已核对 ${units.length} 个子部件`, data: { ...data, units } };
 		}
 		if (['searchdevices', 'lib_device.search', 'lib_device_search', 'device_search', 'search_components'].includes(normalized)) {
 			if (options.deviceSearch === false)
@@ -519,11 +584,19 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any, option
 				data: { keyword, count: results.length, results },
 			};
 		}
-		if (['searchdatasheet', 'websearch', 'web_search', 'internet_search', 'network_search'].includes(normalized)) {
+		if (['searchpinfunction', 'searchdatasheet', 'websearch', 'web_search', 'internet_search', 'network_search'].includes(normalized)) {
 			if (options.webAccess === false)
 				return { tool, ok: false, error: '联网搜索与网页读取能力已在配置中关闭，请在「配置 → 可关闭能力」中启用。' };
 			const term = String(args.query ?? args.q ?? args.model ?? '').trim();
-			const query = normalized === 'searchdatasheet' && term ? `${term.slice(0, 256)} datasheet filetype:pdf` : term;
+			let query = normalized === 'searchdatasheet' && term ? `${term.slice(0, 256)} datasheet filetype:pdf` : term;
+			if (normalized === 'searchpinfunction') {
+				const device = options.pinFunctionDevice?.(String(args.supplierId || '').trim().toUpperCase());
+				const requested = String(args.pin || '').trim();
+				const pin = device?.pins.find(p => p.name && p.name.toUpperCase() === requested.toUpperCase());
+				if (!device || !pin)
+					throw new Error('先通过 devicePins 或 instancePins 核对器件及实际引脚名。');
+				query = `${device.name.slice(0, 128)} ${pin.name.slice(0, 80)} pin function`;
+			}
 			if (!query)
 				throw new Error('webSearch 需要 query');
 			const maxResults = Math.max(1, Math.min(TOOL_MAX_SEARCH_RESULTS, Math.round(Number(args.maxResults ?? args.limit) || 5)));

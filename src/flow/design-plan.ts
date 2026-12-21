@@ -2,6 +2,50 @@ import type { NodeCircuitPlan } from './node-circuit';
 import type { FlowGraph } from './types';
 import { buildPowerTreeIR } from './semantic';
 
+/** Same required positive ports in proposal preflight and write validation. Never map aliases or bridge nets. */
+function missingPositivePorts(ports: Array<{ net: string | null; label: string }>, nets: NodeCircuitPlan['nets'] = []): string[] {
+	return ports.flatMap(({ net, label }) => net && !nets.some(n => n?.kind === 'power' && typeof n.name === 'string'
+		&& n.name.trim().toUpperCase() === net && Array.isArray(n.pins) && n.pins.length)
+		? [`未连接${label}端口 ${net}`]
+		: []);
+}
+
+export function checkCircuitProposalPorts(content: string, graph: FlowGraph): { content: string; issues: string[] } {
+	const issues: string[] = [];
+	const visible = content.replace(/```([^\r\n`]*)\r?\n([\s\S]*?)```/g, (block, language: string, body: string) => {
+		let action;
+		try {
+			action = JSON.parse(body);
+		}
+		catch {
+			return block;
+		}
+		if (action?.action !== 'circuit' || (action.format !== 'power-budget-schematic-action' && !/^power-?budget-schematic-action$/i.test(language.trim())))
+			return block;
+		if (!Array.isArray(action.modules) || !action.modules.length || action.modules.length > 40)
+			return block;
+		const ids = action.modules.map((m: any) => m?.nodeId).filter((id: unknown) => typeof id === 'string');
+		const ir = buildPowerTreeIR(graph, ids);
+		const failures = ir.tasks.flatMap((task) => {
+			const candidate = action.modules.find((m: any) => m?.nodeId === task.nodeId);
+			const { inputs, outputs, inputReturn } = task.ports;
+			const nets: NonNullable<NodeCircuitPlan['nets']> = Array.isArray(candidate?.nets) ? candidate.nets : [];
+			const portErrors = missingPositivePorts([
+				...inputs.map(p => ({ net: p.net, label: '电源输入' })),
+				...outputs.map(p => ({ net: p.net, label: '电源输出' })),
+			], nets);
+			if ([...inputs, ...outputs].some(p => !p.net))
+				portErrors.push('电源接口未决');
+			if (inputReturn && !nets.some(n => n?.kind === 'return' && String(n.name).trim().toUpperCase() === inputReturn.net && n.pins?.length))
+				portErrors.push(`未连接输入回流端口 ${inputReturn.net}`);
+			return portErrors.map(error => `${task.node.title}：${error}`);
+		});
+		issues.push(...failures);
+		return failures.length ? '' : block;
+	});
+	return { content: visible.trim(), issues };
+}
+
 /** 与属性面板预览共用；只拒绝显式配置冲突，不把旧图的预算提示当成错误。 */
 export function validatePortBindings(graph: FlowGraph): void {
 	checkPortIssues(buildPowerTreeIR(graph).portIssues);
@@ -47,8 +91,9 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 		}
 		if (!Array.isArray(m.nets) || !m.nets.length)
 			throw new Error(`${task.node.title}：电路缺少网络`);
-		if (task.parts.length && !task.parts.some(p => (!p.name || p.name.toUpperCase() === primary.name.toUpperCase())
-			&& (!p.supplierId || p.supplierId === primary.supplierId.toUpperCase()))) {
+		if (task.parts.length && !task.parts.some(p => p.supplierId
+			? p.supplierId.trim().toUpperCase() === String(primary.supplierId || '').trim().toUpperCase()
+			: !p.name || p.name.trim().toUpperCase() === String(primary.name || '').trim().toUpperCase())) {
 			throw new Error(`${task.node.title}：方案主件与已选核心器件不符，请重新核对选型`);
 		}
 		const { inputs, outputs, signals, ground, inputReturn } = task.ports;
@@ -99,10 +144,9 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 			}
 			used.add(name);
 		}
-		for (const name of power) {
-			if (!m.nets.some(net => net.kind === 'power' && net.name.trim().toUpperCase() === name))
-				throw new Error(`${task.node.title}：未连接电源端口 ${name}`);
-		}
+		const missing = missingPositivePorts([...power].map(net => ({ net, label: outputs.some(p => p.net === net) ? '电源输出' : '电源' })), m.nets);
+		if (missing.length)
+			throw new Error(`${task.node.title}：${missing.join('；')}。不要用局部网代替端口或旁路保护/滤波器件`);
 		if (!m.nets.some(net => net.kind === 'ground'))
 			throw new Error(`${task.node.title}：缺少参考地连接`);
 		if (inputReturn && !m.nets.some(net => net.kind === 'return'))

@@ -218,6 +218,10 @@ button { color: inherit; }
 .form-field input, .form-field select, .form-field textarea { width: 100%; min-height: 31px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 5px; outline: none; background: var(--card-bg); color: #344154; font-size: 11px; resize: vertical; }
 .form-field input:focus, .form-field select:focus, .form-field textarea:focus { border-color: #d6a64f; box-shadow: 0 0 0 2px #d6a64f2b; }
 .form-field input:disabled { background: var(--soft-bg); color: #aab2bd; }
+.pb-device-inventory { padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--card-bg); color: #526176; font-size: 11px; max-height: 115px; overflow: auto; overflow-wrap: anywhere; }
+.pb-device-inventory [role="listitem"] { padding: 2px 0; }
+.pb-device-inventory strong { color: #163c64; font-weight: 700; }
+.pb-device-codes { display: flex; gap: 4px 9px; flex-wrap: wrap; }
 .spec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 9px; }
 .input-unit { position: relative; display: flex; }
 .input-unit input { padding-right: 35px; }

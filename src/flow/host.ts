@@ -46,6 +46,7 @@ import {
 	openFlowchartBoardSchematic,
 	readFlowFromSchematic,
 	readSchematicSnapshot,
+	readSelectionState,
 	renderCircuitPreview,
 	saveGraph,
 	searchDevices,
@@ -315,6 +316,9 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 		case 'captureSelection':
 			return captureSelection();
 
+		case 'readSelectionState':
+			return readSelectionState();
+
 		case 'openFlowchartBoardSchematic':
 			return openFlowchartBoardSchematic({
 				scope: params?.scope,
@@ -367,6 +371,20 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 				width: expanded.width ?? DEFAULT_FLOW_RECT.width,
 				height: expanded.height ?? DEFAULT_FLOW_RECT.height,
 			}, 'expanded');
+		}
+
+		case 'resetWindowPositions': {
+			if (flowWindowCollapsed)
+				return false;
+			const layout = loadFlowLayout();
+			const position = { x: DEFAULT_FLOW_RECT.x, y: DEFAULT_FLOW_RECT.y };
+			const expanded = { ...DEFAULT_FLOW_RECT, ...layout.expanded, ...position };
+			if (!await applyWindowRect(expanded, 'expanded'))
+				return false;
+			layout.expanded = expanded;
+			layout.collapsed = position;
+			persistFlowLayout();
+			return true;
 		}
 
 		case 'saveWindowRect':
@@ -500,7 +518,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			return restoreAiSkillOriginal(params ?? {});
 
 		case 'datasheet':
-			return invokeDatasheetHost(params ?? {}, { webAccess: getAiCapabilities().webAccess });
+			return invokeDatasheetHost(params ?? {}, getAiCapabilities());
 
 		case 'getFlowSamples':
 			return listFlowSamples();
@@ -522,6 +540,13 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 			if (target.projectId !== current.projectId || target.pageUuid !== current.pageUuid || (target.schematicUuid && target.schematicUuid !== current.schematicUuid))
 				throw new Error('原理图检查目标已变化，请重新打开对应图页');
 			return checkNodeCircuits(params.nodes, current);
+		}
+
+		case 'validateNodeCircuitPlan': {
+			if (params?.phase !== 'circuit')
+				throw new Error('仅支持补绘方案预检');
+			validateDesignPlan(params.graph, params.modules, 'circuit', params.selectedNodeIds);
+			return true;
 		}
 
 		case 'applyNodeCircuits': {

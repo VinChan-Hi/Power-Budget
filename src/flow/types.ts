@@ -74,6 +74,7 @@ export interface FlowCoreImport {
 
 /** 功能模块内的稳定器件 id 与 EDA 实例映射；仅主件携带 PowerBudgetNodeId。 */
 export interface FlowModulePart {
+	subPartName?: string;
 	id: string;
 	role: 'primary' | 'support';
 	prefix?: string;
@@ -125,8 +126,17 @@ export interface CircuitCheckReport {
 	drc: { available: boolean; errors: number; warnings: number; items: CircuitCheckIssue[]; reason?: string };
 }
 
+export interface BoundSchematicDevice {
+	primitiveId: string;
+	designator: string;
+	name: string;
+	supplierId: string;
+}
+
 /** 节点关联的一段原理图电路（通常来自选区捕获） */
 export interface FlowCircuitBinding {
+	/** 手动选区库存，不是核心选型或模块布线基准。 */
+	selectedDevices?: BoundSchematicDevice[];
 	projectId?: string;
 	moduleParts?: FlowModulePart[];
 	moduleNets?: FlowModuleNet[];
@@ -311,6 +321,8 @@ export interface DeviceSummary {
 	manufacturer?: string;
 	description?: string;
 	footprintName?: string;
+	/** 库属性提供的公开手册链接，不代表已读取正文。 */
+	datasheetLinks?: string[];
 }
 
 /** 原理图上下文 */
