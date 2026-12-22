@@ -10,7 +10,7 @@
 
 ## README 展示版
 
-README 引用的是仓库根目录 `images/poster-01.png`、`images/poster-02.png`、`images/poster-03.png`（由本目录 `exports/` 原图缩小并压缩为 1200×1600 PNG）。`images/` 会随 `.eext` 打包，所以扩展管理器的 README 能直接显示；`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
+README 引用的是仓库根目录 `images/poster-01.jpg`、`images/poster-02.jpg`、`images/poster-03.jpg`（由本目录 `exports/` 原图缩小并压缩为 1200×1600 JPG；与官方 eext-run-api-gateway README 的图片做法一致）。`images/` 会随 `.eext` 打包，所以扩展管理器的 README 能直接显示；`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
 
 图片 / GIF 的嵌入方式与参考插件做法见 [docs/readme-media.md](../docs/readme-media.md)。
 

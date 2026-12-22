@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="images/poster-01.png" alt="电源预算 1.0.16 · 电源树驱动的硬件开发" width="760">
+<img src="images/poster-01.jpg" alt="电源预算 1.0.16 · 电源树驱动的硬件开发" width="760">
 
 # 电源预算 · Power Budget
 
@@ -114,7 +114,7 @@
 
 ---
 
-<!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用标准 Markdown 图片语法引用；图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
+<!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用 ![说明](images/xxx.gif) 引用；图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
 
 ## 海报系列
 
@@ -122,10 +122,10 @@
 
 | 01 · 电源预算 | 02 · 让 Agent 真正帮助到您 | 03 · 快速上手 |
 |---|---|---|
-| <a href="images/poster-01.png"><img src="images/poster-01.png" width="250" alt="电源预算——电源树驱动的硬件开发"></a> | <a href="images/poster-02.png"><img src="images/poster-02.png" width="250" alt="让 Agent 真正帮助到您"></a> | <a href="images/poster-03.png"><img src="images/poster-03.png" width="250" alt="快速上手"></a> |
+| ![电源预算——电源树驱动的硬件开发](images/poster-01.jpg) | ![让 Agent 真正帮助到您](images/poster-02.jpg) | ![快速上手](images/poster-03.jpg) |
 | 电源树驱动的硬件开发 | 把重复的分析、核算与整理交给对话 | 5 个节点与放置约束 |
 
-README 使用 `images/` 下的 1200×1600 PNG（随扩展包一起打包，扩展管理器里也能直接显示）；1800×2400 原图和源文件见 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
+README 使用 `images/` 下的 1200×1600 JPG（随 `.eext` 打包，扩展管理器里也能直接显示，做法与官方 [eext-run-api-gateway](https://github.com/easyeda/eext-run-api-gateway) 相同）；1800×2400 PNG 原图和源文件见 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
 
 ---
 
