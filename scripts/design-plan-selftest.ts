@@ -191,4 +191,21 @@ const blockedOutput = await chatWithAi({ context: { ...payload, flowchart: filte
 assert.match(JSON.parse(request).messages.at(-1).content, /草案未通过端口预检/);
 assert.match(blockedOutput.content, /未连接电源输出端口 FILTER/);
 assert.doesNotMatch(blockedOutput.content, /```powerbudget/);
+
+// Automatic requests do not fall back to delete/redraw if a model emits the old action protocol.
+const autoAnswers = [bad, '```powerbudget-schematic-action\n' + JSON.stringify({ format: 'power-budget-schematic-action', version: 1, action: 'circuit', modules: [plan, peer] }) + '\n```'];
+const mock = (globalThis as any).eda;
+mock.sys_ClientUrl.request = async (_url: string, _method: string, body: string) => {
+	request = body;
+	assert.ok(autoAnswers.length);
+	return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: autoAnswers.shift() } }] }) };
+};
+const automatic = await chatWithAi({ autoTask: 'circuit', context: { ...payload, flowchart: graph, selectedNodeIds: ['a', 'b'] }, messages: [{ role: 'user', content: '请补绘选中节点' }] });
+assert.equal(autoAnswers.length, 0);
+assert.match(JSON.parse(request).messages[0].content, /自动绘图任务/);
+assert.match(JSON.parse(request).messages.at(-1).content, /请修订本轮 circuit/);
+assert.match(automatic.content, /"action":"circuit"/);
+autoAnswers.push('没有可以安全改名的网络');
+await chatWithAi({ autoTask: 'renameNets', context: { ...payload, flowchart: graph, designScope: 'tree', selectedNodeIds: [] }, messages: [{ role: 'user', content: '将连线标签改短' }] });
+assert.match(JSON.parse(request).messages[0].content, /原位网络改名/);
 console.log('Design plan: scoped AI request, pin lookup, shared supply, signal interfaces and rejection checks passed');

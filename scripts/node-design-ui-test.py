@@ -89,12 +89,14 @@ const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
 window.powerBudgetHost={async invoke(m,p){switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
  case 'status':return {context:clone(page),revision:1};
+ case 'context':return clone(page);
  case 'load':return {revision:1};
  case 'aiGetConfig':return {configured:true,hasApiKey:true,model:'mock',baseUrl:'https://example.test',capabilities:{}};
  case 'aiGetSkills':case 'aiGetHistory':case 'getFlowSamples': return [];
  case 'aiSaveHistory':return p.conversations;
  case 'aiChat':{chats.push(p);const [kind,reply]=replies.shift();return {content:'```powerbudget-'+kind+'\n'+JSON.stringify(reply)+'\n```'};}
- case 'readSchematicSnapshot':reads++;return {components:[],wires:[],netFlags:[]};
+ case 'readSchematicSnapshot':reads++;return {components:[],wires:[{primitiveId:'wire',line:[[0,0],[4,0]],net:'OLD_LONG'}],netFlags:[]};
+ case 'renameSchematicNets':check(p.wires[0].net==='OLD_LONG'&&p.renames[0].to==='NEW','rename input');return {applied:p.renames,warnings:[],summary:'改名后网表核对一致，全图 DRC：0 个错误'};
  case 'validateCircuitBindings':return {results:[]};
  case 'openFlowchartBoardSchematic':return {opened:true,context:clone(page),target:clone(page)};
  case 'save':snapshots.push(clone(p.graph));return true;
@@ -134,6 +136,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const w=frame.contentWindow;doc=w.document;const q=s=>doc.querySelector(s);const debug=w.powerBudgetDebug;
  if(q('#ai-panel').hidden)q('#toggle-ai').click();await sleep(300);
  q('#ai-context-select').value='fullAccess';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
+ check(q('#ai-auto-task').checked,'full access default automatic');q('#ai-auto-task').checked=false;
  const send=message=>{q('#chat-input').value=message;q('#chat-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
  send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');q('.ai-flow-proposal-apply-new').click();
  await wait(()=>q('.ai-module-card select'),'choices');const sel=q('.ai-module-card select');sel.value='1';sel.dispatchEvent(new w.Event('change'));
@@ -289,6 +292,25 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const descInput=q('#node-description-input');descInput.value=fullDesc;descInput.dispatchEvent(new w.Event('input',{bubbles:true}));await sleep(100);
  check(q('[data-node-id="infilt"]').dataset.description===fullDesc&&descInput.value===fullDesc,'full description stored');
  check(q('[data-node-id="infilt"] .node-meta').textContent==='第一行题目'&&q('#node-description').textContent==='第一行题目','node and panel summary show only first line');
+ q('#ai-auto-task').checked=true;confirmed=false;
+ const autoDraw=['schematic-action',{...circuit,modules:[errorPlan]}];
+ const autoChecks=checks.length,autoWrites=calls.length,autoPreviews=previews.length;
+ replies.push(autoDraw);send('仅预览，帮我补绘电路，不要写入');await sleep(350);
+ check(!chats.at(-1).autoTask&&calls.length===autoWrites,'preview must not execute');
+ replies.push(autoDraw);send('请补绘选中节点的完整原理图');await wait(()=>checks.length===autoChecks+1,'direct drawing and detection');await sleep(300);
+ check(chats.at(-1).autoTask==='circuit'&&calls.length===autoWrites+1&&previews.length===autoPreviews,'expected one write without preview click');
+ check(q('#chat-messages').textContent.includes('执行与检测结果')&&q('#chat-messages').textContent.includes('已绘制，检测存在问题'),'DRC before completion');
+ const priorCount=chats.length;
+ replies.push(autoDraw);[...doc.querySelectorAll('.assistant-message-regenerate')].at(-1).click();await wait(()=>chats.length===priorCount+1,'regenerate');await sleep(350);
+ check(!chats.at(-1).autoTask&&calls.length===autoWrites+1,'regenerate must not replay a write');
+ replies.push(autoDraw);send('上次补绘失败，帮我分析原因');await wait(()=>chats.length===priorCount+2,'diagnose only');await sleep(350);
+ check(!chats.at(-1).autoTask&&calls.length===autoWrites+1,'diagnostic message must not execute');
+ replies.push(['schematic-action',{...circuit,action:'modify',operations:[{op:'removeWire',primitiveId:'wire'}]}]);send('请补绘当前节点');await wait(()=>q('#chat-messages').textContent.includes('不会执行删线重画'),'unexpected modify blocked');await sleep(250);
+ check(calls.length===autoWrites+1,'unexpected action type must not execute');
+ q('#ai-design-range-mode').value='tree';q('#ai-design-range-mode').dispatchEvent(new w.Event('change'));
+ replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
+ send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');
+ check(chats.at(-1).autoTask==='renameNets','rename action');res.auto='no-click draw, DRC, rename, preview, regenerate, diagnosis and delete guards';
  res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''

@@ -2501,6 +2501,21 @@ export async function applySchematicOperations(operationsInput: unknown, context
 		const numbers = value.map((item: any) => Number(item));
 		return numbers.every((item: number) => Number.isFinite(item)) ? numbers : undefined;
 	};
+	// Legacy cards may contain removeWire + addWire. Check every replacement segment
+	// before any destructive call; the native API otherwise rejects it only after removal.
+	if (operations.some(item => String(item?.op || '').trim() === 'removeWire')) {
+		for (const [index, operation] of operations.entries()) {
+			if (String(operation?.op || '').trim() !== 'addWire')
+				continue;
+			const line = lineValue(operation.line)?.flat();
+			if (!line || line.length < 4 || line.length % 2)
+				throw new Error(`第 ${index + 1} 项导线格式无效，未删除任何导线`);
+			for (let i = 2; i < line.length; i += 2) {
+				if (line[i] !== line[i - 2] && line[i + 1] !== line[i - 1])
+					throw new Error(`第 ${index + 1} 项导线第 ${i / 2} 段不是水平或垂直，未删除任何导线；仅改名请使用原位改名`);
+			}
+		}
+	}
 	const resolveComponentId = async (operation: any): Promise<string> => {
 		const direct = String(operation?.primitiveId ?? '').trim();
 		if (direct)

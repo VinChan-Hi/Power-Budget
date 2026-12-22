@@ -72,7 +72,7 @@ function samePage(c: FlowCircuitBinding, ctx: SchematicContext) {
 }
 
 // 不调用会在非原理图焦点下回退到工程首张图页的 getContext，也不打开/切换文档。
-async function assertActive(ctx: SchematicContext) {
+export async function assertActive(ctx: SchematicContext) {
 	const e = api();
 	const doc = await e.dmt_SelectControl?.getCurrentDocumentInfo?.();
 	const sch = await e.dmt_Schematic.getCurrentSchematicInfo();
@@ -85,7 +85,7 @@ async function assertActive(ctx: SchematicContext) {
 	}
 }
 
-async function readNetlist(ctx: SchematicContext) {
+export async function readNetlist(ctx: SchematicContext) {
 	const e = api();
 	let raw: string | undefined;
 	if (e.sch_ManufactureData?.getNetlistFile) {
@@ -116,7 +116,7 @@ interface Violation {
 	refs: Array<Location & { sheet?: string }>;
 }
 
-async function readDrc(): Promise<{ drc: Drc; violations: Violation[] }> {
+export async function readDrc(): Promise<{ drc: Drc; violations: Violation[] }> {
 	try {
 		const raw = await api().sch_Drc.check(true, false, true);
 		if (!Array.isArray(raw))

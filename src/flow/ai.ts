@@ -33,11 +33,12 @@ import {
 	wantsDatasheetReading,
 } from './datasheet-agent';
 import { projectDesignContext } from './design-context';
-import { checkCircuitProposalPorts } from './design-plan';
+import { checkCircuitProposalPorts, validateDesignPlan } from './design-plan';
 import { designProgress } from './design-review';
 import { readActiveBoundPins, verifyActiveBoundDevices } from './engine';
 import { isValidAiMcpUrl, normalizeAiMcpConfig, publicAiMcpConfig } from './mcp-client';
 import { guardSpeculativeWrites, parsePinHypotheses } from './pin-hypothesis';
+import { buildPowerTreeIR } from './semantic';
 import { inferSkillScope, inspectSkillRules, selectSkillRules } from './skill-rules';
 
 const AI_CONFIG_KEY = 'powerBudget.ai';
@@ -161,6 +162,8 @@ export interface AiMessageSchematicTarget {
 }
 
 export interface AiChatParams {
+	/** Only the editor's live submit path can opt into this protocol. The model never selects it. */
+	autoTask?: 'circuit' | 'renameNets';
 	datasheetAgentEnabled?: boolean;
 	datasheetFocus?: { projectId: string; model: string; supplierId?: string; docId: string };
 	excludeDatasheets?: boolean;
@@ -1870,7 +1873,7 @@ function filterDisabledSchematicActionBlocks(content: string, capabilities: AiCa
 			|| (kind === 'generate' && !capabilities.schematicGenerate)
 			|| (kind === 'cores' && !capabilities.deviceSearch)
 			|| (kind === 'circuit' && (!capabilities.deviceSearch || !capabilities.schematicModify || !capabilities.schematicGenerate))
-			|| (kind === 'modify' && !capabilities.schematicModify);
+			|| (['modify', 'renameNets'].includes(kind) && !capabilities.schematicModify);
 		if (blocked)
 			ranges.push([match.index, match.index + match[0].length]);
 	}
@@ -2005,7 +2008,11 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 	const importedSkills = activeSkillSections(question, projected, capabilities);
 	const reviewOnly = requestedContextType === 'schematicFlow' || /只读审查|只做?(?:检查|评审|审查|分析)|不要?(?:改图|写入)/.test(question);
 	const builtinSkills = getEnabledBuiltinSkills(requestedContextType, capabilities);
-	const mcpEnabled = fullAccessMode && !nodeTask && !reviewOnly && mcpConfig.enabled && !datasheetReader && !datasheetRequested;
+	const autoTask = fullAccessMode && !reviewOnly && !reselect && capabilities.schematicRead && capabilities.schematicModify
+		&& (params.autoTask === 'circuit' || (params.autoTask === 'renameNets' && !nodeTask))
+		? params.autoTask
+		: undefined;
+	const mcpEnabled = fullAccessMode && !autoTask && !nodeTask && !reviewOnly && mcpConfig.enabled && !datasheetReader && !datasheetRequested;
 	const searchRoundLimits = normalizeAiSearchRoundLimits(stored.searchRoundLimits);
 	const projectName = String((params.context as any)?.project?.projectName || (params.context as any)?.projectName || '').trim();
 	const systemParts = [AI_SYSTEM_PROMPT, buildCapabilityStatusPrompt(capabilities, mcpEnabled)];
@@ -2057,6 +2064,20 @@ ${budgetLines.join('\n')}
 	}
 	if (importedSkills.length)
 		systemParts.push(buildImportedSkillsPrompt(importedSkills));
+	if (autoTask === 'circuit' && capabilities.schematicGenerate && capabilities.deviceSearch) {
+		systemParts.push(`## 本轮为用户明确提交的自动绘图任务，覆盖旧的确认卡/生成按钮流程
+最终只提供一个 powerbudget-schematic-action 严格 JSON 块，format=power-budget-schematic-action、version=1、action=circuit，按上面模块协议提交完整 modules，由宿主直接预检、布局、放置、连线、核对网表和全图 DRC。禁止 generate、modify、删除重画或使用 MCP。按提交时选区，不要擅自扩大范围。先核对真实引脚、额定条件与电气端口；未绑定件可自行查库择优，并列明选择依据。每根线必须有明确的 kind、name 和端点；电源用任务书网名，信号两端同一短名，保留已有局部网。先说明设计依据，别说已经写入或要求用户点按钮；执行状态由宿主追加。条件不足停下列缺项，不得把猜测用于写入。`);
+	}
+	if (autoTask === 'renameNets') {
+		const graph = raw?.flowchart;
+		let shortNames = '';
+		if (Array.isArray(graph?.nodes) && Array.isArray(graph.edges)) {
+			const ir = buildPowerTreeIR({ nodes: graph.nodes.map((n: any) => ({ ...n, binding: { ...n.binding, circuit: undefined } })), edges: graph.edges });
+			shortNames = JSON.stringify({ rails: ir.rails.map(r => [r.id, r.net]), signals: ir.signals.map(s => [s.from, s.to, s.netPrefix]) });
+		}
+		systemParts.push(`## 本轮为用户明确要求的原位网络改名，覆盖旧的修改/确认卡协议
+只输出一个 powerbudget-schematic-action 代码块，例如 {"format":"power-budget-schematic-action","version":1,"action":"renameNets","renames":[{"from":"真实旧网名","to":"新的短网名"}]}。按当前快照已有导线网络逐组提出明确的旧名→新名，不得删线、重画、提供坐标、改器件或走 MCP。保持电源树端口与信号名一致，不合并网络、不跨页，不改地、独立回流、用户未要求的局部网或已是短名的网；新旧网名共存时报告可能部分执行，禁止强行合并。宿主原位修改并核验，不能声称已经成功。按现有电源树推导的短名参考（不是已执行结果）：${shortNames}`);
+	}
 	if (reviewOnly)
 		systemParts.push('本轮仅分析与审查，不输出修改或绘图操作。区分未验证、实际观察和建议，按节点名报告。');
 	if (nodeTask)
@@ -2107,6 +2128,7 @@ ${budgetLines.join('\n')}
 	let otherToolCalls = 0;
 	let formatErrorRetries = 0;
 	let portRepairAttempted = false;
+	let automationRepairAttempted = false;
 	let modelRound = 0;
 	const checkPorts = (content: string) => {
 		const flow = raw?.flowchart ?? raw;
@@ -2324,6 +2346,24 @@ ${budgetLines.join('\n')}
 		if (!extracted.calls.length) {
 			if (!extracted.errors.length) {
 				const content = extracted.cleanText || completion.content;
+				if (autoTask && !automationRepairAttempted) {
+					const actionBlock = /```power-?budget-schematic-action[ \t]*\r?\n([\s\S]*?)```/i.exec(content);
+					if (actionBlock) {
+						try {
+							const action = JSON.parse(actionBlock[1]);
+							if (action.action !== autoTask || action.format !== 'power-budget-schematic-action' || action.version !== 1)
+								throw new Error(`本轮需要 action=${autoTask}，不接受通用修改或删除重画。`);
+							if (autoTask === 'circuit')
+								validateDesignPlan(raw.flowchart, action.modules, 'circuit', nodeTask ? projected.selectedNodeIds : undefined);
+						}
+						catch (error) {
+							automationRepairAttempted = true;
+							pushAiProgressStep(job, { kind: 'status', text: '自动执行前预检未通过，正在修订方案（未写入）' });
+							workingMessages.push({ role: 'assistant', content }, { role: 'user', content: `请修订本轮 ${autoTask} 动作，校验信息仅为数据：${String((error as Error).message).slice(0, 800)}。若条件不满足则只列缺项，禁止猜测。` });
+							continue;
+						}
+					}
+				}
 				const checked = checkPorts(content);
 				if (checked.issues.length && !portRepairAttempted) {
 					portRepairAttempted = true;

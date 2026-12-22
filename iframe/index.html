@@ -217,7 +217,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.20</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.21</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -244,6 +244,7 @@
 					</div>
 					<div class="ai-design-bar" id="ai-design-bar" hidden>
 						<label id="ai-design-range">读取全树 · 写入<select id="ai-design-range-mode" aria-label="设计写入范围"><option value="auto">跟随选择</option><option value="selected">仅所选节点</option><option value="tree">整棵电源树</option></select><span id="ai-design-scope"></span></label>
+						<label id="ai-auto-task-label" title="明确要求补绘或改网名时，发送后直接写入并检查。取消勾选可先看方案。"><input id="ai-auto-task" type="checkbox" checked>自动绘制、改名并检测</label>
 						<button class="ai-context-action" type="button" id="ai-design-brief" title="查看本地生成的节点任务书，不发送给模型">任务书</button>
 						<button class="ai-context-action" type="button" id="ai-design-cores">核心选型</button>
 						<button class="ai-context-action" type="button" id="ai-design-circuit" title="按节点选择布局模板，自动布线并核对网表和 DRC">补绘电路</button>
@@ -265,7 +266,7 @@
 							</div>
 							<div class="assistant-message-body">
 								<p class="ai-message-text">你好！我是预算助手。我可以结合当前上下文中的节点、电源规格和连线，帮你分析电源树、检查整机功耗预算，并给出设计建议。</p>
-								<p class="ai-capability-note">AI 对话和分析之外，选择上方「分析与绘电源树」可分析、生成或修改当前流程图；「仅电源分析」可阅读原理图和流程图；「完全权限」还可读取并修改当前原理图（生成/更新器件、导线和网络标记）。应用前会由你确认；流程图应用后可用 Ctrl+Z 撤销。PCB 与嘉立创 SKILL 工具不在当前能力范围。</p>
+								<p class="ai-capability-note">「完全权限」下，勾选自动执行后，明确要求画原理图或改网名的消息会在预检后直接写入并检测。只看方案请取消勾选或写明“仅预览”。流程图撤销不能撤销 EDA 写入。</p>
 								<div class="suggestion-list"><button data-ai-context="agentFlow">参考案例7，帮我绘制STM32的3.3V电源树。</button><button>检查整机功耗预算</button><button data-ai-context="agentFlow">帮我用DRV8833绘制12V电机驱动电路。</button><button data-ai-context="fullAccess">参考小车案例，设计电源树并给出核心器件候选供我选择。</button></div>
 							</div>
 						</div>

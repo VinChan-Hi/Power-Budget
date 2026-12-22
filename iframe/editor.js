@@ -3151,6 +3151,7 @@
 		const contextSelect = document.querySelector('#ai-context-select');
 		if (contextSelect)
 			contextSelect.disabled = pbAiBusy;
+		document.querySelector('#ai-auto-task').disabled = pbAiBusy;
 		pbAiUpdateChatActions();
 	}
 
@@ -6069,6 +6070,7 @@
 		bar.hidden = !pbContext?.projectId;
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
 		bar.querySelector('#ai-design-range').hidden = !schematicEdit;
+		bar.querySelector('#ai-auto-task-label').hidden = !schematicEdit;
 		for (const id of ['ai-design-cores', 'ai-design-circuit']) {
 			const button = bar.querySelector(`#${id}`);
 			if (button)
@@ -6078,7 +6080,7 @@
 		const scope = bar.querySelector('#ai-design-scope');
 		const focus = pbDesignFocus();
 		scope.textContent = !focus ? '全树' : labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '请选择节点';
-		scope.title = !focus ? '写入范围为全树，仍须确认' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
+		scope.title = !focus ? '写入范围为全树；网络改名仅限当前图页' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
 	}
 
 	// 保存随回复的本地防串图标记；不把坐标和图元 ID 注入模型提示。
@@ -6779,7 +6781,7 @@
 		}
 	}
 
-	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false }) {
+	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false, auto = null }) {
 		if (!pbAiCapabilityEnabled('deviceSearch') || !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicGenerate')
 			|| (phase === 'circuit' && !pbAiCapabilityEnabled('schematicModify')))
 			throw new Error('请在配置中开启元件库搜索、读取原理图、生成及相应修改能力。');
@@ -6787,12 +6789,13 @@
 		const graph = pbGraph();
 		const plannedNodes = new Map(graph.nodes.map(n => [n.id, n]));
 		const verify = () => {
+			auto?.verify();
 			pbVerifyDesignScope(modules.map(m => m.nodeId), target);
 			if (doc !== activeDocument || key !== pbDesignFlowKey() || !pbAiContextAllowsSchematicEdit())
 				throw new Error('流程图、器件或上下文已改变，已停止。请重新生成方案。');
 		};
 		verify();
-		const prepared = await pbAiPrepareSchematicActionTarget(target || pbAiProjectContext(), status);
+		const prepared = auto ? { ok: true, context: target } : await pbAiPrepareSchematicActionTarget(target || pbAiProjectContext(), status);
 		if (!prepared.ok)
 			return;
 		const context = prepared.context || pbAiProjectContext();
@@ -6817,7 +6820,7 @@
 			await pbRequest('validateNodeCircuitPlan', { graph, phase, modules, selectedNodeIds: target?.focusIds });
 			verify();
 		}
-		if (phase === 'circuit' && !framesReady) {
+		if (phase === 'circuit' && !framesReady && !auto) {
 			const originalText = button.textContent;
 			const card = button.closest('.ai-module-card');
 			status.hidden = false;
@@ -6884,10 +6887,10 @@
 			return;
 		}
 		const label = pbAiSchematicTargetLabel(context);
-		const confirmed = phase === 'circuit' && framesReady ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
+		const confirmed = phase === 'circuit' && (framesReady || auto) ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
 		if (!confirmed)
 			return;
-		const ensured = await pbAiPrepareSchematicActionTarget(context, status);
+		const ensured = auto ? prepared : await pbAiPrepareSchematicActionTarget(context, status);
 		if (!ensured.ok)
 			return;
 		verify();
@@ -6897,14 +6900,17 @@
 		const previousInert = app.inert;
 		app.inert = true;
 		try {
+			auto?.start('正在放置器件、命名网络并布线…');
 			const result = await pbRequest('applyNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType }, 600000);
 			const applied = result?.modules?.filter(m => m.parts?.length && m.circuit?.primitiveIds?.length) || [];
 			if (!applied.length)
 				throw new Error(result?.warnings?.join('\n') || '没有可绑定的器件，请核对原理图。');
-			button.dataset.aiSchematicDone = '1';
-			delete button.dataset.aiFrameReady;
-			pbFramePreviewState.delete(button);
-			button.closest('.ai-module-card')?.querySelectorAll('.pb-frame-cancel').forEach(item => item.remove());
+			if (button) {
+				button.dataset.aiSchematicDone = '1';
+				delete button.dataset.aiFrameReady;
+				pbFramePreviewState.delete(button);
+				button.closest('.ai-module-card')?.querySelectorAll('.pb-frame-cancel').forEach(item => item.remove());
+			}
 			if (doc !== activeDocument)
 				throw new Error('写入后活动流程图已改变，未覆盖其他图。请切回原图核对后同步。');
 			snapshot();
@@ -6948,7 +6954,7 @@
 				delete node.dataset.bindingIssueMissing;
 				node.dataset.status = 'pending';
 				pbSyncStatusBadge(node);
-				lines.push(`${old.title} · ${m.parts.map(p => p.designator).join('、')} · ${m.complete ? '待检测' : '部分完成，请核对'}`);
+				lines.push(`${old.title} · ${m.parts.map(p => p.designator).join('、')} · ${m.complete ? (auto ? '已写入' : '待检测') : '部分完成，请核对'}`);
 				if (phase === 'circuit') {
 					lines.push(pbRoutingSummary(m.circuit));
 					if (m.circuit.drawingReview)
@@ -6969,15 +6975,26 @@
 				warnings.push(`快照保存失败，请手动保存工程：${error.message}`);
 			}
 			const ok = applied.length === modules.length && applied.every(m => m.complete);
-			button.textContent = ok ? '已应用' : '部分应用';
-			button.closest('.ai-module-card').querySelectorAll('select,input').forEach(field => { field.disabled = true; });
+			if (button) {
+				button.textContent = ok ? '已应用' : '部分应用';
+				button.closest('.ai-module-card').querySelectorAll('select,input').forEach(field => { field.disabled = true; });
+			}
 			status.classList.toggle('info', ok && !warnings.length);
 			status.textContent = [...lines, ...warnings, ok && phase === 'cores' ? '下一步：选择节点，点「补绘电路」并发送。' : '请复核网络、器件参数和 DRC。'].join('\n');
 			pbLog(status.textContent);
 			if (phase === 'circuit') {
 				app.inert = previousInert;
 				const nodes = applied.map(m => pbNode(m.nodeId)).filter(Boolean);
-				await pbCheckAfterDrawing(nodes, context, status);
+				auto?.progress('正在读取实际网表，核对引脚和全图 DRC…');
+				const reports = await pbCheckAfterDrawing(nodes, context, status, Boolean(auto));
+				if (auto) {
+					pbScheduleBindingValidation(200);
+					const issues = (reports || []).flatMap(r => r.issues.map(issue => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckIssueText(issue)}`));
+					const checked = reports?.length === applied.length && reports.every(r => r.status === 'pass' && r.drc.available && !r.drc.errors && !r.drc.warnings);
+					return [ok ? (checked ? '已绘制，检测通过' : '已绘制，检测存在问题或未能验证') : '仅部分写入，未完成', ...lines, ...warnings,
+						...(reports || []).map(r => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckLabel(r.status)}，引脚 ${r.pins.matched}/${r.pins.total}，网络 ${r.nets.matched}/${r.nets.total}`),
+						reports?.length ? pbDrcSummary(reports[0].drc) : status.textContent.split('\n').at(-1), ...issues.slice(0, 12)].join('\n');
+				}
 			}
 			pbScheduleBindingValidation(200);
 		}
@@ -7049,7 +7066,7 @@
 		return reports;
 	}
 
-	async function pbCheckAfterDrawing(nodes, context, status) {
+	async function pbCheckAfterDrawing(nodes, context, status, automatic = false) {
 		const original = status.textContent;
 		pbAiClearErrorFollowup(status);
 		status.textContent = `${original}\n正在读取实际网表和全图 DRC…`;
@@ -7068,18 +7085,21 @@
 			const errorIssues = reports.flatMap(report => (report.issues || [])
 				.filter(issue => issue?.severity === 'error')
 				.map(issue => `${pbAiNodeTitle(pbNode(report.nodeId)) || report.nodeId}：${pbCheckIssueText(issue)}`));
-			if (errorIssues.length || reports.some(report => Number(report.drc?.errors) > 0)) {
+			if (!automatic && (errorIssues.length || reports.some(report => Number(report.drc?.errors) > 0))) {
 				pbAiOfferErrorFollowup(status, {
 					message: [...errorIssues, ...summary, pbDrcSummary(reports[0].drc)].join('\n'),
 					phase: 'check',
 					nodeIds: nodes.map(node => node.dataset.nodeId),
 				});
 			}
+			return reports;
 		}
 		catch (error) {
 			status.classList.remove('info');
 			const message = `${original}\n检查未完成：${error.message}。不必重复放置，可右键节点重新检查。`;
 			status.textContent = message;
+			if (automatic)
+				return null;
 			pbAiOfferErrorFollowup(status, {
 				message,
 				phase: 'check',
@@ -8793,17 +8813,18 @@
 
 	function pbAiSyncStopUi() {
 		const stopping = Boolean(pbAiGeneration?.stopRequested || pbAiStopPending);
+		const committing = Boolean(pbAiGeneration?.committing);
 		const composerButton = document.querySelector('#ai-stop-generation');
 		if (composerButton) {
 			composerButton.hidden = !pbAiBusy;
-			composerButton.disabled = stopping;
-			composerButton.textContent = stopping ? '正在暂停…' : '暂停';
+			composerButton.disabled = stopping || committing;
+			composerButton.textContent = committing ? '正在执行和检测…' : stopping ? '正在暂停…' : '暂停';
 		}
 		document.querySelectorAll('#chat-messages .ai-reply-stop').forEach((button) => {
 			if (!pbAiGeneration?.pending)
 				return;
-			button.disabled = stopping;
-			button.textContent = stopping ? '正在暂停…' : '暂停';
+			button.disabled = stopping || committing;
+			button.textContent = committing ? '正在执行和检测…' : stopping ? '正在暂停…' : '暂停';
 		});
 	}
 
@@ -9089,12 +9110,12 @@
 	}
 
 	async function pbAiPollGeneration(generation) {
-		if (!generation || generation.finished || pbAiGeneration !== generation)
+		if (!generation || generation.finished || generation.modelDone || pbAiGeneration !== generation)
 			return;
 		void pbAiPollAutoDatasheet(generation);
 		try {
 			const progress = await pbRequest('aiChatProgress', { requestId: generation.requestId }, 10000);
-			if (generation.finished || pbAiGeneration !== generation)
+			if (generation.finished || generation.modelDone || pbAiGeneration !== generation)
 				return;
 			if (progress && typeof progress === 'object'
 				&& (progress.phase || progress.status || Number.isFinite(Number(progress.elapsedMs)))) {
@@ -9105,7 +9126,7 @@
 		catch {
 			// 进度轮询失败不打断正式请求；下一次轮询会继续尝试。
 		}
-		if (!generation.finished && pbAiGeneration === generation)
+		if (!generation.finished && !generation.modelDone && pbAiGeneration === generation)
 			generation.pollTimer = window.setTimeout(() => void pbAiPollGeneration(generation), 250);
 	}
 
@@ -9118,7 +9139,7 @@
 			pbAiSyncStopUi();
 			return;
 		}
-		if (generation.finished || generation.stopRequested)
+		if (generation.finished || generation.committing || generation.stopRequested)
 			return;
 		generation.stopRequested = true;
 		generation.autoDatasheetRelease?.();
@@ -9142,7 +9163,159 @@
 		}
 	}
 
-	async function pbAiRequestAssistantReply({ projectId, contextType, clearInput = true, reselect = null }) {
+	// Only a new, direct composer submission may start a write. History rendering, regenerate,
+	// question answers and error follow-ups never call this with a write intent.
+	function pbAutoTaskIntent(message) {
+		if (!document.querySelector('#ai-auto-task')?.checked || pbAiSelectedContextType() !== 'fullAccess'
+			|| !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicModify'))
+			return '';
+		const text = message.trim();
+		if (/预览|只读|暂不|不要|不能|不许|不改|勿|禁止|别画|先不|不写|先看|不(?:用|要|需|必|再|能|允许|执行|生成|画|补绘|自动)|(?:仅|只|先)(?:需要|要|做|检查|分析|审查|评审|给|提供|讨论|说明|建议|看)|等我|待我|确认后|怎么|如何|能否|是否|为什么|示例|举例|假设|如果|\?|？|```|^>|(?:分析|解释|排查|看看|检查|复盘).{0,20}(?:原因|报错|失败|问题)|(?:上次|之前|刚才|刚刚).{0,30}(?:补绘|绘制|生成|改名).{0,18}(?:失败|报错|出错)/.test(text))
+			return '';
+		const rename = /(?:网名|网络名|网络标签|导线|连线|线网|网络标号|标签字段)/.test(text)
+			&& /改短|缩短|简化|精简|重命名|改名|命名为|改为|改成|改一下.*名称/.test(text);
+		const draw = /(?:^|请|帮我|继续|重新|给我|直接|自动|节点|电源树|模块|，|。|\s)补绘|(?:绘制|生成|补全|接好|画出|画好|画一下|画完|画).{0,24}(?:原理图|电路|连线)|(?:原理图|节点电路).{0,10}(?:画完|画好|补全|接线|布线)/.test(text);
+		if (draw && pbAiCapabilityEnabled('deviceSearch') && pbAiCapabilityEnabled('schematicGenerate'))
+			return 'circuit';
+		return rename ? 'renameNets' : '';
+	}
+
+	async function pbSyncRenamedNets(applied, target, owner) {
+		if (!applied.length)
+			return '';
+		if (activeDocument !== owner || pbDesignFlowKey() !== target.flowKey)
+			return '写入期间流程图已变化，未同步原绑定；请回原图核对。';
+		const changes = new Map(applied.map(pair => [pair.from, pair.to]));
+		const updates = [];
+		for (const n of pbGraph().nodes) {
+			const binding = n.binding;
+			const c = binding?.circuit;
+			if (!c || c.pageUuid !== target.pageUuid || c.projectId !== target.projectId || c.schematicUuid !== target.schematicUuid)
+				continue;
+			let changed = false;
+			for (const net of [...(c.expectedNets || []), ...(c.moduleNets || [])]) {
+				const next = changes.get(String(net.name).trim().toUpperCase());
+				if (next) {
+					net.name = next;
+					changed = true;
+				}
+			}
+			for (const field of ['vin', 'vout']) {
+				const next = changes.get(String(binding[field] || '').trim().toUpperCase());
+				if (next) {
+					binding[field] = next;
+					changed = true;
+				}
+			}
+			if (changed) {
+				delete c.lastCheck;
+				updates.push([pbNode(n.id), binding]);
+			}
+		}
+		if (!updates.length)
+			return '';
+		for (const [element, binding] of updates) {
+			element.dataset.binding = JSON.stringify(binding);
+			element.dataset.status = 'pending';
+			pbSyncStatusBadge(element);
+		}
+		saveScene();
+		pbMarkDirty();
+		pbRenderBindingFields();
+		try {
+			await pbRequest('save', { graph: pbGraph(), projectId: target.projectId });
+			await pbRefreshRevision();
+			const reports = await pbCheckBoundNodes(updates.map(([node]) => node), target);
+			return reports.map(r => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckLabel(r.status)}，网络 ${r.nets.matched}/${r.nets.total}`).join('\n');
+		}
+		catch (error) {
+			return `已改名，绑定快照保存或节点复检未完成：${error.message}`;
+		}
+	}
+
+	async function pbRunLiveTask(task, content, generation, owner, context, steps) {
+		const target = generation.schematicTarget;
+		const { action, displayText, parseError } = pbAiSchematicActionFromContent(content);
+		const question = pbAiQuestionFromContent(content);
+		if (!action && !parseError)
+			return `${content}\n\n本轮未取得可执行的完整动作，未写入原理图。`;
+		const pending = generation.pending;
+		const progress = text => {
+			steps.push({ at: Date.now() - generation.startedAt, kind: 'status', text });
+			if (steps.length > 80)
+				steps.shift();
+			if (pending) {
+				pending.textElement.textContent = text;
+				pbAiUpdateThinkingPanel(pending.thinking, { status: text, steps });
+				pbAiScrollToBottom();
+			}
+		};
+		const verify = () => {
+			if (!target?.projectId || !target.schematicUuid || !target.pageUuid || target.projectId !== generation.projectId
+				|| context?.schematic?.schematicTargetError || context?.schematic?.statusError || target.projectId !== pbContext?.projectId
+				|| target.pageUuid !== pbContext?.pageUuid || target.schematicUuid !== pbContext?.schematicUuid
+				|| !pbAiSchematicTargetMatchesCurrentFlow(target) || pbAiGeneration !== generation || generation.stopRequested
+				|| !pbAiContextAllowsSchematicEdit() || !document.querySelector('#ai-auto-task').checked || activeDocument !== owner
+				|| target.flowKey !== pbDesignFlowKey() || JSON.stringify(target.focusIds || null) !== JSON.stringify(pbDesignFocus()))
+				throw new Error('工程、图页、选区或流程图已改变，或任务已暂停');
+		};
+		let started = false;
+		const start = text => {
+			verify();
+			started = true;
+			generation.committing = true;
+			pbAiSyncStopUi();
+			progress(text);
+		};
+		if (pbBusy)
+			return '已有 EDA 操作正在进行，未自动写入。';
+		pbBusy = true;
+		try {
+			if (parseError || !action || action.format !== PB_AGENT_SCHEMATIC_ACTION_FORMAT || action.version !== 1 || action.action !== task
+				|| !/```power-?budget-schematic-action[ \t]*\r?\n/i.test(content) || displayText.includes('```')
+				|| question.question || question.questions?.length || question.parseError || pbAiFlowProposalFromContent(content).proposal)
+				throw new Error(parseError || '未收到唯一、完整且与请求一致的原理图动作；不会执行删线重画或混合操作');
+			verify();
+			progress('正在核对目标图页和写入范围…');
+			const current = await pbRequest('context');
+			if (current?.pageUuid !== target.pageUuid || current?.projectId !== target.projectId || current?.schematicUuid !== target.schematicUuid)
+				throw new Error('当前活动图页与请求目标不一致');
+			verify();
+			let report;
+			if (task === 'renameNets') {
+				if (target.focusIds || !context?.schematic?.snapshot?.wires?.length)
+					throw new Error('网络跨节点，需选择整棵电源树并读取到该页的实际导线快照');
+				start('正在原位改网名，核对导线、网表和全图 DRC…');
+				const result = await pbRequest('renameSchematicNets', { renames: action.renames, wires: context.schematic.snapshot.wires,
+					context: target, contextType: pbAiContextType }, 600000);
+				const sync = await pbSyncRenamedNets(result.applied, target, owner);
+				report = [result.summary, ...result.applied.map(pair => `${pair.from} → ${pair.to}`), ...result.warnings, sync].filter(Boolean).join('\n');
+			}
+			else {
+				if (!Array.isArray(action.modules) || !action.modules.length)
+					throw new Error('未提供有效电路模块');
+				const status = pbDesignElement(pending.body, 'div', '', 'ai-schematic-action-warnings');
+				try {
+					report = await pbApplyModuleCard({ modules: action.modules, target, key: target.flowKey, phase: 'circuit', status,
+						groundInputs: new Map(), auto: { verify, start, progress } });
+				}
+				finally {
+					status.remove();
+				}
+			}
+			if (!report)
+				throw new Error('未收到完整的执行回执');
+			return `**执行与检测结果 · ${pbAiSchematicTargetLabel(target)}**\n\n${report}\n\n${displayText ? `**设计说明（执行前）**\n\n${displayText}` : ''}`.trim();
+		}
+		catch (error) {
+			return `${started ? '自动任务未完整完成，请先核对图页，勿直接重复执行' : '自动预检未通过，未写入'}：${String(error.message || error)}`;
+		}
+		finally {
+			pbBusy = false;
+		}
+	}
+
+	async function pbAiRequestAssistantReply({ projectId, contextType, clearInput = true, reselect = null, autoTask = '' }) {
 		const input = document.querySelector('#chat-input');
 		if (clearInput && input)
 			input.value = '';
@@ -9213,6 +9386,7 @@
 			generation.pollTimer = window.setTimeout(() => void pbAiPollGeneration(generation), 100);
 			generation.requestStarted = true;
 			const result = await pbRequest('aiChat', {
+				...(autoTask ? { autoTask } : {}),
 				datasheetAgentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
 				datasheetFocus: pbDatasheetFocus?.projectId === projectId ? pbDatasheetFocus : undefined,
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
@@ -9220,7 +9394,8 @@
 				mode: contextType === 'agentFlow' || contextType === 'fullAccess' ? 'agent' : 'assistant',
 				requestId: generation.requestId,
 			}, pbAiChatRequestTimeoutMs());
-			generation.finished = true;
+			generation.requestStarted = false;
+			generation.modelDone = true;
 			if (generation.pollTimer) {
 				window.clearTimeout(generation.pollTimer);
 				generation.pollTimer = 0;
@@ -9232,10 +9407,13 @@
 				return;
 			}
 			const rawContent = String(result?.content || '').trim() || '模型没有返回文本内容。';
-			const content = reselect ? pbMergeReselection(rawContent, reselect) : rawContent;
-			const durationMs = Math.max(0, Number(result?.durationMs) || (Date.now() - generation.startedAt));
+			let content = reselect ? pbMergeReselection(rawContent, reselect) : rawContent;
 			const reasoning = String(result?.reasoning || generation.lastProgress?.reasoning || '').trim();
 			const thinkingSteps = pbAiNormalizeThinkingSteps(result?.thinkingSteps || generation.lastProgress?.steps || []);
+			if (autoTask && !result?.error)
+				content = await pbRunLiveTask(autoTask, content, generation, requestDoc, context, thinkingSteps);
+			generation.finished = true;
+			const durationMs = Math.max(0, autoTask ? Date.now() - generation.startedAt : Number(result?.durationMs) || (Date.now() - generation.startedAt));
 			const assistantIndex = pbAiConversation.length;
 			pbAiConversation.push({
 				role: 'assistant',
@@ -9297,7 +9475,7 @@
 		}
 	}
 
-	async function pbSendAiMessage(message, reselect = null) {
+	async function pbSendAiMessage(message, reselect = null, directSubmit = false) {
 		if (!message || pbAiBusy)
 			return;
 		if (!reselect && pbAiContextAllowsSchematicEdit() && pbDesignFocus()?.length === 0) {
@@ -9330,7 +9508,8 @@
 		const contextType = pbAiSelectedContextType();
 		pbAiConversation.push({ role: 'user', content: message });
 		pbAiAppendUserMessage(message, pbAiConversation.length - 1);
-		await pbAiRequestAssistantReply({ projectId, contextType, clearInput: !reselect, reselect });
+		const autoTask = directSubmit && !reselect && contextType === 'fullAccess' ? pbAutoTaskIntent(message) : '';
+		await pbAiRequestAssistantReply({ projectId, contextType, clearInput: !reselect, reselect, autoTask });
 	}
 
 	async function pbAiRegenerateReply(index) {
@@ -9400,7 +9579,7 @@
 			const scope = pbDesignFocus() ? '选中节点' : '当前整棵电源树';
 			const instruction = phase === 'cores'
 				? `请为${scope}推荐核心器件候选，按节点提供选型卡供我选择后放置。`
-				: `请为${scope}补绘完整原理图，复用已确认器件，按节点划区绑定；先核对引脚和设计条件。`;
+				: `请为${scope}补绘完整原理图，复用已确认器件，按节点划区绑定；先核对引脚和设计条件，自动命名连线并检测网表与 DRC。`;
 			input.value = instruction + (input.value.trim() ? `\n${input.value.trim()}` : '');
 			input.focus();
 		});
@@ -9419,7 +9598,7 @@
 		const message = input.value.trim();
 		if (!message || pbAiBusy)
 			return;
-		void pbSendAiMessage(message);
+		void pbSendAiMessage(message, null, true);
 	});
 	document.querySelector('#chat-input').addEventListener('keydown', (event) => {
 		if (event.key !== 'Enter' || event.shiftKey || event.isComposing)

@@ -54,6 +54,7 @@ import {
 	takePendingCircuitBinding,
 	validateCircuitBindings,
 } from './engine';
+import { renameSchematicNets } from './net-rename';
 import { applyNodeCircuits, discardNodeCircuitFrames, previewNodeCircuits } from './node-circuit';
 import { exportFlowchartPdf } from './pdf';
 import { reconcileBinding } from './reconcile-binding';
@@ -607,6 +608,16 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 
 		case 'readSchematicSnapshot':
 			return readSchematicSnapshot();
+		case 'renameSchematicNets': {
+			const caps = getAiCapabilities();
+			const target = params?.context;
+			if (params?.contextType !== 'fullAccess' || !caps.schematicRead || !caps.schematicModify || params?.selectedNodeIds != null)
+				throw new Error('跨节点改名需要完全权限、原理图读写能力和整树范围');
+			const current = await getContext();
+			if (!target?.projectId || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
+				throw new Error('改名目标已改变，未写入');
+			return renameSchematicNets(current, params.renames, params.wires);
+		}
 
 		case 'applySchematicOperations':
 			return applySchematicOperations(
