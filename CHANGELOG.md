@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.0.17
+
+- 修复空图页核心放置把其他已加载图页的同名节点（如旧 `dac` 的 U5）或遗留 `binding.primitiveId` / `coreImports` 误认成当前页器件，导致“core 不在目标图页”的问题。当前页自动归属、空闲位号与核心导入只检查当前页；其他页明确 `circuit` 绑定仍拦截以防重复。候选 C 编号和符号仍逐一核实。
+- README 新增「动态演示」：8 个 GIF 已用 `gifsicle -O3 --lossy=120 --colors 128` 压缩（113.05MB → 29.49MB，约 -74%，时长保持），并加入「PDF 示例」`sample/小车电源树（示例）.pdf` 与预览图；顶部补充 `#嘉立创EDA AI生态热身赛`、GitHub 链接（已把首张海报移到介绍文字之后）。
+- 第一张海报加入 GitHub 二维码，并把 PCB 示意插画替换为实际 3D PCB 渲染图（`images/poster-01.png` → `posters/assets/pcb-photo.png`）。
+
 ## 1.0.16
 
 - **正式开源发布。** 版本号切换为 `1.0.16`；原开发者 README 更名为 [ReadMefordeveloper.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)，并新增面向使用者的 [README.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/README.md)，包含能力总览、5 种节点介绍与约束、快速上手、Agent Beta 说明与路线图。

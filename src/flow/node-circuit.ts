@@ -136,7 +136,6 @@ async function inspectPage() {
 	const page = await readSchematicPageGeometry();
 	check(page.source !== 'default', '无法读取实际图框，不能安全分配模块区域');
 	const current: any[] = await api().sch_PrimitiveComponent.getAll();
-	const loaded: any[] = await api().sch_PrimitiveComponent.getAll('part', true);
 	const rectangles: any[] = await api().sch_PrimitiveRectangle.getAll();
 	const wires = readWires(await api().sch_PrimitiveWire.getAll());
 	const obstacles = new Map<string, Box>();
@@ -151,7 +150,9 @@ async function inspectPage() {
 	}
 	const parts = current.filter(c => c.getState_ComponentType() === 'part');
 	const byId = new Map(parts.map(c => [String(c.getState_PrimitiveId()), c]));
-	const known = new Map([...loaded, ...parts].map(c => [String(c.getState_PrimitiveId()), c]));
+	// 当前页的空闲位号与自动归属只认实际画布。getAll('part', true) 可能返回其他图页
+	// 已加载的图元；同名节点 id 和位号并不跨页唯一，不能拿别页器件来认领或占号。
+	const known = new Map(parts.map(c => [String(c.getState_PrimitiveId()), c]));
 	const used = new Set([...known.values()].map(c => upper(c.getState_Designator())));
 	const frames = new Set(rectangles.map(r => String(r.getState_PrimitiveId())));
 	return { sheet: bounds(page), usable: bounds(page.usable), obstacles, wires, byId, known, used, frames };
@@ -234,8 +235,9 @@ function normalizeNets(plan: NodeCircuitPlan, ctx: SchematicContext, shortNames:
 				check(name.length <= 64, `局部网络 ${name} 名称过长`);
 			}
 		}
-		else
+		else {
 			check(!name.startsWith('PBLOCAL_'), `共享网络 ${name} 不能用局部网络前缀`);
+		}
 		check(!names.has(name) && Array.isArray(raw.pins) && raw.pins.length >= (kind === 'local' ? 2 : 1), `网络 ${name} 重复或端点不足`);
 		names.add(name);
 		for (const ref of raw.pins) {
@@ -295,7 +297,15 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 	check(/^C\d+$/.test(upper(spec.supplierId)), `${spec.id} 需要真实供应商 C 编号`);
 	const old = node.binding?.circuit?.moduleParts?.find(p => p.id === spec.id);
 	const main = spec.role === 'primary';
-	const refs = new Set([old?.primitiveId, main && node.binding?.primitiveId].filter(Boolean));
+	const sameSupplier = (supplier: unknown) => upper(supplier) === upper(spec.supplierId);
+	const targetPage = (entry: any) => !entry?.pageUuid || (entry.pageUuid === ctx.pageUuid
+		&& (!entry.schematicUuid || entry.schematicUuid === ctx.schematicUuid));
+	const explicitBinding = !!(main && node.binding?.circuit);
+	// 跨板切换后已清除 circuit，但 binding.primitiveId / coreImports 可能遗留旧 U 位号。
+	// 只有仍属于当前页且型号相符的来源才是复用依据；明确 circuit 绑定仍由下方守卫拦截。
+	const bindingRef = main && node.binding?.primitiveId && sameSupplier(node.binding.supplierId)
+		&& (explicitBinding || !(node.coreImports || []).some(entry => entry.primitiveId === node.binding!.primitiveId && !targetPage(entry)));
+	const refs = new Set([old?.primitiveId, bindingRef && node.binding?.primitiveId].filter(Boolean));
 	if (!refs.size && !node.binding?.circuit?.moduleParts?.length) {
 		const circuit = node.binding?.circuit;
 		for (const p of circuit?.selectedDevices || []) {
@@ -306,9 +316,9 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 			}
 		}
 	}
-	if (main && !old && !node.binding?.primitiveId) {
+	if (main && !old && !bindingRef) {
 		for (const entry of node.coreImports || []) {
-			if (entry.primitiveId && upper(entry.supplierId) === upper(spec.supplierId))
+			if (entry.primitiveId && targetPage(entry) && upper(entry.supplierId) === upper(spec.supplierId))
 				refs.add(entry.primitiveId);
 		}
 	}
@@ -941,6 +951,28 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 
 let running = false;
 
+/** Read-only preflight used by verification: resolve exact devices and plan placement, without writes. */
+export async function preflightNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit' = 'cores') {
+	check(!running, '已有节点电路正在写入');
+	check(modules?.length && (phase === 'cores' || phase === 'circuit'), '空方案或无效阶段');
+	await assertTarget(context);
+	const page = await inspectPage();
+	try {
+		const jobs = await prepare(graph, modules, context, phase, page);
+		return {
+			warnings: [],
+			modules: jobs.map(job => ({
+				nodeId: job.node.id,
+				complete: false,
+				parts: job.parts.map(p => ({ id: p.id, name: p.name, supplierId: p.supplierId, designator: p.designator, primitiveId: p.primitiveId || undefined, pins: p.pins.length })),
+			})),
+		};
+	}
+	catch (error) {
+		return { warnings: [text(error)], modules: [] };
+	}
+}
+
 /** 所有模块共用一次预检。写入阶段绝不删除或移动已有图元；失败时返回精确到端点的成功清单。 */
 export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit') {
 	check(!running, '已有节点电路正在写入');
@@ -1043,11 +1075,16 @@ export async function previewNodeCircuits(graph: FlowGraph, modules: NodeCircuit
 			const saved = old?.frames?.[0];
 			let frameId = '';
 			let createdFrame = false;
-			if (saved && page.frames.has(saved.primitiveId))
+			if (saved && page.frames.has(saved.primitiveId)) {
 				frameId = saved.primitiveId;
+			}
 			else {
 				const added = source(await E.sch_SourcePrimitiveRectangle.add({
-					...target, x: frame.minX, y: frame.minY, width: frame.maxX - frame.minX, height: frame.maxY - frame.minY,
+					...target,
+					x: frame.minX,
+					y: frame.minY,
+					width: frame.maxX - frame.minX,
+					height: frame.maxY - frame.minY,
 				}), `划定 ${node.title} 区域`);
 				frameId = idOf(added);
 				createdFrame = true;
@@ -1059,7 +1096,8 @@ export async function previewNodeCircuits(graph: FlowGraph, modules: NodeCircuit
 				...parts.map(p => p.primitiveId),
 				...(old?.frames || []).map(item => item.primitiveId),
 				...(old?.frameLabels || []).map(item => item.primitiveId),
-				frameId, label.primitiveId,
+				frameId,
+				label.primitiveId,
 			].filter(Boolean));
 			const conflicts: FramePreviewConflict[] = [];
 			for (const [id, component] of page.byId) {

@@ -397,6 +397,31 @@ assert.equal(labels.length, 1);
 assert.equal(pvResult.circuit.frameLabels?.[0].primitiveId, pvPreview.modules[0].frameLabel.primitiveId);
 assert.equal(pvResult.circuit.frames?.[0].primitiveId, pvPreview.modules[0].frame.primitiveId);
 
+// 空页放置核心件：其他已加载图页的旧同名节点（同为 dac）及旧 U5 不得认领本页器件。
+parts.length = wires.length = frames.length = labels.length = 0;
+const baseGetAll = (globalThis as any).eda.sch_PrimitiveComponent.getAll;
+const foreign = item({ primitiveId: 'foreign-u5', x: 600, y: 600, width: 20, height: 20, designator: 'U5', name: 'DAC60502DRXR', supplierId: 'C2876322',
+	properties: { PowerBudgetNodeId: 'dac', PowerBudgetCoreImportNodeId: 'dac', PowerBudgetCoreImportSupplier: 'C2876322' } });
+(globalThis as any).eda.sch_PrimitiveComponent.getAll = (kind?: string, allPages?: boolean) => allPages ? [...parts, foreign] : parts;
+const emptyDac: FlowGraph = { nodes: [{
+	id: 'dac', title: '调压 DAC', role: 'process', x: 0, y: 0, coreComponent: 'MCP4725A0T-E/CH', supplierId: 'C144198',
+	// 同型号换板后遗留 marker，图纸绑定已清除；旧导入记录属于别的页面。
+	binding: { primitiveId: 'foreign-u5', name: 'DAC60502DRXR', supplierId: 'C2876322' },
+	coreImports: [{ name: 'DAC60502DRXR', supplierId: 'C2876322', primitiveId: 'foreign-u5', pageUuid: 'other-page', schematicUuid: 'other-sch' }],
+}], edges: [] };
+(globalThis as any).eda.lib_Device.search = () => [{ name: 'MCP4725A0T-E/CH', uuid: 'dac-new', libraryUuid: 'lib', symbol: { uuid: 'dac-sym', libraryUuid: 'lib' }, otherProperty: { 'Supplier Part': 'C144198' } }];
+const dacPlan: NodeCircuitPlan = { nodeId: 'dac', parts: [{ id: 'core', name: 'MCP4725A0T-E/CH', supplierId: 'C144198', role: 'primary', prefix: 'U' }] };
+const dacPlaced = (await applyNodeCircuits(emptyDac, [dacPlan], context, 'cores')).modules[0];
+assert(dacPlaced.complete && dacPlaced.parts.length === 1 && dacPlaced.parts[0].designator === 'U1', 'blank page must place new DAC as U1, not adopt other page U5');
+assert(parts.length === 1 && parts[0].primitiveId !== 'foreign-u5' && parts[0].properties.PowerBudgetSupplierId === 'C144198');
+emptyDac.nodes[0].binding!.circuit = {
+	projectId: context.projectId, schematicUuid: 'other-sch', pageUuid: 'other-page', pageName: 'P1', primitiveIds: ['foreign-u5'],
+};
+const beforeExplicit = parts.length;
+await assert.rejects(applyNodeCircuits(emptyDac, [dacPlan], context, 'cores'), /别的工程或图页/, 'explicit binding to another sheet stays protected');
+assert.equal(parts.length, beforeExplicit);
+(globalThis as any).eda.sch_PrimitiveComponent.getAll = baseGetAll;
+
 const geometry = { minX: -100, maxX: 100, minY: -100, maxY: 100 };
 const bad = reviewDrawing({ frame: geometry, sheet: geometry, reused: 0, parts: [{ id: 'a', box: body }, { id: 'b', box: body }],
 	nets: [{ name: 'X', pins: ['a.1', 'b.1'] }], lines: [

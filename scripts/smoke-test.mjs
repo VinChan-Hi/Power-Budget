@@ -803,9 +803,9 @@ if (iframeHtml.includes('id="flow-import-button"') || iframeHtml.includes('id="f
 	|| iframeEditor.includes('pbRenderFlowImportFooter') || iframeEditor.includes('pbImportCoreComponentsToSchematic')
 	|| iframeEditor.includes('flow-import-dot') || iframeEditor.includes('flow-import-button')
 	|| !iframeHtml.includes('已接入 EDA · 流程图快照自动保存')
-	|| !engineSource.includes('actualCoreImports') || !engineSource.includes("getAll?.('part', true)")
+	|| !engineSource.includes('actualCoreImports') || !engineSource.includes("getAll?.('part', false)")
 	|| !engineSource.includes('result.existing.push') || !iframeEditor.includes('deviceChanged')
-	|| !iframeEditor.includes('const imported = Boolean(entry?.primitiveId)'))
+	|| !iframeEditor.includes('entry.pageUuid === pbContext?.pageUuid'))
 	failures.push('0.11.3 未移除页脚导入按钮/状态点或缺少旧 primitiveId 核对修复');
 if (!iframeEditor.includes('pbAiPrepareSchematicModifyOperations') || !iframeEditor.includes('pbAiBindAppliedSchematicComponents')
 	|| !iframeEditor.includes('PowerBudgetNodeId = node.id') || !iframeEditor.includes("node.dataset.status = 'pending'")

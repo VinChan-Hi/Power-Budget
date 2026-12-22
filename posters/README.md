@@ -18,10 +18,12 @@ README 引用的是仓库根目录 `images/poster-01.jpg`、`images/poster-02.jp
 
 - `poster-01.html` / `poster-02.html` / `poster-03.html`：海报版式与文案（1200×1600 CSS px，1.5× 渲染）
 - `poster.css`：共享品牌样式与字体声明（使用仓库 `font/SourceHanSansCN-*.otf`）
-- `assets/pcb.svg`：原创电源板示意插画（矢量，可编辑）
+- `assets/pcb-photo.png`：第一张海报使用的电源板 3D 渲染图（由使用者提供，原始文件 `images/poster-01.png`）
+- `assets/pcb.svg`：早期原创电源板示意插画（当前版面不再使用）
 - `assets/power-tree.png`：由《小车电源树（示例）》PDF 第 1 页裁剪
 - `assets/agent-panel.png`：1.0.16 时代 AI 预算助手界面截图裁剪
 - `assets/logo.png`：扩展 Logo
+- `assets/qr-github.png`：第一张海报右上角的 GitHub 二维码（原始文件：`images/二维码.png`）
 - `render_posters.py`：使用本机 Edge headless 重新渲染 PNG
 
 ## 重新渲染

@@ -36,7 +36,8 @@ const libraryDevices = [
 	sch_SourceDocument: { waitForPersistReady: async () => true },
 	sch_PrimitiveComponent: {
 		getAll: async (componentType: string, allPages?: boolean) => {
-			if (componentType !== 'part' || allPages !== true)
+			// 仅当前页面器件可以作为“已导入”。跨页旧器件即使 nodeId 相同也不能拦截空页。
+			if (componentType !== 'part' || allPages !== false)
 				return [];
 			return [
 				{ getState_PrimitiveId: () => 'prim-current-valid', getState_Designator: () => 'U7', getState_OtherProperty: () => ({}) },
@@ -113,5 +114,16 @@ const second = await importCoreComponentsToSchematic(graph, context);
 assert(second.created.length === 0, 'second import should create no duplicate components');
 assert(added.length === createdBefore, 'idempotent import must not add more schematic components');
 assert(second.skipped.some(item => item.nodeId === 'bad'), 'unknown part should still be reported on repeat import');
+
+// 旧板遗留的同型号 coreImports 有明确其他页位置，不得拦住当前空页的放置。
+const otherPageGraph = normalizeGraph({
+	nodes: [{
+		id: 'dac', role: 'process', title: 'DAC', x: 100, y: 100, coreComponent: 'AMS1117-3.3', supplierId: 'C2891839',
+		coreImports: [{ name: 'AMS1117-3.3', supplierId: 'C2891839', primitiveId: 'prim-other-board', designator: 'U9', schematicUuid: 'old-sch', pageUuid: 'old-page' }],
+	}], edges: [],
+});
+const otherPageResult = await importCoreComponentsToSchematic(otherPageGraph, context);
+assert(otherPageResult.created.length === 1 && otherPageResult.created[0].nodeId === 'dac',
+	'old-page core import must not suppress placement on an empty target page');
 
 console.log('core import selftest ok');

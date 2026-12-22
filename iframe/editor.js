@@ -1827,15 +1827,17 @@
 			const lib = entry || (bindingMatch ? binding : null);
 			// 只信任本次核心器件导入（coreImports）的显式记录：旧 binding.primitiveId 可能是
 			// 换器件前遗留的生成标记，不能据此把新器件误判为已导入而跳过。
-			const imported = Boolean(entry?.primitiveId);
+			// 其他板/图页的导入记录不属于当前页。切换板子或导出新页时仍显示待导入。
+			const imported = Boolean(entry?.primitiveId) && (!entry?.pageUuid || entry.pageUuid === pbContext?.pageUuid);
+			const bindingOnPage = bindingMatch && (!binding.circuit?.pageUuid || binding.circuit.pageUuid === pbContext?.pageUuid);
 			return {
 				name,
 				supplierId,
 				libraryUuid: String(lib?.libraryUuid || '').trim(),
 				symbolUuid: String(lib?.symbolUuid || '').trim(),
 				symbolLibraryUuid: String(lib?.symbolLibraryUuid || '').trim(),
-				designator: String(entry?.designator || (bindingMatch ? binding.designator : '') || '').trim(),
-				primitiveId: String(entry?.primitiveId || (bindingMatch ? binding.primitiveId : '') || '').trim(),
+				designator: String((imported ? entry?.designator : '') || (bindingOnPage ? binding.designator : '') || '').trim(),
+				primitiveId: String((imported ? entry?.primitiveId : '') || (bindingOnPage ? binding.primitiveId : '') || '').trim(),
 				imported,
 			};
 		});

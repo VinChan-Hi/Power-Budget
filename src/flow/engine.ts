@@ -2892,7 +2892,9 @@ export async function importCoreComponentsToSchematic(
 	const actualDesignators = new Map<string, string>();
 	const actualCoreImports: Array<{ nodeId: string; name: string; supplierId: string; primitiveId: string; designator: string }> = [];
 	try {
-		const allParts: any[] = await E().sch_PrimitiveComponent?.getAll?.('part', true) || [];
+		// 只将当前激活图页中实际存在的器件当作已导入实例。已加载的其他图页可能
+		// 有相同节点 id / 位号，不能据此跳过当前空页的放置。
+		const allParts: any[] = await E().sch_PrimitiveComponent?.getAll?.('part', false) || [];
 		for (const component of allParts) {
 			const primitiveId = String(component?.getState_PrimitiveId?.() || '').trim();
 			if (!primitiveId || actualComponentIds.has(primitiveId))
@@ -2942,7 +2944,11 @@ export async function importCoreComponentsToSchematic(
 		const imports = normalizeCoreImports(node.coreImports) || [];
 		const binding = node.binding;
 		for (const seed of seeds) {
-			const existing = imports.find(entry => coreImportMatches(entry, seed));
+			const existing = imports.find(entry => coreImportMatches(entry, seed) && (
+				// 只有当前页的导入记录能阻止再次放件；旧页记录仍可用于库元数据。
+				entry.pageUuid
+					? entry.pageUuid === context.pageUuid && (!entry.schematicUuid || entry.schematicUuid === context.schematicUuid)
+					: true));
 			if (existing?.primitiveId)
 				continue;
 			const actualCore = actualCoreImports.find(part => part.nodeId === node.id
