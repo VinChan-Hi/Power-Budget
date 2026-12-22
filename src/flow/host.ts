@@ -22,6 +22,7 @@ import {
 	getAiHistory,
 	getAiSkills,
 	getAiUserProfile,
+	getEdaRunnerConfig,
 	replaceAiSkill,
 	restoreAiSkillOriginal,
 	saveAiConfig,
@@ -34,6 +35,7 @@ import { invokeDatasheetHost } from './datasheet-host';
 import { verifyPlanSources } from './datasheets';
 import { validateDesignPlan, validatePortBindings } from './design-plan';
 import { designReview, recordDesignBlock } from './design-review';
+import { diagnoseEda, edaDocument, edaLastRoute, executeEda } from './eda-executor';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -252,14 +254,60 @@ export async function expandFlowWindow(): Promise<boolean> {
 	}
 }
 
-/** 统一方法分发 */
+const editorTasks = new Set([
+	'generate',
+	'importCoreComponents',
+	'captureSelection',
+	'readSchematicSnapshot',
+	'applySchematicOperations',
+	'checkNodeCircuits',
+	'applyNodeCircuits',
+	'previewNodeCircuits',
+	'discardNodeCircuitFrames',
+	'renameSchematicNets',
+	'reconcileBinding',
+]);
+
+/** Only EDA work goes through the selected transport. Graph, UI and settings stay local. */
 export async function invoke(method: string, params?: Record<string, any>): Promise<any> {
+	if (method === 'edaDocument')
+		return edaDocument();
+	if (method === 'edaLastRoute')
+		return edaLastRoute();
+	if (method === 'edaConnection')
+		return diagnoseEda(getEdaRunnerConfig(params?.mcp));
+	if (editorTasks.has(method)) {
+		const target = params?.context;
+		const expected = target?.projectId && target?.pageUuid ? { projectId: target.projectId, documentUuid: target.pageUuid, documentType: 1 } : undefined;
+		const config = getEdaRunnerConfig();
+		return executeEda(config, method, expected, async () => {
+			if (config.enabled && config.token) {
+				const doc = await edaDocument();
+				if (!doc || doc.documentType !== 1 || (expected && (doc.documentUuid !== expected.documentUuid || doc.projectId !== expected.projectId)))
+					throw new Error('请激活目标原理图页后操作，未跨页执行');
+			}
+			return invokeNative(method, params);
+		});
+	}
+	return invokeNative(method, params);
+}
+
+async function invokeNative(method: string, params?: Record<string, any>): Promise<any> {
 	switch (method) {
 		case 'about':
 			return showAbout();
 
-		case 'status':
-			return status();
+		case 'status': {
+			try {
+				return await status();
+			}
+			catch (error) {
+				const doc = await edaDocument();
+				if (doc?.documentType !== 3)
+					throw error;
+				return { context: { projectId: doc.projectId, projectName: doc.projectName }, revision: 0, pcbOnly: true };
+			}
+		}
 
 		case 'context':
 			return getContext();

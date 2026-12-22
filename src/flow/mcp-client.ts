@@ -6,14 +6,19 @@
  */
 
 export const DEFAULT_AI_MCP_URL = 'http://127.0.0.1:3030';
+export type EdaMode = 'prefer' | 'cli' | 'native';
 
 export interface AiMcpConfig {
+	mode?: EdaMode;
+	routingLab?: boolean;
 	enabled: boolean;
 	url: string;
 	token: string;
 }
 
 export interface AiMcpPublicConfig {
+	mode?: EdaMode;
+	routingLab?: boolean;
 	enabled: boolean;
 	url: string;
 	hasToken: boolean;
@@ -45,9 +50,14 @@ export function normalizeAiMcpConfig(value: unknown, fallback: Partial<AiMcpConf
 	const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
 	const fallbackUrl = String(fallback.url || '').trim();
 	const url = String(data.url ?? '').trim() || fallbackUrl || DEFAULT_AI_MCP_URL;
-	const token = String(data.token ?? '').trim() || String(fallback.token || '').trim();
+	const mode = data.mode === 'native' || data.mode === 'cli' || data.mode === 'prefer'
+		? data.mode
+		: data.enabled !== undefined ? (asFlag(data.enabled, false) ? 'prefer' : 'native') : fallback.mode || 'prefer';
+	const token = String(data.token ?? '').trim() || (mcpHttpEndpoint(url) === mcpHttpEndpoint(fallbackUrl) ? String(fallback.token || '').trim() : '');
 	return {
-		enabled: asFlag(data.enabled, Boolean(fallback.enabled)),
+		mode,
+		enabled: mode !== 'native',
+		routingLab: data.routingLab === true || (data.routingLab === undefined && fallback.routingLab === true),
 		url: url.replace(/\/+$/, '') || DEFAULT_AI_MCP_URL,
 		token,
 	};
@@ -56,6 +66,8 @@ export function normalizeAiMcpConfig(value: unknown, fallback: Partial<AiMcpConf
 export function publicAiMcpConfig(config: AiMcpConfig): AiMcpPublicConfig {
 	return {
 		enabled: Boolean(config.enabled),
+		mode: config.mode || (config.enabled ? 'prefer' : 'native'),
+		routingLab: config.routingLab === true,
 		url: config.url || DEFAULT_AI_MCP_URL,
 		hasToken: Boolean(config.token),
 	};
@@ -69,7 +81,8 @@ export function mcpHttpEndpoint(url: string): string {
 }
 
 export function isValidAiMcpUrl(url: string): boolean {
-	return /^https?:\/\/\S+$/i.test(String(url || '').trim());
+	const match = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?(?:\/mcp)?\/?$/i.exec(String(url || '').trim());
+	return Boolean(match && (!match[1] || (Number(match[1]) > 0 && Number(match[1]) <= 65535)));
 }
 
 let mcpRpcId = 0;
@@ -83,11 +96,14 @@ export async function callJlcMcpTool(
 	config: AiMcpConfig,
 	toolName: string,
 	args: unknown,
+	timeoutMs = 180000,
 ): Promise<JlcMcpCallResult> {
 	if (!config?.enabled)
 		return { ok: false, error: '嘉立创 MCP 桥接未启用。' };
 	if (!clientUrl || typeof clientUrl.request !== 'function')
 		return { ok: false, error: '当前 EDA 版本不支持网络请求。' };
+	if (!isValidAiMcpUrl(config.url) || !config.token || /[\r\n]/.test(config.token))
+		return { ok: false, error: '请使用本机回环地址和有效的嘉立创 CLI Token。' };
 	const endpoint = mcpHttpEndpoint(config.url);
 	const rpcId = ++mcpRpcId;
 	const requestBody = {
@@ -104,37 +120,39 @@ export async function callJlcMcpTool(
 		headers.Authorization = `Bearer ${config.token}`;
 	let timer: any;
 	let response: any;
+	let text = '';
 	try {
-		response = await Promise.race([
-			clientUrl.request(endpoint, 'POST', JSON.stringify(requestBody), { headers }),
+		await Promise.race([
+			(async () => {
+				response = await clientUrl.request(endpoint, 'POST', JSON.stringify(requestBody), { headers, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer' });
+				if (response?.redirected || (response?.url && response.url !== endpoint))
+					throw new Error('redirect');
+				text = String(await response.text());
+			})(),
 			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new Error('MCP 请求超时（180 秒）')), 180000);
+				timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
 			}),
 		]);
 	}
-	catch (error) {
-		return { ok: false, error: `嘉立创 MCP 请求失败：${String((error as any)?.message || error)}。请确认已运行 lceda-pro --mcp http 并填写正确地址/Token。` };
+	catch {
+		return { ok: false, error: '嘉立创 MCP 请求失败或超时，请检查服务、CORS 和扩展外部交互权限。' };
 	}
 	finally {
 		clearTimeout(timer);
 	}
-	let text = '';
-	try {
-		text = typeof response?.text === 'function' ? String(await response.text()) : '';
-	}
-	catch {
-		text = '';
-	}
 	const status = Number(response?.status) || undefined;
 	if (status !== undefined && status >= 400)
-		return { ok: false, error: `嘉立创 MCP HTTP ${status}：${text.slice(0, 300) || '请求失败'}` };
+		return { ok: false, error: `嘉立创 MCP HTTP ${status}：请检查服务和 Token` };
 	let envelope: any = null;
 	try {
-		envelope = text ? JSON.parse(text) : null;
+		const events = text.split(/\r?\n/).filter(line => line.startsWith('data:'));
+		envelope = events.length ? events.map(line => JSON.parse(line.slice(5).trim())).find(item => item.id === rpcId) : JSON.parse(text);
 	}
 	catch {
-		return { ok: false, error: `嘉立创 MCP 返回了非 JSON 内容：${text.slice(0, 200)}` };
+		return { ok: false, error: '嘉立创 MCP 响应不是有效 JSON' };
 	}
+	if (envelope?.id !== rpcId || envelope?.jsonrpc !== '2.0')
+		return { ok: false, error: '嘉立创 MCP 响应编号或版本不匹配' };
 	if (envelope?.error) {
 		const rpcError = envelope.error;
 		return { ok: false, error: `嘉立创 MCP 错误：${String(rpcError.message || JSON.stringify(rpcError)).slice(0, 800)}` };

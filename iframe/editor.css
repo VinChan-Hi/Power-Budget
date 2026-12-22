@@ -25,8 +25,10 @@
 	--muted: #9d9d9d;
 	--accent: #d6a64f;
 	--selection: #19aebb;
-	--wire-color: #2f73b8;
-	--wire-selected: #e0444a;
+	--wire-color: #59616b;
+	--wire-selected: #19aebb;
+	--wire-width: 2.2;
+	--wire-selected-width: 3.2;
 	--panel-text: #303030;
 	--panel-muted: #777;
 	--paper: #fffcf6;
@@ -144,8 +146,8 @@ button { color: inherit; }
 .network-resize-handle { fill: var(--accent); stroke: var(--card-bg); stroke-width: 1.5; cursor: nwse-resize; }
 .network-resize-handle:hover { fill: #b58124; }
 .connection-anchor-preview circle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; filter: url(#node-shadow); }
-.wire { fill: none; stroke: var(--wire-color); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
-.wire.selected { stroke: var(--wire-selected); stroke-width: 3.4; }
+.wire { fill: none; stroke: var(--wire-color); stroke-width: var(--wire-width); stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
+.wire.selected { stroke: var(--wire-selected); stroke-width: var(--wire-selected-width); }
 #arrow-power path, #arrow-signal path { fill: var(--wire-color); }
 #arrow-power-selected path, #arrow-signal-selected path { fill: var(--wire-selected); }
 .wire-edit-handles { pointer-events: none; }
@@ -252,6 +254,7 @@ button { color: inherit; }
 .ai-panel-heading h2 { font-size: 16px; white-space: nowrap; }
 .ai-config-button { height: 22px; padding: 0 6px; border: 1px solid #d6a64f; border-radius: 5px; background: #fffaf0; color: #856019; cursor: pointer; font-size: 10px; }
 .ai-config-button:hover { background: #fff4dc; color: #6e4f13; }
+#ai-eda-route { color: var(--panel-muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ai-context { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); background: var(--soft-bg); }
 .ai-context-copy { display: flex; flex: 1; flex-direction: row; align-items: center; gap: 0; min-width: 0; }
 .ai-context strong { flex: 0 0 auto; color: #4a5669; font-size: 10px; white-space: nowrap; }
@@ -533,11 +536,18 @@ button { color: inherit; }
 .ai-time-limit-field .form-field { margin: 10px 0 0; }
 .ai-search-rounds .pb-power-hint { margin-top: 7px; }
 .ai-mcp-toggle { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
-.ai-mcp-toggle-label { display: inline-flex; align-items: center; gap: 6px; color: #455369; cursor: pointer; font-size: 11px; font-weight: 600; }
+.ai-mcp-engine { display: flex; align-items: flex-end; gap: 8px; }
+.ai-mcp-engine .form-field { margin: 0; flex: 1; }
+.ai-mcp-engine .secondary-button { margin: 0; padding: 5px 10px; font-size: 11px; }
+.ai-mcp-toggle .pb-power-hint { margin-top: 6px; }
+#ai-mcp-status { margin-top: 8px; padding: 7px 9px; border-radius: 5px; background: var(--soft-bg); color: var(--panel-text); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+#ai-mcp-status.is-error, #ai-eda-route.is-error { color: #ad3947; }
+html[data-theme="dark"] #ai-mcp-status.is-error, html[data-theme="dark"] #ai-eda-route.is-error { color: #f0a0a9; }
+.ai-mcp-toggle-label { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: #455369; cursor: pointer; font-size: 11px; font-weight: 600; }
 .ai-mcp-toggle-label input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .ai-mcp-details { margin-top: 8px; padding: 9px 10px 4px; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--card-bg); }
 .ai-mcp-details[hidden] { display: none; }
-.ai-mcp-details .pb-power-hint { margin-top: 8px; }
+.ai-mcp-details code { display: block; padding: 6px 0; color: var(--panel-text); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
 .ai-mcp-details .form-field { margin-top: 10px; }
 .ai-capability-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ai-capability-heading strong { color: #455369; font-size: 11px; }
@@ -1434,6 +1444,8 @@ html[data-theme="dark"] {
 	--grid-line: #293441;
 	--wire-color: #74bdff;
 	--wire-selected: #ff5f68;
+	--wire-width: 2.4;
+	--wire-selected-width: 3.4;
 }
 html[data-theme="dark"] .theme-switch button { color: #9aa8b9; }
 html[data-theme="dark"] .theme-switch button:hover { color: #f0c674; }

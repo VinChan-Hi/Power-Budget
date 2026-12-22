@@ -231,14 +231,15 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.24</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.16.1</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
 					<div class="panel-heading ai-panel-heading">
 						<div class="ai-heading-main">
 							<h2>AI预算助手</h2>
-							<button class="ai-config-button" id="ai-config-button" type="button" title="配置预算助手的 OpenAI 接口">配置</button>
+							<button class="ai-config-button" id="ai-config-button" type="button" title="配置预算助手的 OpenAI 接口与 EDA 执行引擎">配置</button>
+							<span id="ai-eda-route" role="status" hidden></span>
 						</div>
 						<button class="icon-button" id="close-ai" aria-label="关闭 AI 面板">×</button>
 					</div>
@@ -347,13 +348,21 @@
 					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
 					<div class="ai-mcp-toggle">
-						<label class="ai-mcp-toggle-label"><input type="checkbox" id="ai-mcp-enabled" data-ai-mcp-field="enabled" aria-controls="ai-mcp-details" aria-expanded="false" /><span>启用嘉立创 MCP（可选功能）</span></label>
-					</div>
-					<div class="ai-mcp-details" id="ai-mcp-details" hidden>
-						<div class="ai-capability-heading"><strong>嘉立创 MCP HTTP</strong><span class="ai-skill-badge">仅「完全权限」</span></div>
-						<div class="pb-power-hint">先在终端运行 <code>lceda-pro --mcp http --port 3030 --token &lt;token&gt;</code>，再填写地址/Token。启用后，内置预算助手在「完全权限」上下文中会多出 <code>lceda-pro.help / discover / call</code> 工具，可调用嘉立创原生 EDA / PCB 能力；其他上下文不会暴露。写入操作仍需宿主确认；不启用时完全权限保持原有流程图/原理图能力。</div>
-						<label class="form-field"><span>MCP HTTP 地址</span><input id="ai-mcp-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3030" /></label>
-						<label class="form-field"><span>MCP Token（可选）</span><input id="ai-mcp-token" type="password" autocomplete="off" spellcheck="false" placeholder="已保存，留空保持不变" /></label>
+						<div class="ai-mcp-engine">
+							<label class="form-field"><span>EDA 执行引擎</span><select id="ai-mcp-mode" aria-controls="ai-mcp-details" aria-describedby="ai-mcp-hint"><option value="prefer">CLI 优先</option><option value="cli">仅 CLI</option><option value="native">仅原生</option></select></label>
+							<button type="button" class="secondary-button" id="ai-mcp-test" aria-controls="ai-mcp-status">检测连接</button>
+						</div>
+						<div class="pb-power-hint" id="ai-mcp-hint"></div>
+						<div id="ai-mcp-status" role="status" hidden></div>
+						<div class="ai-mcp-details" id="ai-mcp-details" hidden>
+							<div class="ai-capability-heading"><strong>嘉立创 CLI · MCP HTTP</strong><span class="ai-skill-badge">AI 工具仅限「完全权限」</span></div>
+							<label class="form-field"><span>MCP HTTP 地址（仅限本机，换地址需重新填写令牌）</span><input id="ai-mcp-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3030" /></label>
+							<label class="form-field"><span>MCP Token</span><input id="ai-mcp-token" type="password" autocomplete="off" spellcheck="false" placeholder="已保存，留空保持不变" /></label>
+							<div class="pb-power-hint">请在终端手动启动服务，插件不会启动 Shell。将 &lt;token&gt; 换成自设令牌，&lt;origin&gt; 换成允许访问的 EDA 来源，并在上方填写相同令牌。</div>
+							<code>lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token &lt;token&gt; --cors &lt;origin&gt;</code>
+						</div>
+						<label class="ai-mcp-toggle-label"><input type="checkbox" id="ai-mcp-routing-lab" aria-describedby="ai-routing-lab-hint" /><span>启用官方原理图自动布线实验</span></label>
+						<div class="pb-power-hint" id="ai-routing-lab-hint">另建、保存并打开独立单页原理图 PB_ROUTE_TEST 或 PB_ROUTE_TEST_*，只放 2–16 个待测器件，不预先连线。官方布线经单独确认后会写入测试页；自研布线仅模拟，用于对比。</div>
 					</div>
 					<div class="ai-capability-config">
 						<div class="ai-capability-heading"><strong>核心能力</strong><span class="ai-skill-badge">始终启用 · 不可关闭</span></div>
@@ -412,6 +421,8 @@
 			</dialog>
 			<div class="context-menu" id="node-context-menu" role="menu" hidden>
 				<button id="context-rename" role="menuitem">重命名</button>
+				<button id="context-copy-node" role="menuitem">复制节点（Ctrl+C）</button>
+				<button id="context-paste-node" role="menuitem">粘贴节点（Ctrl+V）</button>
 				<button id="context-check-circuit" role="menuitem" hidden>检查电路</button>
 				<button id="context-pass" class="status-option status-pass" role="menuitem" data-status="complete">标记为通过</button>
 				<button id="context-pending" class="status-option status-pending" role="menuitem" data-status="pending">标记为待检测</button>

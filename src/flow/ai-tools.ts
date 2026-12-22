@@ -27,6 +27,7 @@ export interface AiToolTrace {
 }
 
 export interface AiToolRuntimeOptions {
+	liveTool?: (tool: string, args: Record<string, any>) => Promise<unknown>;
 	deviceSearch?: boolean;
 	webAccess?: boolean;
 	mcp?: AiMcpConfig | null;
@@ -408,6 +409,14 @@ export async function executeAiToolCall(call: AiToolCall, clientUrl: any, option
 	const normalized = tool.toLowerCase();
 	const args = toolArgs(call?.arguments || {});
 	try {
+		if (/^(?:sch\.(?:summary|component|net|drc|overlaps|routelab)|pcb\.(?:summary|component|net|drc|move))$/.test(normalized)) {
+			if (!options.liveTool)
+				throw new Error('当前上下文没有可核验的活动 EDA 文档或读取能力。');
+			const data = await options.liveTool(normalized, args) as any;
+			if (!data || data.ok === false || data.available === false)
+				return { tool, ok: false, data, error: data?.message || '本次操作或检测未能完整核实' };
+			return { tool, ok: true, data, summary: `${tool} · 已读回当前文档结果${Number.isInteger(data.total) ? `（${data.total} 项）` : ''}` };
+		}
 		const mcpHelp = ['lceda-pro.help', 'lceda_pro.help', 'jlc_mcp_help', 'jlc_mcp.help'].includes(normalized);
 		const mcpDiscover = ['lceda-pro.discover', 'lceda_pro.discover', 'jlc_mcp_discover', 'jlc_mcp.discover'].includes(normalized);
 		const mcpCall = ['lceda-pro.call', 'lceda_pro.call', 'jlc_mcp_call', 'jlc_mcp.call'].includes(normalized);

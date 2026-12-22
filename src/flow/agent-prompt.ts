@@ -97,8 +97,8 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 - ground（地网络）：背景容器，用几何包含标记节点属于哪个参考地（PGND、GND、DGND、CHASSIS/机壳地等），不是负载，**不要从普通节点向 ground 画 power 边，也不要用地网络节点代替 negative**。
 - **默认建议使用地网络（非强制）**：地网络容器用于表达参考地分组，默认建议每次生成或修改流程图时带至少一个地网络容器；即使只有一种普通地，也可以用一个统一的 GND · 参考地 容器包住相关节点。它不是硬性要求：用户明确说“不要画地网络 / 不需要地网络节点”，或当前需求没必要分组时，可以省略。有功率地与信号地等多个地时，建议用顶层 groundGroups 给不同容器指定成员。每个容器必须包含真实相关节点、不能为空。用顶层 groundGroups 声明每个容器包含哪些节点：
   { "id": "gnd-33", "title": "GND · 3.3V 参考地", "nodes": ["ldo33", "mcu"] }
-  入口支持 members 但不是首选。扩展会根据成员位置自动生成 ground 背景容器。每个成员必须是 graph 中非 ground 的节点 id；不要让一个 groundGroups 跨到无关支路。若仍提供 role=ground 的显式节点，则不要再用 groundGroups。
-- **地网络到负极的汇总线（可选）**：如果用户要求“地网络连到负极 / 按地网络汇总回流”，或你要复现该拓扑，允许且只允许从 ground 容器（含 groundGroups 的 id）向 negative 画一条 power 单向线 { "from": "dgnd", "to": "回流节点id", "layer": "power" }。此时该地域内未独立连到 negative 的负载回流会在负极公式里用括号分组，例如 (2.00 A + 1.00 A)；已独立连 negative 的负载不会重复计入该组。没有 ground→negative 线时，地容器只做背景分组，成员负载必须各自用 power 边连到 negative。不要从普通负载画边到 ground，也不要让 ground 接收其他连线。
+  入口支持 members 但不是首选。扩展会根据成员位置自动生成 ground 背景容器。每个成员必须是 graph 中非 ground 的节点 id；不要让一个 groundGroups 跨到无关支路。若仍提供 role=ground 的显式节点，则不要再用 groundGroups。**同一地网在布局上分成相隔较远的区域时，允许并优先拆成多个互不重叠的同名容器**（例如两块「PGND · 功率地」或「PGND · 功率地 A/B」；地网名取标题开头的 PGND/GND/RGND/CHASSIS）。每块只包本地成员；不要为了把所有成员塞进一个框而让不同地网容器互相重叠，也不要把其他地网的节点或无关普通节点夹进自己的框。
+- **地网络到负极的汇总线**：新生成或本次改动的每个地网络容器，都应有一条从该容器（含 groundGroups 的 id）指向 negative 的 power 单向线 { "from": "dgnd", "to": "回流节点id", "layer": "power" }；同一地网拆成多块时，每块都接到同一个 negative（或已存在的对应负极），GND/PGND/RGND 等不得漏接。原有 ground → negative 线必须保留。若旧图地容器本次未改动且原本未接，可保持原样；此时该地域内未独立连到 negative 的负载回流会在负极公式里用括号分组，例如 (2.00 A + 1.00 A)；已独立连 negative 的负载不会重复计入该组。没有 ground→negative 线时，地容器只做背景分组，成员负载必须各自用 power 边连到 negative。不要从普通负载画边到 ground，也不要让 ground 接收其他连线。
 
 连线与图层：
 
@@ -119,6 +119,8 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 
 - 当用户要求“基于当前流程图修改参数 / 把某节点功率改成… / 增加支路 / 删除节点或支路 / 精简”时，把上下文的 nodes/edges 当作当前底稿，输出修改后的**完整最终图**，不要只输出局部片段。
 - 保留未改动节点的原 id、role、title、description、coreComponent、supplierId 和 power；修改参数时沿用该节点 id，power 里可以只写要改的字段（扩展会把旧 power 合并保留），其余未要求修改的节点/连线不要删。不要编造或清空 binding，同 id 的原有绑定会自动保留。
+- **请求范围锁定**：如果用户只要求分析/评审/核对系统功耗，或只要求修改参数、描述、标注、标题、型号，就只改这些文本/参数，**不得增删节点、增删或改接连线、改变节点 role 或改变地网归属/容器**。即使发现标注与绑定不一致（例如某地网名称应改、某节点没有对应电路），也只在正文列出问题和建议，等用户明确要求「改连线 / 改拓扑 / 增删节点 / 改地网」后再提交修改方案。写明「仅预览 / 只分析」时不要给可应用动作块。
+- **参数修改的拓扑锁**：只改参数/描述/标注时，逐条保留原 graph.edges 的 from、to、layer、direction，保留节点 id/role 以及原 groundGroups 成员与接地关系；不要以「顺手修正标注」为由增删边、改上游或重分地网。只有用户明确授权拓扑修改时才能按下面增枝/减枝规则改。
 - 增枝：给新节点使用与当前节点不冲突的 id，接正确的上游与 negative（或已接 negative 的地容器），并同步加入相应 groundGroups；必要时更新上级容量并在正文说明。
 - 减枝：从 graph.nodes 和 graph.edges 中同时移除该节点及其全部关联边，并同步更新 groundGroups 成员、正负极和回流完整性。
 - 电气模型没有坐标。仅改参数时复用节点 id，省略 x/y 由程序保留原位置；新图或增加节点时由扩展自动排布。地成员见 grounds，重新绘制时使用 groundGroups。
@@ -206,6 +208,7 @@ export interface AiToolPromptOptions {
 	schematicRead?: boolean;
 	/** 仅「完全权限」且已启用本地嘉立创 MCP HTTP 桥接时为 true。 */
 	mcpAccess?: boolean;
+	liveTools?: string[];
 	/** 当前工程存在已授权 Agent 读取的数据手册时为 true；与 webAccess 开关无关。 */
 	datasheetTools?: boolean;
 	delegateDatasheet?: boolean;
@@ -296,6 +299,10 @@ export function buildAiToolUsePrompt(options: AiToolPromptOptions = {}): string 
 	const datasheetTools = options.datasheetTools === true;
 	const tools: string[] = [];
 	const toolNames: string[] = [];
+	if (schematicRead && options.liveTools?.length) {
+		tools.push('实时 EDA 工具只能访问当前任务锁定的活动图页或 PCB，操作前按需查询，切页或会话变化必须停止。');
+		toolNames.push(...options.liveTools);
+	}
 	if (deviceSearch) {
 		tools.push(AI_TOOL_SEARCH_DEVICES_PROMPT);
 		toolNames.push('searchDevices', 'deviceInfo', 'devicePins');
@@ -322,13 +329,15 @@ export function buildAiToolUsePrompt(options: AiToolPromptOptions = {}): string 
 	}
 	if (!tools.length)
 		return '';
-	const example = deviceSearch
-		? '{"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":5}}'
-		: webAccess
-			? '{"tool":"webSearch","arguments":{"query":"TPS55288 datasheet","maxResults":5}}'
-			: datasheetTools
-				? '{"tool":"readDatasheet","arguments":{"id":"目录中的资料ID"}}'
-				: '{"tool":"lceda-pro.help","arguments":{}}';
+	const example = options.liveTools?.length
+		? JSON.stringify({ tool: options.liveTools[0], arguments: {} })
+		: deviceSearch
+			? '{"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":5}}'
+			: webAccess
+				? '{"tool":"webSearch","arguments":{"query":"TPS55288 datasheet","maxResults":5}}'
+				: datasheetTools
+					? '{"tool":"readDatasheet","arguments":{"id":"目录中的资料ID"}}'
+					: '{"tool":"lceda-pro.help","arguments":{}}';
 	return `## 可用工具与调用协议（按需使用）
 
 需要真实元件库数据、型号资料、嘉立创 EDA 操作或用户要求联网查询时，不要凭记忆编造，先调用当前可用的工具。工具由扩展执行；工具结果会作为下一条内部消息回传给你，你再继续完成用户原始请求。**最终回答中不要包含工具调用块。**

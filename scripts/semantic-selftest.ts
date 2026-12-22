@@ -187,4 +187,17 @@ assert(badReturn.tasks[0].unresolved.some(w => w.includes('输入回流')));
 assert(badReturn.portIssues.length);
 delete battery.nodes[1].binding!.returnNet;
 assert.equal(buildPowerTreeIR(battery, ['charger']).tasks[0].ports.inputReturn, null, '预算回流不能推导实际回流网络');
-console.log('semantic selftest ok: 7 samples, power/return, ground conflicts, multi-input, stable rails and signals, module summary');
+const splitGround: FlowGraph = {
+	nodes: [
+		node('load'),
+		{ ...node('pgnd-a', 'ground'), title: 'PGND · 功率地', x: 0, y: 0, width: 300, height: 200 },
+		{ ...node('pgnd-b', 'ground'), title: 'PGND · 功率地 (2)', x: 500, y: 0, width: 300, height: 200 },
+		{ ...node('gnd', 'ground'), title: 'GND · 数字地', x: 900, y: 0, width: 200, height: 200 },
+	],
+	edges: [],
+};
+assert.equal(buildPowerTreeIR(splitGround, ['load']).tasks[0].ports.ground.net, 'PGND', 'separate same-name PGND blocks resolve to the same ground net');
+splitGround.nodes[2].x = 150;
+assert.equal(buildPowerTreeIR(splitGround, ['load']).tasks[0].ports.ground.net, 'PGND', 'node on shared boundary of two PGND blocks still resolves to PGND');
+assert.deepEqual(buildPowerTreeIR(splitGround, ['load']).tasks[0].ports.ground.candidates, ['PGND']);
+console.log('semantic selftest ok: 7 samples, power/return, ground conflicts, multi-input, stable rails and signals, split same-name grounds, module summary');

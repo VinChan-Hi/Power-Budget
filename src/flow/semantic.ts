@@ -171,8 +171,13 @@ function groundDomains(graph: FlowGraph) {
 function resolveGround(node: FlowNode, grounds: ReturnType<typeof groundDomains>): GroundPort {
 	const domains = grounds.filter(g => g.id === node.id || g.members.includes(node.id));
 	const candidates = unique(domains.map(g => g.net || g.id));
+	const domainNets = unique(domains.map(g => g.net).filter((net): net is string => Boolean(net)));
 	const explicit = text(node.binding?.gndNet);
-	const net = explicit ? validNet(explicit) : domains.length === 1 ? domains[0].net : null;
+	// 同一地网可以拆成多块互不重叠的同名容器（如两个 PGND 分块）：
+	// 节点只落在其中一块时本来就能判定；落在同网多块的边界时也按同一参考地处理，
+	// 只有不同地网容器真的叠在一起且没有显式 gndNet 时才判为未决。
+	const consistentDomain = domainNets.length === 1 && domains.every(g => g.net === domainNets[0]);
+	const net = explicit ? validNet(explicit) : domains.length === 1 ? domains[0].net : consistentDomain ? domainNets[0] : null;
 	return { net, candidates, source: !net ? 'unresolved' : explicit ? 'explicit' : 'container' };
 }
 

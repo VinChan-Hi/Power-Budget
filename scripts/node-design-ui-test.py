@@ -86,12 +86,26 @@ const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
  const clone=x=>JSON.parse(JSON.stringify(x));
-window.powerBudgetHost={async invoke(m,p){switch(m){
+ const bridgeCalls=[],connectionChecks=[],configSaves=[];
+ let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
+ let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
+ const aiConfig=()=>({configured:true,hasApiKey:true,model:'mock',baseUrl:'https://example.test',capabilities:{},mcp:clone(mcpConfig)});
+window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
  case 'status':return {context:clone(page),revision:1};
  case 'context':return clone(page);
  case 'load':return {revision:1};
- case 'aiGetConfig':return {configured:true,hasApiKey:true,model:'mock',baseUrl:'https://example.test',capabilities:{}};
+ case 'aiGetConfig':return aiConfig();
+ case 'aiSaveConfig':{configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;
+  mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};return aiConfig();}
+ case 'edaConnection':{
+  const {mode,token,url}=p.mcp;connectionChecks.push(clone(p.mcp));
+  if(mode==='cli'&&url.endsWith(':4040'))return new Promise(resolve=>{delayedCheck=resolve});
+  if(mode==='cli'&&!token&&!mcpConfig.hasToken)return {ok:false,mode,route:'blocked',message:'缺少 Token'};
+  if(mode==='native'||!token&&!mcpConfig.hasToken)return {ok:true,mode,route:'native',message:'使用原生接口'};
+  return {ok:true,mode,route:'cli',message:'已连接 '+token,version:'3.2.1',sessionId:'session-id',projectName:'工程 A',documentName:'PCB-A',documentType:3};}
+ case 'edaLastRoute':return lastRoute;
+ case 'edaDocument':return clone(edaDoc);
  case 'aiGetSkills':case 'aiGetHistory':case 'getFlowSamples': return [];
  case 'aiSaveHistory':return p.conversations;
  case 'aiChat':{chats.push(p);const [kind,reply]=replies.shift();return {content:'```powerbudget-'+kind+'\n'+JSON.stringify(reply)+'\n```'};}
@@ -135,6 +149,28 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  await wait(()=>frame.contentWindow.powerBudgetDebug,'app');await sleep(700);
  const w=frame.contentWindow;doc=w.document;const q=s=>doc.querySelector(s);const debug=w.powerBudgetDebug;
  if(q('#ai-panel').hidden)q('#toggle-ai').click();await sleep(300);
+ const openConfig=async()=>{q('#ai-config-button').click();await wait(()=>!q('#ai-config-modal').hidden,'open AI config')};
+ const saveConfig=async()=>{q('#ai-config-form button[type=submit]').click();await wait(()=>q('#ai-config-modal').hidden,'save AI config')};
+ const engine=q('#ai-mcp-mode'),lab=q('#ai-mcp-routing-lab'),token=q('#ai-mcp-token'),url=q('#ai-mcp-url'),testConnection=q('#ai-mcp-test'),status=q('#ai-mcp-status');
+ const changeEngine=value=>{engine.value=value;engine.dispatchEvent(new w.Event('change',{bubbles:true}))};
+ const detect=async()=>{testConnection.click();await wait(()=>!testConnection.disabled&&!status.hidden,'connection check');return status.textContent};
+ await openConfig();check(engine.value==='prefer'&&!lab.checked&&!q('#ai-mcp-details').hidden,'fresh engine defaults');
+ check(q('#ai-mcp-details code').textContent==='lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token <token> --cors <origin>'&&q('#ai-mcp-hint').textContent.includes('未配置 Token'),'manual CLI instructions');
+ check((await detect()).includes('原生')&&connectionChecks[0].mode==='prefer'&&connectionChecks[0].enabled,'native fallback');
+ changeEngine('cli');check(status.hidden&&(await detect()).includes('缺少 Token')&&status.classList.contains('is-error'),'CLI blocked without token');
+ token.value='test-only-secret';url.value='http://127.0.0.1:3031';const connected=await detect();
+ check(['CLI','3.2.1','session-id','工程 A','PCB-A','类型 3'].every(s=>connected.includes(s))&&!connected.includes(token.value),'connection fields or echoed secret');
+ check(connectionChecks.at(-1).url===url.value&&connectionChecks.at(-1).token===token.value&&connectionChecks.at(-1).mode==='cli'&&!configSaves.length,'unsaved settings used for detection only');
+ lab.click();await saveConfig();check(configSaves[0].mode==='cli'&&configSaves[0].enabled&&configSaves[0].routingLab&&configSaves[0].token==='test-only-secret'&&!token.value,'save CLI and routing opt-in');
+ await openConfig();check(engine.value==='cli'&&lab.checked&&!token.value&&token.placeholder.includes('已保存')&&url.value.endsWith(':3031'),'reopen saved config');
+ url.value='http://127.0.0.1:4040';testConnection.click();await wait(()=>delayedCheck,'delayed detection');
+ changeEngine('native');check(q('#ai-mcp-details').hidden&&(await detect()).includes('原生')&&!connectionChecks.at(-1).enabled,'native test without CLI');
+ delayedCheck({ok:true,route:'cli',message:'stale'});await sleep(50);check(!status.textContent.includes('stale'),'ignore stale test result');
+ lab.click();await saveConfig();check(!configSaves[1].enabled&&configSaves[1].mode==='native'&&!configSaves[1].routingLab&&!configSaves[1].token,'save native and opt out');
+ mcpConfig={enabled:false,hasToken:false};await openConfig();check(engine.value==='native'&&!lab.checked,'legacy disabled stays native');
+ changeEngine('prefer');await saveConfig();check(configSaves.at(-1).mode==='prefer'&&configSaves.at(-1).enabled,'save preferred CLI');
+ check(!bridgeCalls.includes('edaLastRoute')&&!bridgeCalls.includes('edaDocument'),'no polling while idle');
+ res.engine='prefer, cli, native, legacy disabled, test unsaved, no token echo, stale check, routing opt-in';
  q('#ai-context-select').value='fullAccess';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  check(!q('#ai-auto-task')&&!q('#ai-design-cores')&&!q('#ai-design-circuit'),'obsolete toolbar controls removed');
  check(q('#ai-design-bar').textContent.includes('仪表盘')&&q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-range').textContent.includes('读取全树'),'compact dashboard toolbar');
@@ -301,7 +337,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('#theme-setting [data-theme-choice="light"]').click();await sleep(80);
  check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
  const lightWire=q('.wire:not(.connection-preview)');
- check(Boolean(lightWire)&&w.getComputedStyle(lightWire).stroke==='rgb(47, 115, 184)','light wires brighter blue');
+ check(Boolean(lightWire)&&w.getComputedStyle(lightWire).stroke==='rgb(89, 97, 107)'&&w.getComputedStyle(lightWire).strokeWidth==='2.2px','light wires keep black');
+ lightWire.classList.add('selected');check(w.getComputedStyle(lightWire).stroke==='rgb(25, 174, 187)'&&w.getComputedStyle(lightWire).strokeWidth==='3.2px','light selected wire keeps cyan');lightWire.classList.remove('selected');
  check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='light','light theme persisted');
  q('#close-modal').click();await sleep(60);
  q('#settings').click();await sleep(60);
@@ -326,9 +363,29 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  replies.push(['schematic-action',{...circuit,action:'modify',operations:[{op:'removeWire',primitiveId:'wire'}]}]);send('请补绘当前节点');await wait(()=>q('#chat-messages').textContent.includes('不会执行删线重画'),'unexpected modify blocked');await sleep(250);
  check(calls.length===autoWrites+1,'unexpected action type must not execute');
  q('#ai-design-range-mode').value='tree';q('#ai-design-range-mode').dispatchEvent(new w.Event('change'));
+ lastRoute={route:'native',method:'renameSchematicNets',message:'原生改名'};
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
  send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');
  check(chats.at(-1).autoTask==='renameNets','rename action');res.auto='no-click draw, DRC, rename, preview, regenerate, diagnosis and delete guards';
+ const route=q('#ai-eda-route');check(!route.hidden&&route.textContent.includes('原生')&&route.title.includes('renameSchematicNets'),'show latest actual route');
+ const beforePcb=bridgeCalls.length,priorPcbWrites=calls.length;
+ lastRoute={route:'cli',method:'pcbQuery',message:'已查询 PCB'};
+ replies.push(autoDraw);send('请补绘 PCB 的连线');await wait(()=>route.title.includes('pcbQuery'),'PCB route');await sleep(200);
+ check(chats.at(-1).context.activeDocument.documentUuid==='pcb-id'&&chats.at(-1).context.project.projectId===edaDoc.projectId&&!chats.at(-1).context.project.pageUuid&&!chats.at(-1).context.schematic,'use active PCB, not stale schematic');
+ check(!chats.at(-1).autoTask&&calls.length===priorPcbWrites&&route.textContent.includes('CLI'),'PCB must never auto-draw schematic');
+ edaDoc=null;lastRoute={route:'blocked',method:'pcbQuery',message:'无活动文档'};
+ replies.push(autoDraw);send('请把当前电路板的网络名改短');await wait(()=>route.textContent.includes('已阻止'),'blocked PCB route');await sleep(200);
+ check(!chats.at(-1).autoTask&&chats.at(-1).context.activeDocument===null&&chats.at(-1).context.project===null,'missing PCB must not reuse old page');
+ const pcbCalls=bridgeCalls.slice(beforePcb);
+ check(pcbCalls.filter(m=>m==='edaDocument').length===2&&pcbCalls.filter(m=>m==='edaLastRoute').length===2&&!pcbCalls.some(m=>['openFlowchartBoardSchematic','captureSelection','readSchematicSnapshot','renameSchematicNets'].includes(m)),'PCB requests switched/read the schematic or polled status');
+ edaDoc={projectId:'p',documentType:1,documentUuid:'lab-page',documentName:'PB_ROUTE_TEST'};
+ const beforeLab=bridgeCalls.length;
+ lastRoute={route:'blocked',method:'routingLab',message:'实验未启用'};
+ replies.push(autoDraw);send('请补绘原理图，做官方自动布线实验');await wait(()=>route.title.includes('routingLab'),'isolated lab');await sleep(200);
+ const labChat=chats.at(-1);check(!labChat.autoTask&&labChat.context.activeDocument.documentName==='PB_ROUTE_TEST'&&labChat.context.project.pageUuid==='lab-page'&&!labChat.context.schematic&&calls.length===priorPcbWrites&&!bridgeCalls.slice(beforeLab).includes('openFlowchartBoardSchematic'),'lab must not open or write bound schematic');
+ lastRoute=null;replies.push(autoDraw);send('仅预览：比对原理图与 PCB');await wait(()=>route.hidden,'clear null route');await sleep(200);
+ check(chats.at(-1).context.schematic?.snapshot&&!chats.at(-1).autoTask,'explicit schematic still gets snapshot');
+ res.pcb='active PCB, missing document, isolated lab, no schematic switches or auto-task, mixed reference, last route without polling';
  // 连线颜色：暗色下亮蓝、选中变红且箭头同步；在可见线宽外点击仍能命中（命中区域左右各外扩 2px）。
  q('[data-tool="select"]').click();await sleep(60);
  q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:2,clientY:2}));await sleep(60);
@@ -347,7 +404,82 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const selectedWire=q('.wire.selected');
  check(Boolean(selectedWire)&&w.getComputedStyle(selectedWire).stroke==='rgb(255, 95, 104)'&&w.getComputedStyle(selectedWire).strokeWidth==='3.4px','widened hit selects red wire');
  check((selectedWire.getAttribute('marker-end')||'').includes('-selected'),'selected red wire uses red arrow marker');
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area'];
+ // 地网同名分块、地网到负极汇总线、只改参数时的拓扑保护。
+ confirmed=true;
+ const gNodes=[
+  {id:'gbat',role:'positive',title:'电池',x:480,y:300,width:105,height:30,power:{outputVoltage:7.4}},
+  {id:'ga1',role:'process',title:'负载A1',x:500,y:450,width:135,height:60,power:{processLoad:true,maxPower:1}},
+  {id:'gb1',role:'process',title:'负载B1',x:650,y:450,width:135,height:60,power:{processLoad:true,maxPower:1}},
+  {id:'ga2',role:'process',title:'负载A2',x:800,y:450,width:135,height:60,power:{processLoad:true,maxPower:1}},
+  {id:'gneg',role:'negative',title:'负极回流',x:1180,y:750,width:105,height:30},
+ ];
+ const gEdges=[{from:'gbat',to:'ga1',layer:'power'},{from:'gbat',to:'gb1',layer:'power'},{from:'gbat',to:'ga2',layer:'power'},{from:'ga1',to:'gneg',layer:'power'},{from:'gb1',to:'gneg',layer:'power'},{from:'ga2',to:'gneg',layer:'power'}];
+ debug.apply({nodes:gNodes,edges:gEdges});
+ const groundProposal={format:'power-budget-flow-proposal',version:1,title:'地网分块与回流',graph:{nodes:gNodes,edges:gEdges},groundGroups:[{id:'pgnd',title:'PGND · 功率地',nodes:['ga1','ga2']},{id:'gnd',title:'GND · 3.3V 数字地',nodes:['gb1']}]};
+ let flowCardsBefore=doc.querySelectorAll('.ai-flow-proposal').length;
+ replies.push(['flow',groundProposal]);send('请调整地网布局：把 PGND 拆成多块并确保 GND 接到负极');
+ await wait(()=>doc.querySelectorAll('.ai-flow-proposal').length>flowCardsBefore,'ground proposal card');await sleep(150);
+ const groundCard=[...doc.querySelectorAll('.ai-flow-proposal')].at(-1);
+ groundCard.querySelector('.ai-flow-proposal-apply-current').click();
+ await wait(()=>debug.graph().nodes.some(n=>n.id==='pgnd-2'),'ground split applied');await sleep(200);
+ const groundGraph=debug.graph();
+ const groundNodes=groundGraph.nodes.filter(n=>n.role==='ground');
+ const pgndBlocks=groundNodes.filter(n=>/^PGND/.test(n.title));
+ check(pgndBlocks.length===2&&groundNodes.some(n=>n.id==='gnd'),'same-name ground blocks split: '+JSON.stringify(groundNodes.map(n=>[n.id,n.title])));
+ const groundRects=groundNodes.map(n=>({x:n.x,y:n.y,w:n.width,h:n.height}));
+ const rectHit=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+ check(groundRects.every((a,i)=>groundRects.slice(i+1).every(b=>!rectHit(a,b))),'ground blocks must not overlap');
+ check(groundNodes.every(g=>groundGraph.edges.some(e=>e.layer==='power'&&e.from===g.id&&groundGraph.nodes.find(n=>n.id===e.to)?.role==='negative')),'every ground block returns to negative');
+ check(groundGraph.edges.some(e=>e.from==='gnd'&&e.to==='gneg'),'GND connected to negative');
+ const stableEdgeCount=groundGraph.edges.length,stableNodeCount=groundGraph.nodes.length;
+ const paramNodes=JSON.parse(JSON.stringify(groundGraph.nodes)),paramEdges=JSON.parse(JSON.stringify(groundGraph.edges)).filter(e=>!(e.from==='gb1'&&e.to==='gneg'));
+ const paramNode=paramNodes.find(n=>n.id==='ga1');paramNode.power={...(paramNode.power||{}),maxPower:2};paramNode.description='参数测试';
+ const paramBad={format:'power-budget-flow-proposal',version:1,title:'只改参数',graph:{nodes:paramNodes,edges:paramEdges}};
+ flowCardsBefore=doc.querySelectorAll('.ai-flow-proposal').length;
+ replies.push(['flow',paramBad]);send('只改参数和描述，不要改连线：把 ga1 最大功率改成 2W，描述补上参数测试');
+ await wait(()=>doc.querySelectorAll('.ai-flow-proposal').length>flowCardsBefore,'param-only proposal card');await sleep(150);
+ const paramCard=[...doc.querySelectorAll('.ai-flow-proposal')].at(-1);paramCard.querySelector('.ai-flow-proposal-apply-current').click();
+ await wait(()=>debug.graph().nodes.find(n=>n.id==='ga1').power.maxPower===2,'param-only topology change still applies');await sleep(150);
+ const afterParam=debug.graph();
+ check(afterParam.nodes.length===stableNodeCount&&afterParam.edges.length===stableEdgeCount-1,'parameter-scope topology change is applied, not blocked');
+ check(paramCard.querySelector('.ai-flow-proposal-warnings')?.textContent.includes('仍可继续应用')&&!paramCard.querySelector('.ai-flow-proposal-warnings.error')&&!paramCard.querySelector('.ai-error-followup'),'param-only topology change shows a non-blocking notice');
+ // 现有 GND 已有回流线时，参数方案里误删该线应自动补回；仍然允许应用。
+ const keepNodes=JSON.parse(JSON.stringify(afterParam.nodes)),keepEdges=JSON.parse(JSON.stringify(afterParam.edges)).filter(e=>!(e.from==='gnd'&&e.to==='gneg'));
+ const keepNode=keepNodes.find(n=>n.id==='ga1');keepNode.power={...(keepNode.power||{}),maxPower:3};
+ const keepProposal={format:'power-budget-flow-proposal',version:1,title:'仅参数并修复缺失回流',graph:{nodes:keepNodes,edges:keepEdges}};
+ flowCardsBefore=doc.querySelectorAll('.ai-flow-proposal').length;
+ replies.push(['flow',keepProposal]);send('只改参数和描述，不要改连线：把 ga1 最大功率改成 3W');
+ await wait(()=>doc.querySelectorAll('.ai-flow-proposal').length>flowCardsBefore,'param keep proposal card');await sleep(150);
+ const keepCard=[...doc.querySelectorAll('.ai-flow-proposal')].at(-1);keepCard.querySelector('.ai-flow-proposal-apply-current').click();
+ await wait(()=>debug.graph().nodes.find(n=>n.id==='ga1').power.maxPower===3,'param-only keep applied');await sleep(120);
+ const keptGraph=debug.graph();
+ check(keptGraph.edges.some(e=>e.from==='gnd'&&keptGraph.nodes.find(n=>n.id===e.to)?.role==='negative'),'GND return auto-restored; param-only change applied');
+ // Ctrl+C / Ctrl+V 复制流程图节点：地网络同名共享归属，其他节点不继承绑定与外部连线。
+ check(Boolean(q('#context-copy-node'))&&Boolean(q('#context-paste-node')),'node context menu exposes copy/paste');
+ debug.apply({nodes:[
+  {id:'cbat',role:'positive',title:'电池',x:300,y:200,width:105,height:30,binding:{name:'BAT_TEST',designator:'BT1',primitiveId:'prim-copy-test'},power:{outputVoltage:7.4}},
+  {id:'cgnd',role:'ground',title:'PGND · 功率地',x:300,y:420,width:330,height:210},
+  {id:'cneg',role:'negative',title:'负极回流',x:900,y:420,width:105,height:30},
+ ],edges:[{from:'cgnd',to:'cneg',layer:'power'}]});
+ clickNode('cbat');await sleep(60);
+ if(w.getSelection)w.getSelection().removeAllRanges();
+ q('#diagram').dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,key:'c',ctrlKey:true}));await sleep(60);
+ q('#diagram').dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,key:'v',ctrlKey:true}));await sleep(200);
+ const afterNodePaste=debug.graph();
+ const batCopy=afterNodePaste.nodes.find(n=>n.id!=='cbat'&&n.role==='positive');
+ check(Boolean(batCopy)&&batCopy.title.includes('副本')&&Object.keys(batCopy.binding||{}).length===0,'Ctrl+C/V copies non-ground node without binding');
+ check(afterNodePaste.edges.length===1,'non-ground copy must not bring external wiring');
+ check(afterNodePaste.nodes.find(n=>n.id==='cbat').binding.primitiveId==='prim-copy-test','original node keeps its binding');
+ clickNode('cgnd');await sleep(60);
+ if(w.getSelection)w.getSelection().removeAllRanges();
+ q('#diagram').dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,key:'c',ctrlKey:true}));await sleep(60);
+ q('#diagram').dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,key:'v',ctrlKey:true}));await sleep(200);
+ const afterGroundPaste=debug.graph();
+ const groundCopies=afterGroundPaste.nodes.filter(n=>n.role==='ground'&&n.id!=='cgnd');
+ check(groundCopies.length===1&&groundCopies[0].title==='PGND · 功率地','Ctrl+C/V copies ground network with shared name/ownership');
+ check(afterGroundPaste.edges.some(e=>e.from===groundCopies[0].id&&e.to==='cneg'&&e.layer==='power'),'copied ground keeps return path to negative');
+ check(afterGroundPaste.nodes.some(n=>n.role==='positive'&&n.id!=='cbat'),'earlier non-ground copy remains');
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))
