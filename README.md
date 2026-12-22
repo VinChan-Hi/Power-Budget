@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="images/poster-01.jpg" alt="电源预算 1.0.16 · 电源树驱动的硬件开发" width="760">
-
 # 电源预算 · Power Budget
 
 **电源树驱动的硬件开发。**  
@@ -9,7 +7,9 @@
 
 `v1.0.17` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
-[动态演示](#动态演示) · [快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [探索更多](#探索更多) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
+#嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
+
+[动态演示](#动态演示) · [快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [PDF 示例](#pdf-示例) · [探索更多](#探索更多) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
 
 </div>
 
@@ -28,6 +28,12 @@
 - 原理图改了之后，流程图还能不能对得上？评审时能不能一眼看懂？
 
 **电源预算**用一棵电源树来回答这些问题：**正极 → 变换 → 处理 → 负极**，再加上地网络对参考地的表达，把供电路径、功率预算和原理图绑定放进同一张图里。
+
+<div align="center">
+
+<img src="images/poster-01.jpg" alt="电源预算——电源树驱动的硬件开发" width="760">
+
+</div>
 
 ---
 
@@ -93,6 +99,18 @@
 导出的 PDF 支持点击跳转事件，评审时可以快速定位到对应页面 / 图页。
 
 ![在导出的PDF里支持点击跳转事件](images/在导出的PDF里支持点击跳转事件.gif)
+
+---
+
+## PDF 示例
+
+### 小车电源树（示例）.pdf
+
+[📄 打开 / 下载 PDF](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf) · 8 页 · 支持点击跳转
+
+前 2 页是电源层 / 信号层，后 6 页是原理图页；点击前两页上的节点，可以直接跳到对应的原理图页。
+
+[![小车电源树（示例）PDF 预览](images/pdf-sample-preview.jpg)](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf)
 
 ---
 
