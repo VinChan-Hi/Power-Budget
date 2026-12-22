@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 0.15.24 连线配色与点击热区
+
+线色 CSS 变量：`--wire-color`（浅色 `#2f73b8` / 暗色 `#74bdff`）、`--wire-selected`（浅色 `#e0444a` / 暗色 `#ff5f68`）；`.wire` 线宽 2.4，`.wire.selected` 3.4。箭头 marker 与线色共用变量，选中时 `setConnectionMarkers` 改用 `arrow-<layer>-selected`；`pbApplyNodeSelection` / `updateConnectionSelection` 会重算该 marker。`pbFindNearbyWire` 对 `.wire:not(.connection-preview)` 做屏幕像素级邻近命中（阈值 `1.2 + 2/scale`，即可见线宽外左右各 2px），点击与 pointerdown 都使用它，电源/信号层一致。
+
 ## 0.15.23 暗色模式
 
 设置弹窗的「画布主题」行是 `#theme-setting` 分段控件（`data-theme-choice="light|dark"`），提示为 `#theme-setting-hint`。主题存于 `localStorage` 的 `powerBudget.editorSettings.theme`（`light|dark`，首次进入默认 `dark`）；`pbApplyTheme(theme, persist)` 设置 `html[data-theme="dark"]`、`color-scheme` 并同步控件。`editor.css` 末尾 `html[data-theme="dark"]` 块覆盖画布 SVG、检查器、AI 面板、设置/数据手册/检查/审查/流程管理弹窗与表单；不会改变流程数据、导出格式或 EDA 写入。`<head>` 内联脚本在样式加载前预读主题，避免闪白。

@@ -300,6 +300,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(27, 34, 43)'&&w.getComputedStyle(q('.paper')).fill==='rgb(23, 29, 37)','dark surfaces');
  q('#theme-setting [data-theme-choice="light"]').click();await sleep(80);
  check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
+ const lightWire=q('.wire:not(.connection-preview)');
+ check(Boolean(lightWire)&&w.getComputedStyle(lightWire).stroke==='rgb(47, 115, 184)','light wires brighter blue');
  check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='light','light theme persisted');
  q('#close-modal').click();await sleep(60);
  q('#settings').click();await sleep(60);
@@ -327,7 +329,25 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
  send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');
  check(chats.at(-1).autoTask==='renameNets','rename action');res.auto='no-click draw, DRC, rename, preview, regenerate, diagnosis and delete guards';
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching'];
+ // 连线颜色：暗色下亮蓝、选中变红且箭头同步；在可见线宽外点击仍能命中（命中区域左右各外扩 2px）。
+ q('[data-tool="select"]').click();await sleep(60);
+ q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:2,clientY:2}));await sleep(60);
+ const baseWire=q('.wire:not(.selected):not(.connection-preview)');
+ check(Boolean(baseWire)&&w.getComputedStyle(baseWire).stroke==='rgb(116, 189, 255)','dark wires bright blue');
+ const hitCandidates=[...doc.querySelectorAll('.wire:not(.connection-preview)')].filter(wire=>wire.getTotalLength()>40).sort((a,b)=>b.getTotalLength()-a.getTotalLength());
+ check(hitCandidates.length>0,'long wires available for hit test');
+ const hitWire=hitCandidates[0],wireLength=hitWire.getTotalLength(),wireMatrix=hitWire.getScreenCTM();
+ const wireScale=(Math.hypot(wireMatrix.a,wireMatrix.b)+Math.hypot(wireMatrix.c,wireMatrix.d))/2||1;
+ const midScreen=hitWire.getPointAtLength(wireLength/2).matrixTransform(wireMatrix);
+ const leadA=hitWire.getPointAtLength(Math.max(0,wireLength/2-6)).matrixTransform(wireMatrix);
+ const leadB=hitWire.getPointAtLength(Math.min(wireLength,wireLength/2+6)).matrixTransform(wireMatrix);
+ const leadX=leadB.x-leadA.x,leadY=leadB.y-leadA.y,leadLen=Math.hypot(leadX,leadY)||1;
+ const hitX=Math.round(midScreen.x-leadY/leadLen*(1.2*wireScale+1.0)),hitY=Math.round(midScreen.y+leadX/leadLen*(1.2*wireScale+1.0));
+ q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:hitX,clientY:hitY}));await sleep(100);
+ const selectedWire=q('.wire.selected');
+ check(Boolean(selectedWire)&&w.getComputedStyle(selectedWire).stroke==='rgb(255, 95, 104)'&&w.getComputedStyle(selectedWire).strokeWidth==='3.4px','widened hit selects red wire');
+ check((selectedWire.getAttribute('marker-end')||'').includes('-selected'),'selected red wire uses red arrow marker');
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))

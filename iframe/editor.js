@@ -597,6 +597,7 @@
 		const selected = Array.isArray(nodes) ? nodes.filter(Boolean) : [];
 		diagram.querySelectorAll('.flow-node.selected').forEach(item => item.classList.remove('selected'));
 		diagram.querySelectorAll('.wire.selected').forEach(item => item.classList.remove('selected'));
+		diagram.querySelectorAll('.wire').forEach(setConnectionMarkers);
 		selectedNodeIds.clear();
 		for (const node of selected) {
 			const nodeId = node.dataset?.nodeId;
@@ -636,6 +637,7 @@
 		selectedConnectionId = wire?.dataset.connectionId || null;
 		if (wire)
 			wire.classList.add('selected');
+		diagram.querySelectorAll('.wire').forEach(setConnectionMarkers);
 		inspectorMode = wire ? 'connection' : 'tree';
 		renderInspector();
 		pbRenderWireHandles();
@@ -1117,13 +1119,14 @@
 
 	function setConnectionMarkers(wire) {
 		const layer = wire.dataset.layer || (wire.closest('.signal-layer') ? 'signal' : 'power');
-		wire.setAttribute('marker-end', `url(#arrow-${layer})`);
+		const marker = `arrow-${layer}${wire.classList.contains('selected') ? '-selected' : ''}`;
+		wire.setAttribute('marker-end', `url(#${marker})`);
 		if (layer === 'power') {
 			wire.dataset.direction = 'one-way';
 			wire.removeAttribute('marker-start');
 		}
 		else if (wire.dataset.direction === 'two-way')
-			wire.setAttribute('marker-start', `url(#arrow-${layer})`);
+			wire.setAttribute('marker-start', `url(#${marker})`);
 		else
 			wire.removeAttribute('marker-start');
 	}
@@ -1435,14 +1438,14 @@
 		return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
 	}
 
-	/** 信号层连线额外命中检测：线宽不变，鼠标左右各多 1 个屏幕像素的触发范围 */
-	function pbFindNearbySignalWire(event) {
+	/** 连线命中检测：可见线宽之外左右各多 2 个屏幕像素；电源层与信号层一致，不改变线宽。 */
+	function pbFindNearbyWire(event) {
 		const clientPoint = diagram.createSVGPoint();
 		clientPoint.x = event.clientX;
 		clientPoint.y = event.clientY;
 		let nearestWire = null;
 		let nearestDistance = Infinity;
-		for (const wire of diagram.querySelectorAll('.wire.signal-wire:not(.connection-preview)')) {
+		for (const wire of diagram.querySelectorAll('.wire:not(.connection-preview)')) {
 			const matrix = wire.getScreenCTM();
 			if (!matrix)
 				continue;
@@ -1450,7 +1453,8 @@
 			const scaleX = Math.hypot(matrix.a, matrix.b);
 			const scaleY = Math.hypot(matrix.c, matrix.d);
 			const scale = (scaleX + scaleY) / 2 || 1;
-			const threshold = 1.1 + 1 / scale;
+			// 可见线宽 2.4（半宽 1.2）+ 左右各 2 个屏幕像素。
+			const threshold = 1.2 + 2 / scale;
 			const points = parseWireVertices(wire);
 			for (let index = 1; index < points.length; index++) {
 				const distance = pbPointSegmentDistance(localPoint, points[index - 1], points[index]);
@@ -2425,7 +2429,7 @@
 			return;
 		if (activeTool === 'select' && !node) {
 			if (!wire)
-				wire = pbFindNearbySignalWire(event);
+				wire = pbFindNearbyWire(event);
 			if (wire) {
 				updateConnectionSelection(wire);
 				notify('已选中连线，可在右侧调整属性');
@@ -2540,6 +2544,8 @@
 		const node = event.target.closest('.flow-node');
 		if (!node) {
 			if (event.target.closest('.wire, .network-resize-control'))
+				return;
+			if (pbFindNearbyWire(event))
 				return;
 			marqueeOrigin = {
 				additive: event.shiftKey,

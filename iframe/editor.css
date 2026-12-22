@@ -25,6 +25,8 @@
 	--muted: #9d9d9d;
 	--accent: #d6a64f;
 	--selection: #19aebb;
+	--wire-color: #2f73b8;
+	--wire-selected: #e0444a;
 	--panel-text: #303030;
 	--panel-muted: #777;
 	--paper: #fffcf6;
@@ -142,8 +144,10 @@ button { color: inherit; }
 .network-resize-handle { fill: var(--accent); stroke: var(--card-bg); stroke-width: 1.5; cursor: nwse-resize; }
 .network-resize-handle:hover { fill: #b58124; }
 .connection-anchor-preview circle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; filter: url(#node-shadow); }
-.wire { fill: none; stroke: #59616b; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
-.wire.selected { stroke: var(--selection); stroke-width: 3.2; }
+.wire { fill: none; stroke: var(--wire-color); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
+.wire.selected { stroke: var(--wire-selected); stroke-width: 3.4; }
+#arrow-power path, #arrow-signal path { fill: var(--wire-color); }
+#arrow-power-selected path, #arrow-signal-selected path { fill: var(--wire-selected); }
 .wire-edit-handles { pointer-events: none; }
 .wire-edit-handle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; pointer-events: all; cursor: grab; }
 .wire-edit-handle:hover { fill: #d9f4f6; }
@@ -1428,7 +1432,8 @@ html[data-theme="dark"] {
 	--border: #3b4755;
 	--border-soft: #303a46;
 	--grid-line: #293441;
-	--arrow-color: #c8d3e1;
+	--wire-color: #74bdff;
+	--wire-selected: #ff5f68;
 }
 html[data-theme="dark"] .theme-switch button { color: #9aa8b9; }
 html[data-theme="dark"] .theme-switch button:hover { color: #f0c674; }
@@ -1438,7 +1443,6 @@ html[data-theme="dark"] .theme-switch button.active { background: #3a3225; color
 html[data-theme="dark"] .canvas-viewport { background: #10151b; }
 html[data-theme="dark"] .diagram { box-shadow: 0 6px 25px #00000099; }
 html[data-theme="dark"] #grid path { stroke: var(--grid-line); }
-html[data-theme="dark"] #arrow-power path, html[data-theme="dark"] #arrow-signal path { fill: var(--arrow-color); }
 html[data-theme="dark"] #node-shadow feDropShadow { flood-color: #000000; flood-opacity: .55; }
 html[data-theme="dark"] .node-shape { stroke: #6f7d8e; }
 html[data-theme="dark"] .flow-node:hover .node-shape { stroke: #d6a64f; }
@@ -1451,7 +1455,6 @@ html[data-theme="dark"] .node-port-icon, html[data-theme="dark"] .node-port-circ
 html[data-theme="dark"] .network-box { fill: rgba(214, 166, 79, 0.09); stroke: #8f7b4d; }
 html[data-theme="dark"] .ground-node.selected .network-box { fill: #1a3740; stroke: var(--selection); }
 html[data-theme="dark"] .network-label { fill: #b6c0cc; }
-html[data-theme="dark"] .wire { stroke: #8996a6; }
 html[data-theme="dark"] .wire-edit-handle { fill: var(--card-bg); }
 html[data-theme="dark"] .wire-edit-handle:hover { fill: #2b4a53; }
 html[data-theme="dark"] .wire-edit-handle-midpoint { fill: #1f3f47; }
