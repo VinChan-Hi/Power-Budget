@@ -1402,6 +1402,11 @@ if (!buildUtils.includes('bundlePdfReader') || !buildUtils.includes('iframe/pdf-
 	|| !buildUtils.includes('datasheet-panel.js') || !buildUtils.includes('licenses/pdfjs-dist'))
 	failures.push('0.14.0 打包未内联离线 PDF 阅读器与面板或缺少 PDF.js 许可证');
 
+if (!iframeHtml.includes('id="theme-setting"') || !iframeHtml.includes('data-theme-choice="dark"')
+	|| !iframeCss.includes('html[data-theme="dark"]') || !iframeEditor.includes('function pbApplyTheme')
+	|| !iframeEditor.includes("theme: 'dark'") || !iframeEditor.includes('pbSettings().theme'))
+	failures.push('0.15.23 缺少暗色模式设置控件、样式或持久化');
+
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');
 	for (const failure of failures)

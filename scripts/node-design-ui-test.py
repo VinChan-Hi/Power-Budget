@@ -293,6 +293,21 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const descInput=q('#node-description-input');descInput.value=fullDesc;descInput.dispatchEvent(new w.Event('input',{bubbles:true}));await sleep(100);
  check(q('[data-node-id="infilt"]').dataset.description===fullDesc&&descInput.value===fullDesc,'full description stored');
  check(q('[data-node-id="infilt"] .node-meta').textContent==='第一行题目'&&q('#node-description').textContent==='第一行题目','node and panel summary show only first line');
+ // 画布主题：首次进入默认暗色；在设置改为浅色/暗色后写入本地设置并保持。
+ check(doc.documentElement.dataset.theme==='dark','first-run default dark theme');
+ q('#settings').click();await sleep(80);
+ check(!q('#modal').hidden&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark default settings control');
+ check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(27, 34, 43)'&&w.getComputedStyle(q('.paper')).fill==='rgb(23, 29, 37)','dark surfaces');
+ q('#theme-setting [data-theme-choice="light"]').click();await sleep(80);
+ check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
+ check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='light','light theme persisted');
+ q('#close-modal').click();await sleep(60);
+ q('#settings').click();await sleep(60);
+ check(q('#theme-setting [data-theme-choice="light"]').getAttribute('aria-pressed')==='true','theme control reflects persisted light');
+ q('#theme-setting [data-theme-choice="dark"]').click();await sleep(80);
+ check(doc.documentElement.dataset.theme==='dark'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(27, 34, 43)'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme restored');
+ check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='dark','dark theme persisted');
+ q('#done-modal').click();await sleep(60);
  confirmed=false;
  const autoDraw=['schematic-action',{...circuit,modules:[errorPlan]}];
  const autoChecks=checks.length,autoWrites=calls.length,autoPreviews=previews.length;
@@ -312,7 +327,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
  send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');
  check(chats.at(-1).autoTask==='renameNets','rename action');res.auto='no-click draw, DRC, rename, preview, regenerate, diagnosis and delete guards';
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task'];
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))

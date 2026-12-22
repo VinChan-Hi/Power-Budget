@@ -2980,6 +2980,7 @@
 		pbAiCloseHistoryModal();
 	});
 	document.querySelector('#settings').addEventListener('click', () => {
+		pbSyncThemeControls();
 		document.querySelector('#modal').hidden = false;
 	});
 	document.querySelector('#close-modal').addEventListener('click', () => {
@@ -3003,6 +3004,11 @@
 	document.querySelector('#cancel-text').addEventListener('click', () => closeTextPrompt(null));
 	document.querySelector('#cancel-text-close').addEventListener('click', () => closeTextPrompt(null));
 	document.querySelector('#grid-setting').addEventListener('change', event => app.classList.toggle('no-grid', !event.target.checked));
+	document.querySelector('#theme-setting')?.addEventListener('click', (event) => {
+		const button = event.target.closest?.('[data-theme-choice]');
+		if (button)
+			pbApplyTheme(button.dataset.themeChoice, true);
+	});
 	document.querySelector('#tools-menu-button').addEventListener('click', () => {
 		toolsMenu.hidden = !toolsMenu.hidden;
 	});
@@ -9751,7 +9757,7 @@
 	}
 
 	function pbSettings() {
-		const defaults = { autoLoad: true, defaultGnd: 'GND' };
+		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'dark' };
 		try {
 			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
 			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
@@ -9770,6 +9776,32 @@
 			// 本地存储不可用时仅当前会话生效
 		}
 		return next;
+	}
+
+	function pbCurrentTheme() {
+		return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+	}
+
+	function pbSyncThemeControls() {
+		const theme = pbCurrentTheme();
+		const hint = document.querySelector('#theme-setting-hint');
+		if (hint)
+			hint.textContent = theme === 'dark' ? '当前使用暗色画布' : '当前使用浅色画布';
+		document.querySelectorAll('#theme-setting [data-theme-choice]').forEach((button) => {
+			const active = button.dataset.themeChoice === theme;
+			button.classList.toggle('active', active);
+			button.setAttribute('aria-pressed', active ? 'true' : 'false');
+		});
+	}
+
+	/** 画布主题同时切换整个编辑器界面；写入 localStorage，打开设置随时可切回。 */
+	function pbApplyTheme(theme, persist = false) {
+		const next = theme === 'dark' ? 'dark' : 'light';
+		document.documentElement.dataset.theme = next;
+		document.documentElement.style.colorScheme = next;
+		pbSyncThemeControls();
+		if (persist)
+			pbSaveSettings({ theme: next });
 	}
 
 	/* ---------- 场景读写 ---------- */
@@ -14874,6 +14906,7 @@
 			pbSetCollapsedMessage(`展开失败：${error.message}`);
 		}
 	});
+	pbApplyTheme(pbSettings().theme);
 	pbRenderBindingFields();
 	pbUpdateBindButton();
 	pbSyncWindowTitle();

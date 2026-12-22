@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 0.15.23 暗色模式
+
+设置弹窗的「画布主题」行是 `#theme-setting` 分段控件（`data-theme-choice="light|dark"`），提示为 `#theme-setting-hint`。主题存于 `localStorage` 的 `powerBudget.editorSettings.theme`（`light|dark`，首次进入默认 `dark`）；`pbApplyTheme(theme, persist)` 设置 `html[data-theme="dark"]`、`color-scheme` 并同步控件。`editor.css` 末尾 `html[data-theme="dark"]` 块覆盖画布 SVG、检查器、AI 面板、设置/数据手册/检查/审查/流程管理弹窗与表单；不会改变流程数据、导出格式或 EDA 写入。`<head>` 内联脚本在样式加载前预读主题，避免闪白。
+
 ## 0.15.22 AI 预算助手工具栏
 
 `#ai-design-bar` 只保留一行：`#ai-design-range-mode`（跟随选择/仅所选节点/整棵电源树）、`#ai-dashboard`（`<details>` 下拉，菜单项 `#ai-design-brief` 任务书 / `#ai-design-datasheets` 数据手册 / `#ai-design-review` 设计审查）和 `#ai-design-scope`。`#ai-auto-task` 勾选框、`#ai-design-cores`、`#ai-design-circuit` 已删除；自动任务默认启用，`pbAutoTaskIntent` 不再读取复选框，仍只对直接提交且明确要求补绘/改名的 fullAccess 消息生效。`ai-auto-task` 相关旧定位与“取消勾选”文案均不应再出现。

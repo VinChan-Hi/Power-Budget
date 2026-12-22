@@ -4,6 +4,14 @@
 		<title>电源预算 | 电源树驱动的硬件开发</title>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<script>
+			try {
+				const savedEditorSettings = JSON.parse(window.localStorage.getItem('powerBudget.editorSettings') || '{}');
+				document.documentElement.dataset.theme = savedEditorSettings && savedEditorSettings.theme === 'light' ? 'light' : 'dark';
+			} catch (error) {
+				document.documentElement.dataset.theme = 'dark';
+			}
+		</script>
 		<link rel="stylesheet" href="./editor.css" />
 	</head>
 	<body>
@@ -217,7 +225,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.22</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">0.15.23</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -300,7 +308,13 @@
 					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET</span><h2 id="modal-title">编辑器设置</h2></div><button class="icon-button" id="close-modal" aria-label="关闭">×</button></div>
 					<label class="setting-row"><span><b>显示画布网格</b><small>在画布上显示对齐网格</small></span><input type="checkbox" checked id="grid-setting" /></label>
 					<label class="setting-row"><span><b>吸附到网格</b><small>节点按 15 px、连线按 7.5 px 对齐</small></span><input type="checkbox" checked id="snap-setting" /></label>
-					<label class="setting-row"><span><b>画布主题</b><small>当前使用浅色画布</small></span><span class="theme-chip">浅色</span></label>
+					<div class="setting-row">
+						<span><b>画布主题</b><small id="theme-setting-hint">当前使用暗色画布</small></span>
+						<div class="theme-switch" id="theme-setting" role="group" aria-label="画布主题">
+							<button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+							<button type="button" data-theme-choice="dark" aria-pressed="true">暗色</button>
+						</div>
+					</div>
 					<div class="modal-actions"><button class="secondary-button" id="about-button" type="button">关于</button><button class="primary-button" id="done-modal">完成</button></div>
 				</div>
 			</div>
