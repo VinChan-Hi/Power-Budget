@@ -114,7 +114,7 @@
 
 ---
 
-<!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用 ![说明](images/xxx.gif) 引用；图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
+<!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用标准 Markdown 图片语法引用；图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
 
 ## 海报系列
 
