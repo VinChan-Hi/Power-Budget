@@ -10,7 +10,9 @@
 
 ## README 展示版
 
-README 引用的是仓库根目录 `images/poster-01.jpg`、`images/poster-02.jpg`、`images/poster-03.jpg`（由本目录 `exports/` 原图缩小并压缩为 1200×1600 JPG；与官方 eext-run-api-gateway README 的图片做法一致）。`images/` 会随 `.eext` 打包，所以扩展管理器的 README 能直接显示；`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
+因插件库包体限制为 5MB，README 只保留第一张 `images/poster-01.jpg`（由 `exports/poster-01.png` 压缩为 900×1200 JPG，约 151KB）。`poster-02.png` / `poster-03.png` 的源文件仍保留在此目录，但不再在 README 展示、也不随 `.eext` 打包。`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
+
+8 个动态演示 GIF 仍在 `images/`，但 README 改为 jsDelivr 外链（`https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/...gif`），`.edaignore` 排除 `/images/*.gif`，避免 29.5MB 的 GIF 进入 `.eext`。
 
 图片 / GIF 的嵌入方式与参考插件做法见 [docs/readme-media.md](../docs/readme-media.md)。
 

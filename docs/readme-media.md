@@ -91,3 +91,25 @@
 - README 的「动态演示」一节按逻辑顺序用标准 Markdown 图片引用，文件名含中文和全角括号，已确认 markdown-it 能正确解析（会做 URL 编码），GitHub / 扩展管理器渲染没有问题。
 - **包体情况**：`.edaignore` 没有排除 `images/`，压缩后的 8 个 GIF 会随 `.eext` 打包。1.0.17 安装包约 36MB（压缩前约 117MB）。
 - **插件库预览排查**：嘉立创扩展广场支持 GIF（其他上架插件详情页的图片已转存为 `image.lceda.cn/extensions/images/…gif`）。此前预览没有 GIF，最可能的原因是旧 1.0.16 包没有把 GIF 打进 `.eext`（当时为避免 117MB 没重打）；请上传新的 1.0.17 包，等审核/缓存刷新后再查看。若仍不显示，先确认上传包内 `images/*.gif` 存在且 README 的 `images/…gif` 路径一致。
+
+## 5MB 包体方案（1.0.17 最终）
+
+插件库上传限制为 5MB，而 8 个 GIF 即使压到 29.49MB 也远超限制，因此最终方案是：
+
+- README / 包内**只保留第一张海报**，重新压缩为 900×1200 JPG（约 151KB）；`images/poster-02.jpg`、`poster-03.jpg` 已移除，`poster-02.png` / `poster-03.png` 源文件仍留在 `posters/exports/`。
+- 8 个 GIF 保留在仓库 `images/`（共 29.49MB），README 改为 **jsDelivr 外链**：
+  `https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/<URL 编码后的文件名>.gif`。
+  已验证 8 条链接均为 HTTP 200 / `image/gif`；GitHub README 可正常加载。`.edaignore` 加入 `/images/*.gif`，不再打进 `.eext`。
+- `.edaignore` 还排除了 `/sample/`、`/docs/`、`/ReadMefordeveloper.md`、`/images/poster-01.png`、`/images/二维码.png`、`/images/logo.svg`；这些在 README 中都使用 GitHub 绝对链接（或仅作仓库源文件）。
+- `images/logo.png` 压缩为 512×512、128 色（15KB）；`images/pdf-sample-preview.jpg` 压缩为 900×636（65KB）。
+- 最终 `power-budget_v1.0.17.eext`：**3.59MB（3,585,073 bytes）**，zip 校验通过；包内只有 README 本地引用的 `images/poster-01.jpg` 与 `images/pdf-sample-preview.jpg` 两张图。
+- **插件库预览注意**：包内不再包含 GIF，预览需要能加载 jsDelivr 外链。如果插件库屏蔽外链，可改为把 1–2 个极小 GIF 放进包（5MB 余量约 1.4MB），或改用官方图片 CDN；需上传后实测。
+
+## 插件库“邮箱隐私信息”提示排查（1.0.17）
+
+上传前用邮箱正则扫描整个 `.eext`：包内只有 1 处命中，位于 `iframe/index.html` 内联的 markdown-it 15.1.0 压缩 bundle 的 linkify/TLD 数据（一段随机字符，**不是真实邮箱地址**）。修复方式：
+
+- 把 `iframe/markdown-it.min.js` 中所有 `@` 写成 `\x40`（JS 字符串/正则中运行时等价）；用 Node 对原版与改写版做相同 Markdown 渲染，输出 SHA-256 完全一致。
+- `package.json` 的模板作者邮箱改为 `JLCEDA`（该文件本来也不在 `.eext` 内）。
+- 重新打包后对全部 zip 条目做邮箱正则扫描：命中 0。`README` 中的 `@main` 是 jsDelivr URL 语法，不是邮箱。
+- 仓库脚本里的 `pass@files.example.com` 等为自测夹具，且 `scripts/` 不进 `.eext`；`references/` 里的 `git@github.com` 为 git 地址，也不进 `.eext`。

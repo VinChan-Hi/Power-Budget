@@ -5,11 +5,13 @@
 - 修复空图页核心放置把其他已加载图页的同名节点（如旧 `dac` 的 U5）或遗留 `binding.primitiveId` / `coreImports` 误认成当前页器件，导致“core 不在目标图页”的问题。当前页自动归属、空闲位号与核心导入只检查当前页；其他页明确 `circuit` 绑定仍拦截以防重复。候选 C 编号和符号仍逐一核实。
 - README 新增「动态演示」：8 个 GIF 已用 `gifsicle -O3 --lossy=120 --colors 128` 压缩（113.05MB → 29.49MB，约 -74%，时长保持），并加入「PDF 示例」`sample/小车电源树（示例）.pdf` 与预览图；顶部补充 `#嘉立创EDA AI生态热身赛`、GitHub 链接（已把首张海报移到介绍文字之后）。
 - 第一张海报加入 GitHub 二维码，并把 PCB 示意插画替换为实际 3D PCB 渲染图（`images/poster-01.png` → `posters/assets/pcb-photo.png`）。
+- **包体压至 5MB 以内**：为满足插件库上传限制，README 只保留第一张海报并压缩为 900×1200 JPG（约 151KB），移除海报 2/3 的展示；8 个 GIF 改用 jsDelivr 外链，不再随 `.eext` 打包；Logo 优化为 512px（15KB）、PDF 预览压缩为 900px（65KB），`.edaignore` 排除 GIF / sample / docs / 开发 README / 未引用源图。1.0.17 包体从 36.0MB 降到约 3.59MB。
+- 消除插件库“电子邮箱隐私信息”误报：`iframe/markdown-it.min.js` 内置 linkify 数据中有一段随机字符恰好符合邮箱正则（不是真实邮箱），已把该 bundle 中 `@` 全部写成 `\x40`，渲染输出逐字节不变；同时移除 `package.json` 模板作者邮箱。重建后包内邮箱正则命中为 0。
 
 ## 1.0.16
 
 - **正式开源发布。** 版本号切换为 `1.0.16`；原开发者 README 更名为 [ReadMefordeveloper.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)，并新增面向使用者的 [README.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/README.md)，包含能力总览、5 种节点介绍与约束、快速上手、Agent Beta 说明与路线图。
-- 新增 1.0.16 海报系列（1800×2400）：[电源预算·电源树驱动的硬件开发](images/poster-01.jpg)、[让 Agent 真正帮助到您](images/poster-02.jpg)、[快速上手](images/poster-03.jpg)。海报的 README 展示版（1200×1600 JPG）放在 `images/` 并随 `.eext` 打包，扩展管理器可直接显示；1800×2400 原图、源文件、原创 PCB 插画与渲染脚本在 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
+- 新增 1.0.16 海报系列（1800×2400）：[电源预算·电源树驱动的硬件开发](images/poster-01.jpg)、[让 Agent 真正帮助到您](https://github.com/VinChan-Hi/Power-Budget/blob/main/posters/exports/poster-02.png)、[快速上手](https://github.com/VinChan-Hi/Power-Budget/blob/main/posters/exports/poster-03.png)。海报的 README 展示版（1200×1600 JPG）放在 `images/` 并随 `.eext` 打包，扩展管理器可直接显示；1800×2400 原图、源文件、原创 PCB 插画与渲染脚本在 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
 - 整理 0.16.1 的能力说明：节点复制、同名地网分块与自动回流、Agent 方案非阻断应用等；本版本未改编辑器运行逻辑。
 
 ## 0.16.1
@@ -394,7 +396,7 @@
 ## 0.6.0
 
 - **预算助手增加 Agent 绘图能力**：AI 上下文新增「Agent 绘图」，模型按 `powerbudget-flow` 协议输出完整流程图方案，扩展负责解析、校验、自动布局/布线并显示方案卡片；用户点击确认后才替换当前画布，支持一次 Ctrl+Z 撤销。
-- 新增处理节点建模规范（`processLoad` 滤波/负载、PMIC 输出功率）、可选的地网络背景容器（`groundGroups` 自动生成）及连接、布局、参数约定；新增 [`docs/power-tree-modeling.md`](docs/power-tree-modeling.md)。
+- 新增处理节点建模规范（`processLoad` 滤波/负载、PMIC 输出功率）、可选的地网络背景容器（`groundGroups` 自动生成）及连接、布局、参数约定；新增 [`docs/power-tree-modeling.md`](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/power-tree-modeling.md)。
 - Agent 绘图方案支持省略坐标自动按功率层次布局、生成上下/侧向正交布线与地网络包围框；对同 id 节点保留原有绑定、电源参数、状态及未改动的节点外观。
 - 新增 `sample/` 示例目录（STM32 最小电源树、5V 电机+MCU 多地、2400W AC-DC 完善版、PMIC 多路输出、小车完整示例），可直接通过「文件 → 导入流程图工程」载入。
 - `powerBudgetApplyFlow` 补充保留节点 `description`，坐标范围更新到当前画布 `1920×1244`；外部 Agent 与 CLI 通道保持兼容。

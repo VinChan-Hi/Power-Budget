@@ -21,3 +21,10 @@
 .eslintcache
 debug.log
 /posters/
+/images/*.gif
+/images/poster-01.png
+/images/二维码.png
+/images/logo.svg
+/sample/
+/docs/
+/ReadMefordeveloper.md

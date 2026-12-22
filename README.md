@@ -9,7 +9,7 @@
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
-[动态演示](#动态演示) · [快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [PDF 示例](#pdf-示例) · [探索更多](#探索更多) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
+[动态演示](#动态演示) · [快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [PDF 示例](#pdf-示例) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
 
 </div>
 
@@ -50,55 +50,55 @@
 
 ## 动态演示
 
-从打开工具、绑定跳转，到手绘、Agent 生成、Agent 选型，再到 PDF 评审——以下 GIF 展示 1.0.16 的主要使用流程。
+从打开工具、绑定跳转，到手绘、Agent 生成、Agent 选型，再到 PDF 评审——以下 GIF 展示主要使用流程。
 
 ### 打开工具
 
 从嘉立创 EDA 专业版菜单打开「电源预算」。
 
-![打开工具](images/打开工具.gif)
+![打开工具](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E6%89%93%E5%BC%80%E5%B7%A5%E5%85%B7.gif)
 
 ### 绑定与跳转
 
 把流程图节点与原理图器件绑定，在原理图与流程图之间双向跳转。
 
-![绑定与跳转](images/绑定与跳转.gif)
+![绑定与跳转](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E7%BB%91%E5%AE%9A%E4%B8%8E%E8%B7%B3%E8%BD%AC.gif)
 
 ### 打开7个案例查看
 
 内置 7 个示例电源树；先打开案例看看，也可以在此基础上改写。
 
-![打开7个案例查看](images/打开7个案例查看.gif)
+![打开7个案例查看](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E6%89%93%E5%BC%807%E4%B8%AA%E6%A1%88%E4%BE%8B%E6%9F%A5%E7%9C%8B.gif)
 
 ### 手工绘制最小电源树（5v转3.3v单片机电源树）
 
 不用 Agent，手动画一棵 5V 转 3.3V 的单片机电源树。
 
-![手工绘制最小电源树（5v转3.3v单片机电源树）](images/手工绘制最小电源树（5v转3.3v单片机电源树）.gif)
+![手工绘制最小电源树（5v转3.3v单片机电源树）](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E6%89%8B%E5%B7%A5%E7%BB%98%E5%88%B6%E6%9C%80%E5%B0%8F%E7%94%B5%E6%BA%90%E6%A0%91%EF%BC%885v%E8%BD%AC3.3v%E5%8D%95%E7%89%87%E6%9C%BA%E7%94%B5%E6%BA%90%E6%A0%91%EF%BC%89.gif)
 
 ### Agent生成电源树
 
 描述你的供电需求，让 Agent 生成一棵完整的电源树。
 
-![Agent生成电源树](images/Agent生成电源树.gif)
+![Agent生成电源树](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/Agent%E7%94%9F%E6%88%90%E7%94%B5%E6%BA%90%E6%A0%91.gif)
 
 ### Agent重新绘制电源树
 
 已有电源树或旧项目，也可以让 Agent 重新整理并绘制一版。
 
-![Agent重新绘制电源树](images/Agent重新绘制电源树.gif)
+![Agent重新绘制电源树](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/Agent%E9%87%8D%E6%96%B0%E7%BB%98%E5%88%B6%E7%94%B5%E6%BA%90%E6%A0%91.gif)
 
 ### Agent器件选型
 
 结合电源树需求，让 Agent 做器件选型与评估。
 
-![Agent器件选型](images/Agent器件选型.gif)
+![Agent器件选型](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/Agent%E5%99%A8%E4%BB%B6%E9%80%89%E5%9E%8B.gif)
 
 ### 在导出的PDF里支持点击跳转事件
 
 导出的 PDF 支持点击跳转事件，评审时可以快速定位到对应页面 / 图页。
 
-![在导出的PDF里支持点击跳转事件](images/在导出的PDF里支持点击跳转事件.gif)
+![在导出的PDF里支持点击跳转事件](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E5%9C%A8%E5%AF%BC%E5%87%BA%E7%9A%84PDF%E9%87%8C%E6%94%AF%E6%8C%81%E7%82%B9%E5%87%BB%E8%B7%B3%E8%BD%AC%E4%BA%8B%E4%BB%B6.gif)
 
 ---
 
@@ -186,26 +186,12 @@
 
 ---
 
-<!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用标准 Markdown 图片语法引用；图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
-
-## 探索更多：
-
-![电源预算——电源树驱动的硬件开发](images/poster-01.jpg)
-
-![让 Agent 真正帮助到您](images/poster-02.jpg)
-
-![快速上手](images/poster-03.jpg)
-
-[海报原图与源文件](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)
-
----
-
 ## 更多文档
 
 - [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)：实现细节、架构、Agent 协议、测试与版本演进
-- [更新日志](./CHANGELOG.md)：每个版本新增、修复与已知限制
-- [示例工程](./sample/README.md)：7 个可直接导入的 `.powerbudget.json` 示例
-- [设计流程](./docs/design-workflow-015.md) · [建模说明](./docs/power-tree-modeling.md)
+- [更新日志](https://github.com/VinChan-Hi/Power-Budget/blob/main/CHANGELOG.md)：每个版本新增、修复与已知限制
+- [示例工程](https://github.com/VinChan-Hi/Power-Budget/tree/main/sample)：7 个可直接导入的 `.powerbudget.json` 示例
+- [设计流程](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/design-workflow-015.md) · [建模说明](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/power-tree-modeling.md)
 
 欢迎在仓库中提交 [Issue](https://github.com/VinChan-Hi/Power-Budget/issues)、建议和 Pull Request。一起把电源设计做得更清楚一点。
 
