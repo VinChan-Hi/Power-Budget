@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.0.16
+
+- **正式开源发布。** 版本号切换为 `1.0.16`；原开发者 README 更名为 [ReadMefordeveloper.md](./ReadMefordeveloper.md)，并新增面向使用者的 [README.md](./README.md)，包含能力总览、5 种节点介绍与约束、快速上手、Agent Beta 说明与路线图。
+- 新增 1.0.16 海报系列（1800×2400）：[电源闭环·电源树驱动的硬件开发](./posters/exports/poster-01.png)、[让 Agent 真正帮助到您](./posters/exports/poster-02.png)、[快速上手](./posters/exports/poster-03.png)。海报源文件、原创 PCB 插画与渲染脚本在 [posters/](./posters/)。
+- 整理 0.16.1 的能力说明：节点复制、同名地网分块与自动回流、Agent 方案非阻断应用等；本版本未改编辑器运行逻辑。
+
 ## 0.16.1
 
 - **不拦截 Agent 绘图方案的应用**：即使本次只要求改参数 / 描述 / 标注、Agent 方案却同时增删了节点或连线 / 改接地归属，方案卡片和确认框仍会显示非阻断提示，但点击「应用到本流程图」可照常应用，不再弹出“已拦截”提示，也不强制再次询问 Agent。确认后仍可用 Ctrl+Z 撤销。提示词保留请求范围约束，Agent 仍会尽量只改参数。

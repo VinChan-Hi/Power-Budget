@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>快速上手 · 电源预算 1.0.16</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+.hero3{position:absolute;left:64px;top:142px;width:800px;z-index:4}
+.eyebrow3{display:flex;align-items:center;gap:14px;color:var(--cyan);font-family:var(--mono);font-size:13.5px;letter-spacing:.25em;font-weight:700}
+.eyebrow3:before{content:'';width:42px;height:2px;background:var(--cyan);box-shadow:0 0 16px rgba(109,225,208,.7)}
+.title3{margin:16px 0 0;font-size:122px;line-height:1;font-weight:900;letter-spacing:-.04em;color:#f2f9ff;text-shadow:0 8px 50px rgba(56,142,255,.28)}
+.title3 .dot{color:var(--cyan);font-size:86px;vertical-align:10px;margin-left:6px}
+.sub3{margin-top:12px;font-size:34px;font-weight:700;letter-spacing:.035em;color:#d9edff}
+.sub3 i{display:inline-block;width:46px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--cyan),transparent);margin-right:16px;vertical-align:9px}
+.lead3{margin:12px 0 0;font-size:20px;line-height:1.6;color:#9db7cd;max-width:700px}
+.steps3{position:absolute;right:64px;top:188px;width:280px;display:flex;flex-direction:column;gap:9px;z-index:4}
+.step{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid rgba(125,185,245,.22);border-radius:14px;background:rgba(12,29,47,.72)}
+.step .n{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-family:var(--mono);font-size:13px;font-weight:700;color:#081521;background:linear-gradient(145deg,#9eeddd,#63cebb)}
+.step b{font-size:19px;font-weight:700;color:#e9f6ff;letter-spacing:.02em}
+.step span{font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;color:#7190a9;display:block;margin-top:4px}
+.nodes{position:absolute;left:64px;right:64px;top:450px;display:flex;flex-direction:column;gap:10px;z-index:4}
+.node{position:relative;height:128px;display:grid;grid-template-columns:58px 64px 1fr 258px;align-items:center;gap:14px;padding:0 22px 0 18px;border-radius:17px;background:linear-gradient(140deg,rgba(18,40,63,.9),rgba(8,22,37,.9));border:1px solid rgba(132,185,244,.18);box-shadow:0 14px 30px rgba(0,3,10,.22);overflow:hidden;--c:#4aa9ff}
+.node:before{content:'';position:absolute;left:0;top:14px;bottom:14px;width:4px;border-radius:3px;background:var(--c);box-shadow:0 0 18px color-mix(in srgb,var(--c) 55%,transparent)}
+.node:after{content:attr(data-num);position:absolute;right:16px;bottom:-22px;font-family:var(--mono);font-size:104px;font-weight:700;line-height:1;color:rgba(127,170,214,.055);letter-spacing:-.08em;pointer-events:none}
+.node .n{font-family:var(--mono);font-size:18px;font-weight:700;color:var(--c);letter-spacing:.04em;padding-left:6px}
+.node .icon{width:56px;height:56px;border-radius:15px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 11%,transparent);border:1px solid color-mix(in srgb,var(--c) 38%,transparent)}
+.node .icon svg{width:44px;height:44px}
+.node .txt{min-width:0}
+.node h2{margin:0 0 5px;display:flex;align-items:baseline;gap:11px;font-size:28px;font-weight:700;letter-spacing:.02em;color:#f4faff}
+.node h2 span{font-family:var(--mono);font-size:11px;letter-spacing:.22em;color:var(--c);font-weight:700;opacity:.95}
+.node p{margin:0;font-size:17.5px;line-height:1.5;color:#a9c1d6}
+.node .rule{position:relative;z-index:2;border-left:1px solid rgba(133,184,238,.17);padding-left:18px;height:auto;background:none;display:flex;flex-direction:column;justify-content:center}
+.node .rule em{display:block;font-style:normal;font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;color:#708da6;margin-bottom:5px}
+.node .rule b{display:block;font-size:17px;font-weight:700;line-height:1.35;color:#f0f8ff}
+.node .rule small{display:block;margin-top:4px;font-size:14px;line-height:1.35;color:#96b0c7}
+.rules-wrap{position:absolute;left:64px;right:64px;top:1134px;z-index:4}
+.rules-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:11px}
+.rules-head h3{margin:0;font-size:29px;font-weight:700;letter-spacing:.02em;color:#f3f9ff}
+.rules-head h3 span{font-family:var(--mono);font-size:11px;letter-spacing:.22em;color:#7d9ab4;margin-left:14px;font-weight:700}
+.rules-head .hint{font-size:16px;color:#88a4bc}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:11px 14px}
+.rule-card{position:relative;min-height:76px;display:flex;align-items:flex-start;gap:13px;padding:14px 17px;border-radius:14px;background:linear-gradient(135deg,rgba(17,38,60,.82),rgba(8,21,35,.82));border:1px solid rgba(130,184,240,.16)}
+.rule-card .rn{flex:none;width:27px;height:27px;border-radius:8px;display:grid;place-items:center;font-family:var(--mono);font-size:12px;font-weight:700;color:#0a1a28;background:var(--rc,#4aa9ff)}
+.rule-card b{display:block;font-size:19px;font-weight:700;color:#eef7ff;margin-bottom:4px;letter-spacing:.01em}
+.rule-card span{display:block;font-size:15.4px;line-height:1.5;color:#9db7cd}
+.rule-card.ground-rule{border-color:rgba(255,193,96,.28);background:linear-gradient(135deg,rgba(42,34,22,.62),rgba(10,23,37,.82))}
+.shortcuts{border-radius:14px;border:1px solid rgba(130,184,240,.2);padding:13px 16px;background:linear-gradient(135deg,rgba(16,37,59,.75),rgba(8,21,35,.85))}
+.shortcuts .st{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:9px}
+.shortcuts .st b{font-size:17px;font-weight:700;color:#eaf5ff}
+.shortcuts .st span{font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;color:#7694ad}
+.keys{display:flex;flex-wrap:wrap;gap:6px}
+.key{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#b6cde2;padding:3px 8px 3px 5px;border-radius:7px;background:rgba(6,17,29,.7);border:1px solid rgba(131,185,243,.18)}
+.key kbd{font-family:var(--mono);font-size:11px;font-weight:700;color:#081624;background:linear-gradient(145deg,#d7e8f8,#92b9dd);border-radius:4px;padding:3px 6px;line-height:1;min-width:22px;text-align:center}
+.footnote{position:absolute;left:64px;right:64px;bottom:78px;display:flex;justify-content:space-between;color:#66839b;font-size:14px;letter-spacing:.02em;z-index:4}
+.footnote b{color:#9ab5cb;font-weight:700}
+.corner-mark3{position:absolute;right:50px;top:120px;font-family:var(--mono);font-size:122px;line-height:1;font-weight:700;color:rgba(126,176,231,.055);letter-spacing:-.08em;z-index:0}
+</style></head>
+<body><div class="poster">
+  <div class="grid-bg"></div>
+  <div class="corner-mark3">03</div>
+  <header class="topbar">
+    <div class="brand"><div class="mark"><img src="assets/logo.png" alt=""></div><div class="name"><b>电源预算</b><span>POWER BUDGET</span></div></div>
+    <div class="release"><span class="pulse"></span> OPEN SOURCE RELEASE <b>v1.0.16</b></div>
+  </header>
+  <section class="hero3">
+    <div class="eyebrow3">QUICK START · FIVE NODES</div>
+    <h1 class="title3">快速上手<span class="dot">。</span></h1>
+    <div class="sub3"><i></i>5 个节点，搭起整棵电源树</div>
+    <p class="lead3">从正极出发，沿功率流向下，最后回到负极；地网络帮你把参考地圈出来。</p>
+  </section>
+  <aside class="steps3">
+    <div class="step"><span class="n">1</span><div><b>放置节点</b><span>Q/W/E/R/T 或左上角工具栏</span></div></div>
+    <div class="step"><span class="n">2</span><div><b>连接功率线</b><span>电源层只走单向</span></div></div>
+    <div class="step"><span class="n">3</span><div><b>填参数 · 看预算</b><span>每瓦有依据，导出 PDF 评审</span></div></div>
+  </aside>
+  <section class="nodes">
+    <div class="node" style="--c:#ffab4c" data-num="01">
+      <div class="n">01</div>
+      <div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="12" width="30" height="24" rx="12"/><circle cx="16" cy="24" r="5.3"/><path d="M16 21.4v5.2M13.4 24h5.2"/><path d="M27 24h8m0 0-3-3m3 3-3 3"/></svg></div>
+      <div class="txt"><h2>正极 <span>POSITIVE</span></h2><p>电源入口。填写来源电压与电流能力，用 power 单向线给下游供电。</p></div>
+      <div class="rule"><em>放置 · 约束</em><b>放在最上方</b><small>只供出；功率流起点，不接收上游。</small></div>
+    </div>
+    <div class="node" style="--c:#4aa9ff" data-num="02">
+      <div class="n">02</div>
+      <div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h18l9 17-9 17H15L6 24z"/><path d="M25 14l-7 13h7l-2 9 8-14h-7z"/></svg></div>
+      <div class="txt"><h2>变换 <span>CONVERT</span></h2><p>电压在这里改变：Buck / Boost / LDO / AC-DC。标题写输出电压，填效率、电流与功率。</p></div>
+      <div class="rule"><em>放置 · 约束</em><b>改变电压才用它</b><small>ΔV ≤ 2V 优先 LDO；否则开关拓扑。</small></div>
+    </div>
+    <div class="node" style="--c:#66e0cb" data-num="03">
+      <div class="n">03</div>
+      <div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="11" width="32" height="26" rx="5"/><path d="M15 19h18M15 25h12M15 31h18"/><circle cx="34" cy="25" r="2.6" fill="currentColor" stroke="none"/></svg></div>
+      <div class="txt"><h2>处理 <span>PROCESS</span></h2><p>电压不变。滤波 / 分配可继续向后级供电；纯负载默认必须接回负极，不能再带载。</p></div>
+      <div class="rule"><em>放置 · 约束</em><b>纯负载必须回负极</b><small>滤波模式才可继续向后级供电。</small></div>
+    </div>
+    <div class="node" style="--c:#ff7d84" data-num="04">
+      <div class="n">04</div>
+      <div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="12" width="32" height="24" rx="9"/><circle cx="17" cy="24" r="5.3"/><path d="M14.4 24h5.2"/><path d="M28 21h7m0 0-3-3m3 3-3 3"/></svg></div>
+      <div class="txt"><h2>负极 <span>NEGATIVE</span></h2><p>回流终点。所有功率支路最终回到这里，放在最下方；不再向后级供电。</p></div>
+      <div class="rule"><em>放置 · 约束</em><b>放在最下方</b><small>只回流；所有负载的终点。</small></div>
+    </div>
+    <div class="node" style="--c:#f0c56b" data-num="05">
+      <div class="n">05</div>
+      <div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="9" width="36" height="30" rx="7" stroke-dasharray="4 4"/><path d="M14 24h20M18 19h12M21 29h6"/></svg></div>
+      <div class="txt"><h2>地网络 <span>GROUND</span></h2><p>背景容器，不是负载。用矩形框住同一参考地的节点：GND / PGND / AGND / CHASSIS。</p></div>
+      <div class="rule"><em>放置 · 约束</em><b>只做分组，只连负极</b><small>只连负极：地网 → 负极（单向）；<br>同名分块互不重叠。</small></div>
+    </div>
+  </section>
+  <section class="rules-wrap">
+    <div class="rules-head"><h3>约束放置规则<span>PLACEMENT RULES</span></h3><span class="hint">先看形状，再放节点；照着这 5 条，图就不会乱。</span></div>
+    <div class="rules">
+      <div class="rule-card" style="--rc:#ffab4c"><span class="rn">A</span><div><b>上源下回，顺流而下</b><span>正极放最上方，负极放最下方；按功率流向从上到下排列。</span></div></div>
+      <div class="rule-card" style="--rc:#4aa9ff"><span class="rn">B</span><div><b>功率层只走单向</b><span>power 从上游流向下游；信号关系放信号层（单向或双向）。</span></div></div>
+      <div class="rule-card" style="--rc:#66e0cb"><span class="rn">C</span><div><b>改电压才用变换</b><span>处理节点不改变电压；压差 ΔV ≤ 2V 才优先 LDO，否则用 Buck 等开关拓扑。</span></div></div>
+      <div class="rule-card" style="--rc:#ff7d84"><span class="rn">D</span><div><b>纯负载必须回到负极</b><span>直接接负极，或放进已接负极的同名地网里；不要再向后级供电。</span></div></div>
+      <div class="rule-card ground-rule" style="--rc:#f0c56b"><span class="rn">E</span><div><b>地网只做分组</b><span>只允许「地网 → 负极」的 power 单向线；只包相关节点、互不重叠，同名可分多块。</span></div></div>
+      <div class="shortcuts"><div class="st"><b>快捷键</b><span>SHORTCUTS</span></div><div class="keys"><span class="key"><kbd>1</kbd>选择</span><span class="key"><kbd>2</kbd>连线</span><span class="key"><kbd>3</kbd>文字</span><span class="key"><kbd>Q</kbd>正极</span><span class="key"><kbd>W</kbd>负极</span><span class="key"><kbd>E</kbd>变换</span><span class="key"><kbd>R</kbd>处理</span><span class="key"><kbd>T</kbd>地网络</span><span class="key"><kbd>Shift</kbd>多选</span><span class="key"><kbd>Ctrl+C/V</kbd>复制</span></div></div>
+    </div>
+  </section>
+  <div class="footnote"><span><b>提示</b> · 拖动节点与折点微调布局；右侧属性栏填参数。</span><span>POWER BUDGET · FLOWCHART BASICS</span></div>
+  <footer class="footer">
+    <div class="foot-brand"><img src="assets/logo.png" alt=""><span>电源预算 · 嘉立创 EDA 专业版扩展</span></div>
+    <div class="pages"><b>03</b> / 03 · v1.0.16</div>
+  </footer>
+</div></body></html>

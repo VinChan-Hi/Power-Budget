@@ -1,4 +1,4 @@
-[简体中文](./README.md) | [English](./README.en.md) | [繁體中文](#) | [日本語](./README.ja.md) | [Русский](./README.ru.md)
+[简体中文](./ReadMefordeveloper.md) | [English](./README.en.md) | [繁體中文](#) | [日本語](./README.ja.md) | [Русский](./README.ru.md)
 
 # easyeda-api-sdk
 

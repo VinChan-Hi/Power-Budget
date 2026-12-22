@@ -1,0 +1,28 @@
+# 电源预算 1.0.16 · 海报系列
+
+三张 1800×2400 PNG，统一使用墨蓝 + 琥珀 / 电光蓝的视觉语言。
+
+| 文件 | 主题 | 内容 |
+|---|---|---|
+| `exports/poster-01.png` | **电源闭环——电源树驱动的硬件开发** | 原创 PCB 矢量插画 + 小车电源树，讲述从硬件到设计地图的闭环。 |
+| `exports/poster-02.png` | **让 Agent 真正帮助到您** | 六项能力、AI 对话示意、路线图与 Beta 说明。 |
+| `exports/poster-03.png` | **快速上手** | 5 个节点（正极 / 变换 / 处理 / 负极 / 地网络）、放置约束、快捷键。 |
+
+## 源文件
+
+- `poster-01.html` / `poster-02.html` / `poster-03.html`：海报版式与文案（1200×1600 CSS px，1.5× 渲染）
+- `poster.css`：共享品牌样式与字体声明（使用仓库 `font/SourceHanSansCN-*.otf`）
+- `assets/pcb.svg`：原创电源板示意插画（矢量，可编辑）
+- `assets/power-tree.png`：由《小车电源树（示例）》PDF 第 1 页裁剪
+- `assets/agent-panel.png`：1.0.16 时代 AI 预算助手界面截图裁剪
+- `assets/logo.png`：扩展 Logo
+- `render_posters.py`：使用本机 Edge headless 重新渲染 PNG
+
+## 重新渲染
+
+```powershell
+# 需要 Windows + Microsoft Edge；从仓库根目录或 posters/ 目录运行
+python posters/render_posters.py
+```
+
+> 说明：`assets/pcb.svg` 为海报制作的电源板**示意插画**，不是实际 PCB 工程文件；`assets/agent-panel.png` 为界面截图，仅用于展示功能。

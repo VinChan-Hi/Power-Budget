@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>电源闭环 · 电源预算 1.0.16</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+.hero{position:absolute;left:64px;top:152px;width:880px;z-index:4}
+.eyebrow{display:flex;align-items:center;gap:16px;color:var(--amber);font-family:var(--mono);font-size:14px;letter-spacing:.27em;font-weight:700}
+.eyebrow:before{content:'';display:block;width:44px;height:2px;background:var(--amber);box-shadow:0 0 18px rgba(255,188,92,.8)}
+h1{margin:26px 0 0;font-size:162px;line-height:.96;font-weight:900;letter-spacing:-.045em;color:#f2f8ff;text-shadow:0 10px 60px rgba(36,129,235,.32)}
+h1 .dot{color:var(--amber);font-size:120px;vertical-align:14px;margin-left:6px}
+.hero-sub{margin-top:20px;display:flex;align-items:center;gap:20px;font-size:43px;font-weight:700;letter-spacing:.055em;color:#dbeeff}
+.hero-sub i{display:inline-block;width:54px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--amber),rgba(255,184,77,0));font-style:normal}
+.lead{margin-top:26px;font-size:25px;line-height:1.72;color:#a5bdd3;letter-spacing:.02em}
+.lead b{color:#e7f3ff;font-weight:700}
+.orbit{position:absolute;right:-88px;top:135px;width:555px;height:555px;z-index:1;opacity:.8;pointer-events:none}
+.stage{position:absolute;left:0;top:520px;width:1200px;height:745px;z-index:3}
+.stage:before{content:'';position:absolute;left:160px;top:220px;width:880px;height:430px;border-radius:50%;background:radial-gradient(ellipse at center,rgba(55,142,255,.18),transparent 66%);filter:blur(10px)}
+.stage-loop{position:absolute;left:38px;top:2px;width:1124px;height:706px;pointer-events:none;opacity:.7}
+.pcb-wrap{position:absolute;left:34px;top:128px;width:552px;transform:rotate(-4.2deg);transform-origin:50% 50%;z-index:2}
+.pcb-head{display:flex;align-items:baseline;gap:14px;margin:0 0 12px 22px}
+.pcb-head .no{font-family:var(--mono);color:var(--amber);font-size:17px;font-weight:700;letter-spacing:.1em}
+.pcb-head h2{margin:0;font-size:31px;letter-spacing:.02em;font-weight:700;color:#f1f7ff}
+.pcb-head span{font-family:var(--mono);font-size:12px;letter-spacing:.22em;color:#81a0bb}
+.pcb-frame{position:relative;border-radius:24px;padding:0;filter:drop-shadow(0 30px 36px rgba(0,4,12,.65))}
+.pcb-frame img{display:block;width:100%;height:auto}
+.pcb-cap{display:flex;align-items:center;gap:13px;margin:6px 0 0 30px;font-size:18px;color:#b9d1e6}
+.pcb-cap b{color:#f6fbff;font-weight:700}
+.pcb-cap i{display:block;width:8px;height:8px;border-radius:50%;background:var(--blue);box-shadow:0 0 12px var(--blue)}
+.tree-wrap{position:absolute;right:22px;top:2px;width:610px;transform:rotate(1.8deg);transform-origin:50% 50%;z-index:4}
+.tree-card{background:linear-gradient(165deg,#fbf7ee,#f4eddd);border-radius:21px;padding:17px 17px 15px;box-shadow:0 34px 54px rgba(0,3,10,.6),0 0 0 1px rgba(255,246,223,.3);color:#213246}
+.tree-head{display:flex;align-items:center;gap:13px;padding:2px 5px 11px}
+.tree-head .no{font-family:var(--mono);font-size:15px;font-weight:700;color:#b67a20;letter-spacing:.08em}
+.tree-head h2{margin:0;font-size:25px;font-weight:700;color:#1e3042;letter-spacing:.01em}
+.tree-head .en{margin-left:auto;font-family:var(--mono);font-size:10.5px;letter-spacing:.21em;color:#8e7c64}
+.tree-card img{display:block;width:100%;height:auto;border-radius:9px;border:1px solid rgba(144,114,64,.2)}
+.tree-foot{display:flex;justify-content:space-between;align-items:center;padding:11px 5px 0;font-size:14px;color:#766b5a}
+.tree-foot b{color:#453b2d;font-weight:700}
+.tree-foot span{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:#aa8a57}
+.bridge{position:absolute;left:496px;top:600px;z-index:7;display:flex;flex-direction:column;align-items:center;gap:11px;transform:rotate(-2.5deg)}
+.bridge-pill{display:flex;align-items:center;gap:13px;padding:13px 24px;border-radius:999px;background:rgba(7,20,34,.92);border:1px solid rgba(255,188,92,.58);box-shadow:0 10px 32px rgba(0,3,10,.55),0 0 30px rgba(255,174,75,.14);color:#fff2d8;font-size:20px;font-weight:700;letter-spacing:.02em;backdrop-filter:blur(8px)}
+.bridge-pill .arrows{color:var(--amber);font-family:var(--mono);font-size:21px;letter-spacing:-.1em}
+.bridge-note{font-family:var(--mono);font-size:11px;letter-spacing:.17em;color:#9fb9cf;background:rgba(5,15,26,.62);padding:4px 12px;border-radius:999px}
+.pin{position:absolute;z-index:7;display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:#c9e0f4;padding:6px 10px;border-radius:8px;background:rgba(4,14,26,.76);border:1px solid rgba(123,181,242,.25)}
+.pin i{display:block;width:6px;height:6px;background:var(--amber);border-radius:50%;box-shadow:0 0 9px var(--amber)}
+.pin.blue i{background:var(--blue);box-shadow:0 0 9px var(--blue)}
+.pin-1{left:112px;top:124px}.pin-2{right:66px;top:66px}.pin-3{left:552px;top:565px}
+.features{position:absolute;left:64px;right:64px;top:1290px;display:grid;grid-template-columns:repeat(3,1fr);gap:26px;z-index:5}
+.feat{position:relative;padding:20px 22px 19px;border-radius:16px;background:linear-gradient(150deg,rgba(19,42,66,.76),rgba(9,24,40,.72));border:1px solid rgba(133,186,243,.18);box-shadow:0 14px 28px rgba(0,3,9,.22)}
+.feat:before{content:'';position:absolute;left:0;top:22px;bottom:22px;width:3px;border-radius:2px;background:var(--amber);opacity:.9}
+.feat:nth-child(2):before{background:var(--blue)}.feat:nth-child(3):before{background:var(--cyan)}
+.feat .k{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:#7f9ab1;display:block;margin-bottom:9px}
+.feat b{display:block;font-size:23px;font-weight:700;color:#f3f9ff;letter-spacing:.01em;margin-bottom:8px}
+.feat span{display:block;font-size:17px;line-height:1.6;color:#a6bfd4}
+.corner-mark{position:absolute;right:58px;top:146px;font-family:var(--mono);font-size:116px;line-height:1;font-weight:700;color:rgba(126,176,231,.06);letter-spacing:-.07em;z-index:0}
+</style></head>
+<body><div class="poster">
+  <div class="grid-bg"></div>
+  <div class="corner-mark">01</div>
+  <header class="topbar">
+    <div class="brand"><div class="mark"><img src="assets/logo.png" alt=""></div><div class="name"><b>电源预算</b><span>POWER BUDGET</span></div></div>
+    <div class="release"><span class="pulse"></span> OPEN SOURCE RELEASE <b>v1.0.16</b></div>
+  </header>
+  <svg class="orbit" viewBox="0 0 600 600" fill="none">
+    <defs>
+      <linearGradient id="ringA" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4aa9ff"/><stop offset="1" stop-color="#4aa9ff" stop-opacity="0"/></linearGradient>
+      <linearGradient id="ringB" x1="1" y1="0" x2="0" y2="1"><stop stop-color="#ffbd5c"/><stop offset="1" stop-color="#ffbd5c" stop-opacity="0"/></linearGradient>
+    </defs>
+    <circle cx="300" cy="300" r="238" stroke="rgba(115,177,242,.16)" stroke-width="1.2" stroke-dasharray="4 11"/>
+    <path d="M 300 62 A 238 238 0 1 1 125 140" stroke="url(#ringA)" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M 125 140 l 2 29 l 25 -16" stroke="#4aa9ff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 436 520 A 238 238 0 0 1 186 523" stroke="url(#ringB)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="2 9"/>
+    <circle cx="300" cy="62" r="7" fill="#4aa9ff"/><circle cx="300" cy="62" r="15" stroke="#4aa9ff" stroke-opacity=".35"/>
+    <text x="300" y="318" text-anchor="middle" font-family="Consolas,monospace" font-size="13" letter-spacing="6" fill="#7da1c2">CLOSED LOOP</text>
+    <text x="300" y="345" text-anchor="middle" font-family="Consolas,monospace" font-size="10" letter-spacing="3" fill="#54718c">POWER → TREE → BOARD</text>
+  </svg>
+  <section class="hero">
+    <div class="eyebrow">POWER-TREE DRIVEN HARDWARE DESIGN</div>
+    <h1>电源闭环<span class="dot">。</span></h1>
+    <div class="hero-sub"><i></i>电源树驱动的硬件开发</div>
+    <p class="lead">从一块 PCB，到一棵电源树，再回到每一根线。<br><b>看得见的供电路径，算得清的每一瓦。</b></p>
+  </section>
+  <section class="stage">
+    <svg class="stage-loop" viewBox="0 0 1124 706" fill="none">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffbd5c" stop-opacity=".0"/><stop offset=".35" stop-color="#ffbd5c" stop-opacity=".55"/><stop offset=".7" stop-color="#4aa9ff" stop-opacity=".55"/><stop offset="1" stop-color="#4aa9ff" stop-opacity="0"/></linearGradient></defs>
+      <path d="M 338 204 C 230 290, 235 520, 370 604 C 520 700, 780 680, 900 566" stroke="url(#sg)" stroke-width="2.2" stroke-dasharray="2 12" stroke-linecap="round"/>
+      <circle cx="338" cy="204" r="4.5" fill="#ffbd5c"/><circle cx="900" cy="566" r="4.5" fill="#4aa9ff"/>
+    </svg>
+    <div class="pcb-wrap">
+      <div class="pcb-head"><span class="no">01</span><h2>PCB · 电源板</h2><span>HARDWARE</span></div>
+      <div class="pcb-frame"><img src="assets/pcb.svg" alt="电源板 PCB 示意"></div>
+      <div class="pcb-cap"><i></i><span><b>硬件本体</b> · 从输入保护、降压到负载，功率在铜箔上流动。</span></div>
+    </div>
+    <div class="tree-wrap">
+      <div class="tree-card">
+        <div class="tree-head"><span class="no">02</span><h2>我的电源树</h2><span class="en">POWER TREE / CAR SUPPLY</span></div>
+        <img src="assets/power-tree.png" alt="小车电源树">
+        <div class="tree-foot"><span><b>设计地图</b> · 把同一块板，读成一棵看得懂、算得清的树。</span><span>POWER BUDGET · FLOWCHART</span></div>
+      </div>
+    </div>
+    <div class="bridge">
+      <div class="bridge-pill"><span>原理图</span><span class="arrows">⇄</span><span>流程图</span></div>
+      <div class="bridge-note">双向跳转 · 实时对应 · PDF 评审</div>
+    </div>
+  </section>
+  <section class="features">
+    <div class="feat"><span class="k">A / SEE THE PATH</span><b>看得见的路径</b><span>正极 → 变换 → 处理 → 负极，一条线读懂供电关系。</span></div>
+    <div class="feat"><span class="k">B / KNOW THE MARGIN</span><b>算得清的余量</b><span>逐级功耗预算，电压、电流、效率一处联动。</span></div>
+    <div class="feat"><span class="k">C / READY TO REVIEW</span><b>方便评审</b><span>一键导出 PDF，让讨论有据可依，让设计更快对齐。</span></div>
+  </section>
+  <footer class="footer">
+    <div class="foot-brand"><img src="assets/logo.png" alt=""><span>电源预算 · 嘉立创 EDA 专业版扩展</span></div>
+    <div class="pages"><b>01</b> / 03 · v1.0.16</div>
+  </footer>
+</div></body></html>
