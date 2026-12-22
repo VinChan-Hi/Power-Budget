@@ -9,7 +9,7 @@
 
 `v1.0.17` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
-[快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [海报系列](#海报系列) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
+[快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [探索更多](#探索更多) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
 
 </div>
 
@@ -116,16 +116,15 @@
 
 <!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用标准 Markdown 图片语法引用；图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
 
-## 海报系列
+## 探索更多：
 
-三张 1.0.16 开源发布海报（1800×2400 PNG）：
+![电源预算——电源树驱动的硬件开发](images/poster-01.jpg)
 
-| 01 · 电源预算 | 02 · 让 Agent 真正帮助到您 | 03 · 快速上手 |
-|---|---|---|
-| ![电源预算——电源树驱动的硬件开发](images/poster-01.jpg) | ![让 Agent 真正帮助到您](images/poster-02.jpg) | ![快速上手](images/poster-03.jpg) |
-| 电源树驱动的硬件开发 | 把重复的分析、核算与整理交给对话 | 5 个节点与放置约束 |
+![让 Agent 真正帮助到您](images/poster-02.jpg)
 
-README 使用 `images/` 下的 1200×1600 JPG（随 `.eext` 打包，扩展管理器里也能直接显示，做法与官方 [eext-run-api-gateway](https://github.com/easyeda/eext-run-api-gateway) 相同）；1800×2400 PNG 原图和源文件见 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
+![快速上手](images/poster-03.jpg)
+
+[海报原图与源文件](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)
 
 ---
 
