@@ -2,8 +2,8 @@
 
 ## 1.0.16
 
-- **正式开源发布。** 版本号切换为 `1.0.16`；原开发者 README 更名为 [ReadMefordeveloper.md](./ReadMefordeveloper.md)，并新增面向使用者的 [README.md](./README.md)，包含能力总览、5 种节点介绍与约束、快速上手、Agent Beta 说明与路线图。
-- 新增 1.0.16 海报系列（1800×2400）：[电源闭环·电源树驱动的硬件开发](./posters/exports/poster-01.png)、[让 Agent 真正帮助到您](./posters/exports/poster-02.png)、[快速上手](./posters/exports/poster-03.png)。海报源文件、原创 PCB 插画与渲染脚本在 [posters/](./posters/)。
+- **正式开源发布。** 版本号切换为 `1.0.16`；原开发者 README 更名为 [ReadMefordeveloper.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)，并新增面向使用者的 [README.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/README.md)，包含能力总览、5 种节点介绍与约束、快速上手、Agent Beta 说明与路线图。
+- 新增 1.0.16 海报系列（1800×2400）：[电源预算·电源树驱动的硬件开发](images/poster-01.png)、[让 Agent 真正帮助到您](images/poster-02.png)、[快速上手](images/poster-03.png)。海报的 README 展示版（1200×1600 PNG）放在 `images/` 并随 `.eext` 打包，扩展管理器可直接显示；1800×2400 原图、源文件、原创 PCB 插画与渲染脚本在 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
 - 整理 0.16.1 的能力说明：节点复制、同名地网分块与自动回流、Agent 方案非阻断应用等；本版本未改编辑器运行逻辑。
 
 ## 0.16.1

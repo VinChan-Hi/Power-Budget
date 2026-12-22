@@ -4,9 +4,15 @@
 
 | 文件 | 主题 | 内容 |
 |---|---|---|
-| `exports/poster-01.png` | **电源闭环——电源树驱动的硬件开发** | 原创 PCB 矢量插画 + 小车电源树，讲述从硬件到设计地图的闭环。 |
+| `exports/poster-01.png` | **电源预算——电源树驱动的硬件开发** | 原创 PCB 矢量插画 + 小车电源树，讲述从硬件到设计地图的闭环。 |
 | `exports/poster-02.png` | **让 Agent 真正帮助到您** | 六项能力、AI 对话示意、路线图与 Beta 说明。 |
 | `exports/poster-03.png` | **快速上手** | 5 个节点（正极 / 变换 / 处理 / 负极 / 地网络）、放置约束、快捷键。 |
+
+## README 展示版
+
+README 引用的是仓库根目录 `images/poster-01.png`、`images/poster-02.png`、`images/poster-03.png`（由本目录 `exports/` 原图缩小并压缩为 1200×1600 PNG）。`images/` 会随 `.eext` 打包，所以扩展管理器的 README 能直接显示；`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
+
+图片 / GIF 的嵌入方式与参考插件做法见 [docs/readme-media.md](../docs/readme-media.md)。
 
 ## 源文件
 

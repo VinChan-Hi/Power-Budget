@@ -1,19 +1,23 @@
 <div align="center">
 
-<img src="posters/exports/poster-01.png" alt="电源预算 1.0.16 · 电源闭环" width="760">
+<img src="images/poster-01.png" alt="电源预算 1.0.16 · 电源树驱动的硬件开发" width="760">
 
 # 电源预算 · Power Budget
 
 **电源树驱动的硬件开发。**  
 把一块板上的供电路径画清楚，把每一瓦算明白，把评审变得更简单。
 
-`v1.0.16` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.0.17` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
-[快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [海报系列](#海报系列) · [开发者文档](./ReadMefordeveloper.md)
+[快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [海报系列](#海报系列) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
 
 </div>
 
 ---
+
+## 1.0.17 修复
+
+空图页放置核心器件只按**当前图页**认领器件和分配空闲位号，不再受其他已加载图页的同名节点、旧位号或旧导入记录干扰。其他图页仍有明确原理图绑定时的重复保护保持不变。
 
 ## 为什么是电源树？
 
@@ -110,30 +114,32 @@
 
 ---
 
+<!-- 动态演示 GIF：把 GIF 放到 images/ 下，再用 ![说明](images/xxx.gif) 引用；注意图片要随 .eext 一起打包，见 docs/readme-media.md。 -->
+
 ## 海报系列
 
 三张 1.0.16 开源发布海报（1800×2400 PNG）：
 
-| 01 · 电源闭环 | 02 · 让 Agent 真正帮助到您 | 03 · 快速上手 |
+| 01 · 电源预算 | 02 · 让 Agent 真正帮助到您 | 03 · 快速上手 |
 |---|---|---|
-| <a href="posters/exports/poster-01.png"><img src="posters/exports/poster-01.png" width="250" alt="电源闭环"></a> | <a href="posters/exports/poster-02.png"><img src="posters/exports/poster-02.png" width="250" alt="让 Agent 真正帮助到您"></a> | <a href="posters/exports/poster-03.png"><img src="posters/exports/poster-03.png" width="250" alt="快速上手"></a> |
+| <a href="images/poster-01.png"><img src="images/poster-01.png" width="250" alt="电源预算——电源树驱动的硬件开发"></a> | <a href="images/poster-02.png"><img src="images/poster-02.png" width="250" alt="让 Agent 真正帮助到您"></a> | <a href="images/poster-03.png"><img src="images/poster-03.png" width="250" alt="快速上手"></a> |
 | 电源树驱动的硬件开发 | 把重复的分析、核算与整理交给对话 | 5 个节点与放置约束 |
 
-海报源文件（HTML/CSS / SVG）与重新渲染脚本见 [posters/](./posters/)。
+README 使用 `images/` 下的 1200×1600 PNG（随扩展包一起打包，扩展管理器里也能直接显示）；1800×2400 原图和源文件见 [posters/](https://github.com/VinChan-Hi/Power-Budget/tree/main/posters)。
 
 ---
 
 ## 更多文档
 
-- [开发者文档](./ReadMefordeveloper.md)：实现细节、架构、Agent 协议、测试与版本演进
+- [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)：实现细节、架构、Agent 协议、测试与版本演进
 - [更新日志](./CHANGELOG.md)：每个版本新增、修复与已知限制
 - [示例工程](./sample/README.md)：7 个可直接导入的 `.powerbudget.json` 示例
 - [设计流程](./docs/design-workflow-015.md) · [建模说明](./docs/power-tree-modeling.md)
 
-欢迎在仓库中提交 Issue、建议和 Pull Request。一起把电源设计做得更清楚一点。
+欢迎在仓库中提交 [Issue](https://github.com/VinChan-Hi/Power-Budget/issues)、建议和 Pull Request。一起把电源设计做得更清楚一点。
 
 ---
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.0.16
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.0.17
