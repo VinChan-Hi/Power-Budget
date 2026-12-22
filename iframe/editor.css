@@ -262,10 +262,18 @@ button { color: inherit; }
 .ai-context-action:disabled { opacity: .45; cursor: not-allowed; }
 .ai-design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 10px; border-bottom: 1px solid var(--border-soft); }
 .ai-design-bar [hidden], #pb-node-dialog [hidden], #pb-port-summary[hidden] { display: none !important; }
-#ai-design-range { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #3a6670; min-width: 0; }
+#ai-design-range { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #3a6670; min-width: 0; }
 #ai-design-range-mode { font: inherit; border: 1px solid #cddedc; background: #f4fbfa; color: #216068; border-radius: 4px; padding: 3px; }
-#ai-auto-task-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #245e61; cursor: pointer; }
-#ai-auto-task { margin: 0; accent-color: #15756e; }
+.ai-dashboard { position: relative; flex: 0 0 auto; }
+.ai-dashboard-toggle { list-style: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid #cddedc; border-radius: 4px; background: #f4fbfa; color: #216068; font-size: 11px; cursor: pointer; user-select: none; }
+.ai-dashboard-toggle::-webkit-details-marker { display: none; }
+.ai-dashboard-toggle::after { content: '▾'; margin-left: 1px; color: #6b8b92; font-size: 9px; line-height: 1; }
+.ai-dashboard-toggle:hover { border-color: #9fc7d4; }
+.ai-dashboard[open] .ai-dashboard-toggle { border-color: #b8a16c; background: #fffaf0; color: #856019; }
+.ai-dashboard-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 40; display: flex; flex-direction: column; gap: 2px; min-width: 108px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); box-shadow: 0 8px 22px #1d2a3526; }
+.ai-dashboard-item { height: 26px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: #3f5660; text-align: left; }
+.ai-dashboard-item:hover { border-color: transparent; background: #f2f8f8; color: #1d5c63; }
+.ai-dashboard-item:disabled { opacity: .45; cursor: not-allowed; }
 #pb-node-dialog { color-scheme: light; background: var(--panel-bg); color: var(--panel-text); width: min(505px, calc(100vw - 30px)); max-height: 90vh; margin: auto; padding: 0 18px 16px; font-size: 12px; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 54px #151a2355; }
 #pb-node-dialog::backdrop { background: #10151d99; }
 #pb-node-dialog-body { margin-top: 10px; line-height: 1.6; overflow-wrap: anywhere; }

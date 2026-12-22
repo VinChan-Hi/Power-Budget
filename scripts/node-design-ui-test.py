@@ -136,7 +136,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const w=frame.contentWindow;doc=w.document;const q=s=>doc.querySelector(s);const debug=w.powerBudgetDebug;
  if(q('#ai-panel').hidden)q('#toggle-ai').click();await sleep(300);
  q('#ai-context-select').value='fullAccess';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
- check(q('#ai-auto-task').checked,'full access default automatic');q('#ai-auto-task').checked=false;
+ check(!q('#ai-auto-task')&&!q('#ai-design-cores')&&!q('#ai-design-circuit'),'obsolete toolbar controls removed');
+ check(q('#ai-design-bar').textContent.includes('仪表盘')&&q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-range').textContent.includes('读取全树'),'compact dashboard toolbar');
  const send=message=>{q('#chat-input').value=message;q('#chat-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
  send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');q('.ai-flow-proposal-apply-new').click();
  await wait(()=>q('.ai-module-card select'),'choices');const sel=q('.ai-module-card select');sel.value='1';sel.dispatchEvent(new w.Event('change'));
@@ -145,8 +146,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const allSelect=[...doc.querySelectorAll('.ai-module-card select')];allSelect[1].value='skip';allSelect[2].value='skip';btn.click();await sleep(300);check(!calls.length,'cancel wrote to host');
  confirmed=true;btn.click();await wait(()=>snapshots.length===1,'commit cores');await sleep(300);check(calls[0].modules[0].parts[0].supplierId==='C2','wrong candidate');
  const node=()=>debug.graph().nodes.find(n=>n.id==='mcu');check(node().binding.primitiveId==='p0'&&node().binding.gndNet==='GND','core association');
- debug.power.select('mcu');q('#ai-design-brief').click();await wait(()=>q('.ai-local-brief pre'),'brief');check(chats.length===1,'preview sent a message');
- q('#ai-design-circuit').click();send(q('#chat-input').value);await wait(()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]:not(:disabled)'),'circuit');
+ debug.power.select('mcu');q('#ai-dashboard summary').click();await sleep(80);check(q('#ai-dashboard').open,'dashboard menu opens');q('#ai-design-brief').click();await wait(()=>q('.ai-local-brief pre'),'brief');check(!q('#ai-dashboard').open&&chats.length===1,'preview sent a message and menu closed');
+ send('仅预览：请给出选中节点的补绘方案，不要写入');await wait(()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]:not(:disabled)'),'circuit');
  check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===7&&template.querySelector('[value="protection"]')&&template.querySelector('[value="buckboost"]'),'templates');template.value='mcu';const circuitBtn=()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]');circuitBtn().click();
  await wait(()=>previews.length===1&&circuitBtn().textContent==='继续生成','frame preview');await sleep(200);
  check(calls.length===1&&node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.frameLabels[0].primitiveId==='label-mcu','pre-frame and caption saved');
@@ -160,7 +161,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('#pb-recheck').click();await wait(()=>q('.pb-check-verdict.pass'),'manual check');check(node().status==='pending','no automatic green');
  q('#pb-check-ai').click();await sleep(100);check(!report.open&&chats.length===2&&q('#chat-input').value.includes('全图 DRC'),'AI analysis draft');
  check(node().coreComponent==='MCU2'&&node().status==='pending'&&q('[data-node-id="mcu"] .status-badge.pending'),'support treated as core or missing pending badge');
- send('补绘选中节点');await wait(()=>chats.length===3,'third request');await sleep(350);check(q('#chat-messages').textContent.includes('不在本次设计范围')&&calls.length===2,'scope guard');
+ send('仅预览：补绘选中节点');await wait(()=>chats.length===3,'third request');await sleep(350);check(q('#chat-messages').textContent.includes('不在本次设计范围')&&calls.length===2,'scope guard');
  debug.apply({nodes:[{id:'src',title:'输入',role:'positive',x:20,y:20},{id:'mcu',role:'process',title:'主控',x:180,y:240}],edges:[{from:'src',to:'mcu'}]});
  send('请为整棵电源树做核心选型');await wait(()=>doc.querySelectorAll('.ai-core-actions').length===2,'mixed choices');await sleep(250);
  const latest=()=>[...doc.querySelectorAll('.ai-core-actions')].at(-1).parentElement;
@@ -181,7 +182,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(calls[2].modules.length===2&&src().binding.circuit.moduleParts.length===1&&src().binding.circuit.moduleParts[0].supplierId==='C4'&&node().binding.primitiveId==='p0','two distinct nodes bound');
  check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
  // 0.14.0 数据手册面板
- q('#ai-design-datasheets').click();await sleep(250);
+ q('#ai-dashboard summary').click();await sleep(60);q('#ai-design-datasheets').click();await sleep(250);
  const dsDlg=q('#pb-datasheet-dialog');check(dsDlg&&dsDlg.open,'datasheet dialog opens');
  const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options');
  const dsDev=q('#pb-ds-device');dsDev.value=dsDevOpts.find(o=>o.value.includes('STM32G474CBT6')).value;dsDev.dispatchEvent(new w.Event('change'));await sleep(250);
@@ -216,7 +217,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   check(w.getComputedStyle(dsDlg).display==='none','closed dialog remains visible');
   check(q('#chat-input').value.includes('资料ID doc-0')&&!q('#chat-input').value.includes('tps.pdf'),'AI draft: '+q('#chat-input').value);
   const ref={docId:'doc-0',page:2,quote:'典型应用电路 VIN→VOUT',source:'figure',model:'STM32G474CBT6',supplierId:'C474'};
-  replies.push(['schematic-action',{...circuit,modules:[{...modulePlan,references:[ref]}]}]);send(q('#chat-input').value);
+  replies.push(['schematic-action',{...circuit,modules:[{...modulePlan,references:[ref]}]}]);q('#chat-input').value='仅预览：'+q('#chat-input').value;send(q('#chat-input').value);
   await wait(()=>q('.ai-design-reference'),'citation');check(chats.at(-1).datasheetAgentEnabled===false&&chats.at(-1).datasheetFocus.docId==='doc-0','agent setting or focus');
   q('.ai-design-reference').click();await wait(()=>dsDlg.open&&!q('#pb-ds-doc-view').hidden&&q('#pb-ds-page-input').value==='2'&&q('#pb-ds-text').textContent.includes('Pin 1 FB'),'open original page');
    q('#pb-ds-close').click();res.realPdf='library lookup/import, 2 pages, search, consent, JPEG, authorization, draft, citation';
@@ -265,7 +266,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const errorPlan={nodeId:'infilt',template:'mcu',parts:[{id:'core',role:'primary',name:'CAP2',supplierId:'C2'}],nets:[{name:'PGND',kind:'ground',pins:['core.2']},{name:'BAT_NEG',kind:'return',pins:['core.1']}]};
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'circuit',modules:[errorPlan]}]);
  const chatsBeforeError=chats.length,callsBeforeError=calls.length;
- send('补绘选中节点');await wait(()=>chats.length===chatsBeforeError+1,'error plan request');await sleep(350);
+ send('仅预览：补绘选中节点');await wait(()=>chats.length===chatsBeforeError+1,'error plan request');await sleep(350);
  const errCard=[...doc.querySelectorAll('.ai-module-card')].at(-1);
  const errApply=errCard?.querySelector('button[data-ai-schematic-action="circuit"]');check(Boolean(errApply),'error plan card');
  errApply.click();await wait(()=>errCard.querySelector('.ai-error-followup'),'error followup');
@@ -292,7 +293,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const descInput=q('#node-description-input');descInput.value=fullDesc;descInput.dispatchEvent(new w.Event('input',{bubbles:true}));await sleep(100);
  check(q('[data-node-id="infilt"]').dataset.description===fullDesc&&descInput.value===fullDesc,'full description stored');
  check(q('[data-node-id="infilt"] .node-meta').textContent==='第一行题目'&&q('#node-description').textContent==='第一行题目','node and panel summary show only first line');
- q('#ai-auto-task').checked=true;confirmed=false;
+ confirmed=false;
  const autoDraw=['schematic-action',{...circuit,modules:[errorPlan]}];
  const autoChecks=checks.length,autoWrites=calls.length,autoPreviews=previews.length;
  replies.push(autoDraw);send('仅预览，帮我补绘电路，不要写入');await sleep(350);
@@ -311,7 +312,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
  send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');
  check(chats.at(-1).autoTask==='renameNets','rename action');res.auto='no-click draw, DRC, rename, preview, regenerate, diagnosis and delete guards';
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line'];
+ res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))

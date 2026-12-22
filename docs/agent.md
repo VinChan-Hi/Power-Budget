@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 0.15.22 AI 预算助手工具栏
+
+`#ai-design-bar` 只保留一行：`#ai-design-range-mode`（跟随选择/仅所选节点/整棵电源树）、`#ai-dashboard`（`<details>` 下拉，菜单项 `#ai-design-brief` 任务书 / `#ai-design-datasheets` 数据手册 / `#ai-design-review` 设计审查）和 `#ai-design-scope`。`#ai-auto-task` 勾选框、`#ai-design-cores`、`#ai-design-circuit` 已删除；自动任务默认启用，`pbAutoTaskIntent` 不再读取复选框，仍只对直接提交且明确要求补绘/改名的 fullAccess 消息生效。`ai-auto-task` 相关旧定位与“取消勾选”文案均不应再出现。
+
 ## 0.15.20 短网络名、预画框与节点名标注
 
 - **网络短名**：`buildPowerTreeIR` 的 `rails[].net` 用节点短名：正极源 `PWR`，`aux_buck`→`BUCK`，`main_buckboost`→`BUCKBOOST`，`input_filter`→`IN_FILTER`，`output_shunt`→`OUT_SHUNT` 等；`signals[].netPrefix` 用 `<短起点>_<短终点>`（双向按短名排序，`mcu↔dac`→`DAC_MCU`，`mcu→main_buckboost`→`MCU_BUCKBOOST`），实际线名为 `<netPrefix>_<线名>`。局部网由 `node-circuit` 自动加节点短名前缀（`MCU_NRST`、`DAC_VREFIO`），Agent 的 `nets[].name` 只写短功能名即可；旧模块的 `PBLOCAL_...` 名称保留。旧哈希电源/信号网络若已存在于 `moduleNets`，IR 会继续使用旧名以保持连通；新接入/新生成才用短名，冲突时 `_2`。

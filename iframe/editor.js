@@ -3151,7 +3151,6 @@
 		const contextSelect = document.querySelector('#ai-context-select');
 		if (contextSelect)
 			contextSelect.disabled = pbAiBusy;
-		document.querySelector('#ai-auto-task').disabled = pbAiBusy;
 		pbAiUpdateChatActions();
 	}
 
@@ -6070,14 +6069,9 @@
 		bar.hidden = !pbContext?.projectId;
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
 		bar.querySelector('#ai-design-range').hidden = !schematicEdit;
-		bar.querySelector('#ai-auto-task-label').hidden = !schematicEdit;
-		for (const id of ['ai-design-cores', 'ai-design-circuit']) {
-			const button = bar.querySelector(`#${id}`);
-			if (button)
-				button.hidden = !schematicEdit;
-		}
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
 		const scope = bar.querySelector('#ai-design-scope');
+		scope.hidden = !schematicEdit;
 		const focus = pbDesignFocus();
 		scope.textContent = !focus ? '全树' : labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '请选择节点';
 		scope.title = !focus ? '写入范围为全树；网络改名仅限当前图页' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
@@ -9166,7 +9160,7 @@
 	// Only a new, direct composer submission may start a write. History rendering, regenerate,
 	// question answers and error follow-ups never call this with a write intent.
 	function pbAutoTaskIntent(message) {
-		if (!document.querySelector('#ai-auto-task')?.checked || pbAiSelectedContextType() !== 'fullAccess'
+		if (pbAiSelectedContextType() !== 'fullAccess'
 			|| !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicModify'))
 			return '';
 		const text = message.trim();
@@ -9255,7 +9249,7 @@
 				|| context?.schematic?.schematicTargetError || context?.schematic?.statusError || target.projectId !== pbContext?.projectId
 				|| target.pageUuid !== pbContext?.pageUuid || target.schematicUuid !== pbContext?.schematicUuid
 				|| !pbAiSchematicTargetMatchesCurrentFlow(target) || pbAiGeneration !== generation || generation.stopRequested
-				|| !pbAiContextAllowsSchematicEdit() || !document.querySelector('#ai-auto-task').checked || activeDocument !== owner
+				|| !pbAiContextAllowsSchematicEdit() || activeDocument !== owner
 				|| target.flowKey !== pbDesignFlowKey() || JSON.stringify(target.focusIds || null) !== JSON.stringify(pbDesignFocus()))
 				throw new Error('工程、图页、选区或流程图已改变，或任务已暂停');
 		};
@@ -9561,10 +9555,30 @@
 		await pbAiRequestAssistantReply({ projectId, contextType, clearInput: false });
 	}
 
-	document.querySelector('#ai-design-brief')?.addEventListener('click', () => void pbShowDesignBrief());
+	const aiDashboard = document.querySelector('#ai-dashboard');
+	const pbCloseAiDashboard = () => { if (aiDashboard)
+		aiDashboard.open = false; };
+	document.addEventListener('click', (event) => {
+		if (aiDashboard?.open && !aiDashboard.contains(event.target))
+			aiDashboard.open = false;
+	});
+	document.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape' && aiDashboard?.open) {
+			aiDashboard.open = false;
+			aiDashboard.querySelector('summary')?.focus();
+		}
+	});
+	document.querySelector('#ai-design-brief')?.addEventListener('click', () => {
+		pbCloseAiDashboard();
+		void pbShowDesignBrief();
+	});
 	document.querySelector('#ai-design-range-mode').addEventListener('change', pbAiUpdateDesignScope);
-	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => pbOpenDatasheetPanel());
+	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => {
+		pbCloseAiDashboard();
+		pbOpenDatasheetPanel();
+	});
 	document.querySelector('#ai-design-review').addEventListener('click', async () => {
+		pbCloseAiDashboard();
 		try {
 			const ids = pbAiContextAllowsSchematicEdit() ? pbDesignFocus() : [...selectedNodeIds];
 			if (pbAiContextAllowsSchematicEdit() && ids?.length === 0)
@@ -9573,17 +9587,6 @@
 		}
 		catch (error) { notify(`设计审查失败：${error.message}`); }
 	});
-	for (const phase of ['cores', 'circuit']) {
-		document.querySelector(`#ai-design-${phase}`)?.addEventListener('click', () => {
-			const input = document.querySelector('#chat-input');
-			const scope = pbDesignFocus() ? '选中节点' : '当前整棵电源树';
-			const instruction = phase === 'cores'
-				? `请为${scope}推荐核心器件候选，按节点提供选型卡供我选择后放置。`
-				: `请为${scope}补绘完整原理图，复用已确认器件，按节点划区绑定；先核对引脚和设计条件，自动命名连线并检测网表与 DRC。`;
-			input.value = instruction + (input.value.trim() ? `\n${input.value.trim()}` : '');
-			input.focus();
-		});
-	}
 	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {
 		const input = document.querySelector('#chat-input');
 		const suggestedContext = button.dataset.aiContext;
