@@ -17,7 +17,7 @@
 
 - 版本号从 0.16.1 切换为 **1.0.16**；原开发者说明更名为 [ReadMefordeveloper.md](./ReadMefordeveloper.md)，新增面向使用者的 [README.md](./README.md)。
 - 新增 1.0.16 海报系列（3 张，1800×2400）：[电源预算——电源树驱动的硬件开发](./posters/exports/poster-01.png)、[让 Agent 真正帮助到您](./posters/exports/poster-02.png)、[快速上手](./posters/exports/poster-03.png)。源文件在 [posters/](./posters/)。
-- README 只保留第一张海报的压缩版 `images/poster-01.jpg`（900×1200），8 个 GIF 使用 jsDelivr 外链（不随 `.eext` 打包）；1800×2400 原图与源文件在 `posters/`。5MB 包体方案与演进见 [docs/readme-media.md](./docs/readme-media.md)。
+- README 只保留第一张海报的压缩版 `images/poster-01.jpg`（900×1200）；所有图片改为纯标准 Markdown + 相对路径（`images/...`），8 个 GIF 在 GitHub README 展示、`.eext` 打包时由 `build/utils.ts` 将动态演示段替换为 GitHub 链接以保持 5MB 内。1800×2400 原图与源文件在 `posters/`。5MB 包体方案与演进见 [docs/readme-media.md](./docs/readme-media.md)。
 - 本版本没有改动编辑器运行逻辑；包含 0.16.1 的节点复制、同名地网分块与回流、Agent 方案非阻断应用等能力。
 
 ## 0.16.1：复制节点、同名地网分块，Agent 改动可照常应用

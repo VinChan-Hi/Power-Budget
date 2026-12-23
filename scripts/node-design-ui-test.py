@@ -504,6 +504,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(traceWidthCalls.length>beforeTraceCalls&&Math.abs(firstCall.currentA-1)<1e-9&&firstCall.tempRiseC===undefined&&firstCall.standard==='ipc2221'&&firstCall.pcbInfo.layers===6&&firstCall.pcbInfo.outerCopperOz===2&&firstCall.pcbInfo.innerCopperOz===1,'traceWidth request values '+JSON.stringify(firstCall));
  check(q('#pb-wire-outer-width').textContent==='10.0'&&q('#pb-wire-inner-width').textContent==='20.0'&&q('#pb-wire-temp').value==='10','default current/time rise/widths');
  check(q('#pb-wire-meta').textContent.includes('6 层')&&q('#pb-wire-meta').textContent.includes('铝基板'),'PCB context in wire panel');
+ check(q('#connection-direction-field').hidden&&!q('#connection-direction-hint')&&q('#connection-signal-direction-hint').hidden,'power wire hides direction field and both direction hints');
+ check(Math.abs(q('#pb-wire-current').getBoundingClientRect().width-q('#pb-wire-temp').getBoundingClientRect().width)<0.5,'current and temp inputs same width (auto temp)');
  q('#pb-wire-current').value='10';q('#pb-wire-current').dispatchEvent(new w.Event('change',{bubbles:true}));
  await wait(()=>traceWidthCalls.at(-1).currentA===10&&q('#pb-wire-outer-width').textContent==='50.0'&&q('#pb-wire-inner-width').textContent==='100.0','10A auto rise widths');
  check(q('#pb-wire-temp').value==='20'&&!q('#pb-wire-temp-reset'),'10A auto temp 20C');
@@ -512,6 +514,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  await wait(()=>traceWidthCalls.at(-1).tempRiseC===35&&q('#pb-wire-outer-width').textContent==='28.6'&&q('#pb-wire-inner-width').textContent==='57.1','manual temp widths');
  const manualEdge=debug.graph().edges.find(e=>e.id===pwrEdges[0].id);
  check(manualEdge.power.tempRiseC===35&&manualEdge.power.tempRiseManual===true&&Boolean(q('#pb-wire-temp-reset')),'manual temp stored');
+ check(Math.abs(q('#pb-wire-current').getBoundingClientRect().width-q('#pb-wire-temp').getBoundingClientRect().width)<0.5,'current and temp inputs same width (manual temp reset button outside row)');
  q('#pb-wire-standard').value='ipc2152';q('#pb-wire-standard').dispatchEvent(new w.Event('change',{bubbles:true}));
  await wait(()=>traceWidthCalls.at(-1).standard==='ipc2152','IPC-2152 standard');
  check(debug.graph().edges.find(e=>e.id===pwrEdges[0].id).power.standard==='ipc2152','standard stored');
@@ -531,6 +534,9 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(q('#pcb-layer-count').value==='6'&&q('#pcb-outer-copper').value==='2'&&q('#pcb-inner-copper').value==='1'&&q('#pcb-material').value==='铝基板'&&!q('#pcb-inner-copper-field').hidden,'reopen restores PCB info');
  const reopened=debug.graph().edges.find(e=>e.id===pwrEdges[0].id);
  check(Boolean(reopened)&&reopened.power.currentA===10&&reopened.power.tempRiseC===35&&reopened.power.tempRiseManual===true&&reopened.power.standard==='ipc2152','reopen restores edge power settings '+JSON.stringify(reopened&&reopened.power));
+ debug.connection.select(pwrEdges[0].id);await wait(()=>!q('#pb-power-wire-section').hidden,'reopen wire panel');
+ const layerSel=q('#connection-layer');layerSel.value='signal';layerSel.dispatchEvent(new w.Event('change',{bubbles:true}));await sleep(120);
+ check(!q('#connection-direction-field').hidden&&q('#connection-direction').disabled===false&&!q('#connection-signal-direction-hint').hidden&&q('#pb-power-wire-section').hidden,'signal wire restores direction field and hides power section');
  debug.connection.select(null);await sleep(60);
  res.ok=true;res.steps=['PCB info + power trace width','tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();

@@ -990,8 +990,20 @@ if (!iframeEditor.includes('function pbPowerConductionMetrics') || !iframeEditor
 	failures.push('缺少导通电阻自动功率链实现');
 if (!iframeEditor.includes('const CONNECTION_GRID_STEP = 7.5') || !iframeEditor.includes('shape.isPointInFill'))
 	failures.push('缺少半格坐标约束的连线锚点实现');
-if (!iframeHtml.includes('id="pb-signal-section"') || !iframeHtml.includes('id="pb-signal-panel"') || !iframeHtml.includes('id="connection-direction-hint"'))
-	failures.push('连线属性缺少信号属性或电源层单向提示');
+if (!iframeHtml.includes('id="pb-signal-section"') || !iframeHtml.includes('id="pb-signal-panel"') || !iframeHtml.includes('id="connection-direction-field"'))
+	failures.push('连线属性缺少信号属性或方向字段');
+if (iframeHtml.includes('id="connection-direction-hint"'))
+	failures.push('电源层方向提示应移除');
+if (!iframeHtml.includes('id="pcb-info"') || !iframeHtml.includes('id="pcb-layer-count"') || !iframeHtml.includes('id="pcb-inner-copper-field"') || !iframeHtml.includes('id="pcb-outer-copper"') || !iframeHtml.includes('id="pcb-material"'))
+	failures.push('缺少未选中时的 PCB 信息字段');
+if (!iframeHtml.includes('id="pb-power-wire-section"') || !iframeHtml.includes('id="pb-power-wire-panel"'))
+	failures.push('缺少电源层连线载流估算区域');
+if (iframeHtml.includes('data-eda-view="agent"') || iframeHtml.includes('data-eda-view="schematic"'))
+	failures.push('EDA 编辑器菜单仍包含已移除入口');
+if (!iframeEditor.includes('pbRenderPcbInfo') || !iframeEditor.includes('pbWireAutoCurrent') || !iframeEditor.includes('traceWidth') || !iframeEditor.includes('pbNormalizePcbInfo'))
+	failures.push('缺少 PCB 信息或电源线估算前端实现');
+if (!iframeEditor.includes('connection-direction-field') || !iframeEditor.includes('wireLayer === \'power\''))
+	failures.push('缺少电源层方向字段隐藏逻辑');
 if (!iframeEditor.includes('function pbRenderSignalPanel') || !iframeEditor.includes('function pbSignalAutoInfo')
 	|| !iframeEditor.includes('PB_SIGNAL_OPTIONS') || !iframeEditor.includes('data-signal-category'))
 	failures.push('缺少信号连线属性渲染或自动电平实现');

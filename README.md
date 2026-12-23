@@ -1,5 +1,3 @@
-<div align="center">
-
 # 电源预算 · Power Budget
 
 **电源树驱动的硬件开发。**  
@@ -11,7 +9,6 @@
 
 [动态演示](#动态演示) · [快速上手](#快速上手) · [5 种节点](#5-种节点一眼看懂) · [和-agent-一起](#和-agent-一起画电源树beta) · [PDF 示例](#pdf-示例) · [开发者文档](https://github.com/VinChan-Hi/Power-Budget/blob/main/ReadMefordeveloper.md)
 
-</div>
 
 ---
 
@@ -35,11 +32,7 @@
 
 **电源预算**用一棵电源树来回答这些问题：**正极 → 变换 → 处理 → 负极**，再加上地网络对参考地的表达，把供电路径、功率预算和原理图绑定放进同一张图里。
 
-<div align="center">
-
-<img src="images/poster-01.jpg" alt="电源预算——电源树驱动的硬件开发" width="760">
-
-</div>
+![电源预算——电源树驱动的硬件开发](images/poster-01.jpg)
 
 ---
 
@@ -62,49 +55,49 @@
 
 从嘉立创 EDA 专业版菜单打开「电源预算」。
 
-![打开工具](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E6%89%93%E5%BC%80%E5%B7%A5%E5%85%B7.gif)
+![打开工具](images/打开工具.gif)
 
 ### 绑定与跳转
 
 把流程图节点与原理图器件绑定，在原理图与流程图之间双向跳转。
 
-![绑定与跳转](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E7%BB%91%E5%AE%9A%E4%B8%8E%E8%B7%B3%E8%BD%AC.gif)
+![绑定与跳转](images/绑定与跳转.gif)
 
 ### 打开7个案例查看
 
 内置 7 个示例电源树；先打开案例看看，也可以在此基础上改写。
 
-![打开7个案例查看](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E6%89%93%E5%BC%807%E4%B8%AA%E6%A1%88%E4%BE%8B%E6%9F%A5%E7%9C%8B.gif)
+![打开7个案例查看](images/打开7个案例查看.gif)
 
 ### 手工绘制最小电源树（5v转3.3v单片机电源树）
 
 不用 Agent，手动画一棵 5V 转 3.3V 的单片机电源树。
 
-![手工绘制最小电源树（5v转3.3v单片机电源树）](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E6%89%8B%E5%B7%A5%E7%BB%98%E5%88%B6%E6%9C%80%E5%B0%8F%E7%94%B5%E6%BA%90%E6%A0%91%EF%BC%885v%E8%BD%AC3.3v%E5%8D%95%E7%89%87%E6%9C%BA%E7%94%B5%E6%BA%90%E6%A0%91%EF%BC%89.gif)
+![手工绘制最小电源树（5v转3.3v单片机电源树）](images/手工绘制最小电源树（5v转3.3v单片机电源树）.gif)
 
 ### Agent生成电源树
 
 描述你的供电需求，让 Agent 生成一棵完整的电源树。
 
-![Agent生成电源树](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/Agent%E7%94%9F%E6%88%90%E7%94%B5%E6%BA%90%E6%A0%91.gif)
+![Agent生成电源树](images/Agent生成电源树.gif)
 
 ### Agent重新绘制电源树
 
 已有电源树或旧项目，也可以让 Agent 重新整理并绘制一版。
 
-![Agent重新绘制电源树](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/Agent%E9%87%8D%E6%96%B0%E7%BB%98%E5%88%B6%E7%94%B5%E6%BA%90%E6%A0%91.gif)
+![Agent重新绘制电源树](images/Agent重新绘制电源树.gif)
 
 ### Agent器件选型
 
 结合电源树需求，让 Agent 做器件选型与评估。
 
-![Agent器件选型](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/Agent%E5%99%A8%E4%BB%B6%E9%80%89%E5%9E%8B.gif)
+![Agent器件选型](images/Agent器件选型.gif)
 
 ### 在导出的PDF里支持点击跳转事件
 
 导出的 PDF 支持点击跳转事件，评审时可以快速定位到对应页面 / 图页。
 
-![在导出的PDF里支持点击跳转事件](https://cdn.jsdelivr.net/gh/VinChan-Hi/Power-Budget@main/images/%E5%9C%A8%E5%AF%BC%E5%87%BA%E7%9A%84PDF%E9%87%8C%E6%94%AF%E6%8C%81%E7%82%B9%E5%87%BB%E8%B7%B3%E8%BD%AC%E4%BA%8B%E4%BB%B6.gif)
+![在导出的PDF里支持点击跳转事件](images/在导出的PDF里支持点击跳转事件.gif)
 
 ---
 

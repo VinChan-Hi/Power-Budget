@@ -113,3 +113,14 @@
 - `package.json` 的模板作者邮箱改为 `JLCEDA`（该文件本来也不在 `.eext` 内）。
 - 重新打包后对全部 zip 条目做邮箱正则扫描：命中 0。`README` 中的 `@main` 是 jsDelivr URL 语法，不是邮箱。
 - 仓库脚本里的 `pass@files.example.com` 等为自测夹具，且 `scripts/` 不进 `.eext`；`references/` 里的 `git@github.com` 为 git 地址，也不进 `.eext`。
+
+
+## 1.1.0 起：README 纯 Markdown 相对路径 + 包内裁剪
+
+- 根 `README.md` 已移除全部 HTML（`<div align="center">`、`<img>`），图片统一使用标准 Markdown：`![alt](images/xxx)`；8 个 GIF 也从 jsDelivr 绝对 URL 改回 `images/<文件名>.gif` 相对路径。
+- 8 个 GIF 共约 29.5MB，超过 `.eext` 的 5MB 上限；`.edaignore` 仍排除 `/images/*.gif`，所以 `build/utils.ts` 在打包时会把 README 的「动态演示」整段替换为一条 GitHub 链接（保留 `## 动态演示` 锚点），包内 README 不再包含 GIF 引用。这样：
+  - GitHub 的 README 用相对路径正常显示全部 8 个 GIF；
+  - `.eext` 的 README 只用相对路径引用包内的 `images/poster-01.jpg` 与 `images/pdf-sample-preview.jpg`，无外部图片 URL、无 HTML、无裂图；
+  - 包体仍约 3.59MB（<5MB）。
+- 插件库预览只会显示随包的静态图与「动态演示」的 GitHub 链接；这是 5MB 包体上限与 29.5MB GIF 的直接冲突。若要在插件库预览内嵌动画，只能删到 1–2 个极小 GIF 或放宽包体限制。
+- 历史做法（1.0.17 使用 jsDelivr 外链）已被本节取代。

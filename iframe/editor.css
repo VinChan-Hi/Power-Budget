@@ -1759,3 +1759,7 @@ html[data-theme="dark"] .pb-pick-hint, html[data-theme="dark"] .pb-collapsed-bar
 html[data-theme="dark"] .pcb-info-group { border-top-color: var(--border-soft); }
 html[data-theme="dark"] .pb-trace-width-card strong, html[data-theme="dark"] .pb-trace-meta b { color: #e7eef7; }
 html[data-theme="dark"] .pb-wire-reset:hover { background: #332d22; color: #f0c674; }
+
+#connection-direction-field[hidden] { display: none !important; }
+.pb-power-wire-panel .pb-power-unit { flex: 0 0 18px; width: 18px; }
+.pb-wire-actions { display: flex; justify-content: flex-end; margin: -1px 0 3px; }

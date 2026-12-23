@@ -263,8 +263,7 @@
 							<div class="property-section">
 								<div class="section-title">连线属性 <span class="section-rule"></span></div>
 								<label class="form-field"><span>所属图层</span><select id="connection-layer"><option value="power">电源</option><option value="signal">信号</option></select></label>
-								<label class="form-field"><span>方向</span><select id="connection-direction"><option value="one-way">单向</option><option value="two-way">双向</option></select></label>
-								<div class="pb-power-hint" id="connection-direction-hint" hidden>电源层仅支持单向连线；切换为信号层后可选择双向。</div>
+								<label class="form-field" id="connection-direction-field"><span>方向</span><select id="connection-direction"><option value="one-way">单向</option><option value="two-way">双向</option></select></label>
 								<div class="pb-power-hint" id="connection-signal-direction-hint" hidden>信号方向是弱约束：双向代表双方互相通信；单向代表单向通信、采集、控制（编辑器不强制校验）。</div>
 							</div>
 							<div class="property-section" id="pb-power-wire-section" hidden>

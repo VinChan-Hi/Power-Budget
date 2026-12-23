@@ -806,9 +806,9 @@
 			connectionDirectionField.value = wireDirection;
 			connectionDirectionField.disabled = wireLayer === 'power';
 			connectionDirectionField.title = wireLayer === 'power' ? '电源层仅支持单向连线' : '双向代表双方互相通信；单向代表单向通信、采集、控制（弱约束）';
-			const directionHint = document.querySelector('#connection-direction-hint');
-			if (directionHint)
-				directionHint.hidden = wireLayer !== 'power';
+			const directionField = document.querySelector('#connection-direction-field');
+			if (directionField)
+				directionField.hidden = wireLayer === 'power';
 			const signalDirectionHint = document.querySelector('#connection-signal-direction-hint');
 			if (signalDirectionHint)
 				signalDirectionHint.hidden = wireLayer !== 'signal';
@@ -12433,14 +12433,15 @@
 		const standardOptions = PB_TRACE_STANDARDS.map(value => `<option value="${value}"${value === standard ? ' selected' : ''}>${value === 'ipc2152' ? 'IPC-2152（新版拟合）' : 'IPC-2221（保守）'}</option>`).join('');
 		const innerReference = pcbInfo.layers < 4;
 		panel.innerHTML = `
-			<div class="pb-power-row"><label>流经电流</label><div class="pb-power-inputs"><input id="pb-wire-current" type="number" min="0" step="0.1" inputmode="decimal" value="${pbEscape(currentValue)}" placeholder="如 1"><span class="pb-power-unit">A</span><span class="pb-input-note">${pbEscape(currentNote)}</span></div></div>
-			<div class="pb-power-row"><label>温升</label><div class="pb-power-inputs"><input id="pb-wire-temp" type="number" min="0.1" step="1" inputmode="decimal" value="${pbEscape(tempValue)}" placeholder="自动"><span class="pb-power-unit">°C</span>${tempManual ? '<button type="button" class="pb-wire-reset" id="pb-wire-temp-reset" title="按电流默认档重新填入温升">恢复默认</button>' : ''}</div></div>
+			<div class="pb-power-row"><label>流经电流</label><div class="pb-power-inputs"><input id="pb-wire-current" type="number" min="0" step="0.1" inputmode="decimal" value="${pbEscape(currentValue)}" placeholder="如 1" title="${pbEscape(currentNote)}"><span class="pb-power-unit">A</span></div></div>
+			<div class="pb-power-row"><label>温升</label><div class="pb-power-inputs"><input id="pb-wire-temp" type="number" min="0.1" step="1" inputmode="decimal" value="${pbEscape(tempValue)}" placeholder="自动"><span class="pb-power-unit">°C</span></div></div>
+			${tempManual ? '<div class="pb-wire-actions"><button type="button" class="pb-wire-reset" id="pb-wire-temp-reset" title="按电流默认档重新填入温升">恢复默认温升</button></div>' : ''}
 			<div class="pb-power-row"><label>计算标准</label><div class="pb-power-inputs"><select id="pb-wire-standard">${standardOptions}</select></div></div>
 			<div class="pb-trace-widths" aria-live="polite">
 				<div class="pb-trace-width-card"><span>外层建议</span><strong id="pb-wire-outer-width">…</strong><em>mil</em></div>
 				<div class="pb-trace-width-card${innerReference ? ' is-reference' : ''}"><span>内层建议${innerReference ? '（参考）' : ''}</span><strong id="pb-wire-inner-width">…</strong><em>mil</em></div>
 			</div>
-			<div class="pb-trace-meta" id="pb-wire-meta">${pbEscape(`PCB：${pcbInfo.layers} 层 · 外层 ${pcbInfo.outerCopperOz} oz${pcbInfo.layers >= 4 ? ` · 内层 ${pcbInfo.innerCopperOz} oz` : ''} · ${pcbInfo.material}`)}</div>
+			<div class="pb-trace-meta" id="pb-wire-meta">${pbEscape(`PCB：${pcbInfo.layers} 层 · 外层 ${pcbInfo.outerCopperOz} oz${pcbInfo.layers >= 4 ? ` · 内层 ${pcbInfo.innerCopperOz} oz` : ''} · ${pcbInfo.material} · 电流：${currentNote}`)}</div>
 			<div class="pb-power-hint" id="pb-wire-hint">正在按所选标准计算建议线宽…</div>`;
 		const seq = ++pbTraceCalcSeq;
 		pbRefreshTraceWidths(wire, seq, { currentA, tempRiseC: tempManual ? stored.tempRiseC : undefined, standard });
