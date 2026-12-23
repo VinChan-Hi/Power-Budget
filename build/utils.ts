@@ -141,15 +141,6 @@ export async function packageExtension(rootDir: string, outputPath: string): Pro
 	for (const file of fileList) {
 		if (file === 'iframe/editor.css' || scripts.some(script => file === `iframe/${script}`))
 			continue;
-		if (file === 'README.md') {
-			// 根 README 是标准 Markdown + 相对路径，GIF 留在仓库供 GitHub 展示；
-			// 8 个 GIF 共约 29.5MB，超出 5MB 包体限制，打包时把「动态演示」段替换为 GitHub 链接，避免预览裂图。
-			const readme = fs.readFileSync(path.join(rootDir, file), 'utf8');
-			const packedReadme = readme.replace(/^## 动态演示\s*\n[\s\S]*?(?=^## PDF 示例\s*$)/m,
-				'## 动态演示\n\n8 个 GIF 录屏共约 29.5MB，超过扩展包 5MB 上限，未随 `.eext` 分发；请在 GitHub 仓库查看：[动态演示](https://github.com/VinChan-Hi/Power-Budget/blob/main/README.md#动态演示)。\n\n');
-			zip.file(file, packedReadme);
-			continue;
-		}
 		if (file === 'iframe/index.html') {
 			const htmlPath = path.join(rootDir, file);
 			let html = fs.readFileSync(htmlPath, { encoding: 'utf-8' });

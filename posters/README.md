@@ -10,9 +10,9 @@
 
 ## README 展示版
 
-因插件库包体限制为 5MB，README 只保留第一张 `images/poster-01.jpg`（由 `exports/poster-01.png` 压缩为 900×1200 JPG，约 151KB）。`poster-02.png` / `poster-03.png` 的源文件仍保留在此目录，但不再在 README 展示、也不随 `.eext` 打包。`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
+因插件库包体限制为 5MB，README 只保留第一张 `images/poster-01.jpg`（由 `exports/poster-01.png` 压缩为 800×1067 JPG，约 124KB）。`poster-02.png` / `poster-03.png` 的源文件仍保留在此目录，但不再在 README 展示、也不随 `.eext` 打包。`posters/` 本身在 `.edaignore` 中排除，只跟随仓库。
 
-8 个动态演示 GIF 仍在 `images/`，README 使用标准 Markdown + 相对路径（`images/<文件名>.gif`）在 GitHub 展示；`.edaignore` 排除 `/images/*.gif`，打包时 `build/utils.ts` 会把 README 的动态演示段替换为 GitHub 链接，避免 29.5MB 的 GIF 进入 `.eext`，同时保持包内无裂图。
+动态演示现改为两个合并 GIF：`images/打开工具+浏览项目.gif` 和 `images/Agent选型+Agent设计电源树.gif`（压缩为 400×225，约 0.54MB + 0.86MB），README 使用标准 Markdown 相对路径引用，并随 `.eext` 打包。旧 8 个 GIF 保留在 `images/` 但不再进包（逐项在 `.edaignore` 排除）。
 
 图片 / GIF 的嵌入方式与参考插件做法见 [docs/readme-media.md](../docs/readme-media.md)。
 

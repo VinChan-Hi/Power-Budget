@@ -21,7 +21,14 @@
 .eslintcache
 debug.log
 /posters/
-/images/*.gif
+/images/打开工具.gif
+/images/打开7个案例查看.gif
+/images/绑定与跳转.gif
+/images/手工绘制最小电源树（5v转3.3v单片机电源树）.gif
+/images/Agent生成电源树.gif
+/images/Agent重新绘制电源树.gif
+/images/Agent器件选型.gif
+/images/在导出的PDF里支持点击跳转事件.gif
 /images/poster-01.png
 /images/二维码.png
 /images/logo.svg

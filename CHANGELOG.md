@@ -7,7 +7,7 @@
 - 建议线宽同时支持 **IPC-2221**（默认，外层 k=0.048、内层 k=0.024）与 **IPC-2152**（Brooks & Adam 拟合）；内层按内层铜厚计算，2 层及以下无内层时内层建议以 0.5 oz 参考值展示。估算公式、适用条件与依据见 [docs/pcb-info-trace-width.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/pcb-info-trace-width.md)。
 - 精简未选中时的「EDA 编辑器」菜单：移除「Agent 生成流程图」「当前原理图」入口，保留「系统日志」；PCB 信息在其上方直接展示。
 - 新增 `src/flow/trace-width.ts`（从 `engine` 导出，经 host `traceWidth` 调用）与 `scripts/trace-width-selftest.ts`；连线的电流/温升/标准写入 `edge.power`，PCB 信息写入 `meta.pcbInfo` 与工程文件 `document.pcbInfo`，随 JSON 导入导出一致保存。
-- README 改为**纯标准 Markdown**：移除 HTML 居中容器与 `<img>`，图片全部使用仓库相对路径 `images/...`；8 个 GIF 仍随 GitHub 仓库、在 README 中以相对路径展示。为保持 `.eext` ≤5MB，`.edaignore` 继续排除 GIF，`build/utils.ts` 打包时自动把 README 的「动态演示」段替换为 GitHub 链接，避免插件库预览出现裂图或原始 HTML。
+- README 改为**纯标准 Markdown**：移除 HTML 居中容器与 `<img>`，图片全部使用仓库相对路径 `images/...`。动态演示改为两个合并 GIF（`打开工具+浏览项目`、`Agent选型+Agent设计电源树`），用 gifsicle 压缩到 400×225（约 0.54MB + 0.86MB）并随 `.eext` 打包；旧 8 个 GIF 保留在仓库但不再在 README 展示、也不进包。海报缩至 800×1067（约 124KB）、PDF 预览缩至 760px（约 42KB），1.1.0 包体约 4.9MB（<5MB），README 无 HTML / 绝对图片路径 / 裂图。
 - 电源层连线的属性面板不再显示「方向 / 单向 / 双向」选择框及旧电源方向提示（信号层仍保留）；流经电流与温升输入框等宽，自动估算状态与「恢复默认温升」按钮移到独立说明/操作行。
 
 ## 1.0.17
