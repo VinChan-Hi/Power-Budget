@@ -1725,7 +1725,7 @@ html[data-theme="dark"] .ai-skill-modal-body textarea { background: #1f2832; bor
 html[data-theme="dark"] .ai-skill-dialog-section, html[data-theme="dark"] .ai-core-capabilities, html[data-theme="dark"] .ai-capability-option { background: #202832; }
 html[data-theme="dark"] .pb-pick-hint, html[data-theme="dark"] .pb-collapsed-bar { background: #1e1e1e; color: #d4d4d4; }
 
-/* ---------- PCB 信息 / 电源线载流估算（1.0.1.1） ---------- */
+/* ---------- PCB 信息 / 电源线载流估算（1.0.2） ---------- */
 .pcb-info-group { margin-top: 10px; border-top: 1px dashed var(--border-soft); padding-top: 4px; }
 .pcb-info-fields { display: flex; flex-direction: column; gap: 4px; padding: 2px 5px 4px; }
 .pcb-info-fields .form-field { gap: 3px; margin-bottom: 2px; }

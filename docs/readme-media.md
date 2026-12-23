@@ -115,7 +115,7 @@
 - 仓库脚本里的 `pass@files.example.com` 等为自测夹具，且 `scripts/` 不进 `.eext`；`references/` 里的 `git@github.com` 为 git 地址，也不进 `.eext`。
 
 
-## 1.0.1.1 起：README 纯 Markdown 相对路径 + 包内裁剪
+## 1.0.2 起：README 纯 Markdown 相对路径 + 包内裁剪
 
 - 根 `README.md` 已移除全部 HTML（`<div align="center">`、`<img>`），图片统一使用标准 Markdown：`![alt](images/xxx)`；8 个 GIF 也从 jsDelivr 绝对 URL 改回 `images/<文件名>.gif` 相对路径。
 - 8 个 GIF 共约 29.5MB，超过 `.eext` 的 5MB 上限；`.edaignore` 仍排除 `/images/*.gif`，所以 `build/utils.ts` 在打包时会把 README 的「动态演示」整段替换为一条 GitHub 链接（保留 `## 动态演示` 锚点），包内 README 不再包含 GIF 引用。这样：
@@ -126,10 +126,10 @@
 - 历史做法（1.0.17 使用 jsDelivr 外链）已被本节取代。
 
 
-## 1.0.1.1 最终：两个合并 GIF 随包
+## 1.0.2 最终：两个合并 GIF 随包
 
 - 用户重新提供两个合并 GIF：`images/打开工具+浏览项目.gif`（原 540×304，7.7s）与 `images/Agent选型+Agent设计电源树.gif`（原 600×338，10.8s；原文件名 Agnet 已修正为 Agent）。
 - 用 `gifsicle -O3 --lossy=230 --colors 48 --resize-width 400` 压缩到 **400×225**：分别约 **540,689 B** 与 **864,682 B**（合计约 1.4MB），总时长不变；原始高清合并 GIF 仅留在本机临时备份，不提交。
 - README 的「动态演示」只保留这两个 GIF，使用标准 Markdown 相对路径；旧 8 个 GIF 仍留仓库但不再在 README 展示，且在 `.edaignore` 中逐项排除（不再使用 `/images/*.gif` 通配，以便两个新 GIF 进包）。
 - 已移除 `build/utils.ts` 的「打包时替换 README 动态演示段」逻辑；现在包内 README 完整保留两个相对路径 GIF。
-- 同时把海报压缩到 800×1067（约 124KB）、PDF 预览到 760×537（约 42KB），为包体留出余量；1.0.1.1 包预计约 **4.95MB（<5MB）**。上一节「包内裁剪」方案仅作历史记录，已被本节取代。
+- 同时把海报压缩到 800×1067（约 124KB）、PDF 预览到 760×537（约 42KB），为包体留出余量；1.0.2 包预计约 **4.95MB（<5MB）**。上一节「包内裁剪」方案仅作历史记录，已被本节取代。
