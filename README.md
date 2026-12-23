@@ -3,7 +3,7 @@
 **电源树驱动的硬件开发。**  
 把一块板上的供电路径画清楚，把每一瓦算明白，把评审变得更简单。
 
-`v1.1.4` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.1.5` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -11,6 +11,11 @@
 
 
 ---
+
+## 1.1.5 配色修复
+
+- 暗色模式继续收拢残留的琥珀色控件：收起 / 展开按钮、流程图节点工具栏、图层选择、连线模式、AI 对话发送按钮，以及配套图标与按钮均改为科技蓝。
+- 暗色模式工具栏、标签页与折叠栏同步采用更深的蓝黑背景；浅色模式的工具栏、图层和发送按钮继续保持琥珀黄。
 
 ## 1.1.4 新增
 
@@ -421,4 +426,4 @@ powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.4
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.5

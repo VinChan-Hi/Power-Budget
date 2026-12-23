@@ -344,9 +344,11 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(!q('#modal').hidden&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark default settings control');
   check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(16, 24, 33)'&&w.getComputedStyle(q('.paper')).fill==='rgb(17, 24, 33)','dark surfaces');
   check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#3aa9f5'&&w.getComputedStyle(q('.ai-config-button')).color==='rgb(143, 215, 255)'&&w.getComputedStyle(q('.tree-item')).color==='rgb(220, 232, 244)','dark accent tech blue and brighter text');
- q('#theme-setting [data-theme-choice="light"]').click();await sleep(80);
+  check(w.getComputedStyle(q('#pb-collapse')).backgroundColor==='rgb(29, 116, 173)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(18, 51, 76)'&&w.getComputedStyle(q('.connection-mode-button.active')).color==='rgb(168, 226, 255)'&&w.getComputedStyle(q('.palette-button .node-symbol')).color==='rgb(143, 214, 255)'&&w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(29, 116, 173)','dark toolbar, layer, connection and send icons use tech blue');
+  q('#theme-setting [data-theme-choice="light"]').click();await sleep(300);
   check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
   check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#d6a64f','light accent amber');
+  check(w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(181, 129, 36)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(58, 50, 37)'&&w.getComputedStyle(q('.layer-button.active')).borderColor==='rgb(142, 110, 52)','light layer and send keep amber');
  const lightWire=q('.wire:not(.connection-preview)');
  check(Boolean(lightWire)&&w.getComputedStyle(lightWire).stroke==='rgb(89, 97, 107)'&&w.getComputedStyle(lightWire).strokeWidth==='2.2px','light wires keep black');
  lightWire.classList.add('selected');check(w.getComputedStyle(lightWire).stroke==='rgb(25, 174, 187)'&&w.getComputedStyle(lightWire).strokeWidth==='3.2px','light selected wire keeps cyan');lightWire.classList.remove('selected');

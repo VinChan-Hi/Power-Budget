@@ -1945,3 +1945,38 @@ html[data-theme="dark"] .pb-power-wire-panel .pb-power-inputs input:focus,
 html[data-theme="dark"] .pb-power-wire-panel .pb-power-inputs select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(58, 169, 245, .22); }
 html[data-theme="dark"] .ai-context-select:focus-visible { outline-color: var(--accent); }
 html[data-theme="dark"] .sample-menu-index { color: #8fd4ff; }
+/* 顶部工具条、收起/展开、图层与连线模式：统一暗色科技蓝 */
+html[data-theme="dark"] .tab { background: #111c27; border-color: #2b4257; color: #c2d4e5; }
+html[data-theme="dark"] .tab.active { background: #16283a; border-color: #3b617f; color: #f3f9ff; }
+html[data-theme="dark"] .tab-close, html[data-theme="dark"] .new-tab, html[data-theme="dark"] .icon-button { color: #c9dced; }
+html[data-theme="dark"] .tab-close:hover { color: #ffffff; }
+html[data-theme="dark"] .palette-button { border-color: #2d4c66; background: #122131; color: #d8e8f7; }
+html[data-theme="dark"] .palette-button:hover, html[data-theme="dark"] .palette-button.active { border-color: var(--accent); background: #12334c; color: #f2fbff; }
+html[data-theme="dark"] .palette-button .node-symbol { color: #8fd6ff; }
+html[data-theme="dark"] .tool-button { color: #c3d6e8; }
+html[data-theme="dark"] .tool-button:hover, html[data-theme="dark"] .tool-button.active { border-color: #3aa9f5; background: #12334c; color: #a8e2ff; }
+html[data-theme="dark"] .history-tools .tool-button { color: #9bdcff; }
+html[data-theme="dark"] .ai-button { border-color: #34546f; background: #122131; color: #e0edf9; }
+html[data-theme="dark"] .ai-button:hover, html[data-theme="dark"] .ai-button.active { border-color: #3aa9f5; background: #12334c; color: #f2fbff; }
+html[data-theme="dark"] #pb-collapse, html[data-theme="dark"] #pb-expand { border-color: #3aa9f5; background: #1d74ad; color: #f5fcff; box-shadow: 0 1px 8px #0b2c4566; }
+html[data-theme="dark"] #pb-collapse:hover, html[data-theme="dark"] #pb-expand:hover { border-color: #78ceff; background: #248bc8; color: #ffffff; }
+html[data-theme="dark"] #pb-collapse:active, html[data-theme="dark"] #pb-expand:active { border-color: #67c3ff; background: #176594; color: #ffffff; }
+html[data-theme="dark"] .pb-collapsed-bar { background: #0b121a; border-color: #2e516c; color: #eef6fe; }
+html[data-theme="dark"] .pb-collapsed-bar button { border-color: #3aa9f5; background: #12334c; color: #a8e2ff; }
+html[data-theme="dark"] .pb-collapsed-bar button:hover { background: #1b4f70; color: #ffffff; }
+html[data-theme="dark"] #pb-bind-selection { border-color: #3aa9f5; background: #12334c; color: #e6f4ff; }
+html[data-theme="dark"] #pb-bind-selection:hover { border-color: #78ceff; background: #1b4f70; color: #ffffff; }
+html[data-theme="dark"] .layer-button { color: #bfd3e6; }
+html[data-theme="dark"] .layer-button:hover { border-color: #2e6d96; background: #123047; color: #d8f0ff; }
+html[data-theme="dark"] .layer-button.active { border-color: #3aa9f5; background: #12334c; color: #eef9ff; box-shadow: inset 0 0 0 1px #3aa9f522; }
+html[data-theme="dark"] .power-dot { background: #35b5ff; box-shadow: 0 0 6px #35b5ff88; }
+html[data-theme="dark"] .signal-dot { background: #9bdcff; }
+html[data-theme="dark"] .connection-mode-button { color: #b9cfe1; }
+html[data-theme="dark"] .connection-mode-button:hover, html[data-theme="dark"] .connection-mode-button.active { border-color: #3aa9f5; background: #12334c; color: #a8e2ff; }
+html[data-theme="dark"] .send-button { border: 1px solid #3aa9f5; background: #1d74ad; color: #f5fcff; }
+html[data-theme="dark"] .send-button:hover:not(:disabled) { border-color: #79ceff; background: #248bc8; }
+html[data-theme="dark"] .send-button:disabled { border-color: #2c5b7d; background: #173c56; color: #b5d4ea; }
+html[data-theme="dark"] .primary-button { border: 1px solid #3aa9f5; background: #1d74ad; color: #f5fcff; }
+html[data-theme="dark"] .primary-button:hover { border-color: #79ceff; background: #248bc8; }
+html[data-theme="dark"] .ai-compose-action { border-color: #355672; background: #142435; color: #cbddee; }
+html[data-theme="dark"] .ai-compose-action:hover:not(:disabled) { border-color: #3aa9f5; background: #15344c; color: #c6ecff; }
