@@ -40,6 +40,7 @@ import type {
 import { parsePinNets } from './circuit-check';
 import { publicHttps } from './datasheet-network';
 import { verifyNativePackage } from './multipart';
+import { normalizeEdgePower, normalizePcbInfo } from './trace-width';
 import { PROP, ROLE_LABEL } from './types';
 
 const E = () => eda as any;
@@ -1343,6 +1344,7 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			throw new Error(`第 ${index + 1} 条连线 ${from || '(空)'} -> ${to || '(空)'} 引用了不存在的节点`);
 		const layer = edgeRaw?.layer === 'signal' ? 'signal' : 'power';
 		const signal = layer === 'signal' ? normalizeEdgeSignal(edgeRaw?.signal) : undefined;
+		const power = layer === 'power' ? normalizeEdgePower(edgeRaw?.power) : undefined;
 		return {
 			id: edgeRaw?.id ? String(edgeRaw.id) : undefined,
 			from,
@@ -1351,10 +1353,14 @@ export function normalizeGraph(raw: unknown, knownIds?: Set<string>): FlowGraph 
 			direction: layer === 'signal' && edgeRaw?.direction === 'two-way' ? 'two-way' : 'one-way',
 			geometry: normalizeEdgeGeometry(edgeRaw?.geometry),
 			...(signal !== undefined ? { signal } : {}),
+			...(power !== undefined ? { power } : {}),
 		};
 	});
 
-	return { nodes, edges, meta: input.meta };
+	const meta = input.meta ? { ...input.meta } : undefined;
+	if (meta?.pcbInfo !== undefined)
+		meta.pcbInfo = normalizePcbInfo(meta.pcbInfo);
+	return { nodes, edges, meta };
 }
 
 export interface ApplyFlowOptions {
@@ -1386,9 +1392,12 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 	const previousCoreImports = new Map((previous?.nodes ?? []).map(node => [node.id, node.coreImports]));
 	const previousNodes = new Map((previous?.nodes ?? []).map(node => [node.id, node]));
 	const previousSignals = new Map<string, FlowEdgeSignal>();
+	const previousPowers = new Map<string, FlowEdge['power']>();
 	for (const edge of previous?.edges ?? []) {
 		if (edge.layer === 'signal' && edge.signal && Object.keys(edge.signal).length)
 			previousSignals.set(edgeStorageKey(edge), edge.signal);
+		if (edge.layer !== 'signal' && edge.power && Object.keys(edge.power).length)
+			previousPowers.set(edgeStorageKey(edge), edge.power);
 	}
 	const knownIds = new Set<string>((stored?.nodes ?? []).map(node => node.id));
 	const incoming = normalizeGraph(raw, knownIds);
@@ -1448,6 +1457,11 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 			if (savedSignal !== undefined)
 				edge.signal = savedSignal;
 		}
+		if (edge.layer !== 'signal' && edge.power === undefined) {
+			const savedPower = previousPowers.get(edgeStorageKey(edge));
+			if (savedPower !== undefined)
+				edge.power = savedPower;
+		}
 		edges.set(edgeStorageKey(edge), edge);
 	}
 	for (const edge of edges.values()) {
@@ -1455,8 +1469,14 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 			edge.layer = 'power';
 			edge.direction = 'one-way';
 			delete edge.signal;
+			const power = normalizeEdgePower(edge.power);
+			if (power)
+				edge.power = power;
+			else
+				delete edge.power;
 			continue;
 		}
+		delete edge.power;
 		edge.direction = edge.direction === 'two-way' ? 'two-way' : 'one-way';
 		if (edge.signal !== undefined) {
 			const signal = normalizeEdgeSignal(edge.signal);
@@ -1472,10 +1492,13 @@ export async function applyFlowGraph(raw: unknown, options: ApplyFlowOptions = {
 			edges.delete(key);
 	}
 
+	const meta = { ...stored?.meta, ...incoming.meta, projectId: context.projectId } as FlowGraph['meta'];
+	if (meta?.pcbInfo !== undefined)
+		meta.pcbInfo = normalizePcbInfo(meta.pcbInfo);
 	const graph: FlowGraph = {
 		nodes: [...nodes.values()],
 		edges: [...edges.values()],
-		meta: { ...stored?.meta, ...incoming.meta, projectId: context.projectId },
+		meta,
 	};
 	const revision = await saveGraph(context.projectId, graph);
 
@@ -3215,3 +3238,22 @@ export async function status(): Promise<{
 }
 
 export type { FlowBinding };
+
+// 电源走线载流 / 线宽估算 API 统一从 engine 暴露，编辑器通过 host 的 traceWidth 调用。
+export {
+	COPPER_MIL_PER_OZ,
+	PCB_COPPER_OPTIONS,
+	PCB_LAYER_OPTIONS,
+	PCB_MATERIALS,
+	TEMP_RISE_BANDS,
+	TEMP_RISE_HINT,
+	TRACE_WIDTH_STANDARDS,
+	calculateIpc2152WidthMil,
+	calculateIpc2221WidthMil,
+	calculateTraceWidthMil,
+	calculateTraceWidths,
+	defaultPcbInfo,
+	defaultTempRiseForCurrent,
+	normalizeEdgePower,
+	normalizePcbInfo,
+} from './trace-width';

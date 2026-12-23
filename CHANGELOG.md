@@ -1,5 +1,13 @@
 # 更新日志
 
+## 1.1.0
+
+- **新增 PCB 信息**：未选中节点或连线时，右侧检查器底部可以直接填写并随流程图保存：板子层数（默认 2；允许 1、2、4、6、8…20，不允许大于 1 的奇数层）、外层铜箔厚度（默认 1 oz）、内层铜箔厚度（仅 4 层及以上显示，默认 0.5 oz）、板材类别（FPC软板 / FR-4 / 铝基板 / 铜基板，默认 FR-4）。
+- **新增电源层连线载流估算**：点击电源层连线，显示流经电流（A）、温升（°C）及建议线宽（mil）的外层 / 内层值。电流默认按所在电源树的最大需求估算并允许手动修改；温升默认按电流档填入（≤5A 10°C、5–30A 20°C、30–40A 30°C、40–50A 40°C、50–100A 50°C、>100A 60°C），也可手动修改或恢复默认。
+- 建议线宽同时支持 **IPC-2221**（默认，外层 k=0.048、内层 k=0.024）与 **IPC-2152**（Brooks & Adam 拟合）；内层按内层铜厚计算，2 层及以下无内层时内层建议以 0.5 oz 参考值展示。估算公式、适用条件与依据见 [docs/pcb-info-trace-width.md](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/pcb-info-trace-width.md)。
+- 精简未选中时的「EDA 编辑器」菜单：移除「Agent 生成流程图」「当前原理图」入口，保留「系统日志」；PCB 信息在其上方直接展示。
+- 新增 `src/flow/trace-width.ts`（从 `engine` 导出，经 host `traceWidth` 调用）与 `scripts/trace-width-selftest.ts`；连线的电流/温升/标准写入 `edge.power`，PCB 信息写入 `meta.pcbInfo` 与工程文件 `document.pcbInfo`，随 JSON 导入导出一致保存。
+
 ## 1.0.17
 
 - 修复空图页核心放置把其他已加载图页的同名节点（如旧 `dac` 的 U5）或遗留 `binding.primitiveId` / `coreImports` 误认成当前页器件，导致“core 不在目标图页”的问题。当前页自动归属、空闲位号与核心导入只检查当前页；其他页明确 `circuit` 绑定仍拦截以防重复。候选 C 编号和符号仍逐一核实。

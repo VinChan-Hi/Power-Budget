@@ -275,7 +275,37 @@ export interface FlowEdge {
 	geometry?: FlowEdgeGeometry;
 	/** 信号层连线的通信/控制/采集属性 */
 	signal?: FlowEdgeSignal;
+	/** 电源层连线的载流与温升参数（用于 IPC 建议线宽计算） */
+	power?: FlowEdgePower;
 }
+
+/** 电源层连线参数；缺省值由编辑器按电源树估算并套用温升默认档。 */
+export interface FlowEdgePower {
+	/** 流经电流（A）；缺省时由电源树估算，仍无法估算时按 1 A 起步。 */
+	currentA?: number;
+	/** 温升（°C）；缺省时按 currentA 套用默认档。 */
+	tempRiseC?: number;
+	/** 是否由用户手动指定温升；手动值不会被电流变化覆盖。 */
+	tempRiseManual?: boolean;
+	/** 建议线宽采用的计算标准；默认 IPC-2221。 */
+	standard?: TraceWidthStandard;
+}
+
+export type TraceWidthStandard = 'ipc2221' | 'ipc2152';
+
+/** PCB 信息（每个流程图工程独立保存）。 */
+export interface FlowPcbInfo {
+	/** 板子层数：1、2 或偶数层（4、6、8…）；不允许大于 1 的奇数层。 */
+	layers: number;
+	/** 外层铜箔厚度（oz）。 */
+	outerCopperOz: number;
+	/** 内层铜箔厚度（oz）；仅 4 层及以上使用。 */
+	innerCopperOz: number;
+	/** 板材类别。 */
+	material: FlowPcbMaterial;
+}
+
+export type FlowPcbMaterial = 'FPC软板' | 'FR-4' | '铝基板' | '铜基板';
 
 export type SignalProtocol = 'i2c' | 'spi' | 'uart' | 'can' | 'usb' | 'other';
 export type SignalControl = 'pwm' | 'io' | 'other';
@@ -308,6 +338,8 @@ export interface FlowGraph {
 		updatedAt?: string;
 		/** 流程图修订号，Agent 写入后递增，编辑器据此提示载入 */
 		revision?: number;
+		/** PCB 信息；也保存在流程图工程文件的 document.pcbInfo 中。 */
+		pcbInfo?: FlowPcbInfo;
 	};
 }
 

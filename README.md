@@ -5,7 +5,7 @@
 **电源树驱动的硬件开发。**  
 把一块板上的供电路径画清楚，把每一瓦算明白，把评审变得更简单。
 
-`v1.0.17` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.1.0` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -14,6 +14,12 @@
 </div>
 
 ---
+
+## 1.1.0 新增
+
+- **PCB 信息**：未选中器件时，右侧可直接填写板子层数（1 / 2 / 4 / 6…）、外层 / 内层铜箔厚度与板材类别（FPC软板 / FR-4 / 铝基板 / 铜基板）。
+- **电源线载流估算**：点击电源层连线，查看流经电流、温升与外层 / 内层建议线宽；支持 IPC-2221 / IPC-2152，可手动改温升。
+- 精简「EDA 编辑器」菜单，保留系统日志；详见 [PCB 信息与线宽估算](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/pcb-info-trace-width.md)。
 
 ## 1.0.17 修复
 
@@ -192,6 +198,7 @@
 - [更新日志](https://github.com/VinChan-Hi/Power-Budget/blob/main/CHANGELOG.md)：每个版本新增、修复与已知限制
 - [示例工程](https://github.com/VinChan-Hi/Power-Budget/tree/main/sample)：7 个可直接导入的 `.powerbudget.json` 示例
 - [设计流程](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/design-workflow-015.md) · [建模说明](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/power-tree-modeling.md)
+- [PCB 信息与线宽估算](https://github.com/VinChan-Hi/Power-Budget/blob/main/docs/pcb-info-trace-width.md)
 
 欢迎在仓库中提交 [Issue](https://github.com/VinChan-Hi/Power-Budget/issues)、建议和 Pull Request。一起把电源设计做得更清楚一点。
 
@@ -199,4 +206,4 @@
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.0.17
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.0

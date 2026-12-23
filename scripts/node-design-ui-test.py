@@ -86,7 +86,7 @@ const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
  const clone=x=>JSON.parse(JSON.stringify(x));
- const bridgeCalls=[],connectionChecks=[],configSaves=[];
+ const bridgeCalls=[],connectionChecks=[],configSaves=[],traceWidthCalls=[];
  let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
  let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
  const aiConfig=()=>({configured:true,hasApiKey:true,model:'mock',baseUrl:'https://example.test',capabilities:{},mcp:clone(mcpConfig)});
@@ -139,6 +139,7 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
   return p.nodes.map(n=>({nodeId:n.id,checkedAt:new Date().toISOString(),status,parts:{matched:2,total:2},nets:{matched:1,total:2},pins:{matched:3,total:4},
    issues:status==='error'?[{severity:'error',message:'错连',designator:'U1',primitiveId:'p0',pin:'2',expected:'VCC',actual:'GND'}]:[],
    drc:{available:true,errors:1,warnings:2,items:[{message:'无关模块',primitiveId:'other',severity:'error'}]}}));}
+ case 'traceWidth':{traceWidthCalls.push(clone(p));const I=Number(p.currentA)||0,pc=p.pcbInfo||{};const def=I<=5?10:I<=30?20:I<=40?30:I<=50?40:I<=100?50:60;const rise=Number(p.tempRiseC)||def;return {standard:p.standard||'ipc2221',currentA:I,tempRiseC:rise,tempRiseAuto:p.tempRiseC===undefined,defaultTempRiseC:def,outerMil:Math.round(I*100/rise*1000)/1000,innerMil:Math.round(I*200/rise*1000)/1000,innerApplicable:(pc.layers||2)>=4,pcbInfo:pc};}
  default:return {};
 }}};
 const frame=document.querySelector('iframe');frame.src='/iframe/index.html';
@@ -479,7 +480,59 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(groundCopies.length===1&&groundCopies[0].title==='PGND · 功率地','Ctrl+C/V copies ground network with shared name/ownership');
  check(afterGroundPaste.edges.some(e=>e.from===groundCopies[0].id&&e.to==='cneg'&&e.layer==='power'),'copied ground keeps return path to negative');
  check(afterGroundPaste.nodes.some(n=>n.role==='positive'&&n.id!=='cbat'),'earlier non-ground copy remains');
- res.ok=true;res.steps=['tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
+ // 1.1.0：PCB 信息 + 电源线载流估算
+ debug.connection.select(null);
+ debug.apply({nodes:[
+  {id:'pw_src',role:'positive',title:'电池',x:100,y:120,power:{outputVoltage:12,outputCurrent:2,ratedPower:24}},
+  {id:'pw_load',role:'process',title:'负载',x:520,y:260,power:{processLoad:true,maxPower:12}},
+  {id:'pw_ret',role:'negative',title:'负极回流',x:900,y:420},
+ ],edges:[{from:'pw_src',to:'pw_load',layer:'power'},{from:'pw_load',to:'pw_ret',layer:'power'}]});
+ await sleep(150);debug.connection.select(null);await sleep(100);
+ check(Boolean(q('#pcb-info'))&&!q('#node-tree').hidden,'PCB info visible in tree');
+ check(q('#eda-tree').querySelectorAll('[data-eda-view]').length===1&&Boolean(q('#eda-tree [data-eda-view="log"]'))&&!q('#eda-tree [data-eda-view="agent"]')&&!q('#eda-tree [data-eda-view="schematic"]'),'EDA menu only keeps system log');
+ check(q('#pcb-layer-count').value==='2'&&q('#pcb-outer-copper').value==='1'&&q('#pcb-inner-copper').value==='0.5'&&q('#pcb-material').value==='FR-4'&&q('#pcb-inner-copper-field').hidden,'PCB info defaults');
+ const changePcb=(id,value)=>{const el=q(id);el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
+ changePcb('#pcb-layer-count','6');await sleep(40);check(!q('#pcb-inner-copper-field').hidden,'inner copper shown for 6 layers');
+ changePcb('#pcb-outer-copper','2');changePcb('#pcb-inner-copper','1');changePcb('#pcb-material','铝基板');await sleep(60);
+ const pcbMeta=debug.graph().meta.pcbInfo;check(pcbMeta.layers===6&&pcbMeta.outerCopperOz===2&&pcbMeta.innerCopperOz===1&&pcbMeta.material==='铝基板','PCB info stored in graph meta');
+ const pcbPayload=debug.payload();check(pcbPayload.document.pcbInfo.layers===6&&pcbPayload.document.pcbInfo.material==='铝基板'&&pcbPayload.graph.meta.pcbInfo.layers===6,'PCB info in export payload');
+ const pwrEdges=debug.graph().edges.filter(e=>e.layer==='power');check(pwrEdges.length===2&&Boolean(pwrEdges[0].id),'power wires ready');
+ const beforeTraceCalls=traceWidthCalls.length;
+ debug.connection.select(pwrEdges[0].id);
+ await wait(()=>!q('#pb-power-wire-section').hidden&&q('#pb-wire-outer-width').textContent!=='…'&&q('#pb-wire-outer-width').textContent!=='—','power wire panel');
+ const firstCall=traceWidthCalls.at(-1);
+ check(traceWidthCalls.length>beforeTraceCalls&&Math.abs(firstCall.currentA-1)<1e-9&&firstCall.tempRiseC===undefined&&firstCall.standard==='ipc2221'&&firstCall.pcbInfo.layers===6&&firstCall.pcbInfo.outerCopperOz===2&&firstCall.pcbInfo.innerCopperOz===1,'traceWidth request values '+JSON.stringify(firstCall));
+ check(q('#pb-wire-outer-width').textContent==='10.0'&&q('#pb-wire-inner-width').textContent==='20.0'&&q('#pb-wire-temp').value==='10','default current/time rise/widths');
+ check(q('#pb-wire-meta').textContent.includes('6 层')&&q('#pb-wire-meta').textContent.includes('铝基板'),'PCB context in wire panel');
+ q('#pb-wire-current').value='10';q('#pb-wire-current').dispatchEvent(new w.Event('change',{bubbles:true}));
+ await wait(()=>traceWidthCalls.at(-1).currentA===10&&q('#pb-wire-outer-width').textContent==='50.0'&&q('#pb-wire-inner-width').textContent==='100.0','10A auto rise widths');
+ check(q('#pb-wire-temp').value==='20'&&!q('#pb-wire-temp-reset'),'10A auto temp 20C');
+ check(debug.graph().edges.find(e=>e.id===pwrEdges[0].id).power.currentA===10,'current stored on edge');
+ q('#pb-wire-temp').value='35';q('#pb-wire-temp').dispatchEvent(new w.Event('change',{bubbles:true}));
+ await wait(()=>traceWidthCalls.at(-1).tempRiseC===35&&q('#pb-wire-outer-width').textContent==='28.6'&&q('#pb-wire-inner-width').textContent==='57.1','manual temp widths');
+ const manualEdge=debug.graph().edges.find(e=>e.id===pwrEdges[0].id);
+ check(manualEdge.power.tempRiseC===35&&manualEdge.power.tempRiseManual===true&&Boolean(q('#pb-wire-temp-reset')),'manual temp stored');
+ q('#pb-wire-standard').value='ipc2152';q('#pb-wire-standard').dispatchEvent(new w.Event('change',{bubbles:true}));
+ await wait(()=>traceWidthCalls.at(-1).standard==='ipc2152','IPC-2152 standard');
+ check(debug.graph().edges.find(e=>e.id===pwrEdges[0].id).power.standard==='ipc2152','standard stored');
+ const savedPayload=debug.payload();
+ check(savedPayload.document.pcbInfo.layers===6&&savedPayload.graph.meta.pcbInfo.layers===6&&savedPayload.graph.edges.find(e=>e.id===pwrEdges[0].id).power.tempRiseC===35&&savedPayload.graph.edges.find(e=>e.id===pwrEdges[0].id).power.currentA===10,'saved payload contains PCB + wire power');
+ q('#pb-wire-temp-reset').click();
+ await wait(()=>traceWidthCalls.at(-1).tempRiseC===undefined&&q('#pb-wire-temp').value==='20','reset temp');
+ check(debug.graph().edges.find(e=>e.id===pwrEdges[0].id).power.tempRiseC===undefined,'manual temp cleared');
+ debug.connection.select(null);await sleep(80);changePcb('#pcb-layer-count','2');await sleep(80);
+ check(q('#pcb-inner-copper-field').hidden,'2 layer hides inner field');
+ debug.connection.select(pwrEdges[0].id);
+ await wait(()=>q('#pb-wire-outer-width').textContent!=='…'&&q('#pb-wire-outer-width').textContent!=='—','2 layer wire');
+ check(q('#pb-wire-meta').textContent.includes('2 层')&&q('#pb-wire-hint').textContent.includes('无内层')&&Boolean(q('.pb-trace-width-card.is-reference')),'2 layer inner reference hint');
+ // 导出的工程重新打开：PCB 信息与连线电流/温升/标准/手动温升标志都应保留
+ debug.open(savedPayload,null,'roundtrip');
+ await sleep(200);debug.connection.select(null);await sleep(80);
+ check(q('#pcb-layer-count').value==='6'&&q('#pcb-outer-copper').value==='2'&&q('#pcb-inner-copper').value==='1'&&q('#pcb-material').value==='铝基板'&&!q('#pcb-inner-copper-field').hidden,'reopen restores PCB info');
+ const reopened=debug.graph().edges.find(e=>e.id===pwrEdges[0].id);
+ check(Boolean(reopened)&&reopened.power.currentA===10&&reopened.power.tempRiseC===35&&reopened.power.tempRiseManual===true&&reopened.power.standard==='ipc2152','reopen restores edge power settings '+JSON.stringify(reopened&&reopened.power));
+ debug.connection.select(null);await sleep(60);
+ res.ok=true;res.steps=['PCB info + power trace width','tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
 PAGE = PAGE.replace('__PDF_B64__', PDF_B64).replace('__PACKAGED__', json.dumps(bool(os.environ.get('PB_PACKAGE'))))

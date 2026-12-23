@@ -62,6 +62,7 @@ import { exportFlowchartPdf } from './pdf';
 import { reconcileBinding } from './reconcile-binding';
 import { listFlowSamples } from './samples';
 import { buildPowerTreeIR } from './semantic';
+import { calculateTraceWidths } from './trace-width';
 import {
 	openFlowchartFolder,
 	openLocalFlowchart,
@@ -514,6 +515,9 @@ async function invokeNative(method: string, params?: Record<string, any>): Promi
 
 		case 'exportPdf':
 			return exportFlowchartPdf(params ?? {});
+
+		case 'traceWidth':
+			return calculateTraceWidths(params ?? {});
 
 		case 'aiGetConfig':
 			return getAiConfig();

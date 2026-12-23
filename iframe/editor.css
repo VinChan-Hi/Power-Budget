@@ -1724,3 +1724,38 @@ html[data-theme="dark"] .ai-skill-modal-body { color: #bdcad9; }
 html[data-theme="dark"] .ai-skill-modal-body textarea { background: #1f2832; border-color: var(--border); }
 html[data-theme="dark"] .ai-skill-dialog-section, html[data-theme="dark"] .ai-core-capabilities, html[data-theme="dark"] .ai-capability-option { background: #202832; }
 html[data-theme="dark"] .pb-pick-hint, html[data-theme="dark"] .pb-collapsed-bar { background: #1e1e1e; color: #d4d4d4; }
+
+/* ---------- PCB 信息 / 电源线载流估算（1.1.0） ---------- */
+.pcb-info-group { margin-top: 10px; border-top: 1px dashed var(--border-soft); padding-top: 4px; }
+.pcb-info-fields { display: flex; flex-direction: column; gap: 4px; padding: 2px 5px 4px; }
+.pcb-info-fields .form-field { gap: 3px; margin-bottom: 2px; }
+.pcb-info-fields .form-field > span { font-size: 9px; }
+.pcb-info-fields .form-field select { width: 100%; min-height: 26px; padding: 3px 6px; font-size: 11px; }
+.pcb-info-fields .form-field[hidden] { display: none !important; }
+.pcb-info-hint { padding: 0 7px 4px; font-size: 9px; line-height: 1.45; }
+.pb-power-wire-panel { display: flex; flex-direction: column; gap: 4px; }
+.pb-power-wire-panel .pb-power-row { margin: 2px 0; }
+.pb-power-wire-panel .pb-power-inputs { min-width: 0; }
+.pb-power-wire-panel .pb-power-inputs input,
+.pb-power-wire-panel .pb-power-inputs select { flex: 1 1 0; width: 0; min-width: 0; height: 25px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; outline: none; background: var(--card-bg); color: var(--panel-text); font-size: 11px; }
+.pb-power-wire-panel .pb-power-inputs input { text-align: right; }
+.pb-power-wire-panel .pb-power-inputs input:focus,
+.pb-power-wire-panel .pb-power-inputs select:focus { border-color: #d6a64f; box-shadow: 0 0 0 2px #d6a64f2b; }
+.pb-power-wire-panel input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.pb-power-wire-panel input[type="number"]::-webkit-inner-spin-button,
+.pb-power-wire-panel input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pb-input-note { flex: 0 0 auto; color: var(--panel-muted); font-size: 9px; white-space: nowrap; }
+.pb-wire-reset { flex: 0 0 auto; height: 22px; padding: 0 6px; border: 1px solid var(--border-soft); border-radius: 4px; background: transparent; color: var(--panel-muted); cursor: pointer; font-size: 9px; }
+.pb-wire-reset:hover { border-color: #d6a64f; color: #856019; }
+.pb-trace-widths { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 1px; }
+.pb-trace-width-card { display: flex; align-items: baseline; gap: 5px; padding: 5px 8px; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--card-bg); }
+.pb-trace-width-card > span { flex: 0 0 auto; color: var(--panel-muted); font-size: 10px; }
+.pb-trace-width-card strong { margin-left: auto; color: var(--panel-text); font-size: 15px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pb-trace-width-card em { flex: 0 0 auto; color: var(--panel-muted); font-size: 9px; font-style: normal; }
+.pb-trace-width-card small { flex: 0 0 auto; color: var(--panel-muted); font-size: 9px; }
+.pb-trace-width-card.is-reference strong { color: var(--panel-muted); }
+.pb-trace-meta { margin-top: 1px; color: var(--panel-muted); font-size: 9px; line-height: 1.5; }
+.pb-trace-meta b { color: var(--panel-text); font-weight: 600; }
+html[data-theme="dark"] .pcb-info-group { border-top-color: var(--border-soft); }
+html[data-theme="dark"] .pb-trace-width-card strong, html[data-theme="dark"] .pb-trace-meta b { color: #e7eef7; }
+html[data-theme="dark"] .pb-wire-reset:hover { background: #332d22; color: #f0c674; }

@@ -33,7 +33,7 @@
 	const LEGACY_CANVAS_HEIGHT = 700;
 	const history = [];
 	const redoHistory = [];
-	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false, projectBound: false, boardBinding: null }];
+	const documents = [{ id: 1, title: '流程图1', scene: emptyScene(), empty: true, filePath: null, dirty: false, imported: false, projectBound: false, boardBinding: null, pcbInfo: null }];
 	const defaultViewBox = { x: 0, y: 0, width: FLOW_CANVAS_WIDTH, height: FLOW_CANVAS_HEIGHT };
 	let activeDocument = documents[0];
 	let nextDocumentId = 2;
@@ -53,6 +53,20 @@
 	// 启动阶段 renderInspector 会先于 EDA 联动区执行；放在文件顶部避免 pbContext 的 TDZ。
 	let pbContext = null;
 	let selectedConnectionId = null;
+	const PB_PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
+	const PB_PCB_COPPER_OPTIONS = [0.5, 1, 2, 3];
+	const PB_PCB_MATERIALS = ['FR-4', 'FPC软板', '铝基板', '铜基板'];
+	const PB_TRACE_STANDARDS = ['ipc2221', 'ipc2152'];
+	const PB_TEMP_RISE_BANDS = [
+		{ maxCurrentA: 5, tempRiseC: 10 },
+		{ maxCurrentA: 30, tempRiseC: 20 },
+		{ maxCurrentA: 40, tempRiseC: 30 },
+		{ maxCurrentA: 50, tempRiseC: 40 },
+		{ maxCurrentA: 100, tempRiseC: 50 },
+		{ maxCurrentA: Number.POSITIVE_INFINITY, tempRiseC: 60 },
+	];
+	const PB_TEMP_RISE_HINT = '≤5A→10°C · 5–30A→20°C · 30–40A→30°C · 40–50A→40°C · 50–100A→50°C · >100A→60°C';
+	let pbTraceCalcSeq = 0;
 	let inspectorMode = 'tree';
 	let pbNodeInfoUndoRecorded = false;
 	let pbSupplierLookupSeq = 0;
@@ -597,7 +611,7 @@
 	function createDocument() {
 		saveScene();
 		const title = `流程图${nextDocumentId - 1}`;
-		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: true, imported: false, projectBound: false, boardBinding: null };
+		const documentState = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: null, dirty: true, imported: false, projectBound: false, boardBinding: null, pcbInfo: null };
 		documents.push(documentState);
 		activeDocument = documentState;
 		replaceScene(documentState.scene);
@@ -747,6 +761,7 @@
 
 	function renderInspector() {
 		pbAiUpdateDesignScope();
+		pbRenderPcbInfo();
 		const nodes = diagram.querySelectorAll('.flow-node:not(.placement-preview)');
 		const groups = [
 			{ type: 'positive', title: '正极节点' },
@@ -839,6 +854,7 @@
 		document.querySelector('#tree-empty').hidden = nodes.length > 0;
 		pbRenderPowerPanel();
 		pbRenderSignalPanel();
+		pbRenderPowerWirePanel();
 	}
 
 	function setTool(tool, placement) {
@@ -12224,6 +12240,325 @@
 		}
 	}
 
+	/* ---------- PCB 信息 / 电源线载流估算（1.1.0） ---------- */
+
+
+	function pbNormalizePcbInfo(raw) {
+		const source = raw && typeof raw === 'object' ? raw : {};
+		const layers = Number(source.layers);
+		const outer = Number(source.outerCopperOz);
+		const inner = Number(source.innerCopperOz);
+		return {
+			layers: PB_PCB_LAYER_OPTIONS.includes(layers) ? layers : 2,
+			outerCopperOz: PB_PCB_COPPER_OPTIONS.includes(outer) ? outer : 1,
+			innerCopperOz: PB_PCB_COPPER_OPTIONS.includes(inner) ? inner : 0.5,
+			material: PB_PCB_MATERIALS.includes(source.material) ? source.material : 'FR-4',
+		};
+	}
+
+	function pbNormalizeEdgePower(raw) {
+		if (!raw || typeof raw !== 'object')
+			return {};
+		const result = {};
+		const currentA = Number(raw.currentA);
+		if (Number.isFinite(currentA) && currentA >= 0)
+			result.currentA = currentA;
+		const tempRiseC = Number(raw.tempRiseC);
+		if (Number.isFinite(tempRiseC) && tempRiseC > 0) {
+			result.tempRiseC = tempRiseC;
+			result.tempRiseManual = raw.tempRiseManual !== false;
+		}
+		else if (raw.tempRiseManual === true) {
+			result.tempRiseManual = true;
+		}
+		if (raw.standard === 'ipc2221' || raw.standard === 'ipc2152')
+			result.standard = raw.standard;
+		return result;
+	}
+
+	function pbEdgePowerOf(wire) {
+		try {
+			return pbNormalizeEdgePower(JSON.parse(wire?.dataset?.power || '{}'));
+		}
+		catch {
+			return {};
+		}
+	}
+
+	function pbEdgePowerSet(wire, patch, options = {}) {
+		if (!wire)
+			return false;
+		const current = pbEdgePowerOf(wire);
+		const next = { ...current, ...patch };
+		for (const key of Object.keys(patch)) {
+			if (patch[key] === undefined)
+				delete next[key];
+		}
+		const normalized = pbNormalizeEdgePower(next);
+		if (JSON.stringify(current) === JSON.stringify(normalized)) {
+			pbRenderPowerWirePanel();
+			return false;
+		}
+		if (options.undoable !== false)
+			snapshot();
+		if (Object.keys(normalized).length)
+			wire.dataset.power = JSON.stringify(normalized);
+		else
+			delete wire.dataset.power;
+		saveScene();
+		pbMarkDirty();
+		pbRenderPowerWirePanel();
+		return true;
+	}
+
+	function pbTraceNumberText(value) {
+		return String(Math.round(Number(value) * 1000) / 1000);
+	}
+
+	function pbTraceMilText(value) {
+		const n = Number(value);
+		if (!Number.isFinite(n))
+			return '—';
+		if (n >= 10)
+			return n.toFixed(1);
+		if (n >= 1)
+			return n.toFixed(2);
+		return n.toFixed(3);
+	}
+
+	function pbRenderPcbInfo() {
+		if (!activeDocument)
+			return;
+		activeDocument.pcbInfo = pbNormalizePcbInfo(activeDocument.pcbInfo);
+		const info = activeDocument.pcbInfo;
+		const layerSelect = document.querySelector('#pcb-layer-count');
+		const outerSelect = document.querySelector('#pcb-outer-copper');
+		const innerSelect = document.querySelector('#pcb-inner-copper');
+		const materialSelect = document.querySelector('#pcb-material');
+		const innerField = document.querySelector('#pcb-inner-copper-field');
+		const summary = document.querySelector('#pcb-info-summary');
+		if (!layerSelect || !outerSelect || !innerSelect || !materialSelect)
+			return;
+		layerSelect.value = String(info.layers);
+		outerSelect.value = String(info.outerCopperOz);
+		innerSelect.value = String(info.innerCopperOz);
+		materialSelect.value = info.material;
+		if (innerField)
+			innerField.hidden = info.layers < 4;
+		if (summary)
+			summary.textContent = `${info.layers} 层 · ${info.material}`;
+	}
+
+	function pbPcbInfoChange(event) {
+		if (!activeDocument || !(event.target instanceof Element))
+			return;
+		const target = event.target;
+		const current = pbNormalizePcbInfo(activeDocument.pcbInfo);
+		const next = { ...current };
+		if (target.id === 'pcb-layer-count')
+			next.layers = Number(target.value);
+		else if (target.id === 'pcb-outer-copper')
+			next.outerCopperOz = Number(target.value);
+		else if (target.id === 'pcb-inner-copper')
+			next.innerCopperOz = Number(target.value);
+		else if (target.id === 'pcb-material')
+			next.material = target.value;
+		else
+			return;
+		activeDocument.pcbInfo = pbNormalizePcbInfo(next);
+		pbRenderPcbInfo();
+		pbMarkDirty();
+	}
+
+	/** 按电源树最大需求估算流经当前电源线的电流（A）。 */
+	function pbWireAutoCurrent(wire) {
+		try {
+			const fromId = wire?.dataset?.from;
+			const toId = wire?.dataset?.to;
+			if (!fromId || !toId)
+				return undefined;
+			const model = pbBuildPowerModel();
+			const fromRole = model.roles.get(fromId);
+			const toRole = model.roles.get(toId);
+			let current = 0;
+			if (toRole === 'negative' || toRole === 'ground' || fromRole === 'ground') {
+				const returns = pbPowerReturnCurrentForInput(model, fromId);
+				if (returns && Number.isFinite(Number(returns.maximum)) && Number(returns.maximum) > 0)
+					current = Number(returns.maximum);
+			}
+			if (!(current > 0)) {
+				const required = Number(pbPowerRequiredInputPower(model, toId));
+				const voltage = Number(pbPowerEffectiveVoltage(model, fromId, false)) || Number(pbPowerEffectiveVoltage(model, toId, false));
+				if (required > 0 && voltage > 0)
+					current = required / voltage;
+			}
+			if (!(current > 0)) {
+				const fromCurrent = Number(pbPowerEffectiveCurrent(model, fromId, true));
+				if (fromCurrent > 0)
+					current = fromCurrent;
+			}
+			if (!(current > 0))
+				return undefined;
+			return Math.round(current * 1000) / 1000;
+		}
+		catch {
+			return undefined;
+		}
+	}
+
+	function pbRenderPowerWirePanel() {
+		const section = document.querySelector('#pb-power-wire-section');
+		const panel = document.querySelector('#pb-power-wire-panel');
+		if (!section || !panel)
+			return;
+		const wire = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!wire || pbWireLayer(wire) !== 'power') {
+			section.hidden = true;
+			panel.replaceChildren();
+			return;
+		}
+		section.hidden = false;
+		const pcbInfo = pbNormalizePcbInfo(activeDocument?.pcbInfo);
+		const stored = pbEdgePowerOf(wire);
+		const autoCurrent = pbWireAutoCurrent(wire);
+		const hasManualCurrent = stored.currentA !== undefined;
+		const currentA = hasManualCurrent ? stored.currentA : (autoCurrent !== undefined ? autoCurrent : 1);
+		const tempManual = stored.tempRiseManual === true && stored.tempRiseC !== undefined;
+		const standard = stored.standard === 'ipc2152' ? 'ipc2152' : 'ipc2221';
+		const currentNote = hasManualCurrent ? '手动' : (autoCurrent !== undefined ? '自动估算' : '默认 1A');
+		const currentValue = pbTraceNumberText(currentA);
+		const tempValue = tempManual ? pbTraceNumberText(stored.tempRiseC) : '';
+		const standardOptions = PB_TRACE_STANDARDS.map(value => `<option value="${value}"${value === standard ? ' selected' : ''}>${value === 'ipc2152' ? 'IPC-2152（新版拟合）' : 'IPC-2221（保守）'}</option>`).join('');
+		const innerReference = pcbInfo.layers < 4;
+		panel.innerHTML = `
+			<div class="pb-power-row"><label>流经电流</label><div class="pb-power-inputs"><input id="pb-wire-current" type="number" min="0" step="0.1" inputmode="decimal" value="${pbEscape(currentValue)}" placeholder="如 1"><span class="pb-power-unit">A</span><span class="pb-input-note">${pbEscape(currentNote)}</span></div></div>
+			<div class="pb-power-row"><label>温升</label><div class="pb-power-inputs"><input id="pb-wire-temp" type="number" min="0.1" step="1" inputmode="decimal" value="${pbEscape(tempValue)}" placeholder="自动"><span class="pb-power-unit">°C</span>${tempManual ? '<button type="button" class="pb-wire-reset" id="pb-wire-temp-reset" title="按电流默认档重新填入温升">恢复默认</button>' : ''}</div></div>
+			<div class="pb-power-row"><label>计算标准</label><div class="pb-power-inputs"><select id="pb-wire-standard">${standardOptions}</select></div></div>
+			<div class="pb-trace-widths" aria-live="polite">
+				<div class="pb-trace-width-card"><span>外层建议</span><strong id="pb-wire-outer-width">…</strong><em>mil</em></div>
+				<div class="pb-trace-width-card${innerReference ? ' is-reference' : ''}"><span>内层建议${innerReference ? '（参考）' : ''}</span><strong id="pb-wire-inner-width">…</strong><em>mil</em></div>
+			</div>
+			<div class="pb-trace-meta" id="pb-wire-meta">${pbEscape(`PCB：${pcbInfo.layers} 层 · 外层 ${pcbInfo.outerCopperOz} oz${pcbInfo.layers >= 4 ? ` · 内层 ${pcbInfo.innerCopperOz} oz` : ''} · ${pcbInfo.material}`)}</div>
+			<div class="pb-power-hint" id="pb-wire-hint">正在按所选标准计算建议线宽…</div>`;
+		const seq = ++pbTraceCalcSeq;
+		pbRefreshTraceWidths(wire, seq, { currentA, tempRiseC: tempManual ? stored.tempRiseC : undefined, standard });
+	}
+
+	async function pbRefreshTraceWidths(wire, seq, params) {
+		const currentA = Number(params.currentA);
+		if (!Number.isFinite(currentA) || currentA < 0)
+			return;
+		const pcbInfo = pbNormalizePcbInfo(activeDocument?.pcbInfo);
+		try {
+			const result = await pbRequest('traceWidth', {
+				currentA,
+				...(params.tempRiseC !== undefined ? { tempRiseC: params.tempRiseC } : {}),
+				standard: params.standard,
+				pcbInfo,
+			});
+			if (seq !== pbTraceCalcSeq)
+				return;
+			if (!wire || !wire.isConnected || selectedConnectionId !== wire.dataset.connectionId)
+				return;
+			const outer = document.querySelector('#pb-wire-outer-width');
+			const inner = document.querySelector('#pb-wire-inner-width');
+			if (!outer || !inner)
+				return;
+			if (!result || !Number.isFinite(Number(result.outerMil)) || !Number.isFinite(Number(result.innerMil))) {
+				outer.textContent = '—';
+				inner.textContent = '—';
+				const hint = document.querySelector('#pb-wire-hint');
+				if (hint)
+					hint.textContent = '未取得计算结果，请检查当前运行环境。';
+				return;
+			}
+			outer.textContent = pbTraceMilText(result.outerMil);
+			inner.textContent = pbTraceMilText(result.innerMil);
+			const tempInput = document.querySelector('#pb-wire-temp');
+			if (tempInput && result.tempRiseAuto && document.activeElement !== tempInput)
+				tempInput.value = pbTraceNumberText(result.tempRiseC);
+			const hint = document.querySelector('#pb-wire-hint');
+			if (hint) {
+				const standardLabel = result.standard === 'ipc2152' ? 'IPC-2152（Brooks & Adam 拟合）' : 'IPC-2221（外层 k=0.048 / 内层 k=0.024）';
+				const parts = [];
+				if (pcbInfo.layers < 4)
+					parts.push(`当前 ${pcbInfo.layers} 层板无内层，内层建议按 ${pcbInfo.innerCopperOz} oz 参考值展示`);
+				parts.push(result.tempRiseAuto ? `温升按电流默认档自动取 ${pbTraceNumberText(result.tempRiseC)}°C` : `温升手动设为 ${pbTraceNumberText(result.tempRiseC)}°C`);
+				parts.push(`默认档：${PB_TEMP_RISE_HINT}`);
+				parts.push(`依据：${standardLabel}`);
+				hint.textContent = `${parts.join('；')}。*建议值仅作估算，实际走线请结合过孔、散热与工艺规则。`;
+			}
+		}
+		catch (error) {
+			if (seq !== pbTraceCalcSeq)
+				return;
+			const hint = document.querySelector('#pb-wire-hint');
+			if (hint)
+				hint.textContent = `线宽计算失败：${error?.message || error}`;
+		}
+	}
+
+	function pbWirePanelChange(event) {
+		const target = event.target;
+		if (!(target instanceof Element))
+			return;
+		const wire = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!wire || pbWireLayer(wire) !== 'power')
+			return;
+		if (target.id === 'pb-wire-current') {
+			const raw = String(target.value ?? '').trim();
+			if (!raw) {
+				pbEdgePowerSet(wire, { currentA: undefined });
+				return;
+			}
+			const value = Number(raw);
+			if (!Number.isFinite(value) || value < 0) {
+				notify('流经电流需为不小于 0 的数字');
+				pbRenderPowerWirePanel();
+				return;
+			}
+			pbEdgePowerSet(wire, { currentA: value });
+			return;
+		}
+		if (target.id === 'pb-wire-temp') {
+			const raw = String(target.value ?? '').trim();
+			if (!raw) {
+				pbEdgePowerSet(wire, { tempRiseC: undefined, tempRiseManual: undefined });
+				return;
+			}
+			const value = Number(raw);
+			if (!Number.isFinite(value) || value <= 0) {
+				notify('温升需为大于 0 的数字');
+				pbRenderPowerWirePanel();
+				return;
+			}
+			pbEdgePowerSet(wire, { tempRiseC: value, tempRiseManual: true });
+			return;
+		}
+		if (target.id === 'pb-wire-standard')
+			pbEdgePowerSet(wire, { standard: target.value === 'ipc2152' ? 'ipc2152' : 'ipc2221' });
+	}
+
+	function pbWirePanelKeydown(event) {
+		if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement))
+			return;
+		event.preventDefault();
+		event.target.blur();
+	}
+
+	function pbWireTempReset() {
+		const wire = selectedConnectionId
+			? diagram.querySelector(`.wire[data-connection-id="${selectedConnectionId}"]`)
+			: null;
+		if (!wire || pbWireLayer(wire) !== 'power')
+			return;
+		pbEdgePowerSet(wire, { tempRiseC: undefined, tempRiseManual: undefined });
+	}
+
 	/* ---------- 信号连线属性：数据模型与自动高电平 ---------- */
 
 	function pbWireLayer(wire) {
@@ -12653,6 +12988,11 @@
 				if (signal)
 					edge.signal = signal;
 			}
+			if (layer === 'power') {
+				const power = pbEdgePowerOf(wire);
+				if (Object.keys(power).length)
+					edge.power = power;
+			}
 			return edge;
 		}).filter(edge => edge.from && edge.to);
 		return {
@@ -12663,6 +13003,7 @@
 				projectId: pbContext?.projectId,
 				schematicName: pbContext?.schematicName,
 				pageName: pbContext?.pageName,
+				pcbInfo: pbNormalizePcbInfo(activeDocument.pcbInfo),
 			},
 		};
 	}
@@ -12811,6 +13152,11 @@
 			}
 			if (edge.id)
 				wire.dataset.connectionId = edge.id;
+			if (layer === 'power' && edge.power && typeof edge.power === 'object') {
+				const power = pbNormalizeEdgePower(edge.power);
+				if (Object.keys(power).length)
+					wire.dataset.power = JSON.stringify(power);
+			}
 			setConnectionMarkers(wire);
 			(layer === 'signal' ? signalLayer : powerLayer).append(wire);
 		}
@@ -12836,6 +13182,8 @@
 			}
 			if (Object.prototype.hasOwnProperty.call(documentInfo, 'boardBinding'))
 				activeDocument.boardBinding = pbNormalizeBoardBinding(documentInfo.boardBinding);
+			if (Object.prototype.hasOwnProperty.call(documentInfo, 'pcbInfo'))
+				activeDocument.pcbInfo = pbNormalizePcbInfo(documentInfo.pcbInfo);
 		}
 
 		activeDocument.empty = graph.nodes.length === 0;
@@ -13704,7 +14052,7 @@
 			}
 			else {
 				pbPendingGraph = payload.graph;
-				pbLog(`检测到 Agent 流程图更新（修订 ${revision}），到「EDA 编辑器 → Agent 生成流程图」载入`);
+				pbLog(`检测到 Agent 流程图更新（修订 ${revision}）；自动载入已关闭，可在设置中开启空白画布自动载入`);
 			}
 			if (inspectorMode === 'eda')
 				pbRenderEdaView();
@@ -13814,6 +14162,7 @@
 				grid: document.querySelector('#grid-setting')?.checked ?? true,
 				snap: document.querySelector('#snap-setting')?.checked ?? true,
 				boardBinding: pbNormalizeBoardBinding(activeDocument.boardBinding),
+				pcbInfo: pbNormalizePcbInfo(activeDocument.pcbInfo),
 			},
 			graph,
 		};
@@ -14021,12 +14370,13 @@
 			setEmptyCanvas(true);
 		}
 		else {
-			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false, projectBound: Boolean(bound), boardBinding: null };
+			doc = { id: nextDocumentId++, title, scene: emptyScene(), empty: true, filePath: path || null, dirty: false, imported: false, projectBound: Boolean(bound), boardBinding: null, pcbInfo: null };
 			documents.push(doc);
 			activateDocument(doc);
 		}
 		const info = { ...(payload?.document || {}), title };
 		doc.boardBinding = pbNormalizeBoardBinding(payload?.document?.boardBinding);
+		doc.pcbInfo = pbNormalizePcbInfo(payload?.document?.pcbInfo ?? graph?.meta?.pcbInfo);
 		pbApplyGraph(graph, info);
 		doc.empty = graph.nodes.length === 0;
 		doc.filePath = path || null;
@@ -15227,6 +15577,15 @@
 			pbOpenEdaView(button.dataset.edaView);
 	});
 
+	document.querySelector('#pcb-info')?.addEventListener('change', pbPcbInfoChange);
+	const powerWirePanel = document.querySelector('#pb-power-wire-panel');
+	powerWirePanel?.addEventListener('change', pbWirePanelChange);
+	powerWirePanel?.addEventListener('keydown', pbWirePanelKeydown);
+	powerWirePanel?.addEventListener('click', (event) => {
+		if (event.target instanceof Element && event.target.closest('#pb-wire-temp-reset'))
+			pbWireTempReset();
+	});
+
 	const treeCollapseButton = document.querySelector('#tree-collapse');
 	treeCollapseButton?.addEventListener('click', () => {
 		const tree = document.querySelector('#node-tree');
@@ -15605,6 +15964,9 @@
 	window.powerBudgetDebug = {
 		graph: pbGraph,
 		apply: pbApplyGraph,
+		payload: pbBuildFlowPayload,
+		open: pbOpenFlowPayload,
+		pcb: { info: () => pbNormalizePcbInfo(activeDocument?.pcbInfo), render: pbRenderPcbInfo },
 		roundTrip: pbRoundTripCheck,
 		power: {
 			model: pbBuildPowerModel,

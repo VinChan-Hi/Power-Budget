@@ -3,7 +3,7 @@
 	"uuid": "3a40c3b345894009847cca15e975a2e6",
 	"displayName": "电源预算",
 	"description": "电源预算——电源树驱动的硬件设计：正极→变换→处理→负极，含地网络分组，支持电源树与原理图双向绑定、元件库检索、外部 Agent 调用，以及内置预算助手的 Agent 绘图与多上下文对话",
-  "version": "1.0.17",
+  "version": "1.1.0",
 	"publisher": "个人开发者：VinChan",
 	"engines": {
 		"eda": "^3.2.0"

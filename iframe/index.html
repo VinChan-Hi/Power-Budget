@@ -145,12 +145,55 @@
 							<div class="tree-summary"><span>流程图节点</span><span class="tree-summary-side"><span id="tree-count">0</span><button class="tree-collapse" id="tree-collapse" type="button">收起</button></span></div>
 							<div class="tree-items" id="tree-items" role="tree"></div>
 							<div class="tree-empty" id="tree-empty" hidden>画布中还没有节点</div>
+							<section class="tree-group pcb-info-group" id="pcb-info">
+								<div class="tree-group-heading"><span>PCB 信息</span><span id="pcb-info-summary">2 层 · FR-4</span></div>
+								<div class="pcb-info-fields">
+									<label class="form-field"><span>板子层数</span>
+										<select id="pcb-layer-count">
+											<option value="1">1 层</option>
+											<option value="2" selected>2 层</option>
+											<option value="4">4 层</option>
+											<option value="6">6 层</option>
+											<option value="8">8 层</option>
+											<option value="10">10 层</option>
+											<option value="12">12 层</option>
+											<option value="14">14 层</option>
+											<option value="16">16 层</option>
+											<option value="18">18 层</option>
+											<option value="20">20 层</option>
+										</select>
+									</label>
+									<label class="form-field"><span>外层铜箔厚度</span>
+										<select id="pcb-outer-copper">
+											<option value="0.5">0.5 oz</option>
+											<option value="1" selected>1 oz</option>
+											<option value="2">2 oz</option>
+											<option value="3">3 oz</option>
+										</select>
+									</label>
+									<label class="form-field" id="pcb-inner-copper-field" hidden><span>内层铜箔厚度</span>
+										<select id="pcb-inner-copper">
+											<option value="0.5" selected>0.5 oz</option>
+											<option value="1">1 oz</option>
+											<option value="2">2 oz</option>
+											<option value="3">3 oz</option>
+										</select>
+									</label>
+									<label class="form-field"><span>板材类别</span>
+										<select id="pcb-material">
+											<option value="FPC软板">FPC软板</option>
+											<option value="FR-4" selected>FR-4</option>
+											<option value="铝基板">铝基板</option>
+											<option value="铜基板">铜基板</option>
+										</select>
+									</label>
+								</div>
+								<div class="pb-power-hint pcb-info-hint">层数只允许 1、2 或偶数层；内层铜厚仅 4 层及以上使用。</div>
+							</section>
 							<section class="tree-group tree-group-eda" id="eda-tree">
-								<div class="tree-group-heading"><span>EDA 编辑器</span><span>3</span></div>
+								<div class="tree-group-heading"><span>EDA 编辑器</span><span>1</span></div>
 								<div class="tree-group-items">
 									<button class="tree-item" type="button" data-eda-view="log">系统日志</button>
-									<button class="tree-item" type="button" data-eda-view="agent">Agent 生成流程图</button>
-									<button class="tree-item" type="button" data-eda-view="schematic">当前原理图</button>
 								</div>
 							</section>
 						</div>
@@ -224,6 +267,10 @@
 								<div class="pb-power-hint" id="connection-direction-hint" hidden>电源层仅支持单向连线；切换为信号层后可选择双向。</div>
 								<div class="pb-power-hint" id="connection-signal-direction-hint" hidden>信号方向是弱约束：双向代表双方互相通信；单向代表单向通信、采集、控制（编辑器不强制校验）。</div>
 							</div>
+							<div class="property-section" id="pb-power-wire-section" hidden>
+								<div class="section-title">电源线载流估算 <span class="section-rule"></span></div>
+								<div id="pb-power-wire-panel" class="pb-power-wire-panel"></div>
+							</div>
 							<div class="property-section" id="pb-signal-section" hidden>
 								<div class="section-title">信号属性 <span class="section-rule"></span></div>
 								<div id="pb-signal-panel" class="pb-signal-panel"></div>
@@ -231,7 +278,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.0.17</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.0</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
