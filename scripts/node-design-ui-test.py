@@ -60,7 +60,7 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
  {nodeId:'src',id:'mos',options:[{name:'NEW-MOS',supplierId:'C6'}]}]};
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
-const calls=[],previews=[],discards=[],chats=[],snapshots=[],checks=[],locations=[];let confirmed=false,reads=0,planValidationError='';
+const calls=[],previews=[],discards=[],chats=[],snapshots=[],checks=[],locations=[],planChecks=[];let confirmed=false,reads=0,planValidationError='';
 const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
 const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
  if(p.projectId!=='p')throw Error('missing project scope');
@@ -86,18 +86,19 @@ const dsHost=p=>{const key=(p.model||'')+'\u0000'+(p.supplierId||'');
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
  const clone=x=>JSON.parse(JSON.stringify(x));
- const bridgeCalls=[],connectionChecks=[],configSaves=[],traceWidthCalls=[];
- let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
- let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
- const aiConfig=()=>({configured:true,hasApiKey:true,model:'mock',baseUrl:'https://example.test',capabilities:{},mcp:clone(mcpConfig)});
+  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[];
+  let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
+  let reasoningPresets=[{id:'max',label:'Max',value:'max'},{id:'high',label:'High',value:'high'},{id:'medium',label:'Medium',value:'medium'}],selectedReasoningPresetId='max';
+  let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
+  const aiConfig=()=>({configured:true,hasApiKey:true,model:'mock',baseUrl:'https://example.test',capabilities:{},mcp:clone(mcpConfig),reasoningPresets:clone(reasoningPresets),selectedReasoningPresetId});
 window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
  case 'status':return {context:clone(page),revision:1};
  case 'context':return clone(page);
  case 'load':return {revision:1};
  case 'aiGetConfig':return aiConfig();
- case 'aiSaveConfig':{configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;
-  mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};return aiConfig();}
+  case 'aiSaveConfig':{if(p.mcp){configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};}
+   if(p.reasoningPresets){reasoningPresets=clone(p.reasoningPresets);selectedReasoningPresetId=p.selectedReasoningPresetId||reasoningPresets[0].id;reasoningSaves.push({reasoningPresets:clone(reasoningPresets),selectedReasoningPresetId});}return aiConfig();}
  case 'edaConnection':{
   const {mode,token,url}=p.mcp;connectionChecks.push(clone(p.mcp));
   if(mode==='cli'&&url.endsWith(':4040'))return new Promise(resolve=>{delayedCheck=resolve});
@@ -116,7 +117,7 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'save':snapshots.push(clone(p.graph));return true;
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
- case 'validateNodeCircuitPlan':{if(planValidationError)throw new Error(planValidationError);return true;}
+ case 'validateNodeCircuitPlan':{planChecks.push(clone(p));if(!p.allowIncomplete&&planValidationError)throw new Error(planValidationError);return true;}
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
  case 'validatePorts':return true;
  case 'collapseWindow':collapsedCount++;return true;
@@ -155,28 +156,35 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const engine=q('#ai-mcp-mode'),lab=q('#ai-mcp-routing-lab'),token=q('#ai-mcp-token'),url=q('#ai-mcp-url'),testConnection=q('#ai-mcp-test'),status=q('#ai-mcp-status');
  const changeEngine=value=>{engine.value=value;engine.dispatchEvent(new w.Event('change',{bubbles:true}))};
  const detect=async()=>{testConnection.click();await wait(()=>!testConnection.disabled&&!status.hidden,'connection check');return status.textContent};
- await openConfig();check(engine.value==='prefer'&&!lab.checked&&!q('#ai-mcp-details').hidden,'fresh engine defaults');
+  await openConfig();check(engine.value==='prefer'&&!lab.checked&&!q('#ai-mcp-details').hidden,'fresh engine defaults');
+  check(q('#ai-reasoning-presets').children.length===3&&[...q('#ai-reasoning-presets').querySelectorAll('[data-reasoning-field="label"]')].map(i=>i.value).join(',')==='Max,High,Medium','default reasoning presets');
+  q('#ai-reasoning-presets [data-reasoning-field="label"]').value='Maximum';q('#ai-reasoning-presets [data-reasoning-field="label"]').dispatchEvent(new w.Event('input',{bubbles:true}));
+  q('#ai-reasoning-add').click();check(q('#ai-reasoning-presets').children.length===4,'add reasoning preset');
+  q('#ai-reasoning-presets [data-reasoning-delete="high"]').click();check(q('#ai-reasoning-presets').children.length===3,'delete reasoning preset');
  check(q('#ai-mcp-details code').textContent==='lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token <token> --cors <origin>'&&q('#ai-mcp-hint').textContent.includes('未配置 Token'),'manual CLI instructions');
  check((await detect()).includes('原生')&&connectionChecks[0].mode==='prefer'&&connectionChecks[0].enabled,'native fallback');
  changeEngine('cli');check(status.hidden&&(await detect()).includes('缺少 Token')&&status.classList.contains('is-error'),'CLI blocked without token');
  token.value='test-only-secret';url.value='http://127.0.0.1:3031';const connected=await detect();
  check(['CLI','3.2.1','session-id','工程 A','PCB-A','类型 3'].every(s=>connected.includes(s))&&!connected.includes(token.value),'connection fields or echoed secret');
  check(connectionChecks.at(-1).url===url.value&&connectionChecks.at(-1).token===token.value&&connectionChecks.at(-1).mode==='cli'&&!configSaves.length,'unsaved settings used for detection only');
- lab.click();await saveConfig();check(configSaves[0].mode==='cli'&&configSaves[0].enabled&&configSaves[0].routingLab&&configSaves[0].token==='test-only-secret'&&!token.value,'save CLI and routing opt-in');
+  lab.click();await saveConfig();check(configSaves[0].mode==='cli'&&configSaves[0].enabled&&configSaves[0].routingLab&&configSaves[0].token==='test-only-secret'&&!token.value,'save CLI and routing opt-in');
+  check(reasoningSaves[0].reasoningPresets.length===3&&reasoningSaves[0].reasoningPresets[0].label==='Maximum'&&!reasoningSaves[0].reasoningPresets.some(p=>p.id==='high'),'save renamed/added/deleted reasoning presets');
  await openConfig();check(engine.value==='cli'&&lab.checked&&!token.value&&token.placeholder.includes('已保存')&&url.value.endsWith(':3031'),'reopen saved config');
  url.value='http://127.0.0.1:4040';testConnection.click();await wait(()=>delayedCheck,'delayed detection');
  changeEngine('native');check(q('#ai-mcp-details').hidden&&(await detect()).includes('原生')&&!connectionChecks.at(-1).enabled,'native test without CLI');
  delayedCheck({ok:true,route:'cli',message:'stale'});await sleep(50);check(!status.textContent.includes('stale'),'ignore stale test result');
  lab.click();await saveConfig();check(!configSaves[1].enabled&&configSaves[1].mode==='native'&&!configSaves[1].routingLab&&!configSaves[1].token,'save native and opt out');
  mcpConfig={enabled:false,hasToken:false};await openConfig();check(engine.value==='native'&&!lab.checked,'legacy disabled stays native');
- changeEngine('prefer');await saveConfig();check(configSaves.at(-1).mode==='prefer'&&configSaves.at(-1).enabled,'save preferred CLI');
+  changeEngine('prefer');await saveConfig();check(configSaves.at(-1).mode==='prefer'&&configSaves.at(-1).enabled,'save preferred CLI');
+  const reasoningSelect=q('#ai-reasoning-preset-select');check(reasoningSelect.previousElementSibling===null&&reasoningSelect.nextElementSibling===q('#ai-copy-conversation-button')&&!q('#chat-form').textContent.includes('AI 建议仅供参考'),'reasoning select immediately left of copy and footer hint removed');
+  reasoningSelect.value='medium';reasoningSelect.dispatchEvent(new w.Event('change',{bubbles:true}));await wait(()=>reasoningSaves.at(-1).selectedReasoningPresetId==='medium'&&!reasoningSelect.disabled,'reasoning selection saved');
  check(!bridgeCalls.includes('edaLastRoute')&&!bridgeCalls.includes('edaDocument'),'no polling while idle');
  res.engine='prefer, cli, native, legacy disabled, test unsaved, no token echo, stale check, routing opt-in';
  q('#ai-context-select').value='fullAccess';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  check(!q('#ai-auto-task')&&!q('#ai-design-cores')&&!q('#ai-design-circuit'),'obsolete toolbar controls removed');
  check(q('#ai-design-bar').textContent.includes('仪表盘')&&q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-range').textContent.includes('读取全树'),'compact dashboard toolbar');
  const send=message=>{q('#chat-input').value=message;q('#chat-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
- send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');q('.ai-flow-proposal-apply-new').click();
+  send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');check(chats[0].selectedReasoningPresetId==='medium','aiChat selected reasoning preset');q('.ai-flow-proposal-apply-new').click();
  await wait(()=>q('.ai-module-card select'),'choices');const sel=q('.ai-module-card select');sel.value='1';sel.dispatchEvent(new w.Event('change'));
  const controls=q('.ai-core-actions');check(controls.textContent==='应用到：电源树电源树和原理图重新选型','three core actions');
  const btn=controls.querySelector('[data-ai-schematic-action="cores"]');q('.ai-module-card label input').value='GND';
@@ -334,9 +342,11 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(doc.documentElement.dataset.theme==='dark','first-run default dark theme');
  q('#settings').click();await sleep(80);
  check(!q('#modal').hidden&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark default settings control');
- check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(27, 34, 43)'&&w.getComputedStyle(q('.paper')).fill==='rgb(23, 29, 37)','dark surfaces');
+  check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(16, 24, 33)'&&w.getComputedStyle(q('.paper')).fill==='rgb(17, 24, 33)','dark surfaces');
+  check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#3aa9f5'&&w.getComputedStyle(q('.ai-config-button')).color==='rgb(143, 215, 255)'&&w.getComputedStyle(q('.tree-item')).color==='rgb(220, 232, 244)','dark accent tech blue and brighter text');
  q('#theme-setting [data-theme-choice="light"]').click();await sleep(80);
- check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
+  check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
+  check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#d6a64f','light accent amber');
  const lightWire=q('.wire:not(.connection-preview)');
  check(Boolean(lightWire)&&w.getComputedStyle(lightWire).stroke==='rgb(89, 97, 107)'&&w.getComputedStyle(lightWire).strokeWidth==='2.2px','light wires keep black');
  lightWire.classList.add('selected');check(w.getComputedStyle(lightWire).stroke==='rgb(25, 174, 187)'&&w.getComputedStyle(lightWire).strokeWidth==='3.2px','light selected wire keeps cyan');lightWire.classList.remove('selected');
@@ -345,17 +355,21 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('#settings').click();await sleep(60);
  check(q('#theme-setting [data-theme-choice="light"]').getAttribute('aria-pressed')==='true','theme control reflects persisted light');
  q('#theme-setting [data-theme-choice="dark"]').click();await sleep(80);
- check(doc.documentElement.dataset.theme==='dark'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(27, 34, 43)'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme restored');
+  check(doc.documentElement.dataset.theme==='dark'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(16, 24, 33)'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme restored');
  check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='dark','dark theme persisted');
  q('#done-modal').click();await sleep(60);
- confirmed=false;
- const autoDraw=['schematic-action',{...circuit,modules:[errorPlan]}];
+  confirmed=false;
+  planValidationError='主控：参考地 GND 未确认或与电源冲突';
+  const autoDraw=['schematic-action',{...circuit,modules:[errorPlan]}];
  const autoChecks=checks.length,autoWrites=calls.length,autoPreviews=previews.length;
  replies.push(autoDraw);send('仅预览，帮我补绘电路，不要写入');await sleep(350);
  check(!chats.at(-1).autoTask&&calls.length===autoWrites,'preview must not execute');
  replies.push(autoDraw);send('请补绘选中节点的完整原理图');await wait(()=>checks.length===autoChecks+1,'direct drawing and detection');await sleep(300);
- check(chats.at(-1).autoTask==='circuit'&&calls.length===autoWrites+1&&previews.length===autoPreviews,'expected one write without preview click');
- check(q('#chat-messages').textContent.includes('执行与检测结果')&&q('#chat-messages').textContent.includes('已绘制，检测存在问题'),'DRC before completion');
+  check(chats.at(-1).autoTask==='circuit'&&calls.length===autoWrites+1&&previews.length===autoPreviews,'expected one write without preview click');
+  check(calls.at(-1).allowIncomplete===true&&planChecks.some(item=>item.allowIncomplete===true),'automatic draft must not be blocked by electrical completeness');
+  check(q('#chat-messages').textContent.includes('执行与检测结果')&&q('#chat-messages').textContent.includes('已绘制，检测存在问题'),'DRC before completion');
+  check(q('#chat-messages').textContent.includes('电气设计核对')&&q('#chat-messages').textContent.includes('GND 未确认')&&calls.length===autoWrites+1,'electrical issues must be reported after generation, never trigger a second write');
+  planValidationError='';
  const priorCount=chats.length;
  replies.push(autoDraw);[...doc.querySelectorAll('.assistant-message-regenerate')].at(-1).click();await wait(()=>chats.length===priorCount+1,'regenerate');await sleep(350);
  check(!chats.at(-1).autoTask&&calls.length===autoWrites+1,'regenerate must not replay a write');

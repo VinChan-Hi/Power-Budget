@@ -81,6 +81,13 @@
 	const AI_DEFAULT_MCP_URL = 'http://127.0.0.1:3030';
 	const AI_DEFAULT_SEARCH_ROUNDS = 15;
 	const AI_DEFAULT_CONVERSATION_MINUTES = 30;
+	const AI_DEFAULT_REASONING_PRESETS = [
+		{ id: 'max', label: 'Max', value: 'max' },
+		{ id: 'high', label: 'High', value: 'high' },
+		{ id: 'medium', label: 'Medium', value: 'medium' },
+	];
+	const AI_REASONING_PRESET_LIMIT = 10;
+	const AI_REASONING_TEXT_LIMIT = 32;
 	const AI_DEFAULT_CAPABILITIES = {
 		deviceSearch: true,
 		webAccess: true,
@@ -179,6 +186,31 @@
 		if (!Number.isFinite(num) || num < 1 || num > 1440 || Math.floor(num) !== num)
 			return fallback;
 		return Math.floor(num);
+	}
+	function pbAiReasoningValueIsSafe(value) {
+		return /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(value) && value.length <= AI_REASONING_TEXT_LIMIT;
+	}
+	function pbAiNormalizeReasoningPresets(value) {
+		if (!Array.isArray(value))
+			return AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset }));
+		const ids = new Set();
+		const values = new Set();
+		const presets = [];
+		for (const item of value.slice(0, AI_REASONING_PRESET_LIMIT)) {
+			const id = String(item?.id || '').trim();
+			const label = String(item?.label || '').trim();
+			const apiValue = String(item?.value || '').trim();
+			if (!id || id.length > 64 || !label || label.length > AI_REASONING_TEXT_LIMIT || !pbAiReasoningValueIsSafe(apiValue) || ids.has(id) || values.has(apiValue))
+				continue;
+			ids.add(id);
+			values.add(apiValue);
+			presets.push({ id, label, value: apiValue });
+		}
+		return presets.length ? presets : AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset }));
+	}
+	function pbAiNormalizeSelectedReasoningPresetId(value, presets) {
+		const id = String(value || '').trim();
+		return presets.some(preset => preset.id === id) ? id : presets[0].id;
 	}
 	function pbAiNormalizeMcpConfig(value) {
 		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -282,8 +314,11 @@
 		searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 		conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
 		modelConcurrency: 2,
+		reasoningPresets: AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset })),
+		selectedReasoningPresetId: AI_DEFAULT_REASONING_PRESETS[0].id,
 	};
 	let pbAiCapabilityDraft = { ...AI_DEFAULT_CAPABILITIES };
+	let pbAiReasoningPresetDraft = AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset }));
 	let pbAiConversation = [];
 	let pbAiHistory = [];
 	let pbAiActiveConversationId = null;
@@ -300,6 +335,7 @@
 	let pbAiGeneration = null;
 	let pbAiStopPending = false;
 	let pbAiConfigSaving = false;
+	let pbAiReasoningSelectionSaving = false;
 	let pbAiSkills = [];
 	let pbAiSkillsLoading = false;
 	let pbAiSkillBusy = null;
@@ -3402,6 +3438,7 @@
 
 	function pbLoadAiConfig() {
 		return pbRequest('aiGetConfig').then((config) => {
+			const reasoningPresets = pbAiNormalizeReasoningPresets(config?.reasoningPresets);
 			pbAiConfig = {
 				baseUrl: String(config?.baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(config?.model || AI_DEFAULT_MODEL),
@@ -3412,9 +3449,12 @@
 				searchRoundLimits: pbAiNormalizeSearchRoundLimits(config?.searchRoundLimits),
 				conversationTimeLimitMinutes: pbAiNormalizeConversationTimeLimit(config?.conversationTimeLimitMinutes),
 				modelConcurrency: Number(config?.modelConcurrency) || 2,
+				reasoningPresets,
+				selectedReasoningPresetId: pbAiNormalizeSelectedReasoningPresetId(config?.selectedReasoningPresetId, reasoningPresets),
 			};
 			pbRenderAiConfigState();
 		}).catch((error) => {
+			const reasoningPresets = AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset }));
 			pbAiConfig = {
 				baseUrl: AI_DEFAULT_BASE_URL,
 				model: AI_DEFAULT_MODEL,
@@ -3425,6 +3465,8 @@
 				searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 				conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
 				modelConcurrency: 2,
+				reasoningPresets,
+				selectedReasoningPresetId: reasoningPresets[0].id,
 			};
 			pbRenderAiConfigState();
 			pbLog(`预算助手配置读取失败：${String(error?.message || error)}`);
@@ -3455,7 +3497,24 @@
 		const contextSelect = document.querySelector('#ai-context-select');
 		if (contextSelect)
 			contextSelect.disabled = pbAiBusy;
+		pbAiRenderReasoningSelect();
 		pbAiUpdateChatActions();
+	}
+
+	function pbAiRenderReasoningSelect() {
+		const select = document.querySelector('#ai-reasoning-preset-select');
+		if (!select)
+			return;
+		const presets = pbAiNormalizeReasoningPresets(pbAiConfig.reasoningPresets);
+		const selectedId = pbAiNormalizeSelectedReasoningPresetId(pbAiConfig.selectedReasoningPresetId, presets);
+		select.replaceChildren(...presets.map((preset) => {
+			const option = document.createElement('option');
+			option.value = preset.id;
+			option.textContent = preset.label;
+			return option;
+		}));
+		select.value = selectedId;
+		select.disabled = pbAiBusy || pbAiReasoningSelectionSaving;
 	}
 
 	function pbAiSkillStatus(skill) {
@@ -4350,6 +4409,88 @@
 		}
 	}
 
+	function pbAiNewReasoningPresetId() {
+		const existing = new Set(pbAiReasoningPresetDraft.map(preset => preset.id));
+		let index = 1;
+		while (existing.has(`custom-${index}`))
+			index++;
+		return `custom-${index}`;
+	}
+	function pbAiRenderReasoningPresetDraft() {
+		const container = document.querySelector('#ai-reasoning-presets');
+		if (!container)
+			return;
+		container.replaceChildren(...pbAiReasoningPresetDraft.map((preset) => {
+			const row = document.createElement('div');
+			row.className = 'ai-reasoning-preset';
+			row.dataset.reasoningPresetId = preset.id;
+			const labelField = document.createElement('label');
+			labelField.className = 'form-field';
+			const labelCaption = document.createElement('span');
+			labelCaption.textContent = '显示名称';
+			const labelInput = document.createElement('input');
+			labelInput.type = 'text';
+			labelInput.maxLength = AI_REASONING_TEXT_LIMIT;
+			labelInput.autocomplete = 'off';
+			labelInput.value = preset.label;
+			labelInput.dataset.reasoningField = 'label';
+			labelField.append(labelCaption, labelInput);
+			const valueField = document.createElement('label');
+			valueField.className = 'form-field';
+			const valueCaption = document.createElement('span');
+			valueCaption.textContent = 'API 值';
+			const valueInput = document.createElement('input');
+			valueInput.type = 'text';
+			valueInput.maxLength = AI_REASONING_TEXT_LIMIT;
+			valueInput.autocomplete = 'off';
+			valueInput.spellcheck = false;
+			valueInput.value = preset.value;
+			valueInput.dataset.reasoningField = 'value';
+			valueField.append(valueCaption, valueInput);
+			const remove = document.createElement('button');
+			remove.type = 'button';
+			remove.className = 'ai-reasoning-delete';
+			remove.dataset.reasoningDelete = preset.id;
+			remove.textContent = '删除';
+			remove.disabled = pbAiReasoningPresetDraft.length <= 1;
+			row.append(labelField, valueField, remove);
+			return row;
+		}));
+		const add = document.querySelector('#ai-reasoning-add');
+		if (add)
+			add.disabled = pbAiReasoningPresetDraft.length >= AI_REASONING_PRESET_LIMIT;
+	}
+	function pbAiCollectReasoningPresetDraft() {
+		const rows = [...document.querySelectorAll('#ai-reasoning-presets .ai-reasoning-preset')];
+		return rows.map((row) => ({
+			id: String(row.dataset.reasoningPresetId || '').trim(),
+			label: row.querySelector('[data-reasoning-field="label"]')?.value.trim() || '',
+			value: row.querySelector('[data-reasoning-field="value"]')?.value.trim() || '',
+		}));
+	}
+	function pbAiValidateReasoningPresets(presets) {
+		if (!presets.length)
+			return { message: '至少保留一个思考档位。' };
+		if (presets.length > AI_REASONING_PRESET_LIMIT)
+			return { message: `思考档位最多 ${AI_REASONING_PRESET_LIMIT} 个。` };
+		const ids = new Set();
+		const values = new Set();
+		for (let index = 0; index < presets.length; index++) {
+			const preset = presets[index];
+			if (!preset.id || ids.has(preset.id))
+				return { message: '思考档位 ID 必须唯一。', index, field: 'label' };
+			if (!preset.label || preset.label.length > AI_REASONING_TEXT_LIMIT)
+				return { message: `档位名称不能为空且最多 ${AI_REASONING_TEXT_LIMIT} 个字符。`, index, field: 'label' };
+			if (!pbAiReasoningValueIsSafe(preset.value))
+				return { message: `API 值须为 1–${AI_REASONING_TEXT_LIMIT} 个安全 ASCII 字符（字母或数字开头，可含 . _ : -）。`, index, field: 'value' };
+			if (values.has(preset.value))
+				return { message: '各思考档位的 API 值不能重复。', index, field: 'value' };
+			ids.add(preset.id);
+			values.add(preset.value);
+		}
+		return null;
+	}
+
 	function pbHandleAiConfigChange(event) {
 		const target = event?.target;
 		if (target?.id === 'ai-mcp-mode') {
@@ -4369,6 +4510,7 @@
 	async function pbOpenAiConfigModal() {
 		await pbLoadAiConfig();
 		pbAiCapabilityDraft = pbAiNormalizeCapabilities(pbAiConfig.capabilities);
+		pbAiReasoningPresetDraft = pbAiNormalizeReasoningPresets(pbAiConfig.reasoningPresets);
 		await pbLoadAiSkills();
 		const modal = document.querySelector('#ai-config-modal');
 		if (!modal)
@@ -4414,6 +4556,7 @@
 		}
 		pbAiSyncMcpDetails();
 		pbAiSyncCapabilityControls();
+		pbAiRenderReasoningPresetDraft();
 		modal.hidden = false;
 		window.setTimeout(() => {
 			(pbAiConfig.hasApiKey ? model : apiKey)?.focus();
@@ -4514,6 +4657,14 @@
 			webAccess: webSearchRounds.value,
 		};
 		const conversationTimeLimitMinutes = conversationTimeLimit.value;
+		const reasoningPresets = pbAiCollectReasoningPresetDraft();
+		const reasoningError = pbAiValidateReasoningPresets(reasoningPresets);
+		if (reasoningError) {
+			pbAiConfigError(reasoningError.message);
+			document.querySelectorAll('#ai-reasoning-presets .ai-reasoning-preset')[reasoningError.index]?.querySelector(`[data-reasoning-field="${reasoningError.field}"]`)?.focus();
+			return;
+		}
+		const selectedReasoningPresetId = pbAiNormalizeSelectedReasoningPresetId(pbAiConfig.selectedReasoningPresetId, reasoningPresets);
 		const concurrencyInput = document.querySelector('#ai-model-concurrency');
 		if (!/^[1-8]$/.test(concurrencyInput.value)) {
 			pbAiConfigError('本地模型并发须为 1–8 的整数');
@@ -4531,7 +4682,7 @@
 			const previousCapsKey = JSON.stringify(pbAiNormalizeCapabilities(pbAiConfig.capabilities));
 			const previousMcp = pbAiConfig.mcp;
 			const capabilities = pbAiNormalizeCapabilities(pbAiCapabilityDraft);
-			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes, modelConcurrency });
+			const saved = await pbRequest('aiSaveConfig', { baseUrl, apiKey, model, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes, modelConcurrency, reasoningPresets, selectedReasoningPresetId });
 			const savedCapabilities = pbAiNormalizeCapabilities(saved?.capabilities ?? capabilities);
 			const savedMcp = pbAiNormalizeMcpConfig(saved?.mcp ?? {
 				mode: mcp.mode,
@@ -4541,6 +4692,7 @@
 			});
 			const savedSearchRoundLimits = pbAiNormalizeSearchRoundLimits(saved?.searchRoundLimits ?? searchRoundLimits);
 			const savedConversationTimeLimit = pbAiNormalizeConversationTimeLimit(saved?.conversationTimeLimitMinutes ?? conversationTimeLimitMinutes);
+			const savedReasoningPresets = pbAiNormalizeReasoningPresets(saved?.reasoningPresets ?? reasoningPresets);
 			pbAiConfig = {
 				baseUrl: String(saved?.baseUrl || baseUrl || AI_DEFAULT_BASE_URL),
 				model: String(saved?.model || model || AI_DEFAULT_MODEL),
@@ -4551,6 +4703,8 @@
 				searchRoundLimits: savedSearchRoundLimits,
 				conversationTimeLimitMinutes: savedConversationTimeLimit,
 				modelConcurrency: Number(saved?.modelConcurrency) || modelConcurrency,
+				reasoningPresets: savedReasoningPresets,
+				selectedReasoningPresetId: pbAiNormalizeSelectedReasoningPresetId(saved?.selectedReasoningPresetId ?? selectedReasoningPresetId, savedReasoningPresets),
 			};
 			pbAiCapabilityDraft = { ...pbAiConfig.capabilities };
 			if (JSON.stringify(savedCapabilities) !== previousCapsKey || savedMcp.mode !== previousMcp.mode || savedMcp.routingLab !== previousMcp.routingLab)
@@ -7469,7 +7623,7 @@
 			return `${node.title}：${parts}${ground ? `，参考地 ${ground}` : ''}`;
 		});
 		if (phase === 'circuit') {
-			await pbRequest('validateNodeCircuitPlan', { graph, phase, modules, selectedNodeIds: target?.focusIds });
+			await pbRequest('validateNodeCircuitPlan', { graph, phase, modules, selectedNodeIds: target?.focusIds, allowIncomplete: Boolean(auto) });
 			verify();
 		}
 		if (phase === 'circuit' && !framesReady && !auto) {
@@ -7553,7 +7707,7 @@
 		app.inert = true;
 		try {
 			auto?.start('正在放置器件、命名网络并布线…');
-			const result = await pbRequest('applyNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType }, 600000);
+			const result = await pbRequest('applyNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType, allowIncomplete: Boolean(auto) }, 600000);
 			const applied = result?.modules?.filter(m => m.parts?.length && m.circuit?.primitiveIds?.length) || [];
 			if (!applied.length)
 				throw new Error(result?.warnings?.join('\n') || '没有可绑定的器件，请核对原理图。');
@@ -7642,10 +7796,17 @@
 				if (auto) {
 					pbScheduleBindingValidation(200);
 					const issues = (reports || []).flatMap(r => r.issues.map(issue => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckIssueText(issue)}`));
+					const designIssues = [];
+					try {
+						await pbRequest('validateNodeCircuitPlan', { graph: pbGraph(), phase: 'circuit', modules, selectedNodeIds: target?.focusIds });
+					}
+					catch (error) {
+						designIssues.push(`电气设计核对（生成后报告，不撤销已写入电路）：${String(error?.message || error)}`);
+					}
 					const checked = reports?.length === applied.length && reports.every(r => r.status === 'pass' && r.drc.available && !r.drc.errors && !r.drc.warnings);
-					return [ok ? (checked ? '已绘制，检测通过' : '已绘制，检测存在问题或未能验证') : '仅部分写入，未完成', ...lines, ...warnings,
+					return [ok ? (checked && !designIssues.length ? '已绘制，检测通过' : '已绘制，检测存在问题或待核对') : '仅部分写入，未完成', ...lines, ...warnings,
 						...(reports || []).map(r => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckLabel(r.status)}，引脚 ${r.pins.matched}/${r.pins.total}，网络 ${r.nets.matched}/${r.nets.total}`),
-						reports?.length ? pbDrcSummary(reports[0].drc) : status.textContent.split('\n').at(-1), ...issues.slice(0, 12)].join('\n');
+						reports?.length ? pbDrcSummary(reports[0].drc) : status.textContent.split('\n').at(-1), ...issues.slice(0, 12), ...designIssues].join('\n');
 				}
 			}
 			pbScheduleBindingValidation(200);
@@ -8656,6 +8817,9 @@
 		const copy = document.querySelector('#ai-copy-conversation-button');
 		if (copy)
 			copy.disabled = pbAiBusy || !pbAiConversation.length;
+		const reasoningSelect = document.querySelector('#ai-reasoning-preset-select');
+		if (reasoningSelect)
+			reasoningSelect.disabled = pbAiBusy || pbAiReasoningSelectionSaving;
 		document.querySelectorAll('#chat-messages .user-message-edit').forEach((button) => {
 			button.disabled = pbAiBusy;
 		});
@@ -8678,6 +8842,34 @@
 			});
 		});
 		pbAiSyncStopUi();
+	}
+
+	async function pbAiSaveReasoningSelection(id) {
+		if (pbAiBusy || pbAiReasoningSelectionSaving)
+			return;
+		const presets = pbAiNormalizeReasoningPresets(pbAiConfig.reasoningPresets);
+		if (!presets.some(preset => preset.id === id)) {
+			pbAiRenderReasoningSelect();
+			return;
+		}
+		const previousId = pbAiNormalizeSelectedReasoningPresetId(pbAiConfig.selectedReasoningPresetId, presets);
+		pbAiReasoningSelectionSaving = true;
+		pbAiConfig.selectedReasoningPresetId = id;
+		pbAiRenderReasoningSelect();
+		try {
+			const saved = await pbRequest('aiSaveConfig', { reasoningPresets: presets, selectedReasoningPresetId: id });
+			const savedPresets = pbAiNormalizeReasoningPresets(saved?.reasoningPresets ?? presets);
+			pbAiConfig.reasoningPresets = savedPresets;
+			pbAiConfig.selectedReasoningPresetId = pbAiNormalizeSelectedReasoningPresetId(saved?.selectedReasoningPresetId ?? id, savedPresets);
+		}
+		catch (error) {
+			pbAiConfig.selectedReasoningPresetId = previousId;
+			notify(`思考档位保存失败：${String(error?.message || error)}`);
+		}
+		finally {
+			pbAiReasoningSelectionSaving = false;
+			pbAiRenderReasoningSelect();
+		}
 	}
 
 	function pbAiCurrentUserDisplayName() {
@@ -9973,7 +10165,7 @@
 			return `**执行与检测结果 · ${pbAiSchematicTargetLabel(target)}**\n\n${report}\n\n${displayText ? `**设计说明（执行前）**\n\n${displayText}` : ''}`.trim();
 		}
 		catch (error) {
-			return `${started ? '自动任务未完整完成，请先核对图页，勿直接重复执行' : '自动预检未通过，未写入'}：${String(error.message || error)}`;
+			return `${started ? '自动任务未完整完成，请先核对图页，勿直接重复执行' : '未开始写入（结构或真实器件检查未通过）'}：${String(error.message || error)}`;
 		}
 		finally {
 			pbBusy = false;
@@ -10057,6 +10249,7 @@
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
 				mode: contextType === 'agentFlow' || contextType === 'fullAccess' ? 'agent' : 'assistant',
+				selectedReasoningPresetId: pbAiConfig.selectedReasoningPresetId,
 				requestId: generation.requestId,
 			}, pbAiChatRequestTimeoutMs());
 			generation.requestStarted = false;
@@ -10286,6 +10479,24 @@
 	document.querySelector('#ai-config-cancel')?.addEventListener('click', pbCloseAiConfigModal);
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
 	document.querySelector('#ai-config-form')?.addEventListener('change', pbHandleAiConfigChange);
+	document.querySelector('#ai-reasoning-add')?.addEventListener('click', () => {
+		if (pbAiReasoningPresetDraft.length >= AI_REASONING_PRESET_LIMIT)
+			return;
+		const id = pbAiNewReasoningPresetId();
+		pbAiReasoningPresetDraft.push({ id, label: `档位 ${pbAiReasoningPresetDraft.length + 1}`, value: id });
+		pbAiRenderReasoningPresetDraft();
+		document.querySelector(`#ai-reasoning-presets [data-reasoning-preset-id="${id}"] [data-reasoning-field="label"]`)?.focus();
+	});
+	document.querySelector('#ai-reasoning-presets')?.addEventListener('click', (event) => {
+		const button = event.target.closest?.('[data-reasoning-delete]');
+		if (!button || pbAiReasoningPresetDraft.length <= 1)
+			return;
+		pbAiReasoningPresetDraft = pbAiReasoningPresetDraft.filter(preset => preset.id !== button.dataset.reasoningDelete);
+		pbAiRenderReasoningPresetDraft();
+	});
+	document.querySelector('#ai-reasoning-presets')?.addEventListener('input', () => {
+		pbAiReasoningPresetDraft = pbAiCollectReasoningPresetDraft();
+	});
 	document.querySelector('#ai-mcp-test').addEventListener('click', pbAiTestMcpConnection);
 	document.querySelector('#ai-mcp-details').addEventListener('input', pbAiResetMcpTest);
 	document.querySelector('#ai-skill-file')?.addEventListener('change', (event) => void pbHandleAiSkillImport(event));
@@ -10319,6 +10530,7 @@
 		void pbAiHandleHistoryAction(button.dataset.aiHistoryAction, button.dataset.aiHistoryId);
 	});
 	document.querySelector('#ai-copy-conversation-button')?.addEventListener('click', () => void pbAiCopyConversationMarkdown());
+	document.querySelector('#ai-reasoning-preset-select')?.addEventListener('change', (event) => void pbAiSaveReasoningSelection(String(event.target?.value || '')));
 	document.querySelector('#ai-stop-generation')?.addEventListener('click', () => void pbAiStopGeneration());
 	document.querySelector('#ai-edit-cancel')?.addEventListener('click', () => pbAiCancelEditing());
 	document.querySelector('#chat-messages')?.addEventListener('click', (event) => {

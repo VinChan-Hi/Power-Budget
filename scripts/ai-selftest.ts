@@ -77,6 +77,8 @@ assert(!('apiKey' in initial), 'public config must not expose apiKey');
 assert(initial.searchRoundLimits.deviceSearch === 15 && initial.searchRoundLimits.webAccess === 15,
 	'search round limits should default to 15 per search category');
 assert(initial.conversationTimeLimitMinutes === 30, 'conversation time limit should default to 30 minutes');
+assert(JSON.stringify(initial.reasoningPresets.map(item => [item.label, item.value])) === JSON.stringify([['Max', 'max'], ['High', 'high'], ['Medium', 'medium']]), 'default reasoning presets should be Max/High/Medium');
+assert(initial.selectedReasoningPresetId === 'max', 'default reasoning preset should be Max');
 
 const saved = await saveAiConfig({ baseUrl: 'https://example.test/v1/', apiKey: 'sk-test', model: 'model-a' });
 assert(saved.configured && saved.hasApiKey, 'saved config should be configured');
@@ -87,6 +89,19 @@ assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'api key sho
 const updated = await saveAiConfig({ baseUrl: 'https://example.test/v1', apiKey: '', model: 'model-b' });
 assert(updated.model === 'model-b' && updated.hasApiKey, 'blank key should preserve the stored key');
 assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'stored key should remain');
+const reasoningSaved = await saveAiConfig({
+	reasoningPresets: [{ id: 'max', label: '极限', value: 'max' }, { id: 'balanced', label: '均衡', value: 'medium' }],
+	selectedReasoningPresetId: 'balanced',
+});
+assert(reasoningSaved.reasoningPresets[0].label === '极限' && reasoningSaved.selectedReasoningPresetId === 'balanced');
+let duplicateReasoningError = '';
+try {
+	await saveAiConfig({ reasoningPresets: [{ id: 'a', label: 'A', value: 'x' }, { id: 'b', label: 'B', value: 'x' }] });
+}
+catch (error) {
+	duplicateReasoningError = String((error as Error)?.message || error);
+}
+assert(duplicateReasoningError.includes('重复'), 'duplicate reasoning API values must be rejected');
 
 assert(getAiUserProfile().displayName === '测试昵称', 'profile should prefer the nickname');
 environmentUser = { nickname: '   ', username: 'login-user' };
@@ -115,6 +130,7 @@ assert(req.method === 'POST', 'request should use POST');
 assert(req.options.headers.Authorization === 'Bearer sk-test', 'authorization header should use stored key');
 const body = JSON.parse(req.data);
 assert(body.model === 'model-b', 'model should be sent');
+assert(body.reasoning_effort === 'medium', 'selected reasoning effort should be sent');
 assert(body.messages[0].role === 'system' && body.messages[0].content.includes('当前上下文'), 'system context should be included');
 assert(body.messages[0].content.includes('referenceCases'), 'system prompt should mention built-in reference cases');
 assert(body.messages[0].content.includes('powerbudget-tool-call') && body.messages[0].content.includes('searchDevices')
@@ -122,6 +138,10 @@ assert(body.messages[0].content.includes('powerbudget-tool-call') && body.messag
 	'system prompt should include component and web search tool protocol');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
 assert(!body.messages[0].content.includes('power-budget-flow-proposal'), 'normal chat should not include the agent drawing prompt');
+
+requests.length = 0;
+await chatWithAi({ reasoningPresetId: 'max', messages: [{ role: 'user', content: '指定档位' }], context });
+assert(JSON.parse(requests.at(-1)!.data).reasoning_effort === 'max', 'per-chat reasoning selection should override stored selection');
 
 requests.length = 0;
 await chatWithAi({

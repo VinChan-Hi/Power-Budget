@@ -197,39 +197,39 @@ finally {
 
 // 容量是整个插件的，不随所选工程、型号、供应商改变；写失败回退到会话也占一个名额。
 const tiny = { ...input, base64: Buffer.from('%PDF-1.7\n%%EOF').toString('base64'), pages: ['测试'] };
-const keys = Array.from({ length: 11 }, (_, i) => ({ projectId: `project.${i % 3}`, model: `TPS.${Math.floor(i / 3)}-%5D`, supplierId: `C${i}` }));
-const permanent = await Promise.all(keys.slice(0, 9).map(k => saveDatasheet(k, tiny)));
+const keys = Array.from({ length: 36 }, (_, i) => ({ projectId: `project.${i % 6}`, model: `TPS.${Math.floor(i / 6)}-%5D`, supplierId: `C${i}` }));
+const permanent = await Promise.all(keys.slice(0, 34).map(k => saveDatasheet(k, tiny)));
 assert.ok(permanent.every(entry => !entry.temporary));
 store.set('powerBudget.datasheets.v1.%5B%22orphan%22%5D.fake.pdf.version.0', '不计孤立分块');
 store.set('powerBudget.otherFeature', JSON.stringify(new Array(100).fill({})));
 writesBeforeFailure = 0;
-const tenth = await saveDatasheet(keys[9], tiny);
-assert.equal(tenth.temporary, true);
+const thirtyFifth = await saveDatasheet(keys[34], tiny);
+assert.equal(thirtyFifth.temporary, true);
 writesBeforeFailure = Infinity;
 const mixedSnapshot = new Map(store);
-const limit = /最多保存 10 本手册.*手动删除/;
-await assert.rejects(saveDatasheet(keys[10], tiny), limit);
+const limit = /最多保存 35 本手册.*手动删除/;
+await assert.rejects(saveDatasheet(keys[35], tiny), limit);
 assert.deepEqual(store, mixedSnapshot, '满额不写入或驱逐任何旧手册');
-await deleteDatasheet(keys[9], tenth.id);
-const concurrent = await Promise.allSettled(keys.slice(9).map(k => saveDatasheet(k, tiny)));
+await deleteDatasheet(keys[34], thirtyFifth.id);
+const concurrent = await Promise.allSettled(keys.slice(34).map(k => saveDatasheet(k, tiny)));
 assert.equal(concurrent[0].status, 'fulfilled');
 assert.equal(concurrent[1].status, 'rejected');
 if (concurrent[1].status === 'rejected')
 	assert.match(String(concurrent[1].reason), limit);
-assert.equal((await listDatasheets(keys[10])).length, 0);
+assert.equal((await listDatasheets(keys[35])).length, 0);
 await setDatasheetAccess(keys[0], permanent[0].id, true);
 await saveDatasheet(keys[0], { ...tiny, id: permanent[0].id });
 await saveDatasheetFigure(keys[0], permanent[0].id, 1, '满额时可继续读图');
 await deleteDatasheet(keys[0], permanent[0].id);
-assert.equal((await saveDatasheet(keys[10], tiny)).temporary, undefined, '手动删除持久手册后可重新新增');
+assert.equal((await saveDatasheet(keys[35], tiny)).temporary, undefined, '手动删除持久手册后可重新新增');
 store.clear();
 
-// 模拟旧版本在同一器件下已经保存 12 本，不迁移或驱逐；必须手动降到 9 本才能新增。
+// 模拟旧版本在同一器件下已经保存 37 本，不迁移或驱逐；必须手动降到 34 本才能新增。
 const seed = await saveDatasheet(key, tiny);
 const legacyKey = [...store.keys()].find(k => k.endsWith('%5D'))!;
 const initialChunkKeys = [...store.keys()].filter(k => k.startsWith(`${legacyKey}.${seed.id}.`));
 const legacy = JSON.parse(store.get(legacyKey)!);
-for (let i = 1; i <= 11; i++) {
+for (let i = 1; i <= 36; i++) {
 	const legacyId = `legacy-${i}`;
 	legacy.push({ ...legacy[0], meta: { ...legacy[0].meta, id: legacyId } });
 	for (const k of initialChunkKeys)
@@ -237,23 +237,23 @@ for (let i = 1; i <= 11; i++) {
 }
 store.set(legacyKey, JSON.stringify(legacy));
 const legacySnapshot = new Map(store);
-assert.equal((await listDatasheets(key)).length, 12);
-assert.equal(await getDatasheetPdf(key, 'legacy-11'), tiny.base64);
-await assert.rejects(saveDatasheet(keys[10], tiny), limit);
+assert.equal((await listDatasheets(key)).length, 37);
+assert.equal(await getDatasheetPdf(key, 'legacy-36'), tiny.base64);
+await assert.rejects(saveDatasheet(keys[35], tiny), limit);
 assert.deepEqual(store, legacySnapshot);
-await setDatasheetAccess(key, 'legacy-11', true);
+await setDatasheetAccess(key, 'legacy-36', true);
 await deleteDatasheet(key, 'legacy-1');
 await deleteDatasheet(key, 'legacy-2');
-await assert.rejects(saveDatasheet(keys[10], tiny), limit);
+await assert.rejects(saveDatasheet(keys[35], tiny), limit);
 await deleteDatasheet(key, 'legacy-3');
-assert.equal((await saveDatasheet(keys[10], tiny)).temporary, undefined);
-assert.equal((await listDatasheets(key)).length, 9);
+assert.equal((await saveDatasheet(keys[35], tiny)).temporary, undefined);
+assert.equal((await listDatasheets(key)).length, 34);
 
 // 无法枚举时不推定没有别的工程资料；仍保留旧宿主的准确目录读、改、删操作。
 const unchecked = /无法核对插件的手册总数/;
 (globalThis as any).eda.sys_Storage = { ...storage, getExtensionAllUserConfigs: undefined };
 await assert.rejects(saveDatasheet(keys[0], tiny), unchecked);
-assert.equal((await listDatasheets(key)).length, 9);
+assert.equal((await listDatasheets(key)).length, 34);
 await setDatasheetAccess(key, seed.id, true);
 await deleteDatasheet(key, 'legacy-4');
 (globalThis as any).eda.sys_Storage = { ...storage, getExtensionAllUserConfigs: () => { throw new Error('offline'); } };
@@ -273,57 +273,55 @@ store.set(legacyKey, legacyRaw);
 // 只有显式开启自动缓存的新条目可以淘汰；容量满时保护旧版和人工导入，即使它们更早。
 store.clear();
 const automatic = { ...tiny, autoCache: true };
-const manualDocs = await Promise.all(keys.slice(0, 10).map(k => saveDatasheet(k, tiny)));
+const manualDocs = await Promise.all(keys.slice(0, 35).map(k => saveDatasheet(k, tiny)));
 const manualSnapshot = new Map(store);
-await assert.rejects(saveDatasheet(keys[10], automatic), limit);
+await assert.rejects(saveDatasheet(keys[35], automatic), limit);
 assert.deepEqual(store, manualSnapshot);
 assert.ok(manualDocs.every(meta => meta.cachedAt === undefined));
 store.clear();
 
-// 模拟同一毫秒批量导入，最旧持久化缓存（含另一个工程）在成功导入后淘汰；授权与读图不会改变 FIFO。
+// 模拟同一毫秒批量导入 35 份自动缓存，最旧持久化缓存（含另一个工程）在成功导入后淘汰；授权与读图不会改变 FIFO。
 try {
 	Date.now = () => 1700000000000;
-	const manual = await saveDatasheet(keys[0], tiny);
-	const cached = await Promise.all(keys.slice(1, 10).map(k => saveDatasheet(k, automatic)));
+	const cached = await Promise.all(keys.slice(0, 35).map(k => saveDatasheet(k, automatic)));
 	assert.ok(cached.every((meta, i) => meta.cachedAt && (!i || meta.cachedAt > cached[i - 1].cachedAt!)));
 	const oldest = cached[0];
-	await setDatasheetAccess(keys[1], oldest.id, true);
-	const refreshed = await saveDatasheetFigure(keys[1], oldest.id, 1, '不延长缓存寿命');
+	await setDatasheetAccess(keys[0], oldest.id, true);
+	const refreshed = await saveDatasheetFigure(keys[0], oldest.id, 1, '不延长缓存寿命');
 	assert.equal(refreshed.cachedAt, oldest.cachedAt);
 	const fullSnapshot = new Map(store);
-	await assert.rejects(saveDatasheet(keys[10], { ...automatic, base64: 'QUJDRA==' }), /PDF/);
+	await assert.rejects(saveDatasheet(keys[35], { ...automatic, base64: 'QUJDRA==' }), /PDF/);
 	assert.deepEqual(store, fullSnapshot);
-	await assert.rejects(saveDatasheet(keys[10], automatic, async () => { throw new Error('工程已切换'); }), /工程已切换/);
+	await assert.rejects(saveDatasheet(keys[35], automatic, async () => { throw new Error('工程已切换'); }), /工程已切换/);
 	assert.deepEqual(store, fullSnapshot, '排到队首后核对失败时不写入或淘汰');
 
 	const oldChunk = [...store.keys()].find(k => k.includes(`${oldest.id}.pdf.`))!;
 	blockedDirectory = oldChunk.slice(0, oldChunk.indexOf(`.${oldest.id}.pdf.`));
-	await assert.rejects(saveDatasheet(keys[10], automatic), /本次未保存新手册/);
+	await assert.rejects(saveDatasheet(keys[35], automatic), /本次未保存新手册/);
 	assert.deepEqual(store, fullSnapshot, '跨目录淘汰失败时恢复新目录及分块');
 	await assert.rejects(saveDatasheet(keys[3], automatic), /本次未保存新手册/);
 	assert.deepEqual(store, fullSnapshot, '目标目录已有手册时也恢复原目录');
 	writesBeforeFailure = 1;
-	await assert.rejects(saveDatasheet(keys[10], automatic), /本次未保存新手册/);
+	await assert.rejects(saveDatasheet(keys[35], automatic), /本次未保存新手册/);
 	assert.deepEqual(store, fullSnapshot, '落盘失败且无法安全淘汰旧资料时不新增会话缓存');
-	assert.equal((await listDatasheets(keys[10])).length, 0);
+	assert.equal((await listDatasheets(keys[35])).length, 0);
 	writesBeforeFailure = Infinity;
 	blockedDirectory = undefined;
 
-	const imported = await saveDatasheet(keys[10], automatic);
-	assert.deepEqual(imported.evicted, { ...keys[1], id: oldest.id, title: oldest.title });
-	assert.deepEqual(await listDatasheets(keys[1]), []);
-	assert.equal((await listDatasheets(keys[10]))[0].evicted, undefined, '淘汰状态不是持久化元数据');
-	assert.equal(await getDatasheetPdf(keys[0], manual.id), tiny.base64);
+	const imported = await saveDatasheet(keys[35], automatic);
+	assert.deepEqual(imported.evicted, { ...keys[0], id: oldest.id, title: oldest.title });
+	assert.deepEqual(await listDatasheets(keys[0]), []);
+	assert.equal((await listDatasheets(keys[35]))[0].evicted, undefined, '淘汰状态不是持久化元数据');
 	assert.ok(![...store.keys()].some(k => k.includes(`.${oldest.id}.`)));
 
 	// 同一目录用一次目录切换完成新增和淘汰；人工替换自动缓存后不再自动淘汰。
-	const fromSameDirectory = await saveDatasheet(keys[2], automatic);
+	const fromSameDirectory = await saveDatasheet(keys[1], automatic);
 	assert.equal(fromSameDirectory.evicted?.id, cached[1].id);
-	assert.deepEqual((await listDatasheets(keys[2])).map(meta => meta.id), [fromSameDirectory.id]);
-	const pinned = await saveDatasheet(keys[3], { ...automatic, id: cached[2].id });
+	assert.deepEqual((await listDatasheets(keys[1])).map(meta => meta.id), [fromSameDirectory.id]);
+	const pinned = await saveDatasheet(keys[2], { ...automatic, id: cached[2].id });
 	assert.equal(pinned.cachedAt, undefined);
-	assert.equal((await saveDatasheet(keys[10], automatic)).evicted?.id, cached[3].id);
-	assert.equal((await listDatasheets(keys[3]))[0].id, pinned.id);
+	assert.equal((await saveDatasheet(keys[35], automatic)).evicted?.id, cached[3].id);
+	assert.equal((await listDatasheets(keys[2]))[0].id, pinned.id);
 }
 finally {
 	Date.now = originalNow;
@@ -337,28 +335,28 @@ writesBeforeFailure = 0;
 const temporaryOldest = await saveDatasheet(keys[0], automatic);
 assert.equal(temporaryOldest.temporary, true);
 writesBeforeFailure = Infinity;
-await Promise.all(keys.slice(1, 10).map(k => saveDatasheet(k, automatic)));
+await Promise.all(keys.slice(1, 35).map(k => saveDatasheet(k, automatic)));
 const temporarySnapshot = new Map(store);
 writesBeforeFailure = 1;
-const temporaryReplacement = await saveDatasheet(keys[10], automatic);
+const temporaryReplacement = await saveDatasheet(keys[35], automatic);
 assert.equal(temporaryReplacement.temporary, true);
 assert.equal(temporaryReplacement.evicted?.id, temporaryOldest.id);
 assert.deepEqual(store, temporarySnapshot);
 assert.deepEqual(await listDatasheets(keys[0]), []);
-assert.equal(await getDatasheetPdf(keys[10], temporaryReplacement.id), tiny.base64);
-await deleteDatasheet(keys[10], temporaryReplacement.id);
+assert.equal(await getDatasheetPdf(keys[35], temporaryReplacement.id), tiny.base64);
+await deleteDatasheet(keys[35], temporaryReplacement.id);
 writesBeforeFailure = Infinity;
 
 // 回退仍是成功导入：先确认会话缓存可容纳，再淘汰最早的持久化文档。
 await saveDatasheet(keys[0], automatic);
 const persistedOldest = (await listDatasheets(keys[1]))[0];
 writesBeforeFailure = 0;
-const fellBack = await saveDatasheet(keys[10], automatic);
+const fellBack = await saveDatasheet(keys[35], automatic);
 assert.equal(fellBack.temporary, true);
 assert.equal(fellBack.evicted?.id, persistedOldest.id);
 assert.deepEqual(await listDatasheets(keys[1]), []);
 assert.ok(![...store.keys()].some(k => k.includes(`.${persistedOldest.id}.`)));
-await deleteDatasheet(keys[10], fellBack.id);
+await deleteDatasheet(keys[35], fellBack.id);
 writesBeforeFailure = Infinity;
 
 // 缓存标记损坏时，拒绝猜测该淘汰谁。
@@ -368,9 +366,9 @@ const corruptCache = JSON.parse(cacheRaw);
 corruptCache[0].meta.cachedAt = 'not an ISO date';
 store.set(cacheDir, JSON.stringify(corruptCache));
 const corruptSnapshot = new Map(store);
-await assert.rejects(saveDatasheet(keys[10], automatic), unchecked);
+await assert.rejects(saveDatasheet(keys[35], automatic), unchecked);
 assert.deepEqual(store, corruptSnapshot);
 
 delete (globalThis as any).eda;
 await assert.rejects(saveDatasheet(key, tiny), unchecked);
-console.log('datasheets-selftest OK: exact scope, AI consent, isolated evidence, chunk lifecycle, rollback, shared 10-document capacity, legacy preservation, safe storage fallback, global auto-cache FIFO');
+console.log('datasheets-selftest OK: exact scope, AI consent, isolated evidence, chunk lifecycle, rollback, shared 35-document capacity, legacy preservation, safe storage fallback, global auto-cache FIFO');

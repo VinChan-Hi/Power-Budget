@@ -56,8 +56,13 @@ function checkPortIssues(issues: string[]) {
 		throw new Error(issues.join('；'));
 }
 
-/** Validate against the live graph, not ports invented by a model or an old conversation. */
-export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], phase: 'cores' | 'circuit', selectedNodeIds?: string[]) {
+/**
+ * Validate against the live graph, not ports invented by a model or an old conversation.
+ * allowIncomplete is reserved for automatic drafting: it accepts a structurally safe plan
+ * whose electrical completeness will be checked on the generated schematic and reported.
+ */
+export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], phase: 'cores' | 'circuit', selectedNodeIds?: string[], options: { allowIncomplete?: boolean } = {}) {
+	const draft = options.allowIncomplete === true && phase === 'circuit';
 	if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges) || !Array.isArray(plans) || !plans.length || plans.length > 40)
 		throw new Error('需要有效流程图和 1–40 个节点模块');
 	const ids = plans.map(m => m.nodeId);
@@ -66,7 +71,8 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 	if (new Set(ids).size !== plans.length || new Set(graph.nodes.map(n => n.id)).size !== graph.nodes.length)
 		throw new Error('请将同一节点的器件合并成一个模块，节点 ID 不得重复');
 	const ir = buildPowerTreeIR(graph, ids);
-	checkPortIssues(ir.portIssues);
+	if (!draft)
+		checkPortIssues(ir.portIssues);
 	const returnNets = new Set(ir.nodes.map(n => n.binding?.returnNet?.trim().toUpperCase()).filter(Boolean));
 	const plansByNode = new Map(plans.map(m => [m.nodeId, m]));
 	const signalNames = new Map<string, Set<string>>();
@@ -97,21 +103,21 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 			throw new Error(`${task.node.title}：方案主件与已选核心器件不符，请重新核对选型`);
 		}
 		const { inputs, outputs, signals, ground, inputReturn } = task.ports;
-		if (signals.some(s => !s.netPrefix))
+		if (!draft && signals.some(s => !s.netPrefix))
 			throw new Error(`${task.node.title}：存在无法区分的信号接口`);
 		const signalPrefixes = signals.map(s => `${s.netPrefix}_`).filter(prefix => prefix.length > 1);
 		const rails = [...inputs, ...outputs];
-		if (rails.some(port => !port.net))
+		if (!draft && rails.some(port => !port.net))
 			throw new Error(`${task.node.title}：电源接口未决，请先核对多路输入、地与网络冲突，禁止直接并联`);
-		const power = new Set(rails.map(port => port.net!));
+		const power = new Set(rails.map(port => port.net).filter((net): net is string => Boolean(net)));
 		if (!inputs.length && binding?.vin && task.node.role !== 'positive')
 			power.add(binding.vin.trim().toUpperCase());
 		const outputName = binding?.vout || (task.node.role === 'positive' ? binding?.vin : undefined);
 		if (!outputs.length && outputName)
 			power.add(outputName.trim().toUpperCase());
-		if ([...power].some(n => /^(?:PB_SIG_|PBLOCAL_)|^(?:GND|AGND|DGND|PGND|VSS|0V)$/.test(n) || ir.nodes.some(node => node.ground.net === n)))
+		if (!draft && [...power].some(n => /^(?:PB_SIG_|PBLOCAL_)|^(?:GND|AGND|DGND|PGND|VSS|0V)$/.test(n) || ir.nodes.some(node => node.ground.net === n)))
 			throw new Error(`${task.node.title}：电源轨与信号、局部网络或参考地重名`);
-		if (task.node.role !== 'positive' && !inputs.length && !task.node.binding?.vin)
+		if (!draft && task.node.role !== 'positive' && !inputs.length && !task.node.binding?.vin)
 			throw new Error(`${task.node.title}：请先明确供电来源`);
 		const used = new Set<string>();
 		const pins = new Set<string>();
@@ -124,6 +130,12 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 				if (typeof pin !== 'string' || !/^[\w-]+\.[A-Z0-9]+$/i.test(pin) || !partIds.has(pin.split('.')[0]) || pins.has(pin))
 					throw new Error(`${task.node.title}：引脚 ${pin} 不属于方案器件、格式错误或重复分配`);
 				pins.add(pin);
+			}
+			if (!net.kind || !['power', 'ground', 'return', 'signal', 'local'].includes(net.kind))
+				throw new Error(`${task.node.title}：${name} 需要正确的网络类型`);
+			if (draft) {
+				used.add(name);
+				continue;
 			}
 			if (net.kind === 'power' && !power.has(name))
 				throw new Error(`${task.node.title}：电源 ${name} 与电源树不一致`);
@@ -139,12 +151,13 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 				nodes.add(m.nodeId);
 				signalNames.set(name, nodes);
 			}
-			if (!net.kind || !['power', 'ground', 'return', 'signal', 'local'].includes(net.kind)
-				|| (net.kind === 'local' && (power.has(name) || name === ground.net || returnNets.has(name) || name.startsWith('PB_SIG_') || signalPrefixes.some(prefix => name.startsWith(prefix))))) {
+			if (net.kind === 'local' && (power.has(name) || name === ground.net || returnNets.has(name) || name.startsWith('PB_SIG_') || signalPrefixes.some(prefix => name.startsWith(prefix)))) {
 				throw new Error(`${task.node.title}：${name} 需要正确的网络类型`);
 			}
 			used.add(name);
 		}
+		if (draft)
+			continue;
 		const missing = missingPositivePorts([...power].map(net => ({ net, label: outputs.some(p => p.net === net) ? '电源输出' : '电源' })), m.nets);
 		if (missing.length)
 			throw new Error(`${task.node.title}：${missing.join('；')}。不要用局部网代替端口或旁路保护/滤波器件`);
@@ -181,6 +194,6 @@ export function validateDesignPlan(graph: FlowGraph, plans: NodeCircuitPlan[], p
 			signalErrors.push(`信号接口 ${s.from} → ${s.to} 缺少具体线网或两端命名不一致（要求 kind:"signal"、名称严格为 ${prefix}<线名>，如 ${prefix}ENABLE；${describe(s.from, from)}；${describe(s.to, to)}）。若对端本轮未纳入方案，也必须为本端补上该接口的 signal 线网；若两端都在本方案中，两端必须使用完全相同的线名。不要用 local/power/ground 代替信号网。`);
 		}
 	}
-	if (signalErrors.length)
+	if (!draft && signalErrors.length)
 		throw new Error(signalErrors.join('\n'));
 }

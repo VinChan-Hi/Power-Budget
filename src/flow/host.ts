@@ -598,7 +598,7 @@ async function invokeNative(method: string, params?: Record<string, any>): Promi
 		case 'validateNodeCircuitPlan': {
 			if (params?.phase !== 'circuit')
 				throw new Error('仅支持补绘方案预检');
-			validateDesignPlan(params.graph, params.modules, 'circuit', params.selectedNodeIds);
+			validateDesignPlan(params.graph, params.modules, 'circuit', params.selectedNodeIds, { allowIncomplete: params.allowIncomplete === true });
 			return true;
 		}
 
@@ -613,9 +613,9 @@ async function invokeNative(method: string, params?: Record<string, any>): Promi
 			if (!target || current.projectId !== target.projectId || current.schematicUuid !== target.schematicUuid || current.pageUuid !== target.pageUuid)
 				throw new Error('当前工程或图页与确认目标不一致，请重新确认');
 			try {
-				validateDesignPlan(params.graph, params.modules, params.phase, params.selectedNodeIds);
+				validateDesignPlan(params.graph, params.modules, params.phase, params.selectedNodeIds, { allowIncomplete: params.allowIncomplete === true });
 				await verifyPlanSources(current.projectId, params.modules);
-				return await applyNodeCircuits(params.graph, params.modules, current, params.phase);
+				return await applyNodeCircuits(params.graph, params.modules, current, params.phase, { allowIncomplete: params.allowIncomplete === true });
 			}
 			catch (error) {
 				if (Array.isArray(params.modules) && params.graph?.nodes && params.modules.length <= 40) {

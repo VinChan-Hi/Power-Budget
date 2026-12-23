@@ -84,7 +84,7 @@ const MAX_FIGURES = 2 * MIB;
 const CHUNK = 128 * 1024;
 const MAX_STORED = 48 * MIB;
 const MAX_SESSION = 64 * MIB;
-const MAX_DOCS = 10;
+const MAX_DOCS = 35;
 const PREFIX = 'powerBudget.datasheets.v1.';
 const CORRUPT = '资料缓存不完整或已损坏，请重新导入';
 const DENIED = '资料不存在或不属于当前工程和器件';
@@ -178,7 +178,7 @@ function validCacheDate(value: unknown): value is string {
 function readDirectory(raw: unknown, key: DatasheetKey): Entry[] {
 	try {
 		const entries: Entry[] = JSON.parse(String(raw));
-		// 容量只限制新增。升级前同一个器件就可能保存了 11～12 本，仍需正常读、改和删。
+		// 容量只限制新增。升级前同一个器件就可能保存了 36～37 本，仍需正常读、改和删。
 		if (!Array.isArray(entries) || new Set(entries.map(e => e.meta.id)).size !== entries.length)
 			throw new Error(CORRUPT);
 		for (const entry of entries) {

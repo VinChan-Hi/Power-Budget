@@ -734,7 +734,7 @@ function traces(job: Job, page: Page): Trace[] {
 	return result;
 }
 
-async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: SchematicContext, phase: 'cores' | 'circuit', page: Page, preview = false) {
+async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: SchematicContext, phase: 'cores' | 'circuit', page: Page, preview = false, allowIncomplete = false) {
 	const jobs: Job[] = [];
 	const devices = new Map<string, DeviceSummary>();
 	const localNames = new Set<string>();
@@ -803,8 +803,9 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			check(old.primitiveIds.every(id => parts.some(p => p.primitiveId === id)), `${node.title} 方案未复用手动绑定的全部器件，未写入`);
 		const nets = normalizeNets(plan, ctx, shortNames);
 		check(preview || phase === 'circuit' ? nets.length > 0 : nets.length === 0, `${node.title} 网络与请求阶段不符`);
-		checkConnector(node, parts.find(p => p.role === 'primary')!, nets);
-		if (preview || phase === 'circuit')
+		if (!allowIncomplete)
+			checkConnector(node, parts.find(p => p.role === 'primary')!, nets);
+		if (!allowIncomplete && (preview || phase === 'circuit'))
 			checkReturn(node, nets);
 		for (const net of nets.filter(n => n.kind === 'local')) {
 			check(!localNames.has(net.name) && !page.wires.some(w => w.net === net.name && !old?.primitiveIds.includes(w.id)), `${net.name} 与已有局部网冲突`);
@@ -974,7 +975,7 @@ export async function preflightNodeCircuits(graph: FlowGraph, modules: NodeCircu
 }
 
 /** 所有模块共用一次预检。写入阶段绝不删除或移动已有图元；失败时返回精确到端点的成功清单。 */
-export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit') {
+export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit', options: { allowIncomplete?: boolean } = {}) {
 	check(!running, '已有节点电路正在写入');
 	check(modules?.length && (phase === 'cores' || phase === 'circuit'), '空方案或无效阶段');
 	running = true;
@@ -985,7 +986,7 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 		await assertTarget(context);
 		await consistent();
 		const page = await inspectPage();
-		const jobs = await prepare(graph, modules, context, phase, page);
+		const jobs = await prepare(graph, modules, context, phase, page, false, options.allowIncomplete === true);
 		await assertTarget(context);
 		const warnings: string[] = [];
 		const results: Result[] = [];

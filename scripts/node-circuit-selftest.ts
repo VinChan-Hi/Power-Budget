@@ -421,6 +421,17 @@ const beforeExplicit = parts.length;
 await assert.rejects(applyNodeCircuits(emptyDac, [dacPlan], context, 'cores'), /别的工程或图页/, 'explicit binding to another sheet stays protected');
 assert.equal(parts.length, beforeExplicit);
 (globalThis as any).eda.sch_PrimitiveComponent.getAll = baseGetAll;
+(globalThis as any).eda.lib_Device.search = originalSearch;
+
+// 自动起草遇到输入回流未确认时仍先写入；checkReturn 的严格拒绝在自动模式交给写后报告。
+parts.length = wires.length = frames.length = labels.length = 0;
+const returnGraph: FlowGraph = { nodes: [{ id: 'reg', title: '独立回流模块', role: 'process', x: 0, y: 0, binding: { gndNet: 'GND', returnNet: 'RET' } }], edges: [] };
+const returnPlan: NodeCircuitPlan = { nodeId: 'reg', parts: [{ ...primary }], nets: [{ name: 'VIN', kind: 'power', pins: ['core.1'] }, { name: 'GND', kind: 'ground', pins: ['core.2'] }] };
+const returnCounts = [parts.length, wires.length, frames.length];
+await assert.rejects(applyNodeCircuits(returnGraph, [returnPlan], context, 'circuit'), /独立回流/);
+assert.deepEqual([parts.length, wires.length, frames.length], returnCounts, 'strict mode remains pre-write');
+const incompleteResult = (await applyNodeCircuits(returnGraph, [returnPlan], context, 'circuit', { allowIncomplete: true })).modules[0];
+assert(incompleteResult.complete, 'automatic draft with missing return must be generated then reported');
 
 const geometry = { minX: -100, maxX: 100, minY: -100, maxY: 100 };
 const bad = reviewDrawing({ frame: geometry, sheet: geometry, reused: 0, parts: [{ id: 'a', box: body }, { id: 'b', box: body }],

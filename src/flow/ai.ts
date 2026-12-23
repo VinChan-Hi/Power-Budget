@@ -64,6 +64,19 @@ const AI_DEFAULT_SEARCH_ROUNDS = 15;
 const AI_SEARCH_ROUND_MAX = 999;
 const AI_DEFAULT_CONVERSATION_MINUTES = 30;
 const AI_CONVERSATION_MINUTES_MAX = 1440;
+const AI_REASONING_PRESETS_MAX = 10;
+
+export interface AiReasoningPreset {
+	id: string;
+	label: string;
+	value: string;
+}
+
+const DEFAULT_REASONING_PRESETS: AiReasoningPreset[] = [
+	{ id: 'max', label: 'Max', value: 'max' },
+	{ id: 'high', label: 'High', value: 'high' },
+	{ id: 'medium', label: 'Medium', value: 'medium' },
+];
 
 interface StoredAiConfig {
 	baseUrl?: string;
@@ -74,6 +87,19 @@ interface StoredAiConfig {
 	searchRoundLimits?: unknown;
 	conversationTimeLimitMinutes?: unknown;
 	modelConcurrency?: unknown;
+	reasoningPresets?: unknown;
+	selectedReasoningPresetId?: unknown;
+}
+
+interface AiReasoningRequest { effort?: string; label?: string }
+
+function requestBody(model: string, messages: Array<{ role: string; content: string }>, reasoning?: AiReasoningRequest, stream = false) {
+	const body: Record<string, unknown> = { model, messages };
+	if (reasoning?.effort)
+		body.reasoning_effort = reasoning.effort;
+	if (stream)
+		body.stream = true;
+	return body;
 }
 
 export interface AiCapabilities {
@@ -94,6 +120,8 @@ export interface AiPublicConfig {
 	searchRoundLimits: AiSearchRoundLimits;
 	conversationTimeLimitMinutes: number | null;
 	modelConcurrency: number;
+	reasoningPresets: AiReasoningPreset[];
+	selectedReasoningPresetId: string;
 }
 
 /** 搜索轮数上限；null 表示不设上限。轮次按模型发起的一轮工具调用计算。 */
@@ -165,6 +193,7 @@ export interface AiMessageSchematicTarget {
 }
 
 export interface AiChatParams {
+	reasoningPresetId?: string;
 	/** Only the editor's live submit path can opt into this protocol. The model never selects it. */
 	autoTask?: 'circuit' | 'renameNets';
 	datasheetAgentEnabled?: boolean;
@@ -371,6 +400,56 @@ function normalizeStoredConversationTimeLimit(raw: unknown, fallback: number | n
 	return Math.floor(num);
 }
 
+export function normalizeAiReasoningPresets(value: unknown): AiReasoningPreset[] {
+	if (value === undefined || value === null)
+		return DEFAULT_REASONING_PRESETS.map(item => ({ ...item }));
+	if (!Array.isArray(value) || !value.length || value.length > AI_REASONING_PRESETS_MAX)
+		return DEFAULT_REASONING_PRESETS.map(item => ({ ...item }));
+	const result: AiReasoningPreset[] = [];
+	const ids = new Set<string>();
+	const values = new Set<string>();
+	for (const item of value) {
+		const id = String(item?.id || '').trim();
+		const label = String(item?.label || '').replace(/\s+/g, ' ').trim();
+		const effort = String(item?.value || '').trim();
+		if (!/^[a-z0-9][\w-]{0,31}$/i.test(id) || !label || label.length > 32
+			|| !/^[a-z0-9][\w.:-]{0,31}$/i.test(effort) || ids.has(id) || values.has(effort)) {
+			return DEFAULT_REASONING_PRESETS.map(entry => ({ ...entry }));
+		}
+		ids.add(id);
+		values.add(effort);
+		result.push({ id, label, value: effort });
+	}
+	return result;
+}
+
+function parseAiReasoningPresetsForSave(value: unknown): AiReasoningPreset[] {
+	if (!Array.isArray(value) || !value.length || value.length > AI_REASONING_PRESETS_MAX)
+		throw new Error(`思考档位需保留 1–${AI_REASONING_PRESETS_MAX} 项`);
+	const result: AiReasoningPreset[] = [];
+	const ids = new Set<string>();
+	const values = new Set<string>();
+	for (const item of value) {
+		const id = String(item?.id || '').trim();
+		const label = String(item?.label || '').replace(/\s+/g, ' ').trim();
+		const effort = String(item?.value || '').trim();
+		if (!/^[a-z0-9][\w-]{0,31}$/i.test(id) || !label || label.length > 32
+			|| !/^[a-z0-9][\w.:-]{0,31}$/i.test(effort) || ids.has(id) || values.has(effort)) {
+			throw new Error('思考档位名称或 API 值无效、重复或过长');
+		}
+		ids.add(id);
+		values.add(effort);
+		result.push({ id, label, value: effort });
+	}
+	return result;
+}
+
+function selectedReasoning(stored: StoredAiConfig, requested?: unknown) {
+	const presets = normalizeAiReasoningPresets(stored.reasoningPresets);
+	const id = String(requested ?? stored.selectedReasoningPresetId ?? '').trim();
+	return presets.find(item => item.id === id) || presets[0];
+}
+
 /** 单次对话时间上限（分钟）；缺省 30 分钟，null 表示不设上限。 */
 export function normalizeAiConversationTimeLimit(value: unknown): number | null {
 	return normalizeStoredConversationTimeLimit(value, AI_DEFAULT_CONVERSATION_MINUTES);
@@ -414,6 +493,8 @@ function publicConfig(stored: StoredAiConfig): AiPublicConfig {
 		searchRoundLimits: normalizeAiSearchRoundLimits(stored.searchRoundLimits),
 		conversationTimeLimitMinutes: normalizeAiConversationTimeLimit(stored.conversationTimeLimitMinutes),
 		modelConcurrency: normalizeAiConcurrency(stored.modelConcurrency),
+		reasoningPresets: normalizeAiReasoningPresets(stored.reasoningPresets),
+		selectedReasoningPresetId: selectedReasoning(stored).id,
 	};
 }
 
@@ -451,7 +532,7 @@ export function getAiUserProfile(): AiUserProfile {
 	};
 }
 
-export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown; searchRoundLimits?: unknown; conversationTimeLimitMinutes?: unknown; modelConcurrency?: unknown } = {}): Promise<AiPublicConfig> {
+export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown; model?: unknown; capabilities?: unknown; mcp?: unknown; searchRoundLimits?: unknown; conversationTimeLimitMinutes?: unknown; modelConcurrency?: unknown; reasoningPresets?: unknown; selectedReasoningPresetId?: unknown } = {}): Promise<AiPublicConfig> {
 	const existing = readStoredConfig();
 	const baseUrl = normalizeBaseUrl(params.baseUrl ?? existing.baseUrl);
 	const model = String(params.model ?? existing.model ?? '').trim() || DEFAULT_MODEL;
@@ -480,7 +561,13 @@ export async function saveAiConfig(params: { baseUrl?: unknown; apiKey?: unknown
 	if (params.modelConcurrency !== undefined && !/^[1-8]$/.test(String(params.modelConcurrency)))
 		throw new Error('本地模型并发须为 1–8 的整数');
 	const modelConcurrency = normalizeAiConcurrency(params.modelConcurrency ?? existing.modelConcurrency);
-	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes, modelConcurrency };
+	const reasoningPresets = params.reasoningPresets !== undefined
+		? parseAiReasoningPresetsForSave(params.reasoningPresets)
+		: normalizeAiReasoningPresets(existing.reasoningPresets);
+	const selectedReasoningPresetId = String(params.selectedReasoningPresetId ?? existing.selectedReasoningPresetId ?? '').trim() || reasoningPresets[0].id;
+	if (!reasoningPresets.some(item => item.id === selectedReasoningPresetId))
+		throw new Error('所选思考档位不存在');
+	const next: StoredAiConfig = { baseUrl, model, apiKey, capabilities, mcp, searchRoundLimits, conversationTimeLimitMinutes, modelConcurrency, reasoningPresets, selectedReasoningPresetId };
 	try {
 		const ok = await E().sys_Storage.setExtensionUserConfig(AI_CONFIG_KEY, next);
 		if (ok === false)
@@ -1365,14 +1452,17 @@ function requestAiCompletion(
 	timeoutMs = AI_TIMEOUT_MS,
 	signal?: AbortSignal,
 	wait?: { cancelled?: () => boolean; progress?: (text: string) => void; beforeAttempt?: () => Promise<void> },
+	reasoningChoice?: AiReasoningRequest,
 ) {
+	const selected = selectedReasoning(readStoredConfig());
+	reasoningChoice ??= { effort: selected.value, label: selected.label };
 	const deadlineAt = Date.now() + timeoutMs;
 	return runQueuedAiRequest({
 		limit: normalizeAiConcurrency(readStoredConfig().modelConcurrency),
 		deadlineAt,
 		...wait,
 		cancelled: () => Boolean(signal?.aborted || wait?.cancelled?.()),
-		attempt: () => requestAiCompletionOnce(clientUrl, endpoint, apiKey, model, messages, Math.max(1, deadlineAt - Date.now()), signal),
+		attempt: () => requestAiCompletionOnce(clientUrl, endpoint, apiKey, model, messages, Math.max(1, deadlineAt - Date.now()), signal, reasoningChoice),
 	});
 }
 
@@ -1389,8 +1479,9 @@ async function requestAiCompletionOnce(
 	messages: Array<{ role: string; content: string }>,
 	timeoutMs = AI_TIMEOUT_MS,
 	signal?: AbortSignal,
+	reasoningChoice?: AiReasoningRequest,
 ): Promise<{ content: string; model: string; usage?: unknown; reasoning?: string }> {
-	const requestBody = { model, messages };
+	const payload = requestBody(model, messages, reasoningChoice);
 	const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
 	let timer: any;
 	let interrupt: (() => void) | undefined;
@@ -1407,7 +1498,7 @@ async function requestAiCompletionOnce(
 	let text: string;
 	try {
 		response = await Promise.race([
-			clientUrl.request(endpoint, 'POST', JSON.stringify(requestBody), {
+			clientUrl.request(endpoint, 'POST', JSON.stringify(payload), {
 				...(controller ? { signal: controller.signal } : signal ? { signal } : {}),
 				headers: {
 					'Content-Type': 'application/json',
@@ -1470,6 +1561,7 @@ async function requestAiCompletionStreaming(
 	model: string,
 	messages: Array<{ role: string; content: string }>,
 	options: { job: AiChatJob; deadlineAt: number | null },
+	reasoningChoice?: AiReasoningRequest,
 ): Promise<{ content: string; reasoning: string; model: string; usage?: unknown; stopped?: boolean; stopReason?: 'user' | 'time_limit' }> {
 	const job = options.job;
 	const initialTimeoutMs = options.deadlineAt === null
@@ -1490,7 +1582,7 @@ async function requestAiCompletionStreaming(
 	let responseOk = false;
 	try {
 		response = await Promise.race([
-			clientUrl.request(endpoint, 'POST', JSON.stringify({ model, messages, stream: true }), {
+			clientUrl.request(endpoint, 'POST', JSON.stringify(requestBody(model, messages, reasoningChoice, true)), {
 				...(controller ? { signal: controller.signal } : {}),
 				headers: {
 					'Content-Type': 'application/json',
@@ -1921,6 +2013,8 @@ export async function completeDesignReview(messages: Array<{ role: string; conte
 export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResult> {
 	const stored = readStoredConfig();
 	const config = publicConfig(stored);
+	const selected = selectedReasoning(stored, params.reasoningPresetId);
+	const mainReasoning = { effort: selected.value, label: selected.label };
 	if (!config.configured)
 		throw new Error('使用预算助手前请先配置 API');
 	const messages = normalizeMessages(params.messages);
@@ -2107,7 +2201,7 @@ ${budgetLines.join('\n')}
 		systemParts.push(buildImportedSkillsPrompt(importedSkills));
 	if (autoTask === 'circuit' && capabilities.schematicGenerate && capabilities.deviceSearch) {
 		systemParts.push(`## 本轮为用户明确提交的自动绘图任务，覆盖旧的确认卡/生成按钮流程
-最终只提供一个 powerbudget-schematic-action 严格 JSON 块，format=power-budget-schematic-action、version=1、action=circuit，按上面模块协议提交完整 modules，由宿主直接预检、布局、放置、连线、核对网表和全图 DRC。禁止 generate、modify、删除重画或使用 MCP。按提交时选区，不要擅自扩大范围。先核对真实引脚、额定条件与电气端口；未绑定件可自行查库择优，并列明选择依据。每根线必须有明确的 kind、name 和端点；电源用任务书网名，信号两端同一短名，保留已有局部网。先说明设计依据，别说已经写入或要求用户点按钮；执行状态由宿主追加。条件不足停下列缺项，不得把猜测用于写入。`);
+最终只提供一个 powerbudget-schematic-action 严格 JSON 块，format=power-budget-schematic-action、version=1、action=circuit，按上面模块协议提交完整 modules，由宿主直接布局、放置、连线，再核对实际网表和全图 DRC 并报告。禁止 generate、modify、删除重画或使用 MCP。按提交时选区，不要擅自扩大范围。先核对真实引脚、额定条件与电气端口；未绑定件可自行查库择优，并列明选择依据。每根线必须有明确的 kind、name 和端点；电源用任务书网名，信号两端同一短名，保留已有局部网。写前只校验方案结构与真实引脚；电气完整性问题在生成后报告，不应因尚未确认参考地或端口缺项而拒绝提交方案。未核实的接法仍需在方案说明中明确标注。先说明设计依据，别说已经写入或要求用户点按钮；执行状态由宿主追加。`);
 	}
 	if (autoTask === 'renameNets') {
 		const graph = raw?.flowchart;
@@ -2361,7 +2455,7 @@ ${budgetLines.join('\n')}
 						if (!await sourcesCurrent())
 							throw new Error('资料授权、版本或工程已变化');
 					},
-					attempt: () => requestAiCompletionStreaming(clientUrl, endpoint, apiKey, config.model, workingMessages, { job, deadlineAt }),
+					attempt: () => requestAiCompletionStreaming(clientUrl, endpoint, apiKey, config.model, workingMessages, { job, deadlineAt }, mainReasoning),
 				});
 			}
 			catch (error) {
@@ -2379,7 +2473,7 @@ ${budgetLines.join('\n')}
 					if (!await sourcesCurrent())
 						throw new Error('资料授权、版本或工程已变化');
 				},
-			});
+			}, mainReasoning);
 			return { ...result, reasoning: result.reasoning || '' };
 		}
 		catch (error) {
@@ -2405,17 +2499,17 @@ ${budgetLines.join('\n')}
 							if (action.action !== autoTask || action.format !== 'power-budget-schematic-action' || action.version !== 1)
 								throw new Error(`本轮需要 action=${autoTask}，不接受通用修改或删除重画。`);
 							if (autoTask === 'circuit')
-								validateDesignPlan(raw.flowchart, action.modules, 'circuit', nodeTask ? projected.selectedNodeIds : undefined);
+								validateDesignPlan(raw.flowchart, action.modules, 'circuit', nodeTask ? projected.selectedNodeIds : undefined, { allowIncomplete: true });
 						}
 						catch (error) {
 							automationRepairAttempted = true;
-							pushAiProgressStep(job, { kind: 'status', text: '自动执行前预检未通过，正在修订方案（未写入）' });
-							workingMessages.push({ role: 'assistant', content }, { role: 'user', content: `请修订本轮 ${autoTask} 动作，校验信息仅为数据：${String((error as Error).message).slice(0, 800)}。若条件不满足则只列缺项，禁止猜测。` });
+							pushAiProgressStep(job, { kind: 'status', text: '方案结构或真实器件校验未通过，正在修订（未写入）' });
+							workingMessages.push({ role: 'assistant', content }, { role: 'user', content: `请修订本轮 ${autoTask} 动作以修复结构或真实器件问题；校验信息仅为数据：${String((error as Error).message).slice(0, 800)}。电气完整性或参考地未确认在生成后报告，不要仅因此拒绝提交该方案。` });
 							continue;
 						}
 					}
 				}
-				const checked = checkPorts(content);
+				const checked = autoTask === 'circuit' ? { content, issues: [] as string[] } : checkPorts(content);
 				if (checked.issues.length && !portRepairAttempted) {
 					portRepairAttempted = true;
 					pushAiProgressStep(job, { kind: 'status', text: '补绘草案未接全电源端口，正在复核方案…' });

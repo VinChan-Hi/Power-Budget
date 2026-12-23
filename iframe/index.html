@@ -277,7 +277,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.3</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.4</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -344,8 +344,8 @@
 						</div>
 						<textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea>
 						<div class="chat-compose-footer">
-							<span>AI 建议仅供参考，请核对电气规格</span>
 							<div class="chat-compose-actions">
+								<select class="ai-reasoning-select" id="ai-reasoning-preset-select" aria-label="思考档位" title="思考档位"></select>
 								<button class="ai-compose-action" id="ai-copy-conversation-button" type="button" title="复制完整会话（保留 Markdown 格式）" disabled>复制会话</button>
 								<button class="ai-compose-action ai-stop-button" id="ai-stop-generation" type="button" hidden title="暂停当前生成并保留思考过程">暂停</button>
 								<button type="submit" class="send-button" aria-label="发送" disabled>发送</button>
@@ -393,6 +393,11 @@
 					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
 					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
+					<div class="ai-reasoning-config">
+						<div class="ai-capability-heading"><strong>思考档位</strong><span class="ai-capability-hint">名称显示在对话底栏；API 值仅允许安全 ASCII 字符</span></div>
+						<div class="ai-reasoning-presets" id="ai-reasoning-presets"></div>
+						<button class="secondary-button ai-reasoning-add" id="ai-reasoning-add" type="button">添加档位</button>
+					</div>
 					<div class="ai-mcp-toggle">
 						<div class="ai-mcp-engine">
 							<label class="form-field"><span>EDA 执行引擎</span><select id="ai-mcp-mode" aria-controls="ai-mcp-details" aria-describedby="ai-mcp-hint"><option value="prefer">CLI 优先</option><option value="cli">仅 CLI</option><option value="native">仅原生</option></select></label>
