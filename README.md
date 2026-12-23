@@ -3,7 +3,7 @@
 **电源树驱动的硬件开发。**  
 把一块板上的供电路径画清楚，把每一瓦算明白，把评审变得更简单。
 
-`v1.1.0` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.0.1.1` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -12,7 +12,7 @@
 
 ---
 
-## 1.1.0 新增
+## 1.0.1.1 新增
 
 - **PCB 信息**：未选中器件时，右侧可直接填写板子层数（1 / 2 / 4 / 6…）、外层 / 内层铜箔厚度与板材类别（FPC软板 / FR-4 / 铝基板 / 铜基板）。
 - **电源线载流估算**：点击电源层连线，查看流经电流、温升与外层 / 内层建议线宽；支持 IPC-2221 / IPC-2152，可手动改温升。
@@ -163,4 +163,4 @@
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.0
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.0.1.1

@@ -480,7 +480,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(groundCopies.length===1&&groundCopies[0].title==='PGND · 功率地','Ctrl+C/V copies ground network with shared name/ownership');
  check(afterGroundPaste.edges.some(e=>e.from===groundCopies[0].id&&e.to==='cneg'&&e.layer==='power'),'copied ground keeps return path to negative');
  check(afterGroundPaste.nodes.some(n=>n.role==='positive'&&n.id!=='cbat'),'earlier non-ground copy remains');
- // 1.1.0：PCB 信息 + 电源线载流估算
+ // 1.0.1.1：PCB 信息 + 电源线载流估算
  debug.connection.select(null);
  debug.apply({nodes:[
   {id:'pw_src',role:'positive',title:'电池',x:100,y:120,power:{outputVoltage:12,outputCurrent:2,ratedPower:24}},

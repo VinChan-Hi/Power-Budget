@@ -7,11 +7,11 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
-## 1.1.0：PCB 信息与电源线载流估算
+## 1.0.1.1：PCB 信息与电源线载流估算
 
 - 新增 PCB 信息（层数 / 外内层铜厚 / 板材类别）与电源层连线载流估算；未选中时检查器显示 PCB 信息，点击电源连线显示电流、温升与内外层建议线宽。
 - 新增 `src/flow/trace-width.ts`（IPC-2221 与 IPC-2152 Brooks & Adam 拟合）、`scripts/trace-width-selftest.ts` 和 UI 回归步骤。
-- 精简 EDA 编辑器菜单（仅保留系统日志）；工作分支为 `Develop`，本版为 1.1.0。公式与温升分档约定见 [docs/pcb-info-trace-width.md](./docs/pcb-info-trace-width.md)。
+- 精简 EDA 编辑器菜单（仅保留系统日志）；工作分支为 `Develop`，本版为 1.0.1.1。公式与温升分档约定见 [docs/pcb-info-trace-width.md](./docs/pcb-info-trace-width.md)。
 
 ## 1.0.16：正式开源版本
 
