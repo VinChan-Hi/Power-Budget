@@ -342,9 +342,10 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(doc.documentElement.dataset.theme==='dark','first-run default dark theme');
  q('#settings').click();await sleep(80);
  check(!q('#modal').hidden&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark default settings control');
-  check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(16, 24, 33)'&&w.getComputedStyle(q('.paper')).fill==='rgb(17, 24, 33)','dark surfaces');
-  check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#3aa9f5'&&w.getComputedStyle(q('.ai-config-button')).color==='rgb(143, 215, 255)'&&w.getComputedStyle(q('.tree-item')).color==='rgb(220, 232, 244)','dark accent tech blue and brighter text');
-  check(w.getComputedStyle(q('#pb-collapse')).backgroundColor==='rgb(29, 116, 173)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(18, 51, 76)'&&w.getComputedStyle(q('.connection-mode-button.active')).color==='rgb(168, 226, 255)'&&w.getComputedStyle(q('.palette-button .node-symbol')).color==='rgb(143, 214, 255)'&&w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(29, 116, 173)','dark toolbar, layer, connection and send icons use tech blue');
+  check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(11, 18, 32)'&&w.getComputedStyle(q('.paper')).fill==='rgb(15, 24, 37)','dark cold-blue surfaces');
+  check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#c97b3d'&&w.getComputedStyle(doc.documentElement).getPropertyValue('--selection').trim()==='#e07a5f'&&w.getComputedStyle(q('.ai-config-button')).color==='rgb(239, 190, 139)'&&w.getComputedStyle(q('.tree-item')).color==='rgb(220, 232, 244)','dark copper accent, coral selection and brighter text');
+  check(w.getComputedStyle(q('#pb-collapse')).backgroundColor==='rgb(201, 123, 61)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(51, 35, 23)'&&w.getComputedStyle(q('.connection-mode-button.active')).color==='rgb(242, 192, 142)'&&w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(201, 123, 61)','dark toolbar, layer, connection and send icons use copper');
+  check([['.palette-button .node-symbol.positive','rgb(233, 185, 87)'],['.palette-button .node-symbol.negative','rgb(237, 151, 163)'],['.palette-button .node-symbol.convert','rgb(134, 174, 255)'],['.palette-button .node-symbol.process','rgb(125, 214, 186)'],['.palette-button .node-symbol.ground','rgb(182, 168, 240)']].every(([sel,color])=>w.getComputedStyle(q(sel)).color===color),'dark node buttons keep distinct lively type colors');
   q('#theme-setting [data-theme-choice="light"]').click();await sleep(300);
   check(doc.documentElement.dataset.theme==='light'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)','light theme switch');
   check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#d6a64f','light accent amber');
@@ -357,7 +358,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('#settings').click();await sleep(60);
  check(q('#theme-setting [data-theme-choice="light"]').getAttribute('aria-pressed')==='true','theme control reflects persisted light');
  q('#theme-setting [data-theme-choice="dark"]').click();await sleep(80);
-  check(doc.documentElement.dataset.theme==='dark'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(16, 24, 33)'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme restored');
+  check(doc.documentElement.dataset.theme==='dark'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(11, 18, 32)'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme restored');
  check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='dark','dark theme persisted');
  q('#done-modal').click();await sleep(60);
   confirmed=false;
@@ -407,7 +408,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('[data-tool="select"]').click();await sleep(60);
  q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:2,clientY:2}));await sleep(60);
  const baseWire=q('.wire:not(.selected):not(.connection-preview)');
- check(Boolean(baseWire)&&w.getComputedStyle(baseWire).stroke==='rgb(116, 189, 255)','dark wires bright blue');
+  check(Boolean(baseWire)&&w.getComputedStyle(baseWire).stroke==='rgb(181, 167, 155)','dark wires neutral warm tone');
  const hitCandidates=[...doc.querySelectorAll('.wire:not(.connection-preview)')].filter(wire=>wire.getTotalLength()>40).sort((a,b)=>b.getTotalLength()-a.getTotalLength());
  check(hitCandidates.length>0,'long wires available for hit test');
  const hitWire=hitCandidates[0],wireLength=hitWire.getTotalLength(),wireMatrix=hitWire.getScreenCTM();
@@ -419,8 +420,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const hitX=Math.round(midScreen.x-leadY/leadLen*(1.2*wireScale+1.0)),hitY=Math.round(midScreen.y+leadX/leadLen*(1.2*wireScale+1.0));
  q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:hitX,clientY:hitY}));await sleep(100);
  const selectedWire=q('.wire.selected');
- check(Boolean(selectedWire)&&w.getComputedStyle(selectedWire).stroke==='rgb(255, 95, 104)'&&w.getComputedStyle(selectedWire).strokeWidth==='3.4px','widened hit selects red wire');
- check((selectedWire.getAttribute('marker-end')||'').includes('-selected'),'selected red wire uses red arrow marker');
+  check(Boolean(selectedWire)&&w.getComputedStyle(selectedWire).stroke==='rgb(224, 122, 95)'&&w.getComputedStyle(selectedWire).strokeWidth==='3.4px','widened hit selects coral wire');
+  check((selectedWire.getAttribute('marker-end')||'').includes('-selected'),'selected coral wire uses selected arrow marker');
  // 地网同名分块、地网到负极汇总线、只改参数时的拓扑保护。
  confirmed=true;
  const gNodes=[
