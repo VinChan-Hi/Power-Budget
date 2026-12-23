@@ -1725,7 +1725,7 @@ html[data-theme="dark"] .ai-skill-modal-body textarea { background: #1f2832; bor
 html[data-theme="dark"] .ai-skill-dialog-section, html[data-theme="dark"] .ai-core-capabilities, html[data-theme="dark"] .ai-capability-option { background: #202832; }
 html[data-theme="dark"] .pb-pick-hint, html[data-theme="dark"] .pb-collapsed-bar { background: #1e1e1e; color: #d4d4d4; }
 
-/* ---------- PCB 信息 / 电源线载流估算（1.0.2） ---------- */
+/* ---------- PCB 信息 / 电源线载流估算（1.1.1） ---------- */
 .pcb-info-group { margin-top: 10px; border-top: 1px dashed var(--border-soft); padding-top: 4px; }
 .pcb-info-fields { display: flex; flex-direction: column; gap: 4px; padding: 2px 5px 4px; }
 .pcb-info-fields .form-field { gap: 3px; margin-bottom: 2px; }
@@ -1763,3 +1763,10 @@ html[data-theme="dark"] .pb-wire-reset:hover { background: #332d22; color: #f0c6
 #connection-direction-field[hidden] { display: none !important; }
 .pb-power-wire-panel .pb-power-unit { flex: 0 0 18px; width: 18px; }
 .pb-wire-actions { display: flex; justify-content: flex-end; margin: -1px 0 3px; }
+
+.pb-trace-unit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 1px; color: var(--panel-muted); font-size: 10px; }
+.pb-unit-toggle { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: 5px; background: var(--card-bg); }
+.pb-unit-toggle button { min-width: 38px; height: 23px; padding: 0 8px; border: 0; border-left: 1px solid var(--border-soft); background: transparent; color: var(--panel-muted); cursor: pointer; font-size: 10px; }
+.pb-unit-toggle button:first-child { border-left: 0; }
+.pb-unit-toggle button.active, .pb-unit-toggle button[aria-pressed="true"] { background: var(--muted-bg); color: var(--panel-text); font-weight: 700; }
+.pb-unit-toggle button:hover { color: var(--panel-text); }

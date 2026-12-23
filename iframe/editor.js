@@ -10456,7 +10456,7 @@
 	}
 
 	function pbSettings() {
-		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'dark' };
+		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'dark', traceWidthUnit: 'mil' };
 		try {
 			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
 			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
@@ -12240,7 +12240,7 @@
 		}
 	}
 
-	/* ---------- PCB 信息 / 电源线载流估算（1.0.2） ---------- */
+	/* ---------- PCB 信息 / 电源线载流估算（1.1.1） ---------- */
 
 
 	function pbNormalizePcbInfo(raw) {
@@ -12324,6 +12324,29 @@
 		if (n >= 1)
 			return n.toFixed(2);
 		return n.toFixed(3);
+	}
+
+	const PB_MM_PER_MIL = 0.0254;
+
+	function pbTraceWidthUnit() {
+		return pbSettings().traceWidthUnit === 'mm' ? 'mm' : 'mil';
+	}
+
+	function pbTraceWidthText(value, unit = pbTraceWidthUnit()) {
+		const n = Number(value);
+		if (!Number.isFinite(n))
+			return '—';
+		if (unit === 'mm') {
+			const mm = n * PB_MM_PER_MIL;
+			const text = mm.toFixed(mm >= 10 ? 2 : mm >= 1 ? 3 : 4);
+			return text.replace(/\.?0+$/, '') || '0';
+		}
+		return pbTraceMilText(n);
+	}
+
+	function pbSetTraceUnit(unit) {
+		pbSaveSettings({ traceWidthUnit: unit === 'mm' ? 'mm' : 'mil' });
+		pbRenderPowerWirePanel();
 	}
 
 	function pbRenderPcbInfo() {
@@ -12432,14 +12455,16 @@
 		const tempValue = tempManual ? pbTraceNumberText(stored.tempRiseC) : '';
 		const standardOptions = PB_TRACE_STANDARDS.map(value => `<option value="${value}"${value === standard ? ' selected' : ''}>${value === 'ipc2152' ? 'IPC-2152（新版拟合）' : 'IPC-2221（保守）'}</option>`).join('');
 		const innerReference = pcbInfo.layers < 4;
+		const unit = pbTraceWidthUnit();
 		panel.innerHTML = `
 			<div class="pb-power-row"><label>流经电流</label><div class="pb-power-inputs"><input id="pb-wire-current" type="number" min="0" step="0.1" inputmode="decimal" value="${pbEscape(currentValue)}" placeholder="如 1" title="${pbEscape(currentNote)}"><span class="pb-power-unit">A</span></div></div>
 			<div class="pb-power-row"><label>温升</label><div class="pb-power-inputs"><input id="pb-wire-temp" type="number" min="0.1" step="1" inputmode="decimal" value="${pbEscape(tempValue)}" placeholder="自动"><span class="pb-power-unit">°C</span></div></div>
 			${tempManual ? '<div class="pb-wire-actions"><button type="button" class="pb-wire-reset" id="pb-wire-temp-reset" title="按电流默认档重新填入温升">恢复默认温升</button></div>' : ''}
 			<div class="pb-power-row"><label>计算标准</label><div class="pb-power-inputs"><select id="pb-wire-standard">${standardOptions}</select></div></div>
+			<div class="pb-trace-unit-row" title="1 mil = 0.0254 mm"><span>线宽单位</span><div class="pb-unit-toggle" role="group" aria-label="建议线宽单位"><button type="button" id="pb-wire-unit-mil" data-trace-unit="mil" aria-pressed="${unit === 'mil'}">mil</button><button type="button" id="pb-wire-unit-mm" data-trace-unit="mm" aria-pressed="${unit === 'mm'}">mm</button></div></div>
 			<div class="pb-trace-widths" aria-live="polite">
-				<div class="pb-trace-width-card"><span>外层建议</span><strong id="pb-wire-outer-width">…</strong><em>mil</em></div>
-				<div class="pb-trace-width-card${innerReference ? ' is-reference' : ''}"><span>内层建议${innerReference ? '（参考）' : ''}</span><strong id="pb-wire-inner-width">…</strong><em>mil</em></div>
+				<div class="pb-trace-width-card"><span>外层建议</span><strong id="pb-wire-outer-width">…</strong><em id="pb-wire-outer-unit">${unit}</em></div>
+				<div class="pb-trace-width-card${innerReference ? ' is-reference' : ''}"><span>内层建议${innerReference ? '（参考）' : ''}</span><strong id="pb-wire-inner-width">…</strong><em id="pb-wire-inner-unit">${unit}</em></div>
 			</div>
 			<div class="pb-trace-meta" id="pb-wire-meta">${pbEscape(`PCB：${pcbInfo.layers} 层 · 外层 ${pcbInfo.outerCopperOz} oz${pcbInfo.layers >= 4 ? ` · 内层 ${pcbInfo.innerCopperOz} oz` : ''} · ${pcbInfo.material} · 电流：${currentNote}`)}</div>
 			<div class="pb-power-hint" id="pb-wire-hint">正在按所选标准计算建议线宽…</div>`;
@@ -12475,8 +12500,15 @@
 					hint.textContent = '未取得计算结果，请检查当前运行环境。';
 				return;
 			}
-			outer.textContent = pbTraceMilText(result.outerMil);
-			inner.textContent = pbTraceMilText(result.innerMil);
+			const unit = pbTraceWidthUnit();
+			outer.textContent = pbTraceWidthText(result.outerMil, unit);
+			inner.textContent = pbTraceWidthText(result.innerMil, unit);
+			const outerUnit = document.querySelector('#pb-wire-outer-unit');
+			const innerUnit = document.querySelector('#pb-wire-inner-unit');
+			if (outerUnit)
+				outerUnit.textContent = unit;
+			if (innerUnit)
+				innerUnit.textContent = unit;
 			const tempInput = document.querySelector('#pb-wire-temp');
 			if (tempInput && result.tempRiseAuto && document.activeElement !== tempInput)
 				tempInput.value = pbTraceNumberText(result.tempRiseC);
@@ -15583,7 +15615,14 @@
 	powerWirePanel?.addEventListener('change', pbWirePanelChange);
 	powerWirePanel?.addEventListener('keydown', pbWirePanelKeydown);
 	powerWirePanel?.addEventListener('click', (event) => {
-		if (event.target instanceof Element && event.target.closest('#pb-wire-temp-reset'))
+		if (!(event.target instanceof Element))
+			return;
+		const unitButton = event.target.closest('[data-trace-unit]');
+		if (unitButton) {
+			pbSetTraceUnit(unitButton.dataset.traceUnit);
+			return;
+		}
+		if (event.target.closest('#pb-wire-temp-reset'))
 			pbWireTempReset();
 	});
 

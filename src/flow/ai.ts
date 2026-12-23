@@ -1972,8 +1972,10 @@ export async function chatWithAi(params: AiChatParams = {}): Promise<AiChatResul
 	const liveTarget = doc?.documentUuid && doc.projectId === raw?.project?.projectId
 		? { projectId: String(doc.projectId), documentUuid: String(doc.documentUuid), documentType: Number(doc.documentType) }
 		: raw?.project?.projectId && raw.project.pageUuid ? { projectId: String(raw.project.projectId), documentUuid: String(raw.project.pageUuid), documentType: 1 } : undefined;
-	const runLive = <T>(method: string, action: () => Promise<T>, cliOnly = false) => executeEda(mcpConfig, method, liveTarget, action, {
+	const runLive = <T>(method: string, action: () => Promise<T>, cliOnly = false, remote?: { method: string; params?: unknown }, timeoutMs?: number) => executeEda(mcpConfig, method, liveTarget, action, {
 		cliOnly,
+		remote,
+		timeoutMs,
 		cancelled: () => Boolean(job?.cancelled || (deadlineAt !== null && Date.now() >= deadlineAt)),
 		progress: message => pushAiProgressStep(job, { kind: 'status', text: message }),
 	});
@@ -2145,7 +2147,7 @@ ${budgetLines.join('\n')}
 	if (liveRead && liveTarget && (doc || /当前原理图|实际引脚|核对图页|检查原理图|原理图.*(?:连线|网表)|补绘/.test(question))) {
 		const summary = liveTarget.documentType === 3 ? 'pcb.summary' : 'sch.summary';
 		try {
-			const data = await runLive(summary, () => readLiveEda(summary, { limit: 16 }, liveTarget));
+			const data = await runLive(summary, () => readLiveEda(summary, { limit: 16 }, liveTarget), false, { method: `live:${summary}`, params: { args: { limit: 16 } } });
 			workingMessages.push({ role: 'user', content: buildAiToolResultMessage({ tool: summary, ok: true, data }) });
 		}
 		catch {
@@ -2545,9 +2547,11 @@ ${budgetLines.join('\n')}
 							const preview = JSON.stringify(args);
 							if (preview.length > 3200 || !await confirmMcpHostAction(`确认一次性执行 ${tool}？\n工程：${projectName} · 文档 ${liveTarget.documentUuid}\n${tool === 'pcb.move' ? '移动单个 PCB 器件，绝对坐标 mil' : '官方布线实验将写入独立测试图，不自动回滚'}\n${preview}`))
 								throw new Error('用户未确认或操作过大，未执行。');
-							return tool === 'pcb.move' ? runLive(tool, () => movePcbComponent(args, liveTarget), true) : runLive(tool, () => runOfficialRouting(args, liveTarget), true);
+							return tool === 'pcb.move'
+								? runLive(tool, () => movePcbComponent(args, liveTarget), true, { method: tool, params: { args } }, 180000)
+								: runLive(tool, () => runOfficialRouting(args, liveTarget), true, { method: tool, params: { args } }, 180000);
 						}
-						const result = await runLive(tool, () => readLiveEda(tool, args, liveTarget));
+						const result = await runLive(tool, () => readLiveEda(tool, args, liveTarget), false, { method: `live:${tool}`, params: { args } });
 						if (tool === 'pcb.component' && 'components' in result) {
 							for (const p of result.components) {
 								const { primitiveId, x, y, rotation, layer, designator, uniqueId, locked } = p;

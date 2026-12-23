@@ -62,7 +62,6 @@ import { exportFlowchartPdf } from './pdf';
 import { reconcileBinding } from './reconcile-binding';
 import { listFlowSamples } from './samples';
 import { buildPowerTreeIR } from './semantic';
-import { calculateTraceWidths } from './trace-width';
 import {
 	openFlowchartFolder,
 	openLocalFlowchart,
@@ -74,6 +73,7 @@ import {
 	startupRemove,
 	startupUnbind,
 } from './startup';
+import { calculateTraceWidths } from './trace-width';
 
 /** 流程图窗口 ID */
 const FLOW_WINDOW_ID = 'power-budget-flow-editor';
@@ -288,7 +288,7 @@ export async function invoke(method: string, params?: Record<string, any>): Prom
 					throw new Error('请激活目标原理图页后操作，未跨页执行');
 			}
 			return invokeNative(method, params);
-		});
+		}, expected ? { remote: { method, params }, timeoutMs: 600000 } : {});
 	}
 	return invokeNative(method, params);
 }

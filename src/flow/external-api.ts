@@ -10,7 +10,7 @@ import powerBudgetMcpSkillSource from '../../Skill/power-budget-mcp/SKILL.md';
 import { AI_AGENT_DRAWING_PROMPT } from './agent-prompt';
 import { chatWithAi, getAiCapabilities, getUsableAiSkills } from './ai';
 import { getBuiltinAiSkills } from './builtin-skills';
-import { dispatchEdaTask } from './eda-executor';
+import { dispatchCliEdaTask } from './eda-dispatch';
 import {
 	applyFlowGraph,
 	applySchematicOperations,
@@ -266,7 +266,7 @@ const EXTERNAL_API_DEFINITIONS: ExternalApiDefinition[] = [
 		description: '仅供内置 CLI 执行器回调，按一次性票据领取已锁定目标的任务；不接受代码、模型命令或任意方法名。',
 		params: [{ name: 'ticket', type: 'string', description: '本次执行的临时票据', required: true }],
 		returns: { type: 'Promise<{accepted:boolean}>', description: '仅表示已领取；实际结果由发起端等待回读' },
-		call: dispatchEdaTask,
+		call: dispatchCliEdaTask,
 	},
 	{
 		name: 'listSkills',

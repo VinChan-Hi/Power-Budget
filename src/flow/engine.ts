@@ -3241,19 +3241,19 @@ export type { FlowBinding };
 
 // 电源走线载流 / 线宽估算 API 统一从 engine 暴露，编辑器通过 host 的 traceWidth 调用。
 export {
+	calculateIpc2152WidthMil,
+	calculateIpc2221WidthMil,
+	calculateTraceWidthMil,
+	calculateTraceWidths,
 	COPPER_MIL_PER_OZ,
+	defaultPcbInfo,
+	defaultTempRiseForCurrent,
+	normalizeEdgePower,
+	normalizePcbInfo,
 	PCB_COPPER_OPTIONS,
 	PCB_LAYER_OPTIONS,
 	PCB_MATERIALS,
 	TEMP_RISE_BANDS,
 	TEMP_RISE_HINT,
 	TRACE_WIDTH_STANDARDS,
-	calculateIpc2152WidthMil,
-	calculateIpc2221WidthMil,
-	calculateTraceWidthMil,
-	calculateTraceWidths,
-	defaultPcbInfo,
-	defaultTempRiseForCurrent,
-	normalizeEdgePower,
-	normalizePcbInfo,
 } from './trace-width';

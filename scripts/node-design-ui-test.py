@@ -480,7 +480,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(groundCopies.length===1&&groundCopies[0].title==='PGND · 功率地','Ctrl+C/V copies ground network with shared name/ownership');
  check(afterGroundPaste.edges.some(e=>e.from===groundCopies[0].id&&e.to==='cneg'&&e.layer==='power'),'copied ground keeps return path to negative');
  check(afterGroundPaste.nodes.some(n=>n.role==='positive'&&n.id!=='cbat'),'earlier non-ground copy remains');
- // 1.0.2：PCB 信息 + 电源线载流估算
+ // 1.1.1：PCB 信息 + 电源线载流估算
  debug.connection.select(null);
  debug.apply({nodes:[
   {id:'pw_src',role:'positive',title:'电池',x:100,y:120,power:{outputVoltage:12,outputCurrent:2,ratedPower:24}},
@@ -506,6 +506,12 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(q('#pb-wire-meta').textContent.includes('6 层')&&q('#pb-wire-meta').textContent.includes('铝基板'),'PCB context in wire panel');
  check(q('#connection-direction-field').hidden&&!q('#connection-direction-hint')&&q('#connection-signal-direction-hint').hidden,'power wire hides direction field and both direction hints');
  check(Math.abs(q('#pb-wire-current').getBoundingClientRect().width-q('#pb-wire-temp').getBoundingClientRect().width)<0.5,'current and temp inputs same width (auto temp)');
+ check(q('#pb-wire-unit-mil').getAttribute('aria-pressed')==='true'&&q('#pb-wire-outer-unit').textContent==='mil'&&q('#pb-wire-inner-unit').textContent==='mil','default trace width unit is mil');
+ q('#pb-wire-unit-mm').click();
+ await wait(()=>q('#pb-wire-outer-width').textContent==='0.254'&&q('#pb-wire-inner-width').textContent==='0.508'&&q('#pb-wire-outer-unit').textContent==='mm'&&q('#pb-wire-inner-unit').textContent==='mm','mm unit conversion');
+ check(q('#pb-wire-unit-mm').getAttribute('aria-pressed')==='true'&&JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').traceWidthUnit==='mm','trace width unit persisted to mm');
+ q('#pb-wire-unit-mil').click();
+ await wait(()=>q('#pb-wire-outer-width').textContent==='10.0'&&q('#pb-wire-outer-unit').textContent==='mil'&&q('#pb-wire-inner-unit').textContent==='mil','mil unit restored');
  q('#pb-wire-current').value='10';q('#pb-wire-current').dispatchEvent(new w.Event('change',{bubbles:true}));
  await wait(()=>traceWidthCalls.at(-1).currentA===10&&q('#pb-wire-outer-width').textContent==='50.0'&&q('#pb-wire-inner-width').textContent==='100.0','10A auto rise widths');
  check(q('#pb-wire-temp').value==='20'&&!q('#pb-wire-temp-reset'),'10A auto temp 20C');
