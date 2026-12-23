@@ -71,56 +71,22 @@ async function findSession(config: AiMcpConfig, target: EdaTarget) {
 	return String(ids[0]);
 }
 
-// Only a local closure that already passed host policy can be dispatched. Large graph and
-// PDF data stay in-process. The CLI runs a one-shot request on the exact selected session.
-interface Pending {
-	target: EdaTarget;
-	start: () => Promise<unknown>;
-	outcome?: Promise<{ value: unknown } | { error: unknown }>;
-}
-const pending = new Map<string, Pending>();
-const activeTickets = new Set<string>();
-
-export async function dispatchEdaTask(input: unknown) {
-	const ticket = (input as any)?.ticket;
-	const task = typeof ticket === 'string' && pending.get(ticket);
-	if (!task)
-		throw new Error('无效、已使用或已过期的 EDA 任务');
-	pending.delete(ticket);
-	if (!matches(await edaDocument(), task.target) || !activeTickets.has(ticket))
-		throw new Error('任务已结束或 EDA 目标已变化');
-	task.outcome = Promise.resolve().then(task.start).then(value => ({ value }), error => ({ error }));
-	// Acknowledge dispatch immediately: long EDA operations keep their original timeout,
-	// not the MCP transport deadline. The caller awaits the actual local completion below.
-	return { accepted: true };
-}
-
-async function schedule<T>(config: AiMcpConfig, session: string, target: EdaTarget, work: () => Promise<T>): Promise<T> {
-	const random = new Uint32Array(4);
+async function schedule<T>(config: AiMcpConfig, session: string, target: EdaTarget, remote: { method: string; params?: unknown }, timeoutMs = 180000): Promise<T> {
 	if (typeof globalThis.crypto?.getRandomValues !== 'function')
 		throw new Error('宿主不支持安全任务票据，请更新嘉立创客户端');
+	const random = new Uint32Array(4);
 	globalThis.crypto.getRandomValues(random);
 	const ticket = Array.from(random, n => n.toString(16).padStart(8, '0')).join('');
-	const task: Pending = { target, start: work };
-	pending.set(ticket, task);
-	activeTickets.add(ticket);
+	const key = `powerBudget.cliTask.${ticket}`;
+	const storage = (eda as any).sys_Storage;
+	if (!await storage.setExtensionUserConfig(key, { ticket, createdAt: Date.now(), target, task: remote }))
+		throw new Error('无法创建一次性 CLI 任务');
 	try {
-		await cli(config, 'invoke', { session, code: execute, args: { target, ticket }, timeout: 10000 }, 12500);
-	}
-	catch (error) {
-		if (!task.outcome)
-			throw error;
+		return await cli(config, 'invoke', { session, code: execute, args: { target, ticket }, timeout: Math.min(600000, timeoutMs) }, timeoutMs + 2500) as T;
 	}
 	finally {
-		activeTickets.delete(ticket);
-		pending.delete(ticket);
+		await storage.deleteExtensionUserConfig(key).catch(() => false);
 	}
-	if (!task.outcome)
-		throw new Error('CLI 未在当前插件会话中领取任务，请检查插件版本');
-	const outcome = await task.outcome;
-	if ('error' in outcome)
-		throw outcome.error;
-	return outcome.value as T;
 }
 
 export async function diagnoseEda(config: AiMcpConfig) {
@@ -135,7 +101,7 @@ export async function diagnoseEda(config: AiMcpConfig) {
 		const doctor = await cli(config, 'doctor', {});
 		if (doctor?.connected !== true || doctor.versionMatch === false)
 			throw new Error('CLI 未连接或编辑器版本不匹配');
-		await schedule(config, sessionId, target, async () => true);
+		await schedule(config, sessionId, target, { method: 'probe' }, 12500);
 		return { ...target, ok: true, mode, route: 'cli', sessionId, version: doctor.bridgeVersion, message: '已核实 CLI、工程和活动文档，插件任务回环正常' };
 	}
 	catch (error) {
@@ -144,7 +110,7 @@ export async function diagnoseEda(config: AiMcpConfig) {
 	}
 }
 
-export async function executeEda<T>(config: AiMcpConfig, method: string, expected: EdaTarget | undefined, work: () => Promise<T>, options: { progress?: Progress; cliOnly?: boolean; cancelled?: () => boolean } = {}): Promise<T> {
+export async function executeEda<T>(config: AiMcpConfig, method: string, expected: EdaTarget | undefined, work: () => Promise<T>, options: { progress?: Progress; cliOnly?: boolean; cancelled?: () => boolean; remote?: { method: string; params?: unknown }; timeoutMs?: number } = {}): Promise<T> {
 	const report = (route: Route, message: string) => {
 		lastRoute = { method, route, message };
 		options.progress?.(`${method} · ${message}`);
@@ -168,18 +134,16 @@ export async function executeEda<T>(config: AiMcpConfig, method: string, expecte
 		report('blocked', '目标工程或文档已变化');
 		throw new Error('目标工程或文档已变化，未执行');
 	}
-	let started = false;
 	try {
 		const session = await findSession(config, target);
-		return await schedule(config, session, target, async () => {
-			started = true;
-			report('cli', '官方 CLI · 已匹配活动文档');
-			return guarded();
-		});
+		if (!options.remote)
+			throw new Error('该操作尚未提供受控 CLI 任务');
+		report('cli', '官方 CLI · 已匹配活动文档');
+		return await schedule(config, session, target, options.remote, options.timeoutMs);
 	}
 	catch (error) {
-		// A claimed write is never reissued, including on HTTP timeout or a lost reply.
-		if (started)
+		// Once a remote task was submitted it is never reissued through the native fallback.
+		if (lastRoute?.method === method && lastRoute.route === 'cli')
 			throw error;
 		if (strict || !matches(await edaDocument(), target)) {
 			report('blocked', 'CLI 未能核实或目标已变化，未执行');
