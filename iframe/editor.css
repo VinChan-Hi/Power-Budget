@@ -2052,5 +2052,5 @@ html[data-theme="light"] .flow-node:not(.ground-node) .node-title { fill: #2c394
 html[data-theme="light"] .flow-node:not(.ground-node) .node-meta { fill: #8490a0 !important; }
 html[data-theme="light"] .flow-node:not(.ground-node) .status-badge { stroke: var(--card-bg) !important; }
 
-/* 变换节点标题使用 11px，在避开状态灯的文字区域内按实测宽度自动截断；颜色仍由主题控制。 */
-html[data-theme] .flow-node.convert-node .node-title { font-size: 11px !important; }
+/* 变换节点标题默认 15px；完整标题放不下时脚本加 title-compact 缩到 11px，颜色仍由主题控制。 */
+html[data-theme] .flow-node.convert-node .node-title.title-compact { font-size: 11px !important; }

@@ -2,9 +2,11 @@
 
 **电源树驱动的硬件开发工具。**
 
-把一块板上的供电路径画清楚，把每一瓦算明白，把评审变得更简单。
+电源树是面向人类的可视化表达，电气拓扑是面向 Agent 的设计输入，原理图和PCB则是最终的工程实现。
 
-`v1.1.9` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+让电源树标准化、让评审可视化、让Agent的生成模块化。
+
+`v1.1.10` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -395,4 +397,4 @@ powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.9
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.10

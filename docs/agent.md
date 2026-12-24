@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.10 变换节点标题字号自适应
+
+变换节点标题默认 15px（`.node-title`），`pbApplyNodeTitle` 在 `titleBox` 内按实测宽度尝试完整显示；若 15px 下完整标题放不下，添加 `title-compact`（11px）再测一次，仍放不下才按最长可容纳前缀加 `...` 截断。完整标题始终保留在 `data-title`、流程图数据、检查器及导出中；切换浅色/暗色主题后按新字号重新测量，短标题保持 15px。
+
 ## 0.15.24 连线配色与点击热区
 
 线色 CSS 变量：`--wire-color`（浅色 `#2f73b8` / 暗色 `#74bdff`）、`--wire-selected`（浅色 `#e0444a` / 暗色 `#ff5f68`）；`.wire` 线宽 2.4，`.wire.selected` 3.4。箭头 marker 与线色共用变量，选中时 `setConnectionMarkers` 改用 `arrow-<layer>-selected`；`pbApplyNodeSelection` / `updateConnectionSelection` 会重算该 marker。`pbFindNearbyWire` 对 `.wire:not(.connection-preview)` 做屏幕像素级邻近命中（阈值 `1.2 + 2/scale`，即可见线宽外左右各 2px），点击与 pointerdown 都使用它，电源/信号层一致。

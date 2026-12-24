@@ -1398,7 +1398,7 @@
 		};
 		const full = probe(characters.length);
 		if (full.width <= width)
-			return full;
+			return { ...full, truncated: false };
 		// 二分查找放得下的最长前缀；至少保留一个字，避免只剩省略号。
 		let low = 1;
 		let high = characters.length - 1;
@@ -1409,7 +1409,7 @@
 			else
 				high = middle - 1;
 		}
-		return probe(low);
+		return { ...probe(low), truncated: true };
 	}
 
 	const pbPendingTitleNodes = new Set();
@@ -1454,7 +1454,13 @@
 		else {
 			label.setAttribute('x', String(definition.titleX));
 			label.setAttribute('text-anchor', 'middle');
-			const fitted = pbFitNodeTitle(label, fullTitle, definition.titleBox);
+			// 变换标题默认 15px；完整标题放不下时先缩到小号，仍放不下才截断。
+			label.classList.remove('title-compact');
+			let fitted = pbFitNodeTitle(label, fullTitle, definition.titleBox);
+			if (fitted.truncated && definition.titleCompact) {
+				label.classList.add('title-compact');
+				fitted = pbFitNodeTitle(label, fullTitle, definition.titleBox);
+			}
 			if (fitted.measured) {
 				pbPendingTitleNodes.delete(node);
 			}
@@ -1474,10 +1480,11 @@
 	}
 
 	// titleBox 是节点本地坐标下的标题文字区域 [左, 右]，避开端口图标、状态灯和外形斜边；显示范围按实测宽度决定。
+	// titleCompact：完整标题在默认字号放不下时，允许缩到小号（title-compact）再试一次。
 	function nodeDefinition(type) {
 		const definitions = {
 			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 63.5, titleY: 20, titleBox: [25, 102], shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/><g class="node-port-icon" data-port="positive"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 14 11 V 19 M 10 15 H 18"/></g>` },
-			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 57, titleY: 27, metaX: 67.5, titleBox: [9, 105], shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
+			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 57, titleY: 27, metaX: 67.5, titleBox: [9, 105], titleCompact: true, shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
 			process: { title: '处理环节', cls: 'process-node', w: 135, h: 60, titleX: 67.5, titleY: 35, titleBox: [5, 130], shape: `<rect class="node-shape" width="135" height="60"/>` },
 			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 63.5, titleY: 20, titleBox: [25, 102], shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/><g class="node-port-icon" data-port="negative"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 10 15 H 18"/></g>` },
 			ground: { title: '地网络', cls: 'ground-node', w: 165, h: 90, titleX: 15, titleY: 22, shape: `<rect class="network-box" width="165" height="90" rx="10"/><text class="network-label" x="15" y="22">地网络</text>` },

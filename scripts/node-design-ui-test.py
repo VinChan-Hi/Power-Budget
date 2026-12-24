@@ -732,6 +732,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
    const created=debug.graph().nodes.find(n=>n.role===role),[width,height,x,y]=sizes[role];
    check(created&&created.width===width&&created.height===height,`palette ${role} default dimensions`);
    check(titleOf(created.id).textContent===created.title&&Number(titleOf(created.id).getAttribute('x'))===x&&Number(titleOf(created.id).getAttribute('y'))===y,`palette ${role} title and unchanged position`);
+   if(role==='convert')check(w.getComputedStyle(titleOf(created.id)).fontSize==='15px','default convert title keeps 15px');
   }
   const expected=new Map(),fixtures=[];
   for(const [ri,role] of roles.entries())for(const [ci,title] of titleCases[role==='process'||role==='convert'?'process':'short'].entries()){
@@ -744,6 +745,9 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   fixtures.push({id:'appearance-ground',role:'ground',title:groundName,x:100,y:850,width:660,height:90});expected.set('appearance-ground',{title:groundName});
   const voltageNames=['辅助通信电平完整名称 3.3V','目标通信端口完整名称 1V8'];
   voltageNames.forEach((title,i)=>{const id=`appearance-voltage-${i}`;fixtures.push({id,role:'process',title,x:900+i*240,y:850});expected.set(id,{title})});
+  const shortConvert='3.3V降压';
+  fixtures.push({id:'appearance-convert-short',role:'convert',title:shortConvert,x:1750,y:900,width:135,height:45,status:'pending',description:'完整描述第一行\n第二行不在画布显示',binding:{circuit:{...page,primitiveIds:['appearance-part-convert-short']}}});
+  expected.set('appearance-convert-short',{title:shortConvert});
   const titleGraph={nodes:fixtures,edges:[{id:'appearance-signal',from:'appearance-voltage-0',to:'appearance-voltage-1',layer:'signal',signal:{protocol:'uart'}}]};
   debug.apply(titleGraph);await wait(()=>[...expected.keys()].every(id=>el(id)?.dataset.title===expected.get(id).title),'auto-fitted title nodes rendered');await sleep(180);
   // 独立复算期望显示：用同类节点的真实字体量宽度，完整放得下则完整显示，否则保留放得下的最长前缀加省略号。
@@ -790,7 +794,11 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
     const [start,end]=extentOf(title),[left,right]=boxes[n.role],badgeBox=badge.getBBox(),stroke=Number.parseFloat(w.getComputedStyle(badge).strokeWidth)||0;
     check(end>start&&start>=left&&end<=right,`${n.id} title stays inside its text region [${left}, ${right}]: [${start}, ${end}]`);
     if(n.role==='convert'){
-     check(w.getComputedStyle(title).fontSize==='11px',`${n.id} converter title uses smaller 11px font`);
+     const fontSize=w.getComputedStyle(title).fontSize;
+     check(fontSize==='15px'||fontSize==='11px',`${n.id} converter title uses 15px or 11px`);
+     check(title.classList.contains('title-compact')===(fontSize==='11px'),`${n.id} compact class matches converter font size`);
+     if(fontSize==='15px')check(title.textContent===expected.get(n.id).title,`${n.id} full title fits and keeps 15px without truncation`);
+     if(n.id==='appearance-convert-short')check(fontSize==='15px',`${n.id} short converter title stays 15px`);
      check(end<=badgeBox.x-stroke/2,`${n.id} actual title/badge clearance: titleRight=${end}, badgeLeft=${badgeBox.x-stroke/2}`);
     }
     else if(port)
@@ -880,7 +888,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const titleChatCount=chats.length;replies.push(['flow',{format:'power-budget-flow-proposal',version:1,title:'只读名称核对',graph:clone(exportedTitles.graph)}]);send('仅预览：核对全部节点的完整名称，不要修改电源树');
   await wait(()=>chats.length===titleChatCount+1&&!q('.ai-pending')&&!q('.send-button').disabled,'full-title AI context');
   check([...expected].every(([id,{title}])=>chats.at(-1).context.nodes.some(n=>n.id===id&&n.title===title)),'AI context retains every full node name, not shortened canvas labels');
-  res.nodeAppearance={roles:4,themes:2,titleCases:28,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 11px, x57, full 0.8-12V开关电路 and getBBox badge clearance',unchanged:'ground, free text, selection and status colors/geometry'};
+  res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 15px first then 11px only when needed, x57 and status-lamp clearance',unchanged:'ground, free text, selection and status colors/geometry'};
  }
  q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  q('#ai-new-chat').click();await sleep(250);streamTest=true;send('滚动跟随测试');
