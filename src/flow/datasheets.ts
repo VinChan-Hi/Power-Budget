@@ -7,6 +7,11 @@ export interface DatasheetKey {
 	supplierId?: string;
 }
 
+/** 仅用于用户显式打开已保存资料；不用于 Agent 白名单或写入作用域。 */
+export interface SavedDatasheetDocument extends DatasheetKey {
+	id: string;
+}
+
 interface EvictedDatasheet extends DatasheetKey {
 	id: string;
 	title: string;
@@ -84,7 +89,7 @@ const MAX_FIGURES = 2 * MIB;
 const CHUNK = 128 * 1024;
 const MAX_STORED = 48 * MIB;
 const MAX_SESSION = 64 * MIB;
-const MAX_DOCS = 10;
+const MAX_DOCS = 35;
 const PREFIX = 'powerBudget.datasheets.v1.';
 const CORRUPT = '资料缓存不完整或已损坏，请重新导入';
 const DENIED = '资料不存在或不属于当前工程和器件';
@@ -178,7 +183,7 @@ function validCacheDate(value: unknown): value is string {
 function readDirectory(raw: unknown, key: DatasheetKey): Entry[] {
 	try {
 		const entries: Entry[] = JSON.parse(String(raw));
-		// 容量只限制新增。升级前同一个器件就可能保存了 11～12 本，仍需正常读、改和删。
+		// 容量只限制新增。升级前同一个器件就可能保存了 36～37 本，仍需正常读、改和删。
 		if (!Array.isArray(entries) || new Set(entries.map(e => e.meta.id)).size !== entries.length)
 			throw new Error(CORRUPT);
 		for (const entry of entries) {
@@ -198,6 +203,24 @@ function readDirectory(raw: unknown, key: DatasheetKey): Entry[] {
 	catch {
 		throw new Error('资料目录损坏或器件标识不匹配，已拒绝访问');
 	}
+}
+
+/** 与容量扫描共用目录识别规则；不读取正文分块，也不合并会话资料。 */
+function savedLibraries(configs: Record<string, unknown>): Library[] {
+	const libraries: Library[] = [];
+	for (const name of Object.keys(configs)) {
+		if (!name.startsWith(`${PREFIX}%5B`) || !name.endsWith('%5D'))
+			continue;
+		const tuple: unknown = JSON.parse(decodeURIComponent(name.slice(PREFIX.length)));
+		if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every(v => typeof v === 'string'))
+			throw new Error(CORRUPT);
+		const key = scope({ projectId: tuple[0], model: tuple[1], supplierId: tuple[2] });
+		if (libraryName(key) !== name)
+			throw new Error(CORRUPT);
+		const raw = configs[name];
+		libraries.push({ key, name, raw, entries: readDirectory(raw, key), unavailable: false });
+	}
+	return libraries;
 }
 
 function capacity(lib: Library, autoCache: boolean): { cachedAt?: string; victim?: CacheSlot } {
@@ -228,19 +251,8 @@ function capacity(lib: Library, autoCache: boolean): { cachedAt?: string; victim
 		// 单键和全量快照不一致时拒绝落盘；不能用空目录覆盖已有手册。
 		if (!lib.unavailable && (configs[lib.name] ?? undefined) !== (lib.raw ?? undefined))
 			throw new Error(UNKNOWN_CAPACITY);
-		for (const name of Object.keys(configs)) {
-			if (!name.startsWith(`${PREFIX}%5B`) || !name.endsWith('%5D'))
-				continue;
-			const tuple: unknown = JSON.parse(decodeURIComponent(name.slice(PREFIX.length)));
-			if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every(v => typeof v === 'string'))
-				throw new Error(CORRUPT);
-			const key = scope({ projectId: tuple[0], model: tuple[1], supplierId: tuple[2] });
-			if (libraryName(key) !== name)
-				throw new Error(CORRUPT);
-			const raw = configs[name];
-			const entries = readDirectory(raw, key);
-			countEntries({ key, name, raw, entries, unavailable: false });
-		}
+		for (const owner of savedLibraries(configs))
+			countEntries(owner);
 		for (const { entry } of session.values()) {
 			const name = libraryName(entry.meta);
 			countEntries({ key: entry.meta, name, entries: [entry], raw: undefined, unavailable: false });
@@ -256,7 +268,7 @@ function capacity(lib: Library, autoCache: boolean): { cachedAt?: string; victim
 	return autoCache ? { cachedAt: new Date(Math.max(Date.now(), latest + 1)).toISOString(), victim: count === MAX_DOCS ? oldest : undefined } : {};
 }
 
-function open(key: DatasheetKey): Library {
+function open(key: DatasheetKey, persistentOnly = false): Library {
 	const name = libraryName(key);
 	let raw: unknown;
 	let unavailable = false;
@@ -264,24 +276,32 @@ function open(key: DatasheetKey): Library {
 		raw = eda.sys_Storage.getExtensionUserConfig(name);
 	}
 	catch {
+		if (persistentOnly)
+			throw new Error('扩展配置暂不可用，无法读取已保存的资料');
 		unavailable = true;
 	}
 	const entries = raw === undefined || raw === null ? [] : readDirectory(raw, key);
-	for (const { entry } of session.values()) {
-		if (libraryName(entry.meta) === name)
-			entries.push(entry);
+	if (!persistentOnly) {
+		for (const { entry } of session.values()) {
+			if (libraryName(entry.meta) === name)
+				entries.push(entry);
+		}
 	}
 	return { key, name, entries, raw, unavailable };
 }
 
 // 一次只执行一个目录事务。每次重新读授权，不缓存持久化目录或已授权的查询结果。
 let tail: Promise<void> = Promise.resolve();
-function transaction<T>(key: DatasheetKey, work: (lib: Library) => T | Promise<T>, beforeOpen?: () => Promise<unknown>): Promise<T> {
-	const exact = scope(key);
+function queued<T>(work: () => T | Promise<T>, beforeOpen?: () => Promise<unknown>): Promise<T> {
 	const ready = beforeOpen ? tail.then(beforeOpen) : tail;
-	const result = ready.then(() => work(open(exact)));
+	const result = ready.then(work);
 	tail = result.then(() => {}, () => {});
 	return result;
+}
+
+function transaction<T>(key: DatasheetKey, work: (lib: Library) => T | Promise<T>, beforeOpen?: () => Promise<unknown>, persistentOnly = false): Promise<T> {
+	const exact = scope(key);
+	return queued(() => work(open(exact, persistentOnly)), beforeOpen);
 }
 
 function find(lib: Library, id: string): Entry {
@@ -471,6 +491,73 @@ export async function listDatasheets(key: DatasheetKey): Promise<DatasheetMeta[]
 	return transaction(key, lib => lib.entries.map(e => copy(e.meta)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
 }
 
+/** 显式挑选元数据，目录中的额外字段和其他扩展配置绝不透传给面板。 */
+function savedMetadata(meta: DatasheetMeta): DatasheetMeta {
+	const { projectId, model, supplierId, id, title, url, revision, pageCount, readablePages, allowAi, updatedAt, figurePages, sizeBytes, indexedChars, source, cachedAt } = meta;
+	if (typeof title !== 'string' || !title.trim() || title.length > 256
+		|| (url !== undefined && (typeof url !== 'string' || url.length > 4096))
+		|| (revision !== undefined && (typeof revision !== 'string' || revision.length > 128))
+		|| !Number.isInteger(readablePages) || readablePages < 0 || readablePages > pageCount
+		|| !Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_BYTES
+		|| !Number.isInteger(indexedChars) || indexedChars < 0 || indexedChars > MAX_TEXT
+		|| !Array.isArray(figurePages) || figurePages.some(page => !Number.isInteger(page) || page < 1 || page > pageCount)
+		|| !['local', 'url'].includes(source)) {
+		throw new Error(CORRUPT);
+	}
+	return {
+		projectId,
+		model,
+		...(supplierId ? { supplierId } : {}),
+		id,
+		title,
+		...(url !== undefined ? { url } : {}),
+		...(revision !== undefined ? { revision } : {}),
+		pageCount,
+		readablePages,
+		allowAi,
+		updatedAt,
+		figurePages: [...figurePages],
+		sizeBytes,
+		indexedChars,
+		source,
+		...(cachedAt !== undefined ? { cachedAt } : {}),
+	};
+}
+
+/** 用户的跨工程持久资料目录；不读取任何正文分块或会话候选。 */
+export async function listSavedDatasheets(): Promise<DatasheetMeta[]> {
+	return queued(() => {
+		try {
+			const configs = eda.sys_Storage.getExtensionAllUserConfigs();
+			if (Object.prototype.toString.call(configs) !== '[object Object]')
+				throw new Error(CORRUPT);
+			return savedLibraries(configs).flatMap(lib => lib.entries.map(entry => savedMetadata(entry.meta))).sort((a, b) => {
+				const time = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+				const left = sessionKey(libraryName(a), a.id);
+				const right = sessionKey(libraryName(b), b.id);
+				return time || (left < right ? -1 : left > right ? 1 : 0);
+			});
+		}
+		catch {
+			throw new Error('无法读取已保存的手册目录：扩展配置枚举不可用或资料目录损坏，请重试。');
+		}
+	});
+}
+
+function savedDocument(document: SavedDatasheetDocument): SavedDatasheetDocument {
+	if (!document || typeof document !== 'object' || Array.isArray(document)
+		|| Object.keys(document).some(name => !['projectId', 'model', 'supplierId', 'id'].includes(name))
+		|| typeof document.id !== 'string' || !/^[a-z0-9-]+$/.test(document.id)) {
+		throw new Error('已保存资料的归属标识或资料 ID 无效');
+	}
+	const key = scope(document);
+	if (key.projectId !== document.projectId || key.model !== document.model
+		|| (document.supplierId !== undefined && document.supplierId !== '' && key.supplierId !== document.supplierId)) {
+		throw new Error('已保存资料的归属标识无效');
+	}
+	return { ...key, id: document.id };
+}
+
 /** beforeOpen 在本次写入排到队首后执行，可重新核对工程或请求有效性。 */
 export async function saveDatasheet(key: DatasheetKey, input: DatasheetInput, beforeOpen?: () => Promise<unknown>): Promise<DatasheetMeta> {
 	return transaction(key, (lib) => {
@@ -542,15 +629,25 @@ export async function setDatasheetAccess(key: DatasheetKey, id: string, allowAi:
 	});
 }
 
-/** 仅供宿主 PDF 查看/渲染，绝非 Agent 工具。 */
-export async function getDatasheetPdf(key: DatasheetKey, id: string): Promise<string> {
+function readPdf(key: DatasheetKey, id: string, persistentOnly: boolean): Promise<string> {
 	return transaction(key, (lib) => {
 		const entry = find(lib, id);
 		const data = readPart(lib, entry, 'pdf');
 		if (pdfSize(data) !== entry.meta.sizeBytes)
 			throw new Error(CORRUPT);
 		return data;
-	});
+	}, undefined, persistentOnly);
+}
+
+/** 仅供宿主 PDF 查看/渲染，绝非 Agent 工具。 */
+export async function getDatasheetPdf(key: DatasheetKey, id: string): Promise<string> {
+	return readPdf(key, id, false);
+}
+
+/** 显式归属必须命中持久目录；不能回退到同 ID 的会话资料。 */
+export async function getSavedDatasheetPdf(document: SavedDatasheetDocument): Promise<string> {
+	const key = savedDocument(document);
+	return readPdf(key, key.id, true);
 }
 
 function pageNumber(page: number | undefined, count: number): number {
@@ -721,6 +818,15 @@ function search(result: DatasheetResult, numbers: number[], texts: string[], fig
 
 /** 页码从 1 开始。forAi 由宿主指定，不能取自模型参数；仅显式 false 表示本地用户查看。 */
 export async function queryDatasheet(key: DatasheetKey, id: string, request: DatasheetRequest, forAi: boolean): Promise<DatasheetResult> {
+	return readQuery(key, id, request, forAi, false);
+}
+
+export async function querySavedDatasheet(document: SavedDatasheetDocument, request: DatasheetRequest): Promise<DatasheetResult> {
+	const key = savedDocument(document);
+	return readQuery(key, key.id, request, false, true);
+}
+
+function readQuery(key: DatasheetKey, id: string, request: DatasheetRequest, forAi: boolean, persistentOnly: boolean): Promise<DatasheetResult> {
 	return transaction(key, (lib) => {
 		const entry = find(lib, id);
 		const { title, pageCount, allowAi } = entry.meta;
@@ -774,5 +880,5 @@ export async function queryDatasheet(key: DatasheetKey, id: string, request: Dat
 				result.note = '无可读正文，尚未读图；请先对所需页面执行视觉识别。';
 		}
 		return result;
-	});
+	}, undefined, persistentOnly);
 }

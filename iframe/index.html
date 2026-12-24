@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="zh-Hans" data-theme="light">
 	<head>
-		<title>电源预算 | 电源树驱动的硬件开发</title>
+		<title>电源预算 | 电源树驱动的硬件开发工具</title>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<script>
 			try {
 				const savedEditorSettings = JSON.parse(window.localStorage.getItem('powerBudget.editorSettings') || '{}');
-				document.documentElement.dataset.theme = savedEditorSettings && savedEditorSettings.theme === 'light' ? 'light' : 'dark';
+				document.documentElement.dataset.theme = savedEditorSettings && savedEditorSettings.theme === 'dark' ? 'dark' : 'light';
 			} catch (error) {
-				document.documentElement.dataset.theme = 'dark';
+				document.documentElement.dataset.theme = 'light';
 			}
 		</script>
 		<link rel="stylesheet" href="./editor.css" />
@@ -24,6 +24,7 @@
 						<button class="icon-button" id="scroll-right" aria-label="向右浏览流程图" title="向右浏览">›</button>
 					</div>
 					<button class="ai-button" id="pb-bind-toggle" type="button" title="点击联动当前工程">联动</button>
+					<button class="ai-button" id="pb-locate-schematic" type="button" title="定位到当前电源树绑定的原理图" hidden>定位</button>
 					<button class="ai-button" id="pb-cancel-bind" type="button" title="取消绑定" hidden>取消</button>
 					<div class="node-palette" aria-label="添加节点">
 						<button class="palette-button" data-place="positive" title="添加正极 (Q)"><span class="node-symbol positive">+</span>正极</button>
@@ -59,7 +60,7 @@
 							<button id="flow-manager-open" type="button">流程图管理…</button>
 						</div>
 					</div>
-					<button class="ai-button" id="export-pdf-button" type="button" title="导出当前流程图与已绑定原理图为 PDF">PDF</button>
+					<button class="ai-button" id="export-pdf-button" type="button" title="导出当前流程图（日间外观）与已绑定原理图为 PDF">PDF</button>
 					<div class="tools-menu-anchor">
 						<button class="ai-button" id="sample-menu-button" type="button" aria-haspopup="true" aria-expanded="false" title="查看内置电源树案例">案例</button>
 						<div class="tools-menu sample-menu" id="sample-menu" role="menu" aria-label="内置电源树案例" hidden></div>
@@ -119,9 +120,6 @@
 								<marker id="arrow-signal-selected" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
 									<path d="M 0 0 L 10 5 L 0 10 z" fill="#e0444a" />
 								</marker>
-								<filter id="node-shadow" x="-20%" y="-20%" width="140%" height="150%">
-									<feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#233246" flood-opacity=".12" />
-								</filter>
 							</defs>
 							<rect class="paper" x="16" y="12" width="1888" height="1220" rx="4" />
 							<rect class="paper-grid" x="16" y="12" width="1888" height="1220" rx="4" fill="url(#grid)" />
@@ -221,7 +219,10 @@
 							<label class="form-field"><span>核心器件编号（选型输入）</span><input id="node-supplier-id" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="C 编号可用 ; 分隔，回车查询并回填核心器件" /></label>
 							<div class="form-field"><span>全部器件 · 关联原理图</span><div id="pb-all-devices" class="pb-device-inventory" role="list"></div></div>
 							<div class="form-field"><span>供应商编号 · 核心在前</span><div id="pb-all-suppliers" class="pb-device-inventory pb-device-codes"></div></div>
-							<label class="form-field"><span>完整描述</span><textarea id="node-description-input" rows="4" maxlength="200" placeholder="第一行是题目，显示在节点和属性栏摘要；按回车换行后的内容仅在本完整描述中可见"></textarea></label>
+							<div class="form-field">
+								<div class="node-description-heading"><span>完整描述</span><button type="button" class="node-title-edit" id="pb-edit-node-title" title="编辑节点标题">编辑标题</button></div>
+								<textarea id="node-description-input" rows="4" maxlength="200" aria-label="完整描述" placeholder="第一行是题目，显示在节点和属性栏摘要；按回车换行后的内容仅在本完整描述中可见"></textarea>
+							</div>
 							<div class="pb-power-hint node-binding-status" id="node-binding-status"></div>
 							<div class="pb-check-tools"><button type="button" id="pb-edit-ports">端口与设计条件</button><button type="button" id="pb-relink">核对器件绑定</button></div>
 							<div id="pb-port-summary" class="pb-power-hint" hidden></div>
@@ -277,7 +278,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.3</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.14</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -344,8 +345,8 @@
 						</div>
 						<textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea>
 						<div class="chat-compose-footer">
-							<span>AI 建议仅供参考，请核对电气规格</span>
 							<div class="chat-compose-actions">
+								<select class="ai-reasoning-select" id="ai-reasoning-preset-select" aria-label="思考档位" title="思考档位"></select>
 								<button class="ai-compose-action" id="ai-copy-conversation-button" type="button" title="复制完整会话（保留 Markdown 格式）" disabled>复制会话</button>
 								<button class="ai-compose-action ai-stop-button" id="ai-stop-generation" type="button" hidden title="暂停当前生成并保留思考过程">暂停</button>
 								<button type="submit" class="send-button" aria-label="发送" disabled>发送</button>
@@ -362,10 +363,10 @@
 					<label class="setting-row"><span><b>显示画布网格</b><small>在画布上显示对齐网格</small></span><input type="checkbox" checked id="grid-setting" /></label>
 					<label class="setting-row"><span><b>吸附到网格</b><small>节点按 15 px、连线按 7.5 px 对齐</small></span><input type="checkbox" checked id="snap-setting" /></label>
 					<div class="setting-row">
-						<span><b>画布主题</b><small id="theme-setting-hint">当前使用暗色画布</small></span>
+						<span><b>画布主题</b><small id="theme-setting-hint">当前使用浅色画布</small></span>
 						<div class="theme-switch" id="theme-setting" role="group" aria-label="画布主题">
-							<button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
-							<button type="button" data-theme-choice="dark" aria-pressed="true">暗色</button>
+							<button type="button" data-theme-choice="light" aria-pressed="true">浅色</button>
+							<button type="button" data-theme-choice="dark" aria-pressed="false">暗色</button>
 						</div>
 					</div>
 					<div class="modal-actions"><button class="secondary-button" id="about-button" type="button">关于</button><button class="primary-button" id="done-modal">完成</button></div>
@@ -375,7 +376,6 @@
 				<form class="settings-modal" id="text-form" role="dialog" aria-modal="true" aria-labelledby="text-modal-title">
 					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET</span><h2 id="text-modal-title">输入文字</h2></div><button class="icon-button" id="cancel-text-close" type="button" aria-label="取消">×</button></div>
 					<label class="form-field text-prompt-field"><span id="text-input-label">文字内容</span><input id="text-input" maxlength="80" autocomplete="off" /></label>
-					<label class="form-field text-prompt-field" id="text-description-field" hidden><span>描述（可留空）</span><input id="text-description" maxlength="200" autocomplete="off" /></label>
 					<div class="modal-actions"><button class="secondary-button" id="cancel-text" type="button">取消</button><button class="primary-button" type="submit">确定</button></div>
 				</form>
 			</div>
@@ -393,6 +393,11 @@
 					<label class="form-field"><span>API Key</span><input id="ai-config-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." /></label>
 					<label class="form-field"><span>模型</span><input id="ai-config-model" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek-flash" /></label>
 					<div class="pb-power-hint">支持 OpenAI 兼容的 Chat Completions 接口。API Key 保存在扩展配置中，不会写入流程图文件；目标 API 需允许跨域（CORS），扩展需开启外部交互权限。若直连超时，请填写可访问的兼容代理地址。</div>
+					<div class="ai-reasoning-config">
+						<div class="ai-capability-heading"><strong>思考档位</strong><span class="ai-capability-hint">名称显示在对话底栏；API 值仅允许安全 ASCII 字符</span></div>
+						<div class="ai-reasoning-presets" id="ai-reasoning-presets"></div>
+						<button class="secondary-button ai-reasoning-add" id="ai-reasoning-add" type="button">添加档位</button>
+					</div>
 					<div class="ai-mcp-toggle">
 						<div class="ai-mcp-engine">
 							<label class="form-field"><span>EDA 执行引擎</span><select id="ai-mcp-mode" aria-controls="ai-mcp-details" aria-describedby="ai-mcp-hint"><option value="prefer">CLI 优先</option><option value="cli">仅 CLI</option><option value="native">仅原生</option></select></label>
@@ -404,8 +409,20 @@
 							<div class="ai-capability-heading"><strong>嘉立创 CLI · MCP HTTP</strong><span class="ai-skill-badge">AI 工具仅限「完全权限」</span></div>
 							<label class="form-field"><span>MCP HTTP 地址（仅限本机，换地址需重新填写令牌）</span><input id="ai-mcp-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3030" /></label>
 							<label class="form-field"><span>MCP Token</span><input id="ai-mcp-token" type="password" autocomplete="off" spellcheck="false" placeholder="已保存，留空保持不变" /></label>
-							<div class="pb-power-hint">请在终端手动启动服务，插件不会启动 Shell。将 &lt;token&gt; 换成自设令牌，&lt;origin&gt; 换成允许访问的 EDA 来源，并在上方填写相同令牌。</div>
-							<code>lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token &lt;token&gt; --cors &lt;origin&gt;</code>
+							<div class="ai-mcp-guide" aria-label="CLI 使用命令">
+								<div class="ai-mcp-guide-title">使用命令 · PowerShell</div>
+								<div class="ai-mcp-command-step">
+									<div class="ai-mcp-command-label">1. 在终端先输入 powershell 进入 PowerShell，再生成令牌并回车（复制输出的令牌）</div>
+									<pre><code>powershell
+$token = [guid]::NewGuid().ToString("N")
+$token</code></pre>
+								</div>
+								<div class="ai-mcp-command-step">
+									<div class="ai-mcp-command-label">2. 在同一个 PowerShell 窗口启动 MCP HTTP 服务</div>
+									<pre><code>lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token $token --cors https://pro.lceda.cn</code></pre>
+								</div>
+								<div class="pb-power-hint">把第 1 步输出的令牌粘贴到上方「MCP Token」，保存后点击「检测连接」。不要关闭运行服务的窗口；关闭后 CLI 即停止。</div>
+							</div>
 						</div>
 						<label class="ai-mcp-toggle-label"><input type="checkbox" id="ai-mcp-routing-lab" aria-describedby="ai-routing-lab-hint" /><span>启用官方原理图自动布线实验</span></label>
 						<div class="pb-power-hint" id="ai-routing-lab-hint">另建、保存并打开独立单页原理图 PB_ROUTE_TEST 或 PB_ROUTE_TEST_*，只放 2–16 个待测器件，不预先连线。官方布线经单独确认后会写入测试页；自研布线仅模拟，用于对比。</div>

@@ -405,11 +405,6 @@ function outwardPoint(pin: any, distance = 150): { x: number; y: number } {
 	}
 }
 
-/** 流程图坐标 → 原理图坐标（10 mil 单位） */
-export function flowToSchematic(x: number, y: number): { x: number; y: number } {
-	return { x: Math.round(1200 + x * 6), y: Math.round(900 + y * 6) };
-}
-
 /** 原理图坐标 → 流程图坐标 */
 export function schematicToFlow(x: number, y: number): { x: number; y: number } {
 	return { x: Math.max(0, Math.round((x - 1200) / 6)), y: Math.max(0, Math.round((y - 900) / 6)) };
@@ -1769,8 +1764,10 @@ async function resolveProjectPage(options: {
 		return undefined;
 	if (scope?.projectId && String(scope.projectId) !== String(info.uuid || ''))
 		return undefined;
-	const allEntries = collectProjectSchematics(info);
-	const scopedEntries = allEntries.filter(entry => entryMatchesBoardScope(entry, scope));
+	return resolveScopedPage(collectProjectSchematics(info).filter(entry => entryMatchesBoardScope(entry, scope)), options);
+}
+
+function resolveScopedPage(scopedEntries: ProjectSchematicEntry[], options: Partial<ResolvedProjectPage>): ResolvedProjectPage | undefined {
 	if (!scopedEntries.length)
 		return undefined;
 	const result = (entry: ProjectSchematicEntry, page: { uuid: string; name: string }): ResolvedProjectPage => ({
@@ -1898,8 +1895,25 @@ export interface FlowchartBoardSchematicResult {
 	reason?: string;
 }
 
+interface BoardPageOptions {
+	scope?: CircuitBoardScope;
+	refs?: unknown;
+	targetPageUuid?: string;
+}
+
+// getContext() 在 PCB/欢迎页会回退到工程首张图纸，不能用来判断是否已经定位。
+async function focusedPage(info: any) {
+	const control = E().dmt_SelectControl;
+	if (!control?.getCurrentDocumentInfo)
+		return currentSchematicContext(info);
+	const doc = await control.getCurrentDocumentInfo();
+	if (!doc?.uuid || Number(doc.documentType) !== 1 || (doc.parentProjectUuid && doc.parentProjectUuid !== info.uuid))
+		return undefined;
+	return findContextByPageUuid(info, String(doc.uuid));
+}
+
 /**
- * 在读取原理图上下文前，将当前图页切换到流程图所绑定板子的原理图。
+ * 只读解析流程图绑定的目标图页及其激活状态，不打开或切换任何文档。
  *
  * 目标页优先级：
  * 1. 传入 targetPageUuid（AI 回复记录的图页）时，优先打开该页（仍必须属于绑定范围）；
@@ -1909,12 +1923,7 @@ export interface FlowchartBoardSchematicResult {
  *
  * 作用域由流程图文档的 boardBinding 转换而来；不会跨板子解析。
  */
-export async function openFlowchartBoardSchematic(options: {
-	scope?: CircuitBoardScope;
-	refs?: unknown;
-	/** 明确指定的目标页（例如 AI 回复生成时所基于的原理图页）；必须位于 scope 内 */
-	targetPageUuid?: string;
-} = {}): Promise<FlowchartBoardSchematicResult> {
+export async function flowchartSchematicState(options: BoardPageOptions = {}): Promise<FlowchartBoardSchematicResult> {
 	const scope = options.scope;
 	if (!scope || (!String(scope.boardName || '').trim() && !String(scope.schematicUuid || '').trim()))
 		return { opened: false, switched: false, reason: '当前流程图尚未绑定板子，保持当前原理图。' };
@@ -1938,29 +1947,18 @@ export async function openFlowchartBoardSchematic(options: {
 		: undefined;
 	if (explicitPageUuid && !explicitTarget)
 		return { opened: false, switched: false, reason: '回复时对应的原理图页已不存在，或不属于当前流程图绑定的板子，无法切换。' };
-	let current: SchematicContext | undefined;
-	try {
-		current = await getContext();
-	}
-	catch {
-		current = undefined;
-	}
+	const current = await focusedPage(info);
 	const boundPageCounts = new Map<string, number>();
 	if (!explicitTarget) {
 		const candidateByPageUuid = new Map(candidates.map(candidate => [candidate.context.pageUuid, candidate]));
 		for (const ref of Array.isArray(options.refs) ? options.refs : []) {
 			const circuit = ref && typeof ref === 'object' ? ((ref as any).circuit ?? ref) : undefined;
-			if (!circuit || typeof circuit !== 'object')
+			if (!circuit || typeof circuit !== 'object' || (circuit.projectId && circuit.projectId !== projectId))
 				continue;
 			const direct = circuit.pageUuid ? candidateByPageUuid.get(String(circuit.pageUuid)) : undefined;
 			let resolvedPageUuid = direct?.context.pageUuid || '';
 			if (!resolvedPageUuid) {
-				const resolved = await resolveProjectPage({
-					pageUuid: circuit.pageUuid,
-					schematicUuid: circuit.schematicUuid,
-					schematicName: circuit.schematicName,
-					pageName: circuit.pageName,
-				}, scope);
+				const resolved = resolveScopedPage(entries, circuit);
 				resolvedPageUuid = resolved?.pageUuid || '';
 			}
 			if (resolvedPageUuid)
@@ -1993,33 +1991,33 @@ export async function openFlowchartBoardSchematic(options: {
 		schematicName: target.context.schematicName,
 		boardName: target.context.boardName || '',
 	};
-	if (current?.pageUuid === target.context.pageUuid)
-		return { opened: true, switched: false, context: target.context, previous: current, target: targetInfo };
+	return { opened: current?.pageUuid === targetInfo.pageUuid, switched: false, context: current, previous: current, target: targetInfo };
+}
+
+/** 显示定位按钮只查询上面的状态；用户点击时重新解析，打开后核实实际焦点。 */
+export async function openFlowchartBoardSchematic(options: BoardPageOptions = {}): Promise<FlowchartBoardSchematicResult> {
+	const state = await flowchartSchematicState(options);
+	const target = state.target;
+	if (!target || state.opened)
+		return state;
 	try {
-		const tabId = await E().dmt_EditorControl.openDocument(target.context.pageUuid);
-		if (tabId)
-			await E().dmt_EditorControl.waitForDocumentReady(tabId);
-		let actual: SchematicContext | undefined;
-		try {
-			actual = await getContext();
+		const editor = E().dmt_EditorControl;
+		const tabId = await editor.openDocument(target.pageUuid);
+		if (!tabId || await editor.waitForDocumentReady(tabId) === false)
+			throw new Error('目标原理图未打开或尚未就绪');
+		if (editor.activateDocument)
+			await editor.activateDocument(tabId);
+		const info = await E().dmt_Project.getCurrentProjectInfo();
+		const actual = info && await focusedPage(info);
+		if (!actual || actual.pageUuid !== target.pageUuid || actual.schematicUuid !== target.schematicUuid
+			|| (options.scope?.projectId && actual.projectId !== options.scope.projectId)) {
+			throw new Error('未能确认目标图页已激活，请检查当前工程与文档');
 		}
-		catch {
-			actual = undefined;
-		}
-		return {
-			opened: true,
-			switched: true,
-			context: actual && actual.pageUuid === target.context.pageUuid ? actual : target.context,
-			previous: current,
-			target: targetInfo,
-		};
+		return { ...state, opened: true, switched: true, context: actual };
 	}
 	catch (error) {
 		return {
-			opened: false,
-			switched: false,
-			previous: current,
-			target: targetInfo,
+			...state,
 			reason: `切换流程图绑定板子的原理图失败：${String((error as any)?.message || error)}`,
 		};
 	}

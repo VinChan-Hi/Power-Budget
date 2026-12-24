@@ -1,6 +1,8 @@
 import type { FlowGraph, SchematicContext } from './types';
 import { getAiCapabilities } from './ai';
 import { checkNodeCircuits } from './circuit-check';
+import { verifyPlanSources } from './datasheets';
+import { validateDesignPlan } from './design-plan';
 import { movePcbComponent, readLiveEda } from './eda-live';
 import {
 	applySchematicOperations,
@@ -98,7 +100,14 @@ export async function dispatchCliEdaTask(input: unknown) {
 	else if (method === 'applyNodeCircuits') {
 		if (!caps.deviceSearch || !caps.schematicGenerate || !caps.schematicRead || (params.phase === 'circuit' && !caps.schematicModify))
 			throw new Error('节点原理图写入能力已关闭');
-		result = await applyNodeCircuits(params.graph, params.modules, context(params.context, target), params.phase);
+		const current = context(params.context, target);
+		validateDesignPlan(params.graph, params.modules, params.phase, params.selectedNodeIds, { allowIncomplete: params.allowIncomplete === true });
+		await verifyPlanSources(current.projectId, params.modules);
+		result = await applyNodeCircuits(params.graph, params.modules, current, params.phase, { allowIncomplete: params.allowIncomplete === true });
+	}
+	else if (method === 'validateNodeCircuitPlan') {
+		validateDesignPlan(params.graph, params.modules, 'circuit', params.selectedNodeIds, { allowIncomplete: params.allowIncomplete === true });
+		result = true;
 	}
 	else if (method === 'previewNodeCircuits') {
 		if (!caps.deviceSearch || !caps.schematicGenerate || !caps.schematicRead || !caps.schematicModify)

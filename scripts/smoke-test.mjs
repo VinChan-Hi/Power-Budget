@@ -588,8 +588,8 @@ const spacerToolIndex = iframeHtml.indexOf('class="toolbar-spacer"');
 const arrowToolIndex = iframeHtml.indexOf('id="connect-one-way"');
 if (!(pdfToolIndex > iframeHtml.indexOf('id="file-menu-button"') && pdfToolIndex < spacerToolIndex && spacerToolIndex < aiToolIndex && aiToolIndex < arrowToolIndex))
 	failures.push('工具栏 AI / PDF 按钮位置不符合预期');
-const windowTitle = '电源预算 | 电源树驱动的硬件开发';
-const collapsedWindowTitle = '电源树驱动的硬件开发（选中原理图后点击绑定）';
+const windowTitle = '电源预算 | 电源树驱动的硬件开发工具';
+const collapsedWindowTitle = '电源树驱动的硬件开发工具（选中原理图后点击绑定）';
 if (!iframeEditor.includes(windowTitle) || !iframeEditor.includes(collapsedWindowTitle)
 	|| !iframeEditor.includes("document.body.classList.contains('pb-collapsed') ? PB_WINDOW_TITLE_GUIDE : PB_WINDOW_TITLE")
 	|| !iframeEditor.includes('function pbSyncWindowTitle'))
@@ -598,13 +598,15 @@ const windowTitleEscaped = [...windowTitle].map((char) => {
 	const codePoint = char.codePointAt(0);
 	return codePoint > 127 ? `\\u${codePoint.toString(16).toUpperCase().padStart(4, '0')}` : char;
 }).join('');
-if (!code.includes(windowTitleEscaped))
+if (!code.includes(windowTitle) && !code.includes(windowTitleEscaped))
 	failures.push('宿主窗口标题缺失或未更新');
 if (!iframeCss.includes('#pb-cancel-bind { border-color: #d9536a') || !iframeCss.includes('.pb-pick-hint'))
 	failures.push('缺少取消按钮红色样式或底部绑定提示样式');
 if (!iframeHtml.includes('title="添加负极 (W)"') || !iframeHtml.includes('title="添加变换 (E)"')
 	|| !iframeHtml.includes('title="添加处理 (R)"') || !iframeHtml.includes('右键拖动 · 滚轮缩放 · 1-3工具 · Q-T节点 · S/D切换图层'))
 	failures.push('节点快捷键提示或画布提示文案未更新');
+if (iframeCss.includes('node-shadow') || iframeHtml.includes('node-shadow'))
+	failures.push('节点投影未移除');
 const shortcutBlock = iframeEditor.slice(iframeEditor.indexOf("case 'q':"), iframeEditor.indexOf("case 's':"));
 const shortcutOrder = [...shortcutBlock.matchAll(/setTool\('place', '([^']+)'\)/g)].map(match => match[1]);
 if (shortcutOrder.join(',') !== 'positive,negative,convert,process,ground')
@@ -682,7 +684,7 @@ if (!iframeEditor.includes('function pbAiNormalizeContextType') || !iframeEditor
 	|| !iframeEditor.includes('function pbAiSchematicActionFromContent') || !iframeEditor.includes('function pbAiAppendSchematicAction')
 	|| !iframeEditor.includes('function pbAiApplySchematicModify') || !iframeEditor.includes('powerbudget-schematic-action')
 	|| !iframeEditor.includes('requestAnimationFrame(pbAiScrollToBottom)')
-	|| !aiSource.includes('AI_FULL_ACCESS_PROMPT') || !code.includes('AI_FULL_ACCESS_PROMPT')
+	|| !aiSource.includes('AI_FULL_ACCESS_PROMPT') || !code.includes('完全权限模式（可改流程图、改原理图）')
 	|| !code.includes('readSchematicSnapshot') || !code.includes('applySchematicOperations'))
 	failures.push('缺少 0.7.0 的上下文归类、原理图读取/修改或开窗滚底接入');
 if (!iframeHtml.includes('connection-signal-direction-hint') || !iframeEditor.includes('connection-signal-direction-hint')
@@ -923,6 +925,16 @@ if (!ignoreRules.split(/\r?\n/).includes('/font/'))
 	failures.push('font/ 目录未从扩展包排除');
 if (!pdfSource.includes('sys_ClientUrl') || !pdfSource.includes('getDocumentsPath') || pdfSource.includes('getExtensionFile'))
 	failures.push('PDF 字体加载未切换为系统字体');
+if (!pdfSource.includes('signal: 0.35') || !pdfSource.includes('power: 1') || !pdfSource.includes('borderDashArray: dashed ? [8, 5] : undefined') || !pdfSource.includes('drawLayerLegend(') || !pdfSource.includes("label: '电源：'") || !pdfSource.includes("label: '信号：'") || !pdfSource.includes('flowchartPages: flow ? 1 : 0'))
+	failures.push('PDF 流程图未按单页叠加日间外观导出（电源层实线 / 信号层虚线淡显）');
+if (pdfSource.includes('电源层 100% · 信号层 35%') || pdfSource.includes('const layerLabel')
+	|| iframeHtml.includes('电源层 100%') || iframeEditor.includes('信号层 35%'))
+	failures.push('PDF 图例仍显示不应出现的图层百分比文字');
+if (!pdfSource.includes('drawSchematicBoardButton') || !pdfSource.includes('addBackToFlowLink')
+	|| !iframeEditor.includes("boardName: activeDocument.boardBinding?.boardName"))
+	failures.push('PDF 原理图页缺少板名返回按钮或当前板名传参');
+if (/\.network-box\s*\{[^}]*stroke-dasharray/.test(iframeCss) || pdfSource.includes('borderDashArray: [6, 5]'))
+	failures.push('地网络描边应改为实线，避免与信号层虚线冲突');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))
@@ -1417,8 +1429,76 @@ if (!buildUtils.includes('bundlePdfReader') || !buildUtils.includes('iframe/pdf-
 
 if (!iframeHtml.includes('id="theme-setting"') || !iframeHtml.includes('data-theme-choice="dark"')
 	|| !iframeCss.includes('html[data-theme="dark"]') || !iframeEditor.includes('function pbApplyTheme')
-	|| !iframeEditor.includes("theme: 'dark'") || !iframeEditor.includes('pbSettings().theme'))
+	|| !iframeEditor.includes("theme: 'light'") || !iframeEditor.includes('pbSettings().theme'))
 	failures.push('0.15.23 缺少暗色模式设置控件、样式或持久化');
+
+// 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
+// shortened or stale label. Rendering/geometry assertions live in the real UI fixture.
+const nodeTitleCases = {
+	short: ['甲乙丙丁', '甲乙丙丁戊', '甲乙丙丁戊己', '中文长名称电源变换处理模块', '甲乙丙丁𠮷庚附加文字'],
+	process: ['甲乙丙丁戊己庚', '甲乙丙丁戊己庚辛', '甲乙丙丁戊己庚辛壬', '中文长名称电源变换处理模块', '甲乙丙丁戊己庚𠮷壬附加文字'],
+};
+const titleStateNodes = ['positive', 'negative', 'convert', 'process'].flatMap((role, ri) =>
+	nodeTitleCases[role === 'process' || role === 'convert' ? 'process' : 'short'].map((title, ci) => ({
+		id: `title-state-${role}-${ci}`,
+		role,
+		title,
+		x: 100 + ci * 220,
+		y: 100 + ri * 150,
+		description: '完整描述不随显示名称截断',
+		svg: '<rect class="node-shape" width="135" height="60"/><text class="node-title" x="67.5" y="35">旧显示...</text>',
+	})),
+);
+titleStateNodes.push({
+	id: 'title-state-ground', role: 'ground', title: 'PGND · 完整地网络名称不受五字八字限制𠮷', x: 100, y: 800,
+	svg: '<rect class="network-box" width="660" height="90"/><text class="network-label" x="15" y="82">旧地网络</text>',
+});
+const titleStateGraph = { nodes: titleStateNodes, edges: [] };
+const titleStateInput = JSON.stringify(titleStateGraph);
+const titlePrimitiveWrites = calls.filter(call => ['component.add', 'wire.add', 'netFlag.add'].includes(call.type)).length;
+await exported.powerBudgetApplyFlow(titleStateGraph, { mode: 'replace' });
+const titleStateStored = await exported.powerBudgetGetFlow();
+if (titleStateStored.graph?.nodes.length !== titleStateNodes.length || titleStateNodes.some(source => {
+	const stored = titleStateStored.graph?.nodes.find(node => node.id === source.id);
+	return stored?.title !== source.title || stored?.svg !== source.svg;
+}))
+	failures.push('1.1.9 导入/读取必须保留完整 Unicode 名称，不能从短标题或过时 SVG 回填 graph.title');
+if (JSON.stringify(titleStateGraph) !== titleStateInput)
+	failures.push('1.1.9 宿主保存不得原地改写调用方的完整节点名称或 SVG');
+const renamedTitleId = 'title-state-convert-4';
+const renamedFullTitle = '重命名后的完整变换模块𠮷 3.3V';
+await exported.powerBudgetApplyFlow({
+	nodes: [{ id: renamedTitleId, role: 'convert', title: renamedFullTitle, x: 980, y: 400 }], edges: [],
+}, { mode: 'merge' });
+const titleStateSparse = await exported.powerBudgetGetFlow();
+// Host merge replaces the normalized node by id, not every optional field. A
+// sparse update can omit its SVG; untouched nodes must still retain theirs.
+if (titleStateSparse.graph?.nodes.length !== titleStateNodes.length || titleStateNodes.some(source => {
+	const node = titleStateSparse.graph?.nodes.find(item => item.id === source.id);
+	return node?.title !== (source.id === renamedTitleId ? renamedFullTitle : source.title)
+		|| (source.id !== renamedTitleId && node?.svg !== source.svg);
+}))
+	failures.push('1.1.9 精简 merge 更新必须保留完整新标题，以及未更新节点的名称和 SVG');
+// Supplying stale SVG explicitly exercises canonical-title preservation without
+// assuming undocumented retention of omitted optional fields.
+await exported.powerBudgetApplyFlow({
+	nodes: [{ id: renamedTitleId, role: 'convert', title: renamedFullTitle, x: 980, y: 400,
+		svg: titleStateNodes.find(node => node.id === renamedTitleId).svg }], edges: [],
+}, { mode: 'merge' });
+const titleStateMerged = await exported.powerBudgetGetFlow();
+const titleStateRoundTrip = JSON.parse(JSON.stringify(titleStateMerged.graph));
+if (titleStateRoundTrip?.nodes.length !== titleStateNodes.length || titleStateNodes.some(source => {
+	const node = titleStateRoundTrip?.nodes.find(item => item.id === source.id);
+	return node?.title !== (source.id === renamedTitleId ? renamedFullTitle : source.title) || node?.svg !== source.svg;
+}))
+	failures.push('1.1.9 按 id 更新名称与 JSON 序列化必须保留完整新标题、其他节点名称和既有 SVG');
+await exported.powerBudgetApplyFlow(titleStateRoundTrip, { mode: 'replace' });
+const titleStateReopened = await exported.powerBudgetGetFlow();
+if (titleStateRoundTrip.nodes.some(source => titleStateReopened.graph?.nodes.find(node => node.id === source.id)?.title !== source.title))
+	failures.push('1.1.9 完整标题经过 JSON 保存、重新导入和读取后发生变化');
+if (calls.filter(call => ['component.add', 'wire.add', 'netFlag.add'].includes(call.type)).length !== titlePrimitiveWrites)
+	failures.push('1.1.9 标题导入与更新不得创建原理图元件或连线');
+const nodeTitleCoverage = { roles: 4, cases: 20, ground: true, paths: 'replace, get, sparse merge, explicit-SVG merge/rename, JSON roundtrip', legacySvg: true };
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');
@@ -1428,5 +1508,6 @@ if (failures.length) {
 }
 
 console.log('SMOKE TEST PASSED');
+console.log(`nodeTitles: ${JSON.stringify(nodeTitleCoverage)}`);
 console.log(`exports: ${names.length}`);
 console.log(`generated: ${generated.created.length} component, ${wires.length} wires, ${flags.length} flags`);

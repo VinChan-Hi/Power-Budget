@@ -5,7 +5,6 @@
  *   lceda-pro.call → path:"invoke" → external.powerBudget.*
  * 这里仅注册能力与 Skill 读取入口；写入前由调用方负责向用户确认。
  */
-import extensionConfig from '../../extension.json' with { type: 'json' };
 import powerBudgetMcpSkillSource from '../../Skill/power-budget-mcp/SKILL.md';
 import { AI_AGENT_DRAWING_PROMPT } from './agent-prompt';
 import { chatWithAi, getAiCapabilities, getUsableAiSkills } from './ai';
@@ -365,20 +364,13 @@ const EXTERNAL_API_DEFINITIONS: ExternalApiDefinition[] = [
 	},
 ];
 
-const EXTERNAL_API_MARK = '__powerBudgetExternalApiVersion';
-
 /** 在扩展激活时注册 external.powerBudget.*，供 lceda-pro MCP 的 invoke 代码调用。 */
 export function registerPowerBudgetExternalApi(): boolean {
 	const extApi = (eda as any)?.sys_ExternalApi;
 	if (!extApi || typeof extApi.register !== 'function')
 		return false;
-	try {
-		if ((globalThis as any)[EXTERNAL_API_MARK] === extensionConfig.version)
-			return true;
-	}
-	catch {
-		// 继续注册。
-	}
+	// 每次入口执行都重新注册：扩展在窗口内重载后 EDA 会注销全部接口，而注册表无法查询。
+	// 按版本标记跳过会让同版本重载后 external.powerBudget.* 一直缺失，CLI 执行引擎随之断开。
 	for (const api of EXTERNAL_API_DEFINITIONS) {
 		try {
 			if (typeof extApi.unregister === 'function')
@@ -404,13 +396,6 @@ export function registerPowerBudgetExternalApi(): boolean {
 			// 单个接口冲突不应阻止其他接口注册。
 			console.warn(`[power-budget] 注册 external.powerBudget.${api.name} 失败：${String((error as Error)?.message || error)}`);
 		}
-	}
-	try {
-		if (registered > 0)
-			(globalThis as any)[EXTERNAL_API_MARK] = extensionConfig.version;
-	}
-	catch {
-		// 忽略全局标记失败。
 	}
 	return registered > 0;
 }

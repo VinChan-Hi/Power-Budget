@@ -15,6 +15,8 @@ interface LayoutPart {
 
 // fullBBox 已含引脚和文字锚点；两侧各留 35 的引线和额外的网络名间隔。
 export const circuitPadding = 48;
+// 新器件锚点使用 5 个原理图单位（50 mil）栅格；已有器件保持原位。
+const schematicGrid = 5;
 const gap = 2 * circuitPadding + 4;
 const width = (b: Box) => b.maxX - b.minX;
 const height = (b: Box) => b.maxY - b.minY;
@@ -218,7 +220,7 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 
 	function locate(frame: Box, obstacles: Box[], parts: LayoutPart[]) {
 		const occupied = obstacles.filter(b => b.maxX >= frame.minX && b.minX <= frame.maxX && b.maxY >= frame.minY && b.minY <= frame.maxY);
-		const cells = new Map<string, Box>();
+		const cells = new Map<string, { box: Box; anchor: LayoutPart['anchor'] }>();
 		const main = parts.find(p => p.role === 'primary')!;
 		for (const p of parts) {
 			if (!p.primitiveId)
@@ -226,28 +228,26 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 			const b = p.box;
 			if (b.minX < frame.minX || b.minY < frame.minY || b.maxX > frame.maxX || b.maxY > frame.maxY)
 				return false;
-			cells.set(p.id, b);
+			cells.set(p.id, { box: b, anchor: p.anchor });
 			occupied.push(padded(b));
 		}
 		const priority = (p: LayoutPart) => slots.get(p.id)?.priority ?? -1;
 		const movable = parts.filter(p => !p.primitiveId).sort((a, b) => priority(a) - priority(b));
 		for (const p of movable) {
 			const { dx, dy } = slots.get(p.id) || { dx: 0, dy: 0 };
-			const base = cells.get(main.id) || frame;
+			const base = cells.get(main.id)?.box || frame;
 			const w = width(p.box);
 			const h = height(p.box);
 			const x = cx(base) + dx * ((width(base) + w) / 2 + gap);
 			const y = cy(base) + dy * ((height(base) + h) / 2 + gap);
-			const cell = nearestCell(frame, occupied, x, y, w, h);
+			const cell = nearestCell(frame, occupied, x, y, p.box);
 			if (!cell)
 				return false;
 			cells.set(p.id, cell);
-			occupied.push(padded(cell));
+			occupied.push(padded(cell.box));
 		}
-		for (const p of movable) {
-			const cell = cells.get(p.id)!;
-			p.anchor = { x: cell.minX - p.box.minX, y: cell.minY - p.box.minY };
-		}
+		for (const p of movable)
+			p.anchor = cells.get(p.id)!.anchor;
 		return true;
 	}
 	return { template, preferredSize, locate };
@@ -258,43 +258,55 @@ function padded(b: Box): Box {
 	return { minX: b.minX - d, minY: b.minY - d, maxX: b.maxX + d, maxY: b.maxY + d };
 }
 
-// 最靠近目标的可行点只需在目标投影、框边和障碍边界上找；不逐格遍历大图纸。
-function nearestCell(frame: Box, occupied: Box[], x: number, y: number, w: number, h: number): Box | undefined {
-	const dx = w / 2 + circuitPadding;
-	const dy = h / 2 + circuitPadding;
-	const minX = frame.minX + dx + 5;
-	const maxX = frame.maxX - dx - 5;
-	const minY = frame.minY + dy + 5;
-	const maxY = frame.maxY - dy - 5;
+// 在目标投影、框边和障碍边界上搜索合法锚点，不逐格遍历大图纸。
+// 符号边框可能带小数，量化器件原点而非外框中心；无合法格点时交给上层扩框，不退回非格点。
+function nearestCell(frame: Box, occupied: Box[], x: number, y: number, box: Box) {
+	const dx = width(box) / 2 + circuitPadding;
+	const dy = height(box) / 2 + circuitPadding;
+	const ox = cx(box);
+	const oy = cy(box);
+	const ceilGrid = (v: number) => Math.ceil(v / schematicGrid) * schematicGrid;
+	const floorGrid = (v: number) => Math.floor(v / schematicGrid) * schematicGrid;
+	const minX = ceilGrid(frame.minX + dx + 5 - ox);
+	const maxX = floorGrid(frame.maxX - dx - 5 - ox);
+	const minY = ceilGrid(frame.minY + dy + 5 - oy);
+	const maxY = floorGrid(frame.maxY - dy - 5 - oy);
 	if (minX > maxX || minY > maxY)
 		return;
-	const xs = new Set([minX, maxX, Math.max(minX, Math.min(maxX, x))]);
+	const targetX = Math.round((x - ox) / schematicGrid) * schematicGrid;
+	const targetY = Math.round((y - oy) / schematicGrid) * schematicGrid;
+	const xs = new Set([minX, maxX, Math.max(minX, Math.min(maxX, targetX))]);
 	for (const b of occupied) {
-		xs.add(b.maxX + dx + 1);
-		xs.add(b.minX - dx - 1);
+		xs.add(ceilGrid(b.maxX + dx + 1 - ox));
+		xs.add(floorGrid(b.minX - dx - 1 - ox));
 	}
 	const byY = [...occupied].sort((a, b) => a.minY - b.minY);
-	let best: Box | undefined;
+	let best: { box: Box; anchor: LayoutPart['anchor'] } | undefined;
 	let distance = Infinity;
-	for (const px of xs) {
-		if (px < minX || px > maxX || (px - x) ** 2 >= distance)
+	for (const ax of xs) {
+		const px = ax + ox;
+		if (ax < minX || ax > maxX || (px - x) ** 2 >= distance)
 			continue;
 		let low = minY;
 		const consider = (high: number) => {
 			if (high < low)
 				return;
-			const py = Math.max(low, Math.min(high, y));
+			const ay = Math.max(low, Math.min(high, targetY));
+			const py = ay + oy;
 			const score = (px - x) ** 2 + (py - y) ** 2;
 			if (score < distance) {
 				distance = score;
-				best = { minX: px - w / 2, maxX: px + w / 2, minY: py - h / 2, maxY: py + h / 2 };
+				best = {
+					box: { minX: ax + box.minX, maxX: ax + box.maxX, minY: ay + box.minY, maxY: ay + box.maxY },
+					anchor: { x: ax, y: ay },
+				};
 			}
 		};
 		for (const b of byY) {
 			if (px + dx < b.minX || px - dx > b.maxX)
 				continue;
-			consider(Math.min(maxY, b.minY - dy - 1));
-			low = Math.max(low, b.maxY + dy + 1);
+			consider(Math.min(maxY, floorGrid(b.minY - dy - 1 - oy)));
+			low = Math.max(low, ceilGrid(b.maxY + dy + 1 - oy));
 			if (low > maxY)
 				break;
 		}

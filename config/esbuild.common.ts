@@ -7,7 +7,9 @@ export default {
 	entryNames: '[name]',
 	assetNames: '[name]',
 	bundle: true, // 用于内部方法调用，请勿修改
-	minify: false, // 用于内部方法调用，请勿修改
+	minify: true,
+	keepNames: true,
+	charset: 'utf8',
 	loader: { '.md': 'text' },
 	outdir: './dist/',
 	sourcemap: undefined,

@@ -85,4 +85,43 @@ assert.deepEqual(fixed.anchor, { x: -470, y: 280 });
 assert(generic.parts[0].anchor.x > obstacle.maxX + 68);
 assert(!generic.layout.locate(frame, [frame], generic.parts), 'no room');
 assert(!generic.layout.locate({ ...frame, minX: -300 }, [], generic.parts), 'fixed part outside frame');
-console.log('Circuit layout: explicit and inferred templates, relative placement, spacing, obstacles and fixed parts passed');
+// 引脚与引出线端点要落在 5 单位栅格上，新器件的锚点必须已吸附（负坐标取余会得到 -0，取绝对值再比）。
+for (const p of [...ldo.parts, ...buck.parts, ...mcu.parts, ...front.parts, ...bridge.parts, ...inferred.parts, generic.parts[0]]) {
+	assert.equal(Math.abs(p.anchor.x % 5), 0, `${p.id}.x off grid`);
+	assert.equal(Math.abs(p.anchor.y % 5), 0, `${p.id}.y off grid`);
+}
+// 最近的窄缝只有非格点位置时，必须改找远处空位；整框无合法格点时返回失败。
+const corridor = { ...frame, minY: -74, maxY: 74 };
+const leftWall = { ...corridor, maxX: -68 };
+const rightWall = { ...corridor, minX: 71, maxX: 131 };
+const narrow = build([], 'generic');
+assert(narrow.layout.locate(corridor, [leftWall, rightWall], narrow.parts));
+assert(narrow.parts[0].anchor.x >= 200, 'skip the off-grid gap and search a different free region');
+assert.equal(Math.abs(narrow.parts[0].anchor.x % 5), 0);
+const priorAnchor = { ...narrow.parts[0].anchor };
+assert(!narrow.layout.locate(corridor, [leftWall, { ...rightWall, maxX: corridor.maxX }], narrow.parts), 'do not fall back to an off-grid position');
+assert.deepEqual(narrow.parts[0].anchor, priorAnchor, 'failed layout must not change anchors');
+
+// 符号边框可含文字带来的小数偏移；量化的是器件原点，不是外框中心。
+const fractional = build([], 'generic');
+fractional.parts[0].box = { minX: -20.3, maxX: 23.7, minY: -12.75, maxY: 14.25 };
+const shiftedFrame = { minX: -301.3, maxX: -100.7, minY: -201.1, maxY: 0.9 };
+assert(fractional.layout.locate(shiftedFrame, [], fractional.parts));
+const { anchor, box } = fractional.parts[0];
+assert.equal(Math.abs(anchor.x % 5), 0);
+assert.equal(Math.abs(anchor.y % 5), 0);
+assert(box.minX + anchor.x >= shiftedFrame.minX + 53 && box.maxX + anchor.x <= shiftedFrame.maxX - 53);
+assert(box.minY + anchor.y >= shiftedFrame.minY + 53 && box.maxY + anchor.y <= shiftedFrame.maxY - 53);
+assert(fractional.layout.locate(shiftedFrame, [], fractional.parts));
+assert.deepEqual(fractional.parts[0].anchor, anchor, 'grid search must be deterministic');
+
+// 已放器件即使不在格点上，也不能被本次布局擅自移动。
+const existing = build(['inputCap'], 'ldo');
+existing.parts[1].primitiveId = 'fixed-off-grid';
+existing.parts[1].anchor = { x: 2.5, y: -1.25 };
+existing.parts[1].box = { minX: -17.5, maxX: 22.5, minY: -21.25, maxY: 18.75 };
+assert(existing.layout.locate(frame, [], existing.parts));
+assert.deepEqual(existing.parts[1].anchor, { x: 2.5, y: -1.25 });
+assert.equal(Math.abs(existing.parts[0].anchor.x % 5), 0);
+assert.equal(Math.abs(existing.parts[0].anchor.y % 5), 0);
+console.log('Circuit layout: templates, spacing, fixed parts, fractional bounds and constrained grid search passed');

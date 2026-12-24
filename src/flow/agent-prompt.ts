@@ -19,10 +19,10 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
   "summary": "从 5V 输入经 LDO 得到 3.3V，给 STM32 负载供电，再回流到负极。",
   "graph": {
     "nodes": [
-      { "id": "vin5", "role": "positive", "title": "5V输入电源", "description": "DC 5 V", "power": { "outputVoltage": 5 } },
-      { "id": "ldo33", "role": "convert", "title": "3.3V降压", "coreComponent": "AMS1117-3.3", "supplierId": "C2891839", "description": "AMS-1117", "power": { "outputVoltage": 3.3 } },
-      { "id": "mcu", "role": "process", "title": "单片机电路", "coreComponent": "STM32F103C8T6", "description": "STM32", "power": { "processLoad": true } },
-      { "id": "ret", "role": "negative", "title": "负极回流" }
+      { "id": "vin5", "role": "positive", "title": "5V输入电源", "description": "USB 5V 输入\\nDC 5 V 供电，经保护后给后级。", "power": { "outputVoltage": 5 } },
+      { "id": "ldo33", "role": "convert", "title": "3.3V降压", "coreComponent": "AMS1117-3.3", "supplierId": "C2891839", "description": "AMS1117-3.3 LDO\\n5V 转 3.3V，压差 1.7V，供 STM32 与传感器。", "power": { "outputVoltage": 3.3 } },
+      { "id": "mcu", "role": "process", "title": "单片机电路", "coreComponent": "STM32F103C8T6", "description": "STM32F103C8T6 主控\\n3.3V 供电，负责采样、控制与通信。", "power": { "processLoad": true } },
+      { "id": "ret", "role": "negative", "title": "负极回流", "description": "电池负极回流\\n功率回路回到电池负极。" }
     ],
     "edges": [
       { "from": "vin5", "to": "ldo33", "layer": "power" },
@@ -89,7 +89,7 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 
 - positive（正极）：电源入口，放在上方。给出来源电压（power.outputVoltage），需要时填写电流、额定/最大功率。正极是供电路径的起点。
 - negative（负极）：回流终点，放在底部。所有功率链最终都要回到负极。
-- convert（变换）：电压会发生变化的地方，例如整流、升压、降压、LDO、稳压、AC-DC、DC-DC、隔离 LLC、反激。每个改变电压的环节都用 convert，标题写清输出电压（如“3.3V降压”“12V输出”），description 可写芯片/方案（如 AMS-1117）。用 outputVoltage 写变换后的电压；有损耗时可填写 outputEfficiency（百分数）、lossPower、ratedPower、maxPower、outputCurrent 等。输入电压来自上游，不要把输入电压写到该节点的 outputVoltage。
+- convert（变换）：电压会发生变化的地方，例如整流、升压、降压、LDO、稳压、AC-DC、DC-DC、隔离 LLC、反激。每个改变电压的环节都用 convert，标题写清输出电压（如“3.3V降压”“12V输出”）；description 第一行写核心器件/方案摘要（如“AMS1117-3.3 LDO”），回车换行后再写完整说明。用 outputVoltage 写变换后的电压；有损耗时可填写 outputEfficiency（百分数）、lossPower、ratedPower、maxPower、outputCurrent 等。输入电压来自上游，不要把输入电压写到该节点的 outputVoltage。
 - process（处理）：本身不改变电压，按 power.processLoad 分为两种模式：
   - 滤波/检测/分配模式：processLoad=false。相当于导线或十字路口，自动继承上级电压和电流；可一对多继续向后级供电。不要给它写不同的输出电压。
   - 负载模式：processLoad=true（缺省也是 true）。如果 processOutputEnabled=false，它是纯负载/漏极：没有可用电源输出，功率最多属于负载，**必须用 power 层单向连线接到 negative 实现闭环，不能再向其他节点供电**。如果 processOutputEnabled=true 且 processOutputPower>0，它是 PMIC 式“既耗电又给下级供电”的节点：上游接给它，outputVoltage 仍继承上级，再把它连接到多个 convert 节点表示多路稳压输出（例如 1.8V、1.2V、0.6V）；用 processOutputPower 表示输出功率，用 ratedPower/maxPower 表示自身负载。不要用 process 节点实现升压/降压等电压变化——下游一旦要改变电压，就应接 convert。
@@ -134,7 +134,11 @@ export const AI_AGENT_DRAWING_PROMPT = `## 分析与绘电源树模式
 - 已有树仅请求推荐、选择、放置器件时，完全权限下优先用 cores 卡，不重画树。只有用户已指定型号并要求写入节点文本时，最终在完整最终图（powerbudget-flow）中：
   - coreComponent 填元件库返回的真实 name，多个用 ; 分隔，例如 "TPS55288RPMRQ1; AMS1117-3.3"；
   - supplierId 填对应的真实供应商编号，顺序与 coreComponent 一致，用 ; 分隔，例如 "C286257; C2891839"；
-  - description 写简洁的选型说明或关键参数（不超过 200 字）。
+  - description 必须写成「首行摘要 + 回车换行 + 完整说明」两段式，总长不超过 200 字：
+    - 第一行用简短的话描述核心器件（真实型号或简称 + 功能/拓扑），建议 4–24 字；例如“TPS552882RPMR 四开关升降压”“STM32G431CBT6 主控”“MCP4725A0T-E/CH 调压 DAC”。无核心器件的正极、负极或地网络，第一行写简短用途，例如“2S 锂电输入”“电池负极回流”。第一行要能单独看懂，不要只写“电源”“主控”“待定”。
+    - 第一行后必须真实回车换行；JSON 字符串中写作转义换行，不要把空格、破折号或字面量“\\n”当作换行。换行后再写选型依据、关键参数、外围器件、设计假设或注意事项等完整说明。
+    - 原因：自 0.15.20 起，流程图节点和属性栏摘要只显示 description 第一行（以回车换行为界），换行后的全文只在属性栏「完整描述」中显示和编辑。不要把完整说明全部堆在第一行，也不要只写一句摘要而省略后续全文。
+    - 用户要求为已有节点“生成/补全/改写完整描述”时也按此规则输出完整最终图，并保留未要求修改的节点描述、参数和连线。
 - 不要为了选型编造 binding / libraryUuid，也不要覆盖或清空未要求修改的 binding、coreImports、节点参数、坐标和连线；如用户同时明确要求绑定，才用真实搜索字段更新 binding。
 - 一次工具轮最多 4 个调用；节点多时可在多轮里分批搜索，最后只输出一个最终完整流程图方案供用户应用。若搜索不可用或查不到，明确说明哪些节点未选到，不要编造。
 

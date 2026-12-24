@@ -209,7 +209,6 @@ function verifyPart(spec: PartSpec, saved: FlowModulePart | null | undefined, re
 		return issue('网表与图页的位号或唯一 ID 缺失、冲突或重复');
 	}
 	const props = live.getState_OtherProperty?.() || {};
-	const symbol = live.getState_Symbol?.();
 	const suppliers = [upper(live.getState_SupplierId?.()), upper(props['Supplier Part']), row.supplier].filter(Boolean);
 	const models = [upper(live.getState_Component?.()?.name), upper(props.DeviceName), row.model].filter(Boolean);
 	const wrongSupplier = suppliers.find(v => v !== upper(spec.supplierId));
@@ -221,14 +220,8 @@ function verifyPart(spec: PartSpec, saved: FlowModulePart | null | undefined, re
 	else if (wrongSupplier || wrongModel) {
 		issue('器件型号或供应商编号不符', 'error', wrongSupplier ? spec.supplierId : spec.name, wrongSupplier || wrongModel);
 	}
-	else if (!saved.symbolUuid || !symbol?.uuid) {
-		issue('缺少库符号标识');
-	}
-	else if (saved.symbolUuid !== symbol.uuid) {
-		// Source 放置可能复用工程库副本；不同库的 UUID 不能直接证明换了符号。
-		const sameLibrary = saved.symbolLibraryUuid && saved.symbolLibraryUuid === symbol.libraryUuid;
-		issue(sameLibrary ? '同库符号不符' : '符号来源不同，请复核工程库副本', sameLibrary ? 'error' : 'unknown', saved.symbolUuid, symbol.uuid);
-	}
+	// 不比较符号 UUID：Source 放置按库名加器件名解析并复用工程库副本，实例的符号 UUID 与库搜索结果
+	// 天然不同（仍报来源库的 libraryUuid）。身份以上面的型号和供应商编号为准，引脚与网络在下面逐脚核对。
 	else if ((props.PowerBudgetModuleId && props.PowerBudgetModuleId !== report.nodeId) || (props.PowerBudgetPartId && props.PowerBudgetPartId !== spec.id)) {
 		issue('实际图元的节点或器件绑定冲突');
 	}

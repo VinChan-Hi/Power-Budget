@@ -217,7 +217,7 @@ async function verifyPlacedUnit(ctx: SchematicContext, part: Part): Promise<Pin[
 	throw new Error(`${part.designator} ${mismatch}，未继续布线。请保留现有图元并核对绑定`);
 }
 
-function normalizeNets(plan: NodeCircuitPlan, ctx: SchematicContext, shortNames: Map<string, string>): FlowModuleNet[] {
+function normalizeNets(plan: NodeCircuitPlan, shortNames: Map<string, string>): FlowModuleNet[] {
 	const names = new Set<string>();
 	const pins = new Set<string>();
 	return (plan.nets || []).map((raw) => {
@@ -734,7 +734,7 @@ function traces(job: Job, page: Page): Trace[] {
 	return result;
 }
 
-async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: SchematicContext, phase: 'cores' | 'circuit', page: Page, preview = false) {
+async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: SchematicContext, phase: 'cores' | 'circuit', page: Page, preview = false, allowIncomplete = false) {
 	const jobs: Job[] = [];
 	const devices = new Map<string, DeviceSummary>();
 	const localNames = new Set<string>();
@@ -801,10 +801,11 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		}
 		if (old?.primitiveIds?.length && !old.moduleParts?.length)
 			check(old.primitiveIds.every(id => parts.some(p => p.primitiveId === id)), `${node.title} 方案未复用手动绑定的全部器件，未写入`);
-		const nets = normalizeNets(plan, ctx, shortNames);
+		const nets = normalizeNets(plan, shortNames);
 		check(preview || phase === 'circuit' ? nets.length > 0 : nets.length === 0, `${node.title} 网络与请求阶段不符`);
-		checkConnector(node, parts.find(p => p.role === 'primary')!, nets);
-		if (preview || phase === 'circuit')
+		if (!allowIncomplete)
+			checkConnector(node, parts.find(p => p.role === 'primary')!, nets);
+		if (!allowIncomplete && (preview || phase === 'circuit'))
 			checkReturn(node, nets);
 		for (const net of nets.filter(n => n.kind === 'local')) {
 			check(!localNames.has(net.name) && !page.wires.some(w => w.net === net.name && !old?.primitiveIds.includes(w.id)), `${net.name} 与已有局部网冲突`);
@@ -951,30 +952,8 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 
 let running = false;
 
-/** Read-only preflight used by verification: resolve exact devices and plan placement, without writes. */
-export async function preflightNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit' = 'cores') {
-	check(!running, '已有节点电路正在写入');
-	check(modules?.length && (phase === 'cores' || phase === 'circuit'), '空方案或无效阶段');
-	await assertTarget(context);
-	const page = await inspectPage();
-	try {
-		const jobs = await prepare(graph, modules, context, phase, page);
-		return {
-			warnings: [],
-			modules: jobs.map(job => ({
-				nodeId: job.node.id,
-				complete: false,
-				parts: job.parts.map(p => ({ id: p.id, name: p.name, supplierId: p.supplierId, designator: p.designator, primitiveId: p.primitiveId || undefined, pins: p.pins.length })),
-			})),
-		};
-	}
-	catch (error) {
-		return { warnings: [text(error)], modules: [] };
-	}
-}
-
 /** 所有模块共用一次预检。写入阶段绝不删除或移动已有图元；失败时返回精确到端点的成功清单。 */
-export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit') {
+export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPlan[], context: SchematicContext, phase: 'cores' | 'circuit', options: { allowIncomplete?: boolean } = {}) {
 	check(!running, '已有节点电路正在写入');
 	check(modules?.length && (phase === 'cores' || phase === 'circuit'), '空方案或无效阶段');
 	running = true;
@@ -985,7 +964,7 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 		await assertTarget(context);
 		await consistent();
 		const page = await inspectPage();
-		const jobs = await prepare(graph, modules, context, phase, page);
+		const jobs = await prepare(graph, modules, context, phase, page, false, options.allowIncomplete === true);
 		await assertTarget(context);
 		const warnings: string[] = [];
 		const results: Result[] = [];

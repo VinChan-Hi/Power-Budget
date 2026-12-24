@@ -559,5 +559,3 @@ export function buildPowerTreeIR(graph: FlowGraph, selectedNodeIds: string[] = [
 }
 
 export type PowerTreeIR = ReturnType<typeof buildPowerTreeIR>;
-export type NodeDesignTask = PowerTreeIR['tasks'][number];
-export type SignalInterface = PowerTreeIR['signals'][number];

@@ -45,6 +45,12 @@ assert.throws(() => validateDesignPlan(graph, [{ ...plan, nets: plan.nets!.slice
 assert.throws(() => validateDesignPlan(graph, [plan], 'cores'), /布线/);
 assert.throws(() => validateDesignPlan(graph, [{ ...plan, parts: [{ ...plan.parts[0], supplierId: 'C666' }] }], 'circuit'), /已选核心/);
 assert.throws(() => validateDesignPlan({ ...graph, edges: [...graph.edges, { from: 'other', to: 'a' }] }, [plan], 'circuit'), /未决/);
+// 自动绘制允许结构安全但电气待补全的草案；完整性在写入后报告，不能把模型挡在生成之前。
+const withoutGround = { ...plan, nets: plan.nets!.filter(net => net.kind !== 'ground') };
+assert.throws(() => validateDesignPlan(graph, [withoutGround], 'circuit'), /缺少参考地|电源端口/);
+validateDesignPlan(graph, [withoutGround], 'circuit', undefined, { allowIncomplete: true });
+assert.throws(() => validateDesignPlan(graph, [{ ...withoutGround, nets: [{ ...withoutGround.nets[0], pins: ['absent.1'] }] }], 'circuit', undefined, { allowIncomplete: true }), /不属于方案器件/);
+assert.throws(() => validateDesignPlan(graph, [{ ...withoutGround, parts: [{ ...withoutGround.parts[0], supplierId: 'C666' }] }], 'circuit', undefined, { allowIncomplete: true }), /已选核心/);
 
 const pair: FlowGraph = {
 	nodes: [
@@ -205,6 +211,11 @@ assert.equal(autoAnswers.length, 0);
 assert.match(JSON.parse(request).messages[0].content, /自动绘图任务/);
 assert.match(JSON.parse(request).messages.at(-1).content, /请修订本轮 circuit/);
 assert.match(automatic.content, /"action":"circuit"/);
+// 自动任务的参考地尚未确认时仍先写入；严格检查不再是生成前阻断项。
+autoAnswers.push('```powerbudget-schematic-action\n' + JSON.stringify({ format: 'power-budget-schematic-action', version: 1, action: 'circuit', modules: [withoutGround] }) + '\n```');
+const automaticIncomplete = await chatWithAi({ autoTask: 'circuit', context: { ...payload, flowchart: graph, selectedNodeIds: ['a'] }, messages: [{ role: 'user', content: '请补绘选中节点' }] });
+assert.match(automaticIncomplete.content, /"action":"circuit"/);
+assert.doesNotMatch(automaticIncomplete.content, /未写入/);
 autoAnswers.push('没有可以安全改名的网络');
 await chatWithAi({ autoTask: 'renameNets', context: { ...payload, flowchart: graph, designScope: 'tree', selectedNodeIds: [] }, messages: [{ role: 'user', content: '将连线标签改短' }] });
 assert.match(JSON.parse(request).messages[0].content, /原位网络改名/);

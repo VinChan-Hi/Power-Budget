@@ -44,7 +44,7 @@
 | >50–100 A | 50 °C |
 | >100 A | 60 °C |
 
-> 需求中的「30-30A → 30°C」按笔误理解为 30–40 A；「30-50A → 40°C」按 40–50 A 理解，从而使用全部 6 个温升档并保持单调。表是 `src/flow/trace-width.ts` 的 `TEMP_RISE_BANDS` 单一常量，若原意不同只改这里及 `iframe/editor.js` 的 `PB_TEMP_RISE_BANDS` / `PB_TEMP_RISE_HINT`。
+> 需求中的「30-30A → 30°C」按笔误理解为 30–40 A；「30-50A → 40°C」按 40–50 A 理解，从而使用全部 6 个温升档并保持单调。温升分档由 `src/flow/trace-width.ts` 的 `TEMP_RISE_BANDS` 单一常量定义；若分档调整，同时更新本文表格及 `iframe/editor.js` 中 `PB_TEMP_RISE_HINT` 的说明文本。
 
 ## 算法
 

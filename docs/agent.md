@@ -1,12 +1,32 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.14 PDF 线型图例与信号虚线
+
+`drawLayerLegend` 在流程图 PDF 右上角绘制 `电源：` + 黑色实线示例、`信号：` + 黑色虚线示例，替代原百分比文字；`layerLabel` 与导出提示/日志中的百分比说明同时移除。`drawEdge` 对 `edge.layer === 'signal'` 使用 `borderDashArray: [8, 5]`、`LineCapStyle.Butt`，电源层保持无虚线、圆头实线；信号层透明度仍为 0.35，电源层为 1，箭头透明度同步。图例线段使用 24pt 实线/虚线示例、`COLORS.legendLine = #000000`，示例线 y = baselineY + size × 0.315，与文字视觉中线对齐；`LAYER_OPACITY` 和固定日间 `COLORS` 不变。
+
+原理图页合并后，`drawSchematicBoardButton` 在每页最左上角（left=0、top=0）用 `page.drawRectangle` 绘制直角 `[ ${boardName} ]` 按钮（`SCHEMATIC_BOARD_BUTTON`：高 24、字号 11、`boardButtonFill = #ffffff`、金色边框），文字基线 = 按钮中心 − 字号 × 0.315，实现水平/垂直居中；并由 `addBackToFlowLink` 添加指向首页的 `GoTo` 注释链接。`PdfExportParams.boardName` 来自 iframe 中 `activeDocument.boardBinding?.boardName`；解析不到时依次回退 `ResolvedPage.boardName`、`page.schematicName` 和「返回流程图」。`ResolvedPage` 现在携带 `ProjectSchematicEntry.boardName`。
+
+地网络容器描边改为实线：画布 `.network-box` 移除 `stroke-dasharray: 6 5`，PDF `drawGroundNode` 移除 `borderDashArray: [6, 5]`；仅信号层 `drawEdge` 保留 `[8, 5]` 虚线。这样导出的地网络金色边框与信号层虚线不再混淆。
+
+## 1.1.13 节点投影移除与构建压缩
+
+画布节点不再使用 SVG `#node-shadow` 滤镜：`iframe/index.html` 的 `<filter>`、`.node-shape` 与 `.connection-anchor-preview circle` 的 `filter` 规则及暗色 `feDropShadow` 覆盖均已删除。`config/esbuild.common.ts` 对宿主 bundle 启用 `minify + keepNames + charset: utf8`；`build/utils.ts` 仅在打包时压缩内联的 `editor.js`、`editor.css`、`datasheet-panel.js`、`skill-package.js`、`design-review.js`，源码文件保持未压缩。`iframe/pdf-reader.js`、`markdown-it.min.js` 已是压缩产物，不再重复处理。另删除仓库内未使用的导出函数（`aiToolCallPromptExamples`、`flowToSchematic`、`preflightNodeCircuits`）和未使用参数/类型。
+
+## 1.1.12 PDF 单页图层叠加与日间外观
+
+`exportFlowchartPdf` 只为流程图生成 1 页（`flowchartPages` 为 1）：`LAYER_OPACITY.power = 1`、`LAYER_OPACITY.signal = 0.35`，`drawEdge` 将透明度同时应用到连线描边与箭头；绘制顺序先信号层、后电源层。节点、地网络、状态灯不受图层透明度影响。`COLORS` 固定为日间浅色色板，不读取 `html[data-theme]` 或编辑器主题，因此暗色模式导出仍为日间外观；页面右上角标注「电源层 100% · 信号层 35%」。节点跳转链接仍覆盖全部已绑定节点。
+
+## 1.1.10 变换节点标题字号自适应
+
+变换节点标题默认 15px（`.node-title`），`pbApplyNodeTitle` 在 `titleBox` 内按实测宽度尝试完整显示；若 15px 下完整标题放不下，添加 `title-compact`（11px）再测一次，仍放不下才按最长可容纳前缀加 `...` 截断。完整标题始终保留在 `data-title`、流程图数据、检查器及导出中；切换浅色/暗色主题后按新字号重新测量，短标题保持 15px。
+
 ## 0.15.24 连线配色与点击热区
 
 线色 CSS 变量：`--wire-color`（浅色 `#2f73b8` / 暗色 `#74bdff`）、`--wire-selected`（浅色 `#e0444a` / 暗色 `#ff5f68`）；`.wire` 线宽 2.4，`.wire.selected` 3.4。箭头 marker 与线色共用变量，选中时 `setConnectionMarkers` 改用 `arrow-<layer>-selected`；`pbApplyNodeSelection` / `updateConnectionSelection` 会重算该 marker。`pbFindNearbyWire` 对 `.wire:not(.connection-preview)` 做屏幕像素级邻近命中（阈值 `1.2 + 2/scale`，即可见线宽外左右各 2px），点击与 pointerdown 都使用它，电源/信号层一致。
 
 ## 0.15.23 暗色模式
 
-设置弹窗的「画布主题」行是 `#theme-setting` 分段控件（`data-theme-choice="light|dark"`），提示为 `#theme-setting-hint`。主题存于 `localStorage` 的 `powerBudget.editorSettings.theme`（`light|dark`，首次进入默认 `dark`）；`pbApplyTheme(theme, persist)` 设置 `html[data-theme="dark"]`、`color-scheme` 并同步控件。`editor.css` 末尾 `html[data-theme="dark"]` 块覆盖画布 SVG、检查器、AI 面板、设置/数据手册/检查/审查/流程管理弹窗与表单；不会改变流程数据、导出格式或 EDA 写入。`<head>` 内联脚本在样式加载前预读主题，避免闪白。
+设置弹窗的「画布主题」行是 `#theme-setting` 分段控件（`data-theme-choice="light|dark"`），提示为 `#theme-setting-hint`。主题存于 `localStorage` 的 `powerBudget.editorSettings.theme`（`light|dark`，首次进入默认 `light`，已保存的 `dark` 偏好继续生效）；`pbApplyTheme(theme, persist)` 设置 `html[data-theme="dark"]`、`color-scheme` 并同步控件。`editor.css` 末尾 `html[data-theme="dark"]` 块覆盖画布 SVG、检查器、AI 面板、设置/数据手册/检查/审查/流程管理弹窗与表单；不会改变流程数据、导出格式或 EDA 写入。`<head>` 内联脚本在样式加载前预读主题，避免闪白。
 
 ## 0.15.22 AI 预算助手工具栏
 

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import fs from 'fs-extra';
 import ignore from 'ignore';
 import JSZip from 'jszip';
@@ -144,16 +144,20 @@ export async function packageExtension(rootDir: string, outputPath: string): Pro
 		if (file === 'iframe/index.html') {
 			const htmlPath = path.join(rootDir, file);
 			let html = fs.readFileSync(htmlPath, { encoding: 'utf-8' });
-			const css = fs.readFileSync(path.join(rootDir, 'iframe/editor.css'), { encoding: 'utf-8' });
+			const cssSource = fs.readFileSync(path.join(rootDir, 'iframe/editor.css'), { encoding: 'utf-8' });
 			if (!html.includes('<link rel="stylesheet" href="./editor.css" />'))
 				throw new Error('Unable to inline the flow editor assets into iframe/index.html');
+			const css = (await transform(cssSource, { loader: 'css', minify: true, target: 'chrome110' })).code;
 			html = html.replace('<link rel="stylesheet" href="./editor.css" />', () => `<style>\n${css}\n</style>`);
 			// EDA 的扩展 iframe 对外部脚本加载有限制，按 HTML 中的顺序内联。
 			for (const script of scripts) {
 				const tag = `<script src="./${script}"></script>`;
 				if (!html.includes(tag))
 					throw new Error(`Unable to inline ${script} into iframe/index.html`);
-				const js = script === 'pdf-reader.js' ? await bundlePdfReader(rootDir) : fs.readFileSync(path.join(rootDir, 'iframe', script), 'utf8');
+				let js = script === 'pdf-reader.js' ? await bundlePdfReader(rootDir) : fs.readFileSync(path.join(rootDir, 'iframe', script), 'utf8');
+				// PDF.js 与 markdown-it 已单独压缩；其余 iframe 脚本仅在内联时压缩，源码保持可读。
+				if (script !== 'pdf-reader.js' && script !== 'markdown-it.min.js')
+					js = (await transform(js, { loader: 'js', minify: true, keepNames: true, target: 'chrome110', charset: 'utf8' })).code;
 				html = html.replace(tag, () => `<script>\n${js}\n</script>`);
 			}
 			zip.file(file, html);

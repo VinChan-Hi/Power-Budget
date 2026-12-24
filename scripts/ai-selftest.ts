@@ -77,6 +77,8 @@ assert(!('apiKey' in initial), 'public config must not expose apiKey');
 assert(initial.searchRoundLimits.deviceSearch === 15 && initial.searchRoundLimits.webAccess === 15,
 	'search round limits should default to 15 per search category');
 assert(initial.conversationTimeLimitMinutes === 30, 'conversation time limit should default to 30 minutes');
+assert(JSON.stringify(initial.reasoningPresets.map(item => [item.label, item.value])) === JSON.stringify([['Max', 'max'], ['High', 'high'], ['Medium', 'medium']]), 'default reasoning presets should be Max/High/Medium');
+assert(initial.selectedReasoningPresetId === 'max', 'default reasoning preset should be Max');
 
 const saved = await saveAiConfig({ baseUrl: 'https://example.test/v1/', apiKey: 'sk-test', model: 'model-a' });
 assert(saved.configured && saved.hasApiKey, 'saved config should be configured');
@@ -87,6 +89,19 @@ assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'api key sho
 const updated = await saveAiConfig({ baseUrl: 'https://example.test/v1', apiKey: '', model: 'model-b' });
 assert(updated.model === 'model-b' && updated.hasApiKey, 'blank key should preserve the stored key');
 assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'stored key should remain');
+const reasoningSaved = await saveAiConfig({
+	reasoningPresets: [{ id: 'max', label: '极限', value: 'max' }, { id: 'balanced', label: '均衡', value: 'medium' }],
+	selectedReasoningPresetId: 'balanced',
+});
+assert(reasoningSaved.reasoningPresets[0].label === '极限' && reasoningSaved.selectedReasoningPresetId === 'balanced');
+let duplicateReasoningError = '';
+try {
+	await saveAiConfig({ reasoningPresets: [{ id: 'a', label: 'A', value: 'x' }, { id: 'b', label: 'B', value: 'x' }] });
+}
+catch (error) {
+	duplicateReasoningError = String((error as Error)?.message || error);
+}
+assert(duplicateReasoningError.includes('重复'), 'duplicate reasoning API values must be rejected');
 
 assert(getAiUserProfile().displayName === '测试昵称', 'profile should prefer the nickname');
 environmentUser = { nickname: '   ', username: 'login-user' };
@@ -115,6 +130,7 @@ assert(req.method === 'POST', 'request should use POST');
 assert(req.options.headers.Authorization === 'Bearer sk-test', 'authorization header should use stored key');
 const body = JSON.parse(req.data);
 assert(body.model === 'model-b', 'model should be sent');
+assert(body.reasoning_effort === 'medium', 'selected reasoning effort should be sent');
 assert(body.messages[0].role === 'system' && body.messages[0].content.includes('当前上下文'), 'system context should be included');
 assert(body.messages[0].content.includes('referenceCases'), 'system prompt should mention built-in reference cases');
 assert(body.messages[0].content.includes('powerbudget-tool-call') && body.messages[0].content.includes('searchDevices')
@@ -122,6 +138,10 @@ assert(body.messages[0].content.includes('powerbudget-tool-call') && body.messag
 	'system prompt should include component and web search tool protocol');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
 assert(!body.messages[0].content.includes('power-budget-flow-proposal'), 'normal chat should not include the agent drawing prompt');
+
+requests.length = 0;
+await chatWithAi({ reasoningPresetId: 'max', messages: [{ role: 'user', content: '指定档位' }], context });
+assert(JSON.parse(requests.at(-1)!.data).reasoning_effort === 'max', 'per-chat reasoning selection should override stored selection');
 
 requests.length = 0;
 await chatWithAi({
@@ -928,9 +948,61 @@ assert(confirmMessages.length === 1 && confirmMessages[0].includes('lceda-pro.ca
 await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {}, mcp: { enabled: false, url: 'http://127.0.0.1:3030', token: '' } });
 
 // 外部 Agent 通过注册的 external.powerBudget.* 读取 Skill 与调用内置助手。
-const registeredExternal = registerPowerBudgetExternalApi();
-assert(registeredExternal && ['listSkills', 'getSkill', 'askAssistant', 'applyFlow', 'generate', 'readSchematicSnapshot']
-	.every(name => externalApis.has(`powerBudget.${name}`)), 'Power Budget external APIs should register');
+{
+	const expectedNames = ['dispatchEdaTask', 'listSkills', 'getSkill', 'status', 'getFlow', 'applyFlow',
+		'generate', 'readSchematicSnapshot', 'applySchematicOperations', 'searchDevices', 'captureSelection', 'askAssistant']
+		.map(name => `powerBudget.${name}`).sort();
+	const registeredNames = () => [...externalApis.keys()].filter(name => name.startsWith('powerBudget.')).sort();
+	function assertRegistered(expected = expectedNames) {
+		assert(JSON.stringify(registeredNames()) === JSON.stringify(expected), 'Power Budget must register the complete expected endpoint set');
+		assert(expected.every(name => typeof externalApis.get(name)?.call === 'function'), 'every registered endpoint must be callable');
+	}
+	const host = (globalThis as any).eda;
+	const originalApi = host.sys_ExternalApi;
+	let registrations = 0;
+	let failDispatchOnce = false;
+	// 仅此段采用严格宿主：重复注册会失败，注销不存在的接口也会抛错。
+	host.sys_ExternalApi = {
+		register: (namespace: string, apiName: string, callFn: (...args: any[]) => any, help?: any) => {
+			const name = `${namespace}.${apiName}`;
+			if (name === 'powerBudget.dispatchEdaTask' && failDispatchOnce) {
+				failDispatchOnce = false;
+				throw new Error('simulated registration failure');
+			}
+			if (externalApis.has(name))
+				throw new Error(`duplicate external API: ${name}`);
+			originalApi.register(namespace, apiName, callFn, help);
+			registrations++;
+		},
+		unregister: (namespace: string, apiName: string) => {
+			if (!externalApis.has(`${namespace}.${apiName}`))
+				throw new Error('external API is not registered');
+			return originalApi.unregister(namespace, apiName);
+		},
+	};
+	try {
+		assert(registerPowerBudgetExternalApi(), 'Power Budget external APIs should register despite missing-entry unregister errors');
+		assertRegistered();
+		// 同版本窗口内重载后注册表清空，全部接口（包括 CLI 回调）必须恢复。
+		for (const name of registeredNames())
+			externalApis.delete(name);
+		assert(registerPowerBudgetExternalApi(), 'Power Budget external APIs must register again after an in-window reload');
+		assertRegistered();
+		const previousRegistrations = registrations;
+		assert(registerPowerBudgetExternalApi(), 'registration must also replace existing endpoints');
+		assertRegistered();
+		assert(registrations - previousRegistrations === expectedNames.length, 'repeat registration must refresh every endpoint without collisions');
+		failDispatchOnce = true;
+		assert(registerPowerBudgetExternalApi(), 'one failed endpoint must not block the other registrations');
+		assertRegistered(expectedNames.filter(name => name !== 'powerBudget.dispatchEdaTask'));
+		assert(!failDispatchOnce, 'the dispatch registration failure must have been exercised');
+		assert(registerPowerBudgetExternalApi(), 'registration must retry after partial failure');
+		assertRegistered();
+	}
+	finally {
+		host.sys_ExternalApi = originalApi;
+	}
+}
 const externalSkills = await externalApis.get('powerBudget.listSkills')!.call({});
 assert(externalSkills.count >= 5 && externalSkills.skills.some((skill: any) => skill.id === 'power-tree-drawing')
 	&& externalSkills.skills.some((skill: any) => skill.id === 'power-budget-mcp')
