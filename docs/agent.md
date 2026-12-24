@@ -6,6 +6,8 @@
 
 原理图页合并后，`drawSchematicBoardButton` 在每页最左上角（left=0、top=0）用 `page.drawRectangle` 绘制直角 `[ ${boardName} ]` 按钮（`SCHEMATIC_BOARD_BUTTON`：高 24、字号 11、`boardButtonFill = #ffffff`、金色边框），文字基线 = 按钮中心 − 字号 × 0.315，实现水平/垂直居中；并由 `addBackToFlowLink` 添加指向首页的 `GoTo` 注释链接。`PdfExportParams.boardName` 来自 iframe 中 `activeDocument.boardBinding?.boardName`；解析不到时依次回退 `ResolvedPage.boardName`、`page.schematicName` 和「返回流程图」。`ResolvedPage` 现在携带 `ProjectSchematicEntry.boardName`。
 
+地网络容器描边改为实线：画布 `.network-box` 移除 `stroke-dasharray: 6 5`，PDF `drawGroundNode` 移除 `borderDashArray: [6, 5]`；仅信号层 `drawEdge` 保留 `[8, 5]` 虚线。这样导出的地网络金色边框与信号层虚线不再混淆。
+
 ## 1.1.13 节点投影移除与构建压缩
 
 画布节点不再使用 SVG `#node-shadow` 滤镜：`iframe/index.html` 的 `<filter>`、`.node-shape` 与 `.connection-anchor-preview circle` 的 `filter` 规则及暗色 `feDropShadow` 覆盖均已删除。`config/esbuild.common.ts` 对宿主 bundle 启用 `minify + keepNames + charset: utf8`；`build/utils.ts` 仅在打包时压缩内联的 `editor.js`、`editor.css`、`datasheet-panel.js`、`skill-package.js`、`design-review.js`，源码文件保持未压缩。`iframe/pdf-reader.js`、`markdown-it.min.js` 已是压缩产物，不再重复处理。另删除仓库内未使用的导出函数（`aiToolCallPromptExamples`、`flowToSchematic`、`preflightNodeCircuits`）和未使用参数/类型。

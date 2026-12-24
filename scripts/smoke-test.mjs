@@ -933,6 +933,8 @@ if (pdfSource.includes('电源层 100% · 信号层 35%') || pdfSource.includes(
 if (!pdfSource.includes('drawSchematicBoardButton') || !pdfSource.includes('addBackToFlowLink')
 	|| !iframeEditor.includes("boardName: activeDocument.boardBinding?.boardName"))
 	failures.push('PDF 原理图页缺少板名返回按钮或当前板名传参');
+if (/\.network-box\s*\{[^}]*stroke-dasharray/.test(iframeCss) || pdfSource.includes('borderDashArray: [6, 5]'))
+	failures.push('地网络描边应改为实线，避免与信号层虚线冲突');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

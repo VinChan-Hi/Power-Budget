@@ -841,7 +841,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
    }
    debug.power.select(null);await sleep(150);
    const ground=el('appearance-ground'),box=w.getComputedStyle(ground.querySelector('.network-box')),rgba=box.fill.match(/[\d.]+/g).map(Number),groundFill=theme==='dark'?[201,123,61,0.09]:[214,166,79,24/255];
-   check(rgba.length===4&&rgba.every((v,i)=>Math.abs(v-groundFill[i])<0.002)&&box.stroke===(theme==='dark'?'rgb(128, 96, 68)':'rgb(181, 148, 86)')&&box.strokeWidth==='1.4px',`${theme} ground container keeps its translucent fill/border`);
+    check(rgba.length===4&&rgba.every((v,i)=>Math.abs(v-groundFill[i])<0.002)&&box.stroke===(theme==='dark'?'rgb(128, 96, 68)':'rgb(181, 148, 86)')&&box.strokeWidth==='1.4px'&&box.strokeDasharray==='none',`${theme} ground container keeps its translucent fill and solid border`);
    check(titleOf('appearance-ground').textContent===groundName&&w.getComputedStyle(titleOf('appearance-ground')).fill===(theme==='dark'?'rgb(222, 229, 236)':'rgb(119, 119, 119)'),`${theme} ground title remains full and unchanged color`);
    debug.power.select('appearance-ground');const selectedBox=w.getComputedStyle(ground.querySelector('.network-box'));
    check(selectedBox.fill===(theme==='dark'?'rgb(42, 31, 24)':'rgb(223, 248, 250)')&&selectedBox.stroke===selection,`${theme} ground selected styling unchanged`);debug.power.select(null);

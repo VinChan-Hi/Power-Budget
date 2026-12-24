@@ -529,7 +529,6 @@ function drawGroundNode(context: PageContext, node: FlowVectorNode): void {
 		borderColor: COLORS.groundStroke,
 		borderWidth: 1.4,
 		borderOpacity: 1,
-		borderDashArray: [6, 5],
 	});
 	drawTextAt(context, node.title || '地网络', x + 15, y + height - 8, 13, 'bold', COLORS.groundLabel);
 	if (node.description)

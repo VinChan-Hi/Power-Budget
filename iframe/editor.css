@@ -140,7 +140,7 @@ button { color: inherit; }
 .diagram * { -webkit-user-select: none; user-select: none; }
 .paper { fill: var(--paper); stroke: var(--paper-edge); stroke-width: 4; }
 .paper-grid { pointer-events: none; }
-.network-box { fill: #d6a64f18; stroke: #b59456; stroke-width: 1.4; stroke-dasharray: 6 5; }
+.network-box { fill: #d6a64f18; stroke: #b59456; stroke-width: 1.4; }
 .network-label { fill: #777; font-family: inherit; font-size: 13px; font-weight: 700; letter-spacing: .3px; }
 .ground-node.selected .network-box { fill: #dff8fa; stroke: var(--selection); stroke-width: 2.5; }
 .network-resize-handle { fill: var(--accent); stroke: var(--card-bg); stroke-width: 1.5; cursor: nwse-resize; }

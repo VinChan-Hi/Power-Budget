@@ -212,6 +212,9 @@ const solidLegend = legendSamples.some(sample => sample.dash === '[] 0 d' && Mat
 const dashedLegend = legendSamples.some(sample => sample.dash === '[4.5 3.5] 0 d' && Math.abs(sample.length - 24) < 0.01 && Math.abs(sample.y - 576.745) < 0.01);
 if (!solidLegend || !dashedLegend)
 	throw new Error(`PDF 右上方缺少黑色实线/虚线图例，或线未与文字中线对齐：${JSON.stringify(legendSamples)}`);
+const groundBorderIndex = flowContent.indexOf('0.7098039215686275 0.5803921568627451 0.33725490196078434 RG');
+if (groundBorderIndex < 0 || flowContent.slice(groundBorderIndex, groundBorderIndex + 260).includes('[6 5]'))
+	throw new Error('PDF 地网络容器描边应为实线');
 const allAnnotCounts = finalDoc.getPages().map(page => page.node.Annots()?.size() ?? 0);
 if (JSON.stringify(allAnnotCounts) !== JSON.stringify([4, 1, 1, 1, 1, 1, 1]))
 	throw new Error(`原理图页返回按钮或节点链接数量不符合预期：${JSON.stringify(allAnnotCounts)}`);
@@ -244,6 +247,7 @@ const output = {
 	pageCount: finalDoc.getPageCount(),
 	annotCounts,
 	flowLayers: { signalOpacity: signalLine.stroke, powerOpacity: powerLine.stroke, signalDash: signalLine.dash, powerDash: powerLine.dash, theme: 'light' },
+	groundBorder: 'solid',
 	boardButtons: allAnnotCounts.slice(1).length,
 	openCalls: calls.filter(call => call[0] === 'open').map(call => call[1]),
 	exportCalls: calls.filter(call => call[0] === 'export').length,

@@ -60,9 +60,9 @@
 
 ### 小车电源树（示例）.pdf
 
-[📄 打开 / 下载 PDF](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf) · 8 页 · 支持点击跳转
+[📄 打开 / 下载 PDF](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf) · 7 页 · 支持点击跳转
 
-当前 1.1.14 导出的流程图合并为 1 页（固定日间外观：电源层实线、信号层 35% 虚线淡显，右上角以黑色实线 / 虚线图例标识），后接已绑定原理图页；每页原理图最左上角有纯白底直角的 `[ 当前板名 ]` 按钮，点击返回流程图首页。下方仓库示例为旧版 8 页样例（前 2 页为电源层 / 信号层），仍可用于查看节点跳转交互。
+当前示例已更新为 1.1.14 导出：第 1 页为合并流程图（固定日间外观：电源层实线、信号层 35% 虚线淡显，地网络容器为实线描边，右上角黑色实线 / 虚线图例），后 6 页为已绑定原理图；每页原理图最左上角有纯白底直角的 `[ 当前板名 ]` 按钮，点击返回流程图首页。
 
 [![小车电源树（示例）PDF 预览](images/pdf-sample-preview.jpg)](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf)
 
