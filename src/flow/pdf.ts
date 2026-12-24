@@ -69,6 +69,8 @@ export interface PdfExportParams {
 	fileName?: string;
 	flow?: FlowVectorData;
 	pages?: BoundPageRef[];
+	/** 当前流程图联动板子的名称，用于原理图页左上角的返回按钮 */
+	boardName?: string;
 }
 
 interface ResolvedPage {
@@ -76,6 +78,7 @@ interface ResolvedPage {
 	pageName: string;
 	schematicUuid: string;
 	schematicName: string;
+	boardName: string;
 }
 
 interface FlowFonts {
@@ -167,6 +170,9 @@ const COLORS = {
 	caption: hexColor('#858585'),
 	headerRule: hexColor('#e4dccd'),
 	layerTag: hexColor('#9a7430'),
+	boardButtonFill: hexColor('#fff8e9'),
+	boardButtonBorder: hexColor('#c8963f'),
+	boardButtonText: hexColor('#7a5a22'),
 };
 
 /** 导出图层叠加设置：电源层 100% 显示，信号层 35% 显示。 */
@@ -802,6 +808,57 @@ function addNodeLink(
 	sourcePage.node.addAnnot(ref);
 }
 
+function addBackToFlowLink(pdf: PDFDocument, sourcePage: PDFPage, rect: [number, number, number, number], targetPage: PDFPage): void {
+	const annotation = pdf.context.obj({
+		Type: 'Annot',
+		Subtype: 'Link',
+		Rect: [rect[0], rect[1], rect[2], rect[3]],
+		Border: [0, 0, 0],
+		H: 'I',
+		P: sourcePage.ref,
+		Contents: '返回流程图',
+		A: {
+			Type: 'Action',
+			S: 'GoTo',
+			D: [targetPage.ref, 'Fit'],
+		},
+	});
+	const ref = pdf.context.register(annotation);
+	sourcePage.node.addAnnot(ref);
+}
+
+const SCHEMATIC_BOARD_BUTTON = {
+	marginX: 12,
+	marginTop: 10,
+	height: 24,
+	paddingX: 10,
+	fontSize: 11,
+	radius: 6,
+	maxLabelWidth: 300,
+} as const;
+
+/** 原理图页左上角的可点击板名按钮：点击回到 PDF 首页（流程图页）。 */
+function drawSchematicBoardButton(pdf: PDFDocument, page: PDFPage, homePage: PDFPage, boardName: string, fonts: FlowFonts): void {
+	const rawName = String(boardName || '').trim().replace(/\s+/g, ' ') || '返回流程图';
+	const { marginX, marginTop, height, paddingX, fontSize, radius, maxLabelWidth } = SCHEMATIC_BOARD_BUTTON;
+	const fitted = fitText(rawName, maxLabelWidth, fontSize, fonts, 'bold');
+	const label = `[ ${fitted} ]`;
+	const textWidth = outlineText(fonts, 'bold', label, fontSize).width;
+	const width = Math.max(66, Math.ceil(textWidth) + paddingX * 2);
+	const topY = page.getHeight() - marginTop;
+	const bottomY = topY - height;
+	page.drawSvgPath(roundedRectPath(width, height, radius), {
+		x: marginX,
+		y: topY,
+		scale: 1,
+		color: COLORS.boardButtonFill,
+		borderColor: COLORS.boardButtonBorder,
+		borderWidth: 1,
+	});
+	drawOutlineAt(page, fonts, label, marginX + (width - textWidth) / 2, bottomY + height / 2 + fontSize * 0.35, fontSize, 'bold', COLORS.boardButtonText);
+	addBackToFlowLink(pdf, page, [marginX, bottomY, marginX + width, topY], homePage);
+}
+
 /** 把单个绑定引用解析成当前工程内的图页 */
 function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): ResolvedPage | undefined {
 	if (ref.pageUuid) {
@@ -813,6 +870,7 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 					pageName: page.name,
 					schematicUuid: entry.uuid,
 					schematicName: entry.name,
+					boardName: entry.boardName || '',
 				};
 			}
 		}
@@ -831,6 +889,7 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 				pageName: page.name,
 				schematicUuid: entry.uuid,
 				schematicName: entry.name,
+				boardName: entry.boardName || '',
 			};
 		}
 		return undefined;
@@ -849,6 +908,7 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 				pageName: page.name,
 				schematicUuid: entry.uuid,
 				schematicName: entry.name,
+				boardName: entry.boardName || '',
 			};
 		}
 	}
@@ -976,6 +1036,8 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 	const flowLayouts: FlowPageLayout[] = [];
 	if (flow)
 		flowLayouts.push(drawFlowchartPage(pdf, flow, fonts));
+	const homePage = flowLayouts[0]?.page;
+	const activeBoardName = String(params.boardName || '').trim();
 
 	let previousDocumentUuid: string | undefined;
 	try {
@@ -996,6 +1058,10 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 				const copied = await pdf.copyPages(source, source.getPageIndices());
 				copied.forEach(item => pdf.addPage(item));
 				schematicPages += 1;
+				if (homePage) {
+					for (const item of copied)
+						drawSchematicBoardButton(pdf, item, homePage, activeBoardName || page.boardName || page.schematicName, fonts);
+				}
 				const targetPage = copied[0];
 				if (targetPage) {
 					for (const target of targets) {

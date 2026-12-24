@@ -14692,6 +14692,7 @@
 				fileName: `${activeDocument.title || '流程图'}.pdf`,
 				flow,
 				pages,
+				boardName: activeDocument.boardBinding?.boardName || '',
 			}, 180000);
 			if (!result?.ok) {
 				const message = result?.error || '导出失败';

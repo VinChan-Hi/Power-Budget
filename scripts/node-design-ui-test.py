@@ -729,7 +729,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const titleOf=id=>el(id)?.querySelector('.node-title, .network-label');
   const canvasClick=(x,y)=>{const point=q('#diagram').createSVGPoint();point.x=x;point.y=y;const screen=point.matrixTransform(q('#diagram').getScreenCTM());q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:screen.x,clientY:screen.y}))};
   const submitText=value=>{q('#text-input').value=value;q('#text-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
-  debug.open({format:'power-budget-flow',version:2,document:{title:'v1.1.9 节点标题测试'},graph:{nodes:[],edges:[]}},null,'node titles');
+  debug.open({format:'power-budget-flow',version:2,document:{title:'v1.1.9 节点标题测试',boardBinding:{projectId:'p',boardName:'测试板 B1'}},graph:{nodes:[],edges:[]}},null,'node titles');
   for(const [i,role] of roles.entries()){
    q(`[data-place="${role}"]`).click();canvasClick(200+i*210,150);
    const created=debug.graph().nodes.find(n=>n.role===role),[width,height,x,y]=sizes[role];
@@ -897,6 +897,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   q('#export-pdf-button').click();await wait(()=>pdfExports.length===1,'PDF export request');await wait(()=>q('#export-pdf-button').textContent==='PDF'&&!q('#export-pdf-button').disabled,'PDF export button restored');
   const pdfRequest=pdfExports[0];
   check(pdfRequest.flow?.edges?.some(edge=>edge.layer==='power')&&pdfRequest.flow?.edges?.some(edge=>edge.layer==='signal')&&!Object.prototype.hasOwnProperty.call(pdfRequest,'theme'),'PDF export payload carries both layers without a separate theme mode');
+  check(pdfRequest.boardName==='测试板 B1','PDF export payload carries current board name for schematic back buttons');
   check(q('#export-pdf-button').title.includes('日间外观')&&!q('#export-pdf-button').title.includes('100%')&&!q('#export-pdf-button').title.includes('35%'),'PDF export tooltip keeps day appearance without percentage legend');
   res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 15px first then 11px only when needed, x57 and status-lamp clearance',unchanged:'ground, free text, selection and status colors/geometry'};
  }

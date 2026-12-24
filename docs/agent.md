@@ -4,6 +4,8 @@
 
 `drawLayerLegend` 在流程图 PDF 右上角绘制 `电源：` + 实线示例、`信号：` + 虚线示例，替代原百分比文字；`layerLabel` 与导出提示/日志中的百分比说明同时移除。`drawEdge` 对 `edge.layer === 'signal'` 使用 `borderDashArray: [8, 5]`、`LineCapStyle.Butt`，电源层保持无虚线、圆头实线；信号层透明度仍为 0.35，电源层为 1，箭头透明度同步。图例线段使用 24pt 实线/虚线示例，`LAYER_OPACITY` 和固定日间 `COLORS` 不变。
 
+原理图页合并后，`drawSchematicBoardButton` 在每页左上角绘制 `[ ${boardName} ]` 圆角按钮（`SCHEMATIC_BOARD_BUTTON`：左边距 12、上边距 10、高 24、字号 11），并由 `addBackToFlowLink` 添加指向首页的 `GoTo` 注释链接。`PdfExportParams.boardName` 来自 iframe 中 `activeDocument.boardBinding?.boardName`；解析不到时依次回退 `ResolvedPage.boardName`、`page.schematicName` 和「返回流程图」。`ResolvedPage` 现在携带 `ProjectSchematicEntry.boardName`。
+
 ## 1.1.13 节点投影移除与构建压缩
 
 画布节点不再使用 SVG `#node-shadow` 滤镜：`iframe/index.html` 的 `<filter>`、`.node-shape` 与 `.connection-anchor-preview circle` 的 `filter` 规则及暗色 `feDropShadow` 覆盖均已删除。`config/esbuild.common.ts` 对宿主 bundle 启用 `minify + keepNames + charset: utf8`；`build/utils.ts` 仅在打包时压缩内联的 `editor.js`、`editor.css`、`datasheet-panel.js`、`skill-package.js`、`design-review.js`，源码文件保持未压缩。`iframe/pdf-reader.js`、`markdown-it.min.js` 已是压缩产物，不再重复处理。另删除仓库内未使用的导出函数（`aiToolCallPromptExamples`、`flowToSchematic`、`preflightNodeCircuits`）和未使用参数/类型。

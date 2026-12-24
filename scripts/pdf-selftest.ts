@@ -108,6 +108,7 @@ const pagePdfSizes: Record<string, [number, number]> = {
 
 const result = await exportFlowchartPdf({
 	fileName: '测试导出.pdf',
+	boardName: 'Board1',
 	flow: {
 		title: '测试流程图',
 		caption: 'POWER BUDGET · FLOWCHART',
@@ -155,14 +156,18 @@ if (result.flowchartPages !== 1 || finalDoc.getPageCount() !== 7)
 if (result.nodeLinks !== 4 || annotCounts.some(count => count !== 4))
 	throw new Error(`节点跳转链接数量不符合预期：${JSON.stringify({ nodeLinks: result.nodeLinks, annotCounts })}`);
 const flowPage = finalDoc.getPage(0);
-const flowContents = flowPage.node.Contents();
-const flowRefs = flowContents instanceof PDFArray ? flowContents.asArray() : [flowContents];
-let flowContent = '';
-for (const ref of flowRefs) {
-	const stream = finalDoc.context.lookup(ref);
-	if (stream instanceof PDFRawStream)
-		flowContent += Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
+function decodePageContent(page: any): string {
+	const contents = page.node.Contents();
+	const refs = contents instanceof PDFArray ? contents.asArray() : [contents];
+	let text = '';
+	for (const ref of refs) {
+		const stream = finalDoc.context.lookup(ref);
+		if (stream instanceof PDFRawStream)
+			text += Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
+	}
+	return text;
 }
+const flowContent = decodePageContent(flowPage);
 if (!flowContent)
 	throw new Error('无法读取流程图页面内容流');
 const extGState = flowPage.node.Resources()?.lookup(PDFName.of('ExtGState'), PDFDict);
@@ -207,12 +212,33 @@ const solidLegend = legendSamples.some(sample => sample.dash === '[] 0 d' && Mat
 const dashedLegend = legendSamples.some(sample => sample.dash === '[4.5 3.5] 0 d' && Math.abs(sample.length - 24) < 0.01);
 if (!solidLegend || !dashedLegend)
 	throw new Error(`PDF 右上方缺少实线/虚线图例：${JSON.stringify(legendSamples)}`);
+const allAnnotCounts = finalDoc.getPages().map(page => page.node.Annots()?.size() ?? 0);
+if (JSON.stringify(allAnnotCounts) !== JSON.stringify([4, 1, 1, 1, 1, 1, 1]))
+	throw new Error(`原理图页返回按钮或节点链接数量不符合预期：${JSON.stringify(allAnnotCounts)}`);
+const buttonFill = '1 0.9725490196078431 0.9137254901960784 rg';
+const buttonBorder = '0.7843137254901961 0.5882352941176471 0.24705882352941178 RG';
+const buttonText = '0.47843137254901963 0.35294117647058826 0.13333333333333333 rg';
+for (let index = 1; index < finalDoc.getPageCount(); index++) {
+	const page = finalDoc.getPage(index);
+	const annotation: any = finalDoc.context.lookup(page.node.Annots()?.asArray()[0]);
+	const rect: number[] = annotation?.lookup(PDFName.of('Rect'))?.asArray().map((value: any) => value.asNumber());
+	const destination = annotation?.lookup(PDFName.of('A'))?.lookup(PDFName.of('D'));
+	const destinationArray = destination?.asArray?.() || [];
+	if (String(destinationArray[0]) !== String(flowPage.ref) || String(destinationArray[1]) !== '/Fit')
+		throw new Error(`第 ${index + 1} 页的板名按钮未跳回流程图首页：${String(destination)}`);
+	if (!(rect && rect[0] >= 8 && rect[0] <= 20 && rect[3] <= page.getHeight() - 6 && rect[3] >= page.getHeight() - 20 && rect[2] - rect[0] >= 66 && rect[3] - rect[1] >= 20))
+		throw new Error(`第 ${index + 1} 页的板名按钮不在左上角或尺寸异常：${JSON.stringify(rect)}`);
+	const pageContent = decodePageContent(page);
+	if (!pageContent.includes(buttonFill) || !pageContent.includes(buttonBorder) || !pageContent.includes(buttonText))
+		throw new Error(`第 ${index + 1} 页未绘制板名按钮外观`);
+}
 const output = {
 	result,
 	savedFileName,
 	pageCount: finalDoc.getPageCount(),
 	annotCounts,
 	flowLayers: { signalOpacity: signalLine.stroke, powerOpacity: powerLine.stroke, signalDash: signalLine.dash, powerDash: powerLine.dash, theme: 'light' },
+	boardButtons: allAnnotCounts.slice(1).length,
 	openCalls: calls.filter(call => call[0] === 'open').map(call => call[1]),
 	exportCalls: calls.filter(call => call[0] === 'export').length,
 	pdfHeader: new TextDecoder().decode(savedBytes.slice(0, 5)),
