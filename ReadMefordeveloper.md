@@ -7,6 +7,12 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.1.13：夜间节点描边、投影清理与构建压缩
+
+暗色主题下，正极 / 变换 / 处理 / 负极节点增加 `1px` 白色描边；悬停保持白色 `1px`，选中仍用主题选中色 `2.5px` 高亮。地网络容器保持原样、不加白边；浅色主题节点样式不变。
+
+同一版本移除节点投影（`.node-shape` / `.connection-anchor-preview` 的 `filter: url(#node-shadow)` 及 SVG `<filter>` 定义），并清理未使用的导出函数与参数。构建侧对宿主 bundle 启用 `minify + keepNames + charset: utf8`，并对内联的编辑器脚本、CSS、数据手册面板等执行打包时压缩（`iframe/pdf-reader.js` 与 `markdown-it.min.js` 已压缩，不重复处理）。PDF.js 资源与 README 展示 GIF 仍原样保留，以保证离线阅读和扩展详情页预览。
+
 ## 1.1.12：PDF 单页图层叠加与日间外观
 
 PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，信号层连线（含箭头）以 35% 不透明度叠加，先画信号层再画电源层。`exportFlowchartPdf` 仅调用一次 `drawFlowchartPage`，`flowchartPages` 返回 1；节点、地网络和状态灯仍完整不透明，已绑定节点的 PDF 跳转链接保持不变。流程图固定使用 `COLORS` 日间浅色色板绘制，不读取编辑器当前主题；文件内页眉标注「电源层 100% · 信号层 35%」。CLI 使用命令第 1 步补充先输入 `powershell` 进入 PowerShell。

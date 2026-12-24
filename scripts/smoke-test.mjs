@@ -598,13 +598,15 @@ const windowTitleEscaped = [...windowTitle].map((char) => {
 	const codePoint = char.codePointAt(0);
 	return codePoint > 127 ? `\\u${codePoint.toString(16).toUpperCase().padStart(4, '0')}` : char;
 }).join('');
-if (!code.includes(windowTitleEscaped))
+if (!code.includes(windowTitle) && !code.includes(windowTitleEscaped))
 	failures.push('宿主窗口标题缺失或未更新');
 if (!iframeCss.includes('#pb-cancel-bind { border-color: #d9536a') || !iframeCss.includes('.pb-pick-hint'))
 	failures.push('缺少取消按钮红色样式或底部绑定提示样式');
 if (!iframeHtml.includes('title="添加负极 (W)"') || !iframeHtml.includes('title="添加变换 (E)"')
 	|| !iframeHtml.includes('title="添加处理 (R)"') || !iframeHtml.includes('右键拖动 · 滚轮缩放 · 1-3工具 · Q-T节点 · S/D切换图层'))
 	failures.push('节点快捷键提示或画布提示文案未更新');
+if (iframeCss.includes('node-shadow') || iframeHtml.includes('node-shadow'))
+	failures.push('节点投影未移除');
 const shortcutBlock = iframeEditor.slice(iframeEditor.indexOf("case 'q':"), iframeEditor.indexOf("case 's':"));
 const shortcutOrder = [...shortcutBlock.matchAll(/setTool\('place', '([^']+)'\)/g)].map(match => match[1]);
 if (shortcutOrder.join(',') !== 'positive,negative,convert,process,ground')
@@ -682,7 +684,7 @@ if (!iframeEditor.includes('function pbAiNormalizeContextType') || !iframeEditor
 	|| !iframeEditor.includes('function pbAiSchematicActionFromContent') || !iframeEditor.includes('function pbAiAppendSchematicAction')
 	|| !iframeEditor.includes('function pbAiApplySchematicModify') || !iframeEditor.includes('powerbudget-schematic-action')
 	|| !iframeEditor.includes('requestAnimationFrame(pbAiScrollToBottom)')
-	|| !aiSource.includes('AI_FULL_ACCESS_PROMPT') || !code.includes('AI_FULL_ACCESS_PROMPT')
+	|| !aiSource.includes('AI_FULL_ACCESS_PROMPT') || !code.includes('完全权限模式（可改流程图、改原理图）')
 	|| !code.includes('readSchematicSnapshot') || !code.includes('applySchematicOperations'))
 	failures.push('缺少 0.7.0 的上下文归类、原理图读取/修改或开窗滚底接入');
 if (!iframeHtml.includes('connection-signal-direction-hint') || !iframeEditor.includes('connection-signal-direction-hint')

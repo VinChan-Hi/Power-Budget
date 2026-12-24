@@ -405,11 +405,6 @@ function outwardPoint(pin: any, distance = 150): { x: number; y: number } {
 	}
 }
 
-/** 流程图坐标 → 原理图坐标（10 mil 单位） */
-export function flowToSchematic(x: number, y: number): { x: number; y: number } {
-	return { x: Math.round(1200 + x * 6), y: Math.round(900 + y * 6) };
-}
-
 /** 原理图坐标 → 流程图坐标 */
 export function schematicToFlow(x: number, y: number): { x: number; y: number } {
 	return { x: Math.max(0, Math.round((x - 1200) / 6)), y: Math.max(0, Math.round((y - 900) / 6)) };

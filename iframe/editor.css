@@ -145,7 +145,7 @@ button { color: inherit; }
 .ground-node.selected .network-box { fill: #dff8fa; stroke: var(--selection); stroke-width: 2.5; }
 .network-resize-handle { fill: var(--accent); stroke: var(--card-bg); stroke-width: 1.5; cursor: nwse-resize; }
 .network-resize-handle:hover { fill: #b58124; }
-.connection-anchor-preview circle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; filter: url(#node-shadow); }
+.connection-anchor-preview circle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; }
 .wire { fill: none; stroke: var(--wire-color); stroke-width: var(--wire-width); stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
 .wire.selected { stroke: var(--wire-selected); stroke-width: var(--wire-selected-width); }
 #arrow-power path, #arrow-signal path { fill: var(--wire-color); }
@@ -160,7 +160,7 @@ button { color: inherit; }
 .placement-preview { opacity: .4; pointer-events: none; }
 .signal-wire { stroke-width: 2.2; stroke-dasharray: 8 5; }
 .flow-node { cursor: pointer; outline: none; }
-.node-shape { fill: var(--card-bg); stroke: #8c98a8; stroke-width: 1.5; filter: url(#node-shadow); transition: stroke .12s, fill .12s; }
+.node-shape { fill: var(--card-bg); stroke: #8c98a8; stroke-width: 1.5; transition: stroke .12s, fill .12s; }
 .flow-node:hover .node-shape { stroke: #c8963f; }
 .flow-node.selected .node-shape { fill: #e6f9fa; stroke: var(--selection); stroke-width: 2.5; }
 .node-title { fill: #2c3949; font-family: inherit; font-size: 15px; font-weight: 700; pointer-events: none; }
@@ -1489,7 +1489,6 @@ html[data-theme="dark"] .theme-switch button.active { background: #3a3225; color
 html[data-theme="dark"] .canvas-viewport { background: #10151b; }
 html[data-theme="dark"] .diagram { box-shadow: 0 6px 25px #00000099; }
 html[data-theme="dark"] #grid path { stroke: var(--grid-line); }
-html[data-theme="dark"] #node-shadow feDropShadow { flood-color: #000000; flood-opacity: .55; }
 html[data-theme="dark"] .node-shape { stroke: #6f7d8e; }
 html[data-theme="dark"] .flow-node:hover .node-shape { stroke: #d6a64f; }
 html[data-theme="dark"] .flow-node.selected .node-shape { fill: #1e3c45; stroke: var(--selection); }
@@ -2040,10 +2039,10 @@ html[data-theme="dark"] .context-menu .status-option.status-pending:hover { back
 html[data-theme="dark"] .context-menu .status-option.status-fail.active,
 html[data-theme="dark"] .context-menu .status-option.status-fail:hover { background: #392124; }
 
-/* 1.1.9：仅暗色普通节点使用偏蓝冷灰底、白字、无描边；浅色保持原有浅底深字，地网络容器、画布备注与面板配色不变。 */
-html[data-theme="dark"] .flow-node:not(.ground-node) .node-shape { fill: #303b48 !important; stroke: none !important; }
-html[data-theme="dark"] .flow-node:not(.ground-node):hover .node-shape { fill: #364554 !important; stroke: none !important; }
-html[data-theme="dark"] .flow-node:not(.ground-node).selected .node-shape { stroke: var(--selection) !important; stroke-width: 2.5; }
+/* 1.1.9：暗色普通节点使用偏蓝冷灰底、白字；1.1.13 起普通节点增加 1px 白色描边（地网络容器不加）。 */
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-shape { fill: #303b48 !important; stroke: #ffffff !important; stroke-width: 1px !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node):hover .node-shape { fill: #364554 !important; stroke: #ffffff !important; stroke-width: 1px !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node).selected .node-shape { stroke: var(--selection) !important; stroke-width: 2.5px !important; }
 html[data-theme="dark"] .flow-node:not(.ground-node) .node-title { fill: #fff !important; font-size: 15px !important; font-weight: 700; }
 html[data-theme="dark"] .flow-node.source-node .node-title,
 html[data-theme="dark"] .flow-node.return-node .node-title { font-size: 13px !important; }

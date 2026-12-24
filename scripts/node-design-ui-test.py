@@ -753,6 +753,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   expected.set('appearance-convert-short',{title:shortConvert});
   const titleGraph={nodes:fixtures,edges:[{id:'appearance-signal',from:'appearance-voltage-0',to:'appearance-voltage-1',layer:'signal',signal:{protocol:'uart'}}]};
   debug.apply(titleGraph);await wait(()=>[...expected.keys()].every(id=>el(id)?.dataset.title===expected.get(id).title),'auto-fitted title nodes rendered');await sleep(180);
+  check(!q('#node-shadow')&&w.getComputedStyle(el('appearance-positive-0').querySelector('.node-shape')).filter==='none','node drop shadow removed from SVG and computed styles');
   // 独立复算期望显示：用同类节点的真实字体量宽度，完整放得下则完整显示，否则保留放得下的最长前缀加省略号。
   const widthOf=(label,text)=>{const current=label.textContent;label.textContent=text;const width=label.getComputedTextLength();label.textContent=current;return width;};
   const fitted=(role,title)=>{
@@ -818,10 +819,10 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
    // 两种主题字号不同，切换后必须按新字宽重新计算显示范围。
    checkVisible(`${theme} theme`);checkGeometry();
    const selection=theme==='dark'?'rgb(224, 122, 95)':'rgb(25, 174, 187)';
-    const dark=theme==='dark',baseFill=dark?'rgb(48, 59, 72)':'rgb(255, 253, 248)',baseStroke=dark?'none':'rgb(140, 152, 168)',titleColor=dark?'rgb(255, 255, 255)':'rgb(44, 57, 73)',metaColor=dark?'rgb(255, 255, 255)':'rgb(132, 144, 160)',badgeStroke=dark?'none':'rgb(255, 253, 248)',selectedFill=dark?'rgb(48, 59, 72)':'rgb(230, 249, 250)';
+    const dark=theme==='dark',baseFill=dark?'rgb(48, 59, 72)':'rgb(255, 253, 248)',baseStroke=dark?'rgb(255, 255, 255)':'rgb(140, 152, 168)',baseStrokeWidth=dark?'1px':'1.5px',titleColor=dark?'rgb(255, 255, 255)':'rgb(44, 57, 73)',metaColor=dark?'rgb(255, 255, 255)':'rgb(132, 144, 160)',badgeStroke=dark?'none':'rgb(255, 253, 248)',selectedFill=dark?'rgb(48, 59, 72)':'rgb(230, 249, 250)';
    for(const n of fixtures.filter(n=>roles.includes(n.role))){
     const node=el(n.id),shape=w.getComputedStyle(node.querySelector('.node-shape'));
-    check(shape.fill===baseFill&&shape.stroke===baseStroke,`${theme} ${n.id} themed fill and border: ${shape.fill} / ${shape.stroke} expected ${baseFill} / ${baseStroke}`);
+    check(shape.fill===baseFill&&shape.stroke===baseStroke&&shape.strokeWidth===baseStrokeWidth,`${theme} ${n.id} themed fill and border: ${shape.fill} / ${shape.stroke} / ${shape.strokeWidth} expected ${baseFill} / ${baseStroke} / ${baseStrokeWidth}`);
     check(w.getComputedStyle(titleOf(n.id)).fill===titleColor,`${theme} ${n.id} themed title color`);
     if(n.description){
      const meta=node.querySelector('.node-meta');

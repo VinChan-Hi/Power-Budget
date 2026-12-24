@@ -6,7 +6,7 @@
 
 让电源树标准化、让评审可视化、让Agent的生成模块化。
 
-`v1.1.12` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.1.13` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -62,7 +62,7 @@
 
 [📄 打开 / 下载 PDF](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf) · 8 页 · 支持点击跳转
 
-当前 1.1.12 导出的流程图合并为 1 页（固定日间外观，电源层 100% / 信号层 35% 叠加），后接已绑定原理图页。下方仓库示例为旧版 8 页样例（前 2 页为电源层 / 信号层），仍可用于查看节点跳转交互。
+当前 1.1.13 导出的流程图合并为 1 页（固定日间外观，电源层 100% / 信号层 35% 叠加），后接已绑定原理图页。下方仓库示例为旧版 8 页样例（前 2 页为电源层 / 信号层），仍可用于查看节点跳转交互。
 
 [![小车电源树（示例）PDF 预览](images/pdf-sample-preview.jpg)](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf)
 
@@ -397,4 +397,4 @@ powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.12
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.13

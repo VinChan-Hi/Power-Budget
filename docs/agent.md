@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.13 节点投影移除与构建压缩
+
+画布节点不再使用 SVG `#node-shadow` 滤镜：`iframe/index.html` 的 `<filter>`、`.node-shape` 与 `.connection-anchor-preview circle` 的 `filter` 规则及暗色 `feDropShadow` 覆盖均已删除。`config/esbuild.common.ts` 对宿主 bundle 启用 `minify + keepNames + charset: utf8`；`build/utils.ts` 仅在打包时压缩内联的 `editor.js`、`editor.css`、`datasheet-panel.js`、`skill-package.js`、`design-review.js`，源码文件保持未压缩。`iframe/pdf-reader.js`、`markdown-it.min.js` 已是压缩产物，不再重复处理。另删除仓库内未使用的导出函数（`aiToolCallPromptExamples`、`flowToSchematic`、`preflightNodeCircuits`）和未使用参数/类型。
+
 ## 1.1.12 PDF 单页图层叠加与日间外观
 
 `exportFlowchartPdf` 只为流程图生成 1 页（`flowchartPages` 为 1）：`LAYER_OPACITY.power = 1`、`LAYER_OPACITY.signal = 0.35`，`drawEdge` 将透明度同时应用到连线描边与箭头；绘制顺序先信号层、后电源层。节点、地网络、状态灯不受图层透明度影响。`COLORS` 固定为日间浅色色板，不读取 `html[data-theme]` 或编辑器主题，因此暗色模式导出仍为日间外观；页面右上角标注「电源层 100% · 信号层 35%」。节点跳转链接仍覆盖全部已绑定节点。
