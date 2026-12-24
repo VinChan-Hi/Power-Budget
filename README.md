@@ -4,7 +4,7 @@
 
 把一块板上的供电路径画清楚，把每一瓦算明白，把评审变得更简单。
 
-`v1.1.8` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.1.9` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -395,4 +395,4 @@ powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.8
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.9

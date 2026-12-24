@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="zh-Hans" data-theme="light">
 	<head>
 		<title>电源预算 | 电源树驱动的硬件开发工具</title>
 		<meta charset="utf-8" />
@@ -7,9 +7,9 @@
 		<script>
 			try {
 				const savedEditorSettings = JSON.parse(window.localStorage.getItem('powerBudget.editorSettings') || '{}');
-				document.documentElement.dataset.theme = savedEditorSettings && savedEditorSettings.theme === 'light' ? 'light' : 'dark';
+				document.documentElement.dataset.theme = savedEditorSettings && savedEditorSettings.theme === 'dark' ? 'dark' : 'light';
 			} catch (error) {
-				document.documentElement.dataset.theme = 'dark';
+				document.documentElement.dataset.theme = 'light';
 			}
 		</script>
 		<link rel="stylesheet" href="./editor.css" />
@@ -222,7 +222,10 @@
 							<label class="form-field"><span>核心器件编号（选型输入）</span><input id="node-supplier-id" type="text" maxlength="600" autocomplete="off" spellcheck="false" placeholder="C 编号可用 ; 分隔，回车查询并回填核心器件" /></label>
 							<div class="form-field"><span>全部器件 · 关联原理图</span><div id="pb-all-devices" class="pb-device-inventory" role="list"></div></div>
 							<div class="form-field"><span>供应商编号 · 核心在前</span><div id="pb-all-suppliers" class="pb-device-inventory pb-device-codes"></div></div>
-							<label class="form-field"><span>完整描述</span><textarea id="node-description-input" rows="4" maxlength="200" placeholder="第一行是题目，显示在节点和属性栏摘要；按回车换行后的内容仅在本完整描述中可见"></textarea></label>
+							<div class="form-field">
+								<div class="node-description-heading"><span>完整描述</span><button type="button" class="node-title-edit" id="pb-edit-node-title" title="编辑节点标题">编辑标题</button></div>
+								<textarea id="node-description-input" rows="4" maxlength="200" aria-label="完整描述" placeholder="第一行是题目，显示在节点和属性栏摘要；按回车换行后的内容仅在本完整描述中可见"></textarea>
+							</div>
 							<div class="pb-power-hint node-binding-status" id="node-binding-status"></div>
 							<div class="pb-check-tools"><button type="button" id="pb-edit-ports">端口与设计条件</button><button type="button" id="pb-relink">核对器件绑定</button></div>
 							<div id="pb-port-summary" class="pb-power-hint" hidden></div>
@@ -278,7 +281,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.8</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.9</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -363,10 +366,10 @@
 					<label class="setting-row"><span><b>显示画布网格</b><small>在画布上显示对齐网格</small></span><input type="checkbox" checked id="grid-setting" /></label>
 					<label class="setting-row"><span><b>吸附到网格</b><small>节点按 15 px、连线按 7.5 px 对齐</small></span><input type="checkbox" checked id="snap-setting" /></label>
 					<div class="setting-row">
-						<span><b>画布主题</b><small id="theme-setting-hint">当前使用暗色画布</small></span>
+						<span><b>画布主题</b><small id="theme-setting-hint">当前使用浅色画布</small></span>
 						<div class="theme-switch" id="theme-setting" role="group" aria-label="画布主题">
-							<button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
-							<button type="button" data-theme-choice="dark" aria-pressed="true">暗色</button>
+							<button type="button" data-theme-choice="light" aria-pressed="true">浅色</button>
+							<button type="button" data-theme-choice="dark" aria-pressed="false">暗色</button>
 						</div>
 					</div>
 					<div class="modal-actions"><button class="secondary-button" id="about-button" type="button">关于</button><button class="primary-button" id="done-modal">完成</button></div>
@@ -376,7 +379,6 @@
 				<form class="settings-modal" id="text-form" role="dialog" aria-modal="true" aria-labelledby="text-modal-title">
 					<div class="modal-heading"><div><span class="eyebrow">POWER BUDGET</span><h2 id="text-modal-title">输入文字</h2></div><button class="icon-button" id="cancel-text-close" type="button" aria-label="取消">×</button></div>
 					<label class="form-field text-prompt-field"><span id="text-input-label">文字内容</span><input id="text-input" maxlength="80" autocomplete="off" /></label>
-					<label class="form-field text-prompt-field" id="text-description-field" hidden><span>描述（可留空）</span><input id="text-description" maxlength="200" autocomplete="off" /></label>
 					<div class="modal-actions"><button class="secondary-button" id="cancel-text" type="button">取消</button><button class="primary-button" type="submit">确定</button></div>
 				</form>
 			</div>

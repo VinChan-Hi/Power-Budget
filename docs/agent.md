@@ -6,7 +6,7 @@
 
 ## 0.15.23 暗色模式
 
-设置弹窗的「画布主题」行是 `#theme-setting` 分段控件（`data-theme-choice="light|dark"`），提示为 `#theme-setting-hint`。主题存于 `localStorage` 的 `powerBudget.editorSettings.theme`（`light|dark`，首次进入默认 `dark`）；`pbApplyTheme(theme, persist)` 设置 `html[data-theme="dark"]`、`color-scheme` 并同步控件。`editor.css` 末尾 `html[data-theme="dark"]` 块覆盖画布 SVG、检查器、AI 面板、设置/数据手册/检查/审查/流程管理弹窗与表单；不会改变流程数据、导出格式或 EDA 写入。`<head>` 内联脚本在样式加载前预读主题，避免闪白。
+设置弹窗的「画布主题」行是 `#theme-setting` 分段控件（`data-theme-choice="light|dark"`），提示为 `#theme-setting-hint`。主题存于 `localStorage` 的 `powerBudget.editorSettings.theme`（`light|dark`，首次进入默认 `light`，已保存的 `dark` 偏好继续生效）；`pbApplyTheme(theme, persist)` 设置 `html[data-theme="dark"]`、`color-scheme` 并同步控件。`editor.css` 末尾 `html[data-theme="dark"]` 块覆盖画布 SVG、检查器、AI 面板、设置/数据手册/检查/审查/流程管理弹窗与表单；不会改变流程数据、导出格式或 EDA 写入。`<head>` 内联脚本在样式加载前预读主题，避免闪白。
 
 ## 0.15.22 AI 预算助手工具栏
 

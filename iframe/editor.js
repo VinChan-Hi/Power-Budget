@@ -346,7 +346,6 @@
 	let pbAiMarkdownRenderer = null;
 	let toastTimer;
 	let textPromptResolver = null;
-	let textPromptWithDescription = false;
 	raiseConnectionLayers();
 
 	function notify(message) {
@@ -368,21 +367,15 @@
 		diagram.querySelector('#connection-anchor-preview')?.setAttribute('visibility', 'hidden');
 	}
 
-	function requestText(title, initialValue, options = {}) {
+	function requestText(title, initialValue) {
 		return new Promise((resolve) => {
 			document.querySelector('#text-modal-title').textContent = title;
 			const input = document.querySelector('#text-input');
 			const inputLabel = document.querySelector('#text-input-label');
-			const descriptionField = document.querySelector('#text-description-field');
-			const descriptionInput = document.querySelector('#text-description');
-			const withDescription = options.description !== undefined;
 			input.value = initialValue;
 			if (inputLabel)
-				inputLabel.textContent = withDescription ? '名称' : '文字内容';
-			descriptionField.hidden = !withDescription;
-			descriptionInput.value = withDescription ? String(options.description || '') : '';
+				inputLabel.textContent = '文字内容';
 			textPromptResolver = resolve;
-			textPromptWithDescription = withDescription;
 			document.querySelector('#text-modal').hidden = false;
 			input.focus();
 			input.select();
@@ -394,7 +387,6 @@
 			return;
 		const resolve = textPromptResolver;
 		textPromptResolver = null;
-		textPromptWithDescription = false;
 		document.querySelector('#text-modal').hidden = true;
 		resolve(value);
 	}
@@ -515,6 +507,7 @@
 
 	function replaceScene(scene) {
 		diagram.innerHTML = scene;
+		diagram.querySelectorAll('.flow-node').forEach(pbApplyNodeTitle);
 		raiseConnectionLayers();
 		if (placementPreview && placementType)
 			diagram.append(placementPreview);
@@ -1319,7 +1312,7 @@
 	}
 
 	function pbGroundNetworkName(node) {
-		const raw = (node?.querySelector('.network-label')?.textContent || node?.dataset.title || '地网络').trim();
+		const raw = pbNodeTitle(node) || '地网络';
 		if (!raw)
 			return '地网络';
 		const prefix = raw.match(/^[\w.+\-/]+/);
@@ -1372,12 +1365,121 @@
 		return point.matrixTransform(diagram.getScreenCTM().inverse());
 	}
 
+	function pbNodeTitle(node) {
+		return String(node?.dataset.title || node?.querySelector('.node-title, .network-label')?.textContent || '').trim();
+	}
+
+	// 标题宽度按画布实测；节点尚未挂载时测不到，先按字宽估算，渲染后再校正。
+	function pbMeasureNodeTitle(label, text) {
+		label.textContent = text;
+		let width = 0;
+		if (label.isConnected) {
+			try {
+				width = Number(label.getComputedTextLength?.()) || 0;
+			}
+			catch {
+				width = 0;
+			}
+		}
+		if (width > 0)
+			return { width, measured: true };
+		const em = Number.parseFloat(getComputedStyle(label).fontSize) || 15;
+		const estimate = Array.from(text).reduce((total, character) => total + (character.codePointAt(0) >= 0x2E80 ? em : character === ' ' ? em * 0.3 : em * 0.6), 0);
+		return { width: estimate, measured: false };
+	}
+
+	// 标题在文字区域内居中：完整放得下就完整显示，否则保留放得下的最长前缀并加省略号。
+	function pbFitNodeTitle(label, title, box) {
+		const width = box[1] - box[0];
+		const characters = Array.from(title);
+		const probe = (count) => {
+			const prefix = characters.slice(0, count).join('');
+			return pbMeasureNodeTitle(label, count === characters.length ? title : `${prefix}...`);
+		};
+		const full = probe(characters.length);
+		if (full.width <= width)
+			return full;
+		// 二分查找放得下的最长前缀；至少保留一个字，避免只剩省略号。
+		let low = 1;
+		let high = characters.length - 1;
+		while (low < high) {
+			const middle = Math.ceil((low + high) / 2);
+			if (probe(middle).width <= width)
+				low = middle;
+			else
+				high = middle - 1;
+		}
+		return probe(low);
+	}
+
+	const pbPendingTitleNodes = new Set();
+	let pbNodeTitleFrame = 0;
+
+	// 挂载后按实测宽度重新计算；仍测不到的（画布未渲染）留到下一次触发。
+	function pbFlushNodeTitles() {
+		const pending = [...pbPendingTitleNodes];
+		pbPendingTitleNodes.clear();
+		pending.forEach(pbApplyNodeTitle);
+	}
+
+	// 节点挂载前测不到真实宽度：下一帧渲染后重新计算。
+	function pbQueueNodeTitleFit() {
+		if (pbNodeTitleFrame)
+			return;
+		pbNodeTitleFrame = requestAnimationFrame(() => {
+			pbNodeTitleFrame = 0;
+			pbFlushNodeTitles();
+		});
+	}
+
+	// 数据集保留完整名称；导入旧 SVG、撤销和切换标签页时统一恢复画布显示。
+	function pbApplyNodeTitle(node) {
+		const role = node.dataset.node;
+		const definition = nodeDefinition(role);
+		const fullTitle = pbNodeTitle(node) || definition.title;
+		node.dataset.title = fullTitle;
+		let label = node.querySelector(role === 'ground' ? '.network-label' : '.node-title');
+		if (!label) {
+			label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+			label.setAttribute('class', role === 'ground' ? 'network-label' : 'node-title');
+			label.setAttribute('x', String(definition.titleX));
+			label.setAttribute('y', String(definition.titleY));
+			label.setAttribute('text-anchor', role === 'ground' ? 'start' : 'middle');
+			node.append(label);
+		}
+		if (role === 'ground') {
+			label.textContent = fullTitle;
+			label.setAttribute('y', String((Number(node.dataset.height) || definition.h) - 8));
+		}
+		else {
+			label.setAttribute('x', String(definition.titleX));
+			label.setAttribute('text-anchor', 'middle');
+			const fitted = pbFitNodeTitle(label, fullTitle, definition.titleBox);
+			if (fitted.measured) {
+				pbPendingTitleNodes.delete(node);
+			}
+			else {
+				pbPendingTitleNodes.add(node);
+				pbQueueNodeTitleFit();
+			}
+		}
+		let tooltip = node.querySelector(':scope > title.node-full-title');
+		if (!tooltip) {
+			tooltip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+			tooltip.setAttribute('class', 'node-full-title');
+			node.prepend(tooltip);
+		}
+		tooltip.textContent = fullTitle;
+		node.setAttribute('aria-label', fullTitle);
+	}
+
+	// titleBox 是节点本地坐标下的标题文字区域 [左, 右]，避开端口图标、状态灯和外形斜边；显示范围按实测宽度决定。
 	function nodeDefinition(type) {
 		const definitions = {
-			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/><g class="node-port-icon" data-port="positive"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 14 11 V 19 M 10 15 H 18"/></g>` },
-			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 67.5, titleY: 27, shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
-			process: { title: '处理环节', cls: 'process-node', w: 135, h: 60, titleX: 67.5, titleY: 35, shape: `<rect class="node-shape" width="135" height="60"/>` },
-			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 64, titleY: 20, shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/><g class="node-port-icon" data-port="negative"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 10 15 H 18"/></g>` },
+			positive: { title: '电源输入', cls: 'source-node', w: 105, h: 30, titleX: 63.5, titleY: 20, titleBox: [25, 102], shape: `<path class="node-shape" d="M 6 0 H 99 Q 105 0 105 6 V 30 H 0 V 6 Q 0 0 6 0 Z"/><g class="node-port-icon" data-port="positive"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 14 11 V 19 M 10 15 H 18"/></g>` },
+			convert: { title: '电压变换', cls: 'convert-node', w: 135, h: 45, titleX: 57, titleY: 27, metaX: 67.5, titleBox: [9, 105], shape: `<path class="node-shape" d="M 0 22.5 L 15 0 H 120 L 135 22.5 L 120 45 H 15 Z"/>` },
+			process: { title: '处理环节', cls: 'process-node', w: 135, h: 60, titleX: 67.5, titleY: 35, titleBox: [5, 130], shape: `<rect class="node-shape" width="135" height="60"/>` },
+			negative: { title: '负极回流', cls: 'return-node', w: 105, h: 30, titleX: 63.5, titleY: 20, titleBox: [25, 102], shape: `<path class="node-shape" d="M 0 0 H 105 V 24 Q 105 30 99 30 H 6 Q 0 30 0 24 Z"/><g class="node-port-icon" data-port="negative"><circle class="node-port-circle" cx="14" cy="15" r="6.5"/><path class="node-port-mark" d="M 10 15 H 18"/></g>` },
 			ground: { title: '地网络', cls: 'ground-node', w: 165, h: 90, titleX: 15, titleY: 22, shape: `<rect class="network-box" width="165" height="90" rx="10"/><text class="network-label" x="15" y="22">地网络</text>` },
 		};
 		return definitions[type] || definitions.process;
@@ -1400,8 +1502,7 @@
 		group.innerHTML = type === 'ground'
 			? node.shape
 			: `${node.shape}<text class="node-title" x="${node.titleX}" y="${node.titleY}" text-anchor="middle">${node.title}</text>`;
-		if (type === 'ground')
-			group.querySelector('.network-label').setAttribute('y', String(node.h - 8));
+		pbApplyNodeTitle(group);
 		return group;
 	}
 
@@ -1414,6 +1515,7 @@
 		const { groundLayer, flowLayer } = diagramNodeLayers();
 		(type === 'ground' ? groundLayer : flowLayer).append(group);
 		raiseConnectionLayers();
+		pbFlushNodeTitles();
 		if (type === 'ground')
 			createGroundResizeHandle(group);
 		pbSyncStatusBadge(group);
@@ -2256,7 +2358,7 @@
 			const definition = nodeDefinition(role);
 			meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
 			meta.setAttribute('class', 'node-meta');
-			meta.setAttribute('x', String(role === 'ground' ? 15 : definition.titleX));
+			meta.setAttribute('x', String(role === 'ground' ? 15 : definition.metaX ?? definition.titleX));
 			meta.setAttribute('y', String(role === 'ground' ? 38 : definition.titleY + 17));
 			meta.setAttribute('text-anchor', role === 'ground' ? 'start' : 'middle');
 			node.append(meta);
@@ -2264,20 +2366,14 @@
 		meta.textContent = text;
 	}
 
-	async function renameNode(node) {
-		const updated = await requestText('编辑节点', node.dataset.title || '流程节点', { description: pbNodeDescription(node) });
-		if (!updated)
-			return;
-		const name = String(updated.name || '').trim();
-		if (!name)
+	async function renameNode(node, dialogTitle = '编辑节点') {
+		const updated = await requestText(dialogTitle, node.dataset.title || '流程节点');
+		const name = String(updated || '').trim();
+		if (!name || name === node.dataset.title)
 			return;
 		snapshot();
 		node.dataset.title = name;
-		const label = node.querySelector('.node-title, .network-label');
-		if (label)
-			label.textContent = name;
-		node.dataset.description = String(updated.description || '').trim();
-		pbApplyNodeDescription(node, updated.description);
+		pbApplyNodeTitle(node);
 		renderInspector();
 		saveScene();
 	}
@@ -3330,10 +3426,6 @@
 	document.querySelector('#text-form').addEventListener('submit', (event) => {
 		event.preventDefault();
 		const name = document.querySelector('#text-input').value.trim();
-		if (textPromptWithDescription) {
-			closeTextPrompt(name ? { name, description: document.querySelector('#text-description').value.trim() } : null);
-			return;
-		}
 		closeTextPrompt(name || null);
 	});
 	document.querySelector('#cancel-text').addEventListener('click', () => closeTextPrompt(null));
@@ -10746,7 +10838,7 @@
 	}
 
 	function pbSettings() {
-		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'dark', traceWidthUnit: 'mil' };
+		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'light', traceWidthUnit: 'mil' };
 		try {
 			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
 			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
@@ -10768,7 +10860,7 @@
 	}
 
 	function pbCurrentTheme() {
-		return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+		return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 	}
 
 	function pbSyncThemeControls() {
@@ -10789,6 +10881,8 @@
 		document.documentElement.dataset.theme = next;
 		document.documentElement.style.colorScheme = next;
 		pbSyncThemeControls();
+		// 两种主题的标题字号不同，按新字号重新计算画布显示范围。
+		diagram.querySelectorAll('.flow-node').forEach(pbApplyNodeTitle);
 		if (persist)
 			pbSaveSettings({ theme: next });
 	}
@@ -11250,7 +11344,7 @@
 		const node = model.byId.get(id);
 		if (!node)
 			return pbPowerDisplayId(id);
-		const title = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '流程节点').trim();
+		const title = pbNodeTitle(node) || '流程节点';
 		return `${title} · ${pbPowerDisplayId(id)}（${pbPowerTypeName(model.roles.get(id))}）`;
 	}
 
@@ -11818,7 +11912,7 @@
 	}
 
 	function pbPowerNodeTitle(node) {
-		return (node?.querySelector('.node-title, .network-label')?.textContent || node?.dataset.title || '流程节点').trim();
+		return pbNodeTitle(node) || '流程节点';
 	}
 
 	function pbPowerInputAttribute(model, id) {
@@ -13074,7 +13168,7 @@
 		parsed = pbParseVoltageText(node.querySelector('.node-meta')?.textContent);
 		if (parsed !== undefined)
 			return parsed;
-		parsed = pbParseVoltageText(node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title);
+		parsed = pbParseVoltageText(pbNodeTitle(node));
 		return parsed;
 	}
 
@@ -13306,7 +13400,7 @@
 			return {
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
-				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
+				title: pbNodeTitle(node),
 				description: pbNodeDescription(node),
 				...(coreComponent ? { coreComponent } : {}),
 				...(supplierId ? { supplierId } : {}),
@@ -13407,6 +13501,7 @@
 
 			const restoredSvg = node.svg ? pbSanitizeNodeSvg(node.svg) : '';
 			group.innerHTML = restoredSvg || definition.shape;
+			pbApplyNodeTitle(group);
 			const description = node.description !== undefined ? node.description : pbNodeDescription(group);
 			group.dataset.description = String(description || '');
 			// 老数据只有 binding.name 时回填为核心器件，让节点选型在面板中可见；不覆盖已手动填写的值。
@@ -13431,21 +13526,11 @@
 				createGroundResizeHandle(group);
 			}
 			else {
-				if (!group.querySelector('.node-title')) {
-					const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-					title.setAttribute('class', 'node-title');
-					title.setAttribute('x', String(definition.titleX));
-					title.setAttribute('y', String(definition.titleY));
-					title.setAttribute('text-anchor', 'middle');
-					title.textContent = node.title || definition.title;
-					group.append(title);
-				}
-
 				const bindingText = [node.binding?.designator, node.binding?.name].filter(Boolean).join(' · ');
 				if (bindingText && !group.querySelector('.node-meta')) {
 					const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
 					meta.setAttribute('class', 'node-meta');
-					meta.setAttribute('x', String(definition.titleX));
+					meta.setAttribute('x', String(definition.metaX ?? definition.titleX));
 					meta.setAttribute('y', String(definition.titleY + 17));
 					meta.setAttribute('text-anchor', 'middle');
 					meta.textContent = bindingText;
@@ -13459,6 +13544,8 @@
 			built.set(node.id, group);
 			nextFlowNodeId = Math.max(nextFlowNodeId, Number(String(node.id).replace(/\D/g, '')) + 1 || nextFlowNodeId);
 		}
+		// 节点已全部挂载，按实测宽度替换挂载前的估算显示。
+		pbFlushNodeTitles();
 
 		for (const edge of graph.edges || []) {
 			const fromNode = built.get(edge.from);
@@ -14517,7 +14604,7 @@
 			return {
 				id: node.dataset.nodeId,
 				role: node.dataset.node,
-				title: (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim(),
+				title: pbNodeTitle(node),
 				description: pbNodeDescription(node),
 				x: Math.round(matrix?.e || 0),
 				y: Math.round(matrix?.f || 0),
@@ -15768,6 +15855,8 @@
 					diffs.push(`缺少节点 ${node.id}`);
 					continue;
 				}
+				if (match.title !== node.title)
+					diffs.push(`节点「${node.title}」完整名称变化`);
 				if (match.x !== node.x || match.y !== node.y)
 					diffs.push(`节点「${node.title}」位置 ${node.x},${node.y} → ${match.x},${match.y}`);
 				if ((match.svg || '') !== (node.svg || ''))
@@ -15878,6 +15967,11 @@
 	});
 	nodeDescriptionInput?.addEventListener('input', (event) => {
 		pbHandleNodeDescriptionInput(event.target);
+	});
+	document.querySelector('#pb-edit-node-title')?.addEventListener('click', () => {
+		const node = pbNode(pbSelectedId);
+		if (node)
+			void renameNode(node, '编辑节点标题');
 	});
 	nodeSupplierInput?.addEventListener('focus', () => {
 		pbNodeInfoUndoRecorded = false;
@@ -16221,7 +16315,7 @@
 			return;
 		event.preventDefault();
 		event.stopPropagation();
-		const nodeTitle = (node.querySelector('.node-title, .network-label')?.textContent || node.dataset.title || '').trim();
+		const nodeTitle = pbNodeTitle(node);
 		void pbJumpToCircuit(circuit, nodeTitle, owner);
 	});
 

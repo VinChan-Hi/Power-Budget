@@ -1371,7 +1371,13 @@ html[data-theme="dark"] #pb-locate-schematic { color: #f2c08e; border-color: var
 .node-binding-status.is-bound { color: #3f7c57; }
 .node-binding-status.is-error { color: #b5564b; }
 #node-description-input { min-height: 62px; line-height: 1.5; resize: vertical; }
-#text-description-field[hidden] { display: none; }
+.node-description-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.node-description-heading > span { color: #818d9d; font-size: 10px; }
+.node-title-edit { flex: 0 0 auto; height: 22px; padding: 0 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--card-bg); color: #6c788a; cursor: pointer; font-size: 10px; }
+.node-title-edit:hover { border-color: #d6a64f; color: #856019; }
+html[data-theme="dark"] .node-description-heading > span { color: #b5c6d8; }
+html[data-theme="dark"] .node-title-edit { border-color: #3a4e63; background: #142030; color: #cbddee; }
+html[data-theme="dark"] .node-title-edit:hover { border-color: var(--accent); background: #302117; color: #ffdab8; }
 
 /* ================= 流程图管理 ================= */
 
@@ -1811,7 +1817,7 @@ html[data-theme="dark"] {
 	--border: #293b50;
 	--border-soft: #1e2f42;
 	--grid-line: #192a3c;
-	--wire-color: #b5a79b;
+	--wire-color: #93cdf0;
 	--wire-selected: #e07a5f;
 	--wire-width: 2.4;
 	--wire-selected-width: 3.4;
@@ -2024,3 +2030,27 @@ html[data-theme="dark"] .context-menu .status-option.status-pending.active,
 html[data-theme="dark"] .context-menu .status-option.status-pending:hover { background: #352a16; }
 html[data-theme="dark"] .context-menu .status-option.status-fail.active,
 html[data-theme="dark"] .context-menu .status-option.status-fail:hover { background: #392124; }
+
+/* 1.1.9：仅暗色普通节点使用偏蓝冷灰底、白字、无描边；浅色保持原有浅底深字，地网络容器、画布备注与面板配色不变。 */
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-shape { fill: #303b48 !important; stroke: none !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node):hover .node-shape { fill: #364554 !important; stroke: none !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node).selected .node-shape { stroke: var(--selection) !important; stroke-width: 2.5; }
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-title { fill: #fff !important; font-size: 15px !important; font-weight: 700; }
+html[data-theme="dark"] .flow-node.source-node .node-title,
+html[data-theme="dark"] .flow-node.return-node .node-title { font-size: 13px !important; }
+html[data-theme="dark"] .flow-node.process-node .node-title { font-size: 14px !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-meta { fill: #fff !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-port-icon,
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-port-circle,
+html[data-theme="dark"] .flow-node:not(.ground-node) .node-port-mark { stroke: #fff !important; }
+html[data-theme="dark"] .flow-node:not(.ground-node) .status-badge { stroke: none !important; }
+/* 浅色保持原来的浅色填充、深色字体和浅底状态灯描边。 */
+html[data-theme="light"] .flow-node:not(.ground-node) .node-shape { fill: var(--card-bg) !important; stroke: #8c98a8 !important; }
+html[data-theme="light"] .flow-node:not(.ground-node):hover .node-shape { stroke: #c8963f !important; }
+html[data-theme="light"] .flow-node:not(.ground-node).selected .node-shape { fill: #e6f9fa !important; stroke: var(--selection) !important; stroke-width: 2.5; }
+html[data-theme="light"] .flow-node:not(.ground-node) .node-title { fill: #2c3949 !important; }
+html[data-theme="light"] .flow-node:not(.ground-node) .node-meta { fill: #8490a0 !important; }
+html[data-theme="light"] .flow-node:not(.ground-node) .status-badge { stroke: var(--card-bg) !important; }
+
+/* 变换节点标题使用 11px，在避开状态灯的文字区域内按实测宽度自动截断；颜色仍由主题控制。 */
+html[data-theme] .flow-node.convert-node .node-title { font-size: 11px !important; }

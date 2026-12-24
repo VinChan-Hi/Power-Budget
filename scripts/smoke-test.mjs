@@ -1417,8 +1417,76 @@ if (!buildUtils.includes('bundlePdfReader') || !buildUtils.includes('iframe/pdf-
 
 if (!iframeHtml.includes('id="theme-setting"') || !iframeHtml.includes('data-theme-choice="dark"')
 	|| !iframeCss.includes('html[data-theme="dark"]') || !iframeEditor.includes('function pbApplyTheme')
-	|| !iframeEditor.includes("theme: 'dark'") || !iframeEditor.includes('pbSettings().theme'))
+	|| !iframeEditor.includes("theme: 'light'") || !iframeEditor.includes('pbSettings().theme'))
 	failures.push('0.15.23 缺少暗色模式设置控件、样式或持久化');
+
+// 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
+// shortened or stale label. Rendering/geometry assertions live in the real UI fixture.
+const nodeTitleCases = {
+	short: ['甲乙丙丁', '甲乙丙丁戊', '甲乙丙丁戊己', '中文长名称电源变换处理模块', '甲乙丙丁𠮷庚附加文字'],
+	process: ['甲乙丙丁戊己庚', '甲乙丙丁戊己庚辛', '甲乙丙丁戊己庚辛壬', '中文长名称电源变换处理模块', '甲乙丙丁戊己庚𠮷壬附加文字'],
+};
+const titleStateNodes = ['positive', 'negative', 'convert', 'process'].flatMap((role, ri) =>
+	nodeTitleCases[role === 'process' || role === 'convert' ? 'process' : 'short'].map((title, ci) => ({
+		id: `title-state-${role}-${ci}`,
+		role,
+		title,
+		x: 100 + ci * 220,
+		y: 100 + ri * 150,
+		description: '完整描述不随显示名称截断',
+		svg: '<rect class="node-shape" width="135" height="60"/><text class="node-title" x="67.5" y="35">旧显示...</text>',
+	})),
+);
+titleStateNodes.push({
+	id: 'title-state-ground', role: 'ground', title: 'PGND · 完整地网络名称不受五字八字限制𠮷', x: 100, y: 800,
+	svg: '<rect class="network-box" width="660" height="90"/><text class="network-label" x="15" y="82">旧地网络</text>',
+});
+const titleStateGraph = { nodes: titleStateNodes, edges: [] };
+const titleStateInput = JSON.stringify(titleStateGraph);
+const titlePrimitiveWrites = calls.filter(call => ['component.add', 'wire.add', 'netFlag.add'].includes(call.type)).length;
+await exported.powerBudgetApplyFlow(titleStateGraph, { mode: 'replace' });
+const titleStateStored = await exported.powerBudgetGetFlow();
+if (titleStateStored.graph?.nodes.length !== titleStateNodes.length || titleStateNodes.some(source => {
+	const stored = titleStateStored.graph?.nodes.find(node => node.id === source.id);
+	return stored?.title !== source.title || stored?.svg !== source.svg;
+}))
+	failures.push('1.1.9 导入/读取必须保留完整 Unicode 名称，不能从短标题或过时 SVG 回填 graph.title');
+if (JSON.stringify(titleStateGraph) !== titleStateInput)
+	failures.push('1.1.9 宿主保存不得原地改写调用方的完整节点名称或 SVG');
+const renamedTitleId = 'title-state-convert-4';
+const renamedFullTitle = '重命名后的完整变换模块𠮷 3.3V';
+await exported.powerBudgetApplyFlow({
+	nodes: [{ id: renamedTitleId, role: 'convert', title: renamedFullTitle, x: 980, y: 400 }], edges: [],
+}, { mode: 'merge' });
+const titleStateSparse = await exported.powerBudgetGetFlow();
+// Host merge replaces the normalized node by id, not every optional field. A
+// sparse update can omit its SVG; untouched nodes must still retain theirs.
+if (titleStateSparse.graph?.nodes.length !== titleStateNodes.length || titleStateNodes.some(source => {
+	const node = titleStateSparse.graph?.nodes.find(item => item.id === source.id);
+	return node?.title !== (source.id === renamedTitleId ? renamedFullTitle : source.title)
+		|| (source.id !== renamedTitleId && node?.svg !== source.svg);
+}))
+	failures.push('1.1.9 精简 merge 更新必须保留完整新标题，以及未更新节点的名称和 SVG');
+// Supplying stale SVG explicitly exercises canonical-title preservation without
+// assuming undocumented retention of omitted optional fields.
+await exported.powerBudgetApplyFlow({
+	nodes: [{ id: renamedTitleId, role: 'convert', title: renamedFullTitle, x: 980, y: 400,
+		svg: titleStateNodes.find(node => node.id === renamedTitleId).svg }], edges: [],
+}, { mode: 'merge' });
+const titleStateMerged = await exported.powerBudgetGetFlow();
+const titleStateRoundTrip = JSON.parse(JSON.stringify(titleStateMerged.graph));
+if (titleStateRoundTrip?.nodes.length !== titleStateNodes.length || titleStateNodes.some(source => {
+	const node = titleStateRoundTrip?.nodes.find(item => item.id === source.id);
+	return node?.title !== (source.id === renamedTitleId ? renamedFullTitle : source.title) || node?.svg !== source.svg;
+}))
+	failures.push('1.1.9 按 id 更新名称与 JSON 序列化必须保留完整新标题、其他节点名称和既有 SVG');
+await exported.powerBudgetApplyFlow(titleStateRoundTrip, { mode: 'replace' });
+const titleStateReopened = await exported.powerBudgetGetFlow();
+if (titleStateRoundTrip.nodes.some(source => titleStateReopened.graph?.nodes.find(node => node.id === source.id)?.title !== source.title))
+	failures.push('1.1.9 完整标题经过 JSON 保存、重新导入和读取后发生变化');
+if (calls.filter(call => ['component.add', 'wire.add', 'netFlag.add'].includes(call.type)).length !== titlePrimitiveWrites)
+	failures.push('1.1.9 标题导入与更新不得创建原理图元件或连线');
+const nodeTitleCoverage = { roles: 4, cases: 20, ground: true, paths: 'replace, get, sparse merge, explicit-SVG merge/rename, JSON roundtrip', legacySvg: true };
 
 if (failures.length) {
 	console.error('SMOKE TEST FAILED');
@@ -1428,5 +1496,6 @@ if (failures.length) {
 }
 
 console.log('SMOKE TEST PASSED');
+console.log(`nodeTitles: ${JSON.stringify(nodeTitleCoverage)}`);
 console.log(`exports: ${names.length}`);
 console.log(`generated: ${generated.created.length} component, ${wires.length} wires, ${flags.length} flags`);
