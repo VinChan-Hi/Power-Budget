@@ -170,9 +170,10 @@ const COLORS = {
 	caption: hexColor('#858585'),
 	headerRule: hexColor('#e4dccd'),
 	layerTag: hexColor('#9a7430'),
-	boardButtonFill: hexColor('#fff8e9'),
+	boardButtonFill: hexColor('#ffffff'),
 	boardButtonBorder: hexColor('#c8963f'),
 	boardButtonText: hexColor('#7a5a22'),
+	legendLine: hexColor('#000000'),
 };
 
 /** 导出图层叠加设置：电源层 100% 显示，信号层 35% 显示。 */
@@ -617,7 +618,8 @@ function drawLayerLegend(page: PDFPage, fonts: FlowFonts, rightX: number, baseli
 	const widths = entries.map(entry => outlineText(fonts, 'bold', entry.label, size).width + labelGap + sampleWidth);
 	const totalWidth = widths.reduce((sum, width) => sum + width, 0) + entryGap * (entries.length - 1);
 	let x = rightX - totalWidth;
-	const y = baselineY - 4;
+	// 与文字视觉中线对齐（线段在字中，不在下方）。
+	const y = baselineY + size * 0.315;
 	entries.forEach((entry, index) => {
 		if (index)
 			x += entryGap;
@@ -627,7 +629,7 @@ function drawLayerLegend(page: PDFPage, fonts: FlowFonts, rightX: number, baseli
 			start: { x, y },
 			end: { x: x + sampleWidth, y },
 			thickness: 1.7,
-			color: COLORS.layerTag,
+			color: COLORS.legendLine,
 			dashArray: entry.dashed ? [4.5, 3.5] : undefined,
 		});
 		x += sampleWidth;
@@ -828,34 +830,34 @@ function addBackToFlowLink(pdf: PDFDocument, sourcePage: PDFPage, rect: [number,
 }
 
 const SCHEMATIC_BOARD_BUTTON = {
-	marginX: 12,
-	marginTop: 10,
+	marginX: 0,
+	marginTop: 0,
 	height: 24,
 	paddingX: 10,
 	fontSize: 11,
-	radius: 6,
 	maxLabelWidth: 300,
 } as const;
 
 /** 原理图页左上角的可点击板名按钮：点击回到 PDF 首页（流程图页）。 */
 function drawSchematicBoardButton(pdf: PDFDocument, page: PDFPage, homePage: PDFPage, boardName: string, fonts: FlowFonts): void {
 	const rawName = String(boardName || '').trim().replace(/\s+/g, ' ') || '返回流程图';
-	const { marginX, marginTop, height, paddingX, fontSize, radius, maxLabelWidth } = SCHEMATIC_BOARD_BUTTON;
+	const { marginX, marginTop, height, paddingX, fontSize, maxLabelWidth } = SCHEMATIC_BOARD_BUTTON;
 	const fitted = fitText(rawName, maxLabelWidth, fontSize, fonts, 'bold');
 	const label = `[ ${fitted} ]`;
 	const textWidth = outlineText(fonts, 'bold', label, fontSize).width;
 	const width = Math.max(66, Math.ceil(textWidth) + paddingX * 2);
 	const topY = page.getHeight() - marginTop;
 	const bottomY = topY - height;
-	page.drawSvgPath(roundedRectPath(width, height, radius), {
+	page.drawRectangle({
 		x: marginX,
-		y: topY,
-		scale: 1,
+		y: bottomY,
+		width,
+		height,
 		color: COLORS.boardButtonFill,
 		borderColor: COLORS.boardButtonBorder,
 		borderWidth: 1,
 	});
-	drawOutlineAt(page, fonts, label, marginX + (width - textWidth) / 2, bottomY + height / 2 + fontSize * 0.35, fontSize, 'bold', COLORS.boardButtonText);
+	drawOutlineAt(page, fonts, label, marginX + (width - textWidth) / 2, bottomY + height / 2 - fontSize * 0.315, fontSize, 'bold', COLORS.boardButtonText);
 	addBackToFlowLink(pdf, page, [marginX, bottomY, marginX + width, topY], homePage);
 }
 

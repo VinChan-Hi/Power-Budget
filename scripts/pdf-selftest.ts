@@ -206,16 +206,16 @@ if (!flowContent.includes(lightPaper) || flowContent.includes(darkPaper) || flow
 	throw new Error('PDF 流程图未固定使用日间配色');
 if (!flowContent.includes('367.5 140 m') || !flowContent.includes('185 95 m'))
 	throw new Error('同一张流程图页面应同时绘制信号层与电源层连线');
-const legendSamples = [...flowContent.matchAll(/(\[[^\]]*\] [\d.]+ d)\n([\d.]+) 569\.28 m\n(?:[\d.]+ 569\.28 m\n)?([\d.]+) 569\.28 l\nS/g)]
-	.map(match => ({ dash: match[1], length: Number(match[3]) - Number(match[2]) }));
-const solidLegend = legendSamples.some(sample => sample.dash === '[] 0 d' && Math.abs(sample.length - 24) < 0.01);
-const dashedLegend = legendSamples.some(sample => sample.dash === '[4.5 3.5] 0 d' && Math.abs(sample.length - 24) < 0.01);
+const legendSamples = [...flowContent.matchAll(/(0 0 0 RG)\n1\.7 w\n(\[[^\]]*\] [\d.]+ d)\n([\d.]+) ([\d.]+) m\n(?:[\d.]+ \4 m\n)?([\d.]+) \4 l\nS/g)]
+	.map(match => ({ color: match[1], dash: match[2], y: Number(match[4]), length: Number(match[5]) - Number(match[3]) }));
+const solidLegend = legendSamples.some(sample => sample.dash === '[] 0 d' && Math.abs(sample.length - 24) < 0.01 && Math.abs(sample.y - 576.745) < 0.01);
+const dashedLegend = legendSamples.some(sample => sample.dash === '[4.5 3.5] 0 d' && Math.abs(sample.length - 24) < 0.01 && Math.abs(sample.y - 576.745) < 0.01);
 if (!solidLegend || !dashedLegend)
-	throw new Error(`PDF 右上方缺少实线/虚线图例：${JSON.stringify(legendSamples)}`);
+	throw new Error(`PDF 右上方缺少黑色实线/虚线图例，或线未与文字中线对齐：${JSON.stringify(legendSamples)}`);
 const allAnnotCounts = finalDoc.getPages().map(page => page.node.Annots()?.size() ?? 0);
 if (JSON.stringify(allAnnotCounts) !== JSON.stringify([4, 1, 1, 1, 1, 1, 1]))
 	throw new Error(`原理图页返回按钮或节点链接数量不符合预期：${JSON.stringify(allAnnotCounts)}`);
-const buttonFill = '1 0.9725490196078431 0.9137254901960784 rg';
+const buttonFill = '1 1 1 rg';
 const buttonBorder = '0.7843137254901961 0.5882352941176471 0.24705882352941178 RG';
 const buttonText = '0.47843137254901963 0.35294117647058826 0.13333333333333333 rg';
 for (let index = 1; index < finalDoc.getPageCount(); index++) {
@@ -226,11 +226,17 @@ for (let index = 1; index < finalDoc.getPageCount(); index++) {
 	const destinationArray = destination?.asArray?.() || [];
 	if (String(destinationArray[0]) !== String(flowPage.ref) || String(destinationArray[1]) !== '/Fit')
 		throw new Error(`第 ${index + 1} 页的板名按钮未跳回流程图首页：${String(destination)}`);
-	if (!(rect && rect[0] >= 8 && rect[0] <= 20 && rect[3] <= page.getHeight() - 6 && rect[3] >= page.getHeight() - 20 && rect[2] - rect[0] >= 66 && rect[3] - rect[1] >= 20))
-		throw new Error(`第 ${index + 1} 页的板名按钮不在左上角或尺寸异常：${JSON.stringify(rect)}`);
+	if (!(rect && Math.abs(rect[0]) < 0.01 && Math.abs(rect[3] - page.getHeight()) < 0.01 && rect[2] - rect[0] >= 66 && rect[3] - rect[1] >= 20))
+		throw new Error(`第 ${index + 1} 页的板名按钮未贴住左上角或尺寸异常：${JSON.stringify(rect)}`);
 	const pageContent = decodePageContent(page);
 	if (!pageContent.includes(buttonFill) || !pageContent.includes(buttonBorder) || !pageContent.includes(buttonText))
 		throw new Error(`第 ${index + 1} 页未绘制板名按钮外观`);
+	const expectedBaseline = page.getHeight() - 12 - 11 * 0.315;
+	const buttonTextTransform = pageContent.match(/1 0 0 1 [\d.]+ ([\d.]+) cm\n1 0 0 1 0 0 cm\n1 0 0 -1 0 0 cm\n0\.47843137254901963/);
+	if (!buttonTextTransform || Math.abs(Number(buttonTextTransform[1]) - expectedBaseline) > 0.01)
+		throw new Error(`第 ${index + 1} 页板名文字未在按钮纵向居中：${buttonTextTransform?.[1]}`);
+	if (!pageContent.includes('0 0 m\n0 24 l\n') || pageContent.includes('0 24 0 18 v'))
+		throw new Error(`第 ${index + 1} 页板名按钮不是直角矩形`);
 }
 const output = {
 	result,

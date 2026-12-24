@@ -2,9 +2,9 @@
 
 ## 1.1.14 PDF 线型图例与信号虚线
 
-`drawLayerLegend` 在流程图 PDF 右上角绘制 `电源：` + 实线示例、`信号：` + 虚线示例，替代原百分比文字；`layerLabel` 与导出提示/日志中的百分比说明同时移除。`drawEdge` 对 `edge.layer === 'signal'` 使用 `borderDashArray: [8, 5]`、`LineCapStyle.Butt`，电源层保持无虚线、圆头实线；信号层透明度仍为 0.35，电源层为 1，箭头透明度同步。图例线段使用 24pt 实线/虚线示例，`LAYER_OPACITY` 和固定日间 `COLORS` 不变。
+`drawLayerLegend` 在流程图 PDF 右上角绘制 `电源：` + 黑色实线示例、`信号：` + 黑色虚线示例，替代原百分比文字；`layerLabel` 与导出提示/日志中的百分比说明同时移除。`drawEdge` 对 `edge.layer === 'signal'` 使用 `borderDashArray: [8, 5]`、`LineCapStyle.Butt`，电源层保持无虚线、圆头实线；信号层透明度仍为 0.35，电源层为 1，箭头透明度同步。图例线段使用 24pt 实线/虚线示例、`COLORS.legendLine = #000000`，示例线 y = baselineY + size × 0.315，与文字视觉中线对齐；`LAYER_OPACITY` 和固定日间 `COLORS` 不变。
 
-原理图页合并后，`drawSchematicBoardButton` 在每页左上角绘制 `[ ${boardName} ]` 圆角按钮（`SCHEMATIC_BOARD_BUTTON`：左边距 12、上边距 10、高 24、字号 11），并由 `addBackToFlowLink` 添加指向首页的 `GoTo` 注释链接。`PdfExportParams.boardName` 来自 iframe 中 `activeDocument.boardBinding?.boardName`；解析不到时依次回退 `ResolvedPage.boardName`、`page.schematicName` 和「返回流程图」。`ResolvedPage` 现在携带 `ProjectSchematicEntry.boardName`。
+原理图页合并后，`drawSchematicBoardButton` 在每页最左上角（left=0、top=0）用 `page.drawRectangle` 绘制直角 `[ ${boardName} ]` 按钮（`SCHEMATIC_BOARD_BUTTON`：高 24、字号 11、`boardButtonFill = #ffffff`、金色边框），文字基线 = 按钮中心 − 字号 × 0.315，实现水平/垂直居中；并由 `addBackToFlowLink` 添加指向首页的 `GoTo` 注释链接。`PdfExportParams.boardName` 来自 iframe 中 `activeDocument.boardBinding?.boardName`；解析不到时依次回退 `ResolvedPage.boardName`、`page.schematicName` 和「返回流程图」。`ResolvedPage` 现在携带 `ProjectSchematicEntry.boardName`。
 
 ## 1.1.13 节点投影移除与构建压缩
 
