@@ -12,7 +12,7 @@ import {
 	type DatasheetAgentEvidence,
 } from '../src/flow/datasheet-agent';
 import type { DatasheetKey } from '../src/flow/datasheets';
-import { saveDatasheet, saveDatasheetFigure, setDatasheetAccess, verifyPlanSources } from '../src/flow/datasheets';
+import { listSavedDatasheets, saveDatasheet, saveDatasheetFigure, setDatasheetAccess, verifyPlanSources } from '../src/flow/datasheets';
 
 // ---- 没有真实 EDA / 网络 / 模型。只 mock 扩展存储与模型完成回调 ----
 const store = new Map<string, string>();
@@ -85,6 +85,21 @@ const otherProjectReader = await buildDatasheetScopedReader('PROJ-OTHER', whitel
 assert.equal(otherProjectReader, null, '跨工程不得读到资料');
 const noAuthReader = await buildDatasheetScopedReader(projectId, [{ model: 'TPS-B' }]);
 assert.equal(noAuthReader, null, '未授权资料不进入 reader');
+
+// 用户的全部持久目录不成为 Agent 目录，即使外工程或白名单外的资料本身已授权。
+const foreignDoc = await saveDatasheet({ ...keyA, projectId: 'PROJ-SAVED' }, {
+	title: '外工程已保存', allowAi: true, base64: pdf, pages: ['外工程正文'], autoCache: true,
+});
+const outsideDoc = await saveDatasheet({ projectId, model: 'TPS-OUTSIDE' }, {
+	title: '白名单外已保存', allowAi: true, base64: pdf, pages: ['白名单外正文'],
+});
+const allSaved = await listSavedDatasheets();
+assert.ok(allSaved.some(meta => meta.id === foreignDoc.id));
+assert.ok(allSaved.some(meta => meta.id === outsideDoc.id));
+const stillScoped = await buildDatasheetScopedReader(projectId, whitelist.devices);
+assert.deepEqual(stillScoped!.authorized.map(entry => entry.docId), [docA.id]);
+for (const id of [foreignDoc.id, outsideDoc.id])
+	await assert.rejects(stillScoped!(id, { tool: 'readDatasheet' }), /不在当前工程的已授权目录/);
 
 // ---- 子智能体：真正执行一次 mock 模型请求并校验证据 ----
 const calls: Array<{ messages: Array<{ role: string; content: string }>; timeoutMs: number }> = [];

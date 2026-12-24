@@ -948,9 +948,61 @@ assert(confirmMessages.length === 1 && confirmMessages[0].includes('lceda-pro.ca
 await saveAiConfig({ apiKey: 'sk-test', model: 'model-b', capabilities: {}, mcp: { enabled: false, url: 'http://127.0.0.1:3030', token: '' } });
 
 // 外部 Agent 通过注册的 external.powerBudget.* 读取 Skill 与调用内置助手。
-const registeredExternal = registerPowerBudgetExternalApi();
-assert(registeredExternal && ['listSkills', 'getSkill', 'askAssistant', 'applyFlow', 'generate', 'readSchematicSnapshot']
-	.every(name => externalApis.has(`powerBudget.${name}`)), 'Power Budget external APIs should register');
+{
+	const expectedNames = ['dispatchEdaTask', 'listSkills', 'getSkill', 'status', 'getFlow', 'applyFlow',
+		'generate', 'readSchematicSnapshot', 'applySchematicOperations', 'searchDevices', 'captureSelection', 'askAssistant']
+		.map(name => `powerBudget.${name}`).sort();
+	const registeredNames = () => [...externalApis.keys()].filter(name => name.startsWith('powerBudget.')).sort();
+	function assertRegistered(expected = expectedNames) {
+		assert(JSON.stringify(registeredNames()) === JSON.stringify(expected), 'Power Budget must register the complete expected endpoint set');
+		assert(expected.every(name => typeof externalApis.get(name)?.call === 'function'), 'every registered endpoint must be callable');
+	}
+	const host = (globalThis as any).eda;
+	const originalApi = host.sys_ExternalApi;
+	let registrations = 0;
+	let failDispatchOnce = false;
+	// 仅此段采用严格宿主：重复注册会失败，注销不存在的接口也会抛错。
+	host.sys_ExternalApi = {
+		register: (namespace: string, apiName: string, callFn: (...args: any[]) => any, help?: any) => {
+			const name = `${namespace}.${apiName}`;
+			if (name === 'powerBudget.dispatchEdaTask' && failDispatchOnce) {
+				failDispatchOnce = false;
+				throw new Error('simulated registration failure');
+			}
+			if (externalApis.has(name))
+				throw new Error(`duplicate external API: ${name}`);
+			originalApi.register(namespace, apiName, callFn, help);
+			registrations++;
+		},
+		unregister: (namespace: string, apiName: string) => {
+			if (!externalApis.has(`${namespace}.${apiName}`))
+				throw new Error('external API is not registered');
+			return originalApi.unregister(namespace, apiName);
+		},
+	};
+	try {
+		assert(registerPowerBudgetExternalApi(), 'Power Budget external APIs should register despite missing-entry unregister errors');
+		assertRegistered();
+		// 同版本窗口内重载后注册表清空，全部接口（包括 CLI 回调）必须恢复。
+		for (const name of registeredNames())
+			externalApis.delete(name);
+		assert(registerPowerBudgetExternalApi(), 'Power Budget external APIs must register again after an in-window reload');
+		assertRegistered();
+		const previousRegistrations = registrations;
+		assert(registerPowerBudgetExternalApi(), 'registration must also replace existing endpoints');
+		assertRegistered();
+		assert(registrations - previousRegistrations === expectedNames.length, 'repeat registration must refresh every endpoint without collisions');
+		failDispatchOnce = true;
+		assert(registerPowerBudgetExternalApi(), 'one failed endpoint must not block the other registrations');
+		assertRegistered(expectedNames.filter(name => name !== 'powerBudget.dispatchEdaTask'));
+		assert(!failDispatchOnce, 'the dispatch registration failure must have been exercised');
+		assert(registerPowerBudgetExternalApi(), 'registration must retry after partial failure');
+		assertRegistered();
+	}
+	finally {
+		host.sys_ExternalApi = originalApi;
+	}
+}
 const externalSkills = await externalApis.get('powerBudget.listSkills')!.call({});
 assert(externalSkills.count >= 5 && externalSkills.skills.some((skill: any) => skill.id === 'power-tree-drawing')
 	&& externalSkills.skills.some((skill: any) => skill.id === 'power-budget-mcp')

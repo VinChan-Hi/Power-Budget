@@ -1,4 +1,4 @@
-import { captureSelection, focusCircuit, getContext, openFlowchartBoardSchematic, validateCircuitBindings } from '../src/flow/engine';
+import { captureSelection, flowchartSchematicState, focusCircuit, getContext, openFlowchartBoardSchematic, validateCircuitBindings } from '../src/flow/engine';
 
 const projectId = 'project-a';
 const project = {
@@ -260,6 +260,34 @@ function assert(condition: unknown, message: string): asserts condition {
 	const missingBoard = await openFlowchartBoardSchematic({ scope: { projectId, boardName: '不存在的板' }, refs: [] });
 	assert(!missingBoard.opened && opened.length === 0 && Boolean(missingBoard.reason),
 		'missing bound board must report a reason without opening another page');
+
+	// PCB 上 getContext 会回退到 A/P1，但实际并未激活该页。状态查询不可切页。
+	const host = (globalThis as any).eda;
+	activeDocumentUuid = 'pcb';
+	host.dmt_SelectControl.getCurrentDocumentInfo = async () => activeDocumentUuid
+		? { uuid: activeDocumentUuid, documentType: activeDocumentUuid === 'pcb' ? 3 : 1, parentProjectUuid: projectId }
+		: undefined;
+	assert((await getContext()).pageUuid === 'page-a', 'fixture must exercise fallback');
+	const onPcb = await flowchartSchematicState({ scope: scopeA });
+	assert(!onPcb.opened && onPcb.target?.pageUuid === 'page-a' && !opened.length, 'PCB must offer locate without switching');
+	assert((await openFlowchartBoardSchematic({ scope: scopeA })).switched && opened.at(-1) === 'page-a', 'locate from PCB');
+	const locate = { scope: scopeA, refs: [okCircuit, { schematicName: 'SchematicA', pageName: 'P2' }, { pageUuid: 'page-a2' }] };
+	assert((await flowchartSchematicState(locate)).opened, 'keep any active bound page');
+	activeDocumentUuid = '';
+	host.dmt_Schematic = { getCurrentSchematicPageInfo: () => ({ uuid: 'page-a2' }) };
+	const absent = await flowchartSchematicState(locate);
+	assert(!absent.opened && absent.target?.pageUuid === 'page-a2', 'ignore stale schematic info, prefer most bound page');
+	assert(!(await flowchartSchematicState({ scope: { ...scopeA, projectId: 'other' } })).target, 'do not offer a cross-project jump');
+	host.dmt_EditorControl.openDocument = async () => 'existing-tab';
+	const failed = await openFlowchartBoardSchematic(locate);
+	assert(!failed.opened && !!failed.reason, 'an inactive tab must not be reported as opened');
+	host.dmt_EditorControl.activateDocument = async (tab: string) => {
+		assert(tab === 'existing-tab', 'activate by tab id');
+		activeDocumentUuid = 'page-a2';
+		return true;
+	};
+	const activated = await openFlowchartBoardSchematic(locate);
+	assert(activated.opened && activated.context?.pageUuid === 'page-a2', 'activate a background schematic tab');
 
 	console.log('binding selftest ok');
 })().catch(error => {

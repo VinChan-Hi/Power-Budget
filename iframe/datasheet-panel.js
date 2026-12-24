@@ -5,8 +5,19 @@
 		return;
 
 	const state = {
-		env: {}, devices: new Map(), device: null, docs: [], doc: null, update: null,
-		dialog: null, visionDialog: null, job: null, visionToken: 0, timer: null,
+		env: {},
+		devices: new Map(),
+		device: null,
+		docs: [],
+		doc: null,
+		update: null,
+		dialog: null,
+		visionDialog: null,
+		job: null,
+		visionToken: 0,
+		timer: null,
+		allSaved: false,
+		savedLoaded: false,
 	};
 	const el = id => document.getElementById(`pb-ds-${id}`);
 	const message = error => String(error?.message || error);
@@ -36,8 +47,11 @@
 			throw new Error('缺少工程 ID，请打开 EDA 工程后重新进入编辑器。');
 		if (!request)
 			throw new Error('宿主桥接不可用，请从嘉立创 EDA 菜单打开编辑器。');
-		const data = { action, projectId, ...params };
-		if (action !== 'visionConfig' && action !== 'saveVisionConfig') {
+		const savedRead = ['listSaved', 'savedPdf', 'savedQuery'].includes(action);
+		if (state.allSaved && !savedRead)
+			throw new Error('全部手册视图仅供本地查看，请返回当前器件后管理资料。');
+		const data = { ...params, action, projectId };
+		if (!savedRead && action !== 'visionConfig' && action !== 'saveVisionConfig') {
 			if (!state.device?.model)
 				throw new Error('请先选择或填写器件型号。');
 			data.model = state.device.model;
@@ -46,8 +60,24 @@
 		return request('datasheet', data, timeout);
 	}
 
+	function readDocument(action, meta, params = {}, timeout = 30000, allSaved = state.allSaved) {
+		if (!allSaved)
+			return host(action, { ...params, id: meta.id }, timeout);
+		const { projectId, model, supplierId, id } = meta;
+		return host(action === 'pdf' ? 'savedPdf' : 'savedQuery', {
+			...params,
+			document: { projectId, model, supplierId, id },
+		}, timeout);
+	}
+
+	function ownerLabel(meta) {
+		return [meta.model, meta.supplierId, `工程：${meta.projectId}`].filter(Boolean).join(' · ');
+	}
+
 	function confirmAction(text, confirmText) {
-		return state.env.confirm ? state.env.confirm(text, '电源预算 · 数据手册', confirmText, '取消') : window.confirm(text);
+		if (typeof state.env.confirm !== 'function')
+			throw new Error('宿主确认接口不可用，操作未执行。请从嘉立创 EDA 菜单重新打开编辑器。');
+		return state.env.confirm(text, '电源预算 · 数据手册', confirmText, '取消');
 	}
 
 	// 切器件、关闭或取消立即使旧任务失效。不可撤回的写入阶段不显示「取消」。
@@ -58,12 +88,18 @@
 		state.job = null;
 		el('list-view').disabled = false;
 		el('cancel-op').hidden = true;
-		el('analyze').disabled = false;
+		el('analyze').disabled = state.allSaved;
+		el('all').disabled = false;
+		if (error && state.allSaved && !state.savedLoaded)
+			el('notice').textContent = '读取全部已保存手册失败，请返回后重试。';
 		status(text, error);
 	}
 
 	function progress(text, cancellable = false) {
 		status(text);
+		if (state.job)
+			state.job.cancellable = cancellable;
+		el('all').disabled = Boolean(state.job && !cancellable);
 		el('cancel-op').hidden = !cancellable;
 	}
 
@@ -98,7 +134,11 @@
 				<div><span class="eyebrow">POWER BUDGET · DATASHEETS</span><h2>数据手册与参考电路</h2></div>
 				<button type="button" class="icon-button" id="pb-ds-close" aria-label="关闭数据手册面板">×</button>
 			</div>
-			<div class="pb-ds-device">
+				<div class="pb-ds-scope">
+					<button type="button" class="secondary-button" id="pb-ds-all" aria-pressed="false">查看全部手册</button>
+					<span id="pb-ds-scope-note">当前工程 · 当前器件</span>
+				</div>
+				<div class="pb-ds-device" id="pb-ds-device-controls">
 				<label class="pb-ds-device-label">器件 <select id="pb-ds-device" aria-label="选择器件型号"></select></label>
 				<span id="pb-ds-device-custom" hidden>
 					<input id="pb-ds-custom-model" maxlength="256" placeholder="器件型号，如 TPS54302" aria-label="自定义器件型号">
@@ -178,6 +218,7 @@
 		dialog.onkeydown = event => event.stopPropagation();
 		el('close').onclick = () => dialog.close();
 		el('back').onclick = () => showList();
+		el('all').onclick = toggleSaved;
 		el('device').onchange = () => applyDevice();
 		for (const id of ['custom-model', 'custom-supplier']) {
 			el(id).oninput = () => applyDevice(null, true);
@@ -245,9 +286,44 @@
 		state.devices.clear();
 		state.device = null;
 		state.docs = [];
+		state.allSaved = false;
 		el('device').replaceChildren();
 		el('project').textContent = '';
+		updateScope();
 		showList();
+	}
+
+	function updateScope() {
+		el('all').textContent = state.allSaved ? '返回当前器件' : '查看全部手册';
+		el('all').setAttribute('aria-pressed', String(state.allSaved));
+		el('device-controls').hidden = state.allSaved;
+		state.dialog.querySelector('.pb-ds-toolbar').hidden = state.allSaved;
+		el('candidates').hidden = state.allSaved;
+		el('ai-ask').hidden = state.allSaved;
+		el('analyze').hidden = state.allSaved;
+	}
+
+	function toggleSaved() {
+		if (state.job && !state.job.cancellable)
+			return;
+		state.allSaved = !state.allSaved;
+		state.savedLoaded = false;
+		state.docs = [];
+		updateScope();
+		showList();
+		if (!state.allSaved) {
+			state.device = null;
+			return applyDevice();
+		}
+		return run('正在读取全部已保存手册…', async (job) => {
+			const docs = await host('listSaved');
+			if (!job.current())
+				return;
+			state.docs = docs.filter(meta => !meta.temporary);
+			state.savedLoaded = true;
+			renderDocs();
+			return `已读取 ${state.docs.length} 本已保存手册，全部视图仅供本地查看。`;
+		}, true);
 	}
 
 	async function open(env = {}) {
@@ -279,6 +355,8 @@
 	}
 
 	async function changeAgent() {
+		if (state.allSaved)
+			return;
 		const box = el('agent-enabled');
 		const env = state.env;
 		box.disabled = true;
@@ -298,6 +376,8 @@
 	}
 
 	function applyDevice(focus, typing = false) {
+		if (state.allSaved)
+			return;
 		const key = el('device').value;
 		const custom = key === '__custom';
 		el('device-custom').hidden = !custom;
@@ -330,10 +410,15 @@
 	function renderDocs() {
 		const box = el('docs');
 		box.replaceChildren();
+		el('scope-note').textContent = state.allSaved
+			? `全部已保存手册 · ${state.savedLoaded ? `${state.docs.length} 本` : '尚未载入列表'} · 仅本地查看，不改变 Agent 授权`
+			: '当前工程 · 当前器件';
 		el('notice').hidden = Boolean(state.docs.length);
-		el('notice').textContent = state.device
-			? '还没有保存的资料。可导入不超过 20 MiB 的 PDF，核对内容后再开启「允许 Agent 读取」。'
-			: '请选择或填写器件型号。已设置核心器件的节点会出现在列表中。';
+		el('notice').textContent = state.allSaved
+			? state.savedLoaded ? '还没有持久化保存的手册。候选链接和仅本次会话的临时资料不在此列；可返回当前器件导入 PDF。' : '尚未读取全部已保存手册列表。'
+			: state.device
+				? '还没有保存的资料。可导入不超过 20 MiB 的 PDF，核对内容后再开启「允许 Agent 读取」。'
+				: '请选择或填写器件型号，也可点击「查看全部手册」浏览已保存的资料。';
 		for (const meta of state.docs) {
 			const card = make('div', 'pb-ds-card', '');
 			const head = make('div', 'pb-ds-card-head', '');
@@ -355,6 +440,13 @@
 			}
 			if (meta.warning)
 				card.append(make('div', 'pb-ds-card-warning', meta.warning));
+			if (state.allSaved) {
+				const actions = make('div', 'pb-ds-card-actions', '');
+				actions.append(button('查看', () => run('正在打开 PDF…', job => openDoc(meta, job), true), 'primary-button'));
+				card.append(make('small', 'pb-ds-card-meta', ownerLabel(meta)), actions);
+				box.append(card);
+				continue;
+			}
 			const allow = make('label', 'pb-ds-allow', '');
 			const checkbox = document.createElement('input');
 			checkbox.type = 'checkbox';
@@ -375,8 +467,7 @@
 			const actions = make('div', 'pb-ds-card-actions', '');
 			const ask = button('AI 分析', () => aiAsk(meta));
 			setAskAccess(ask, meta);
-			actions.append(button('查看', () => run('正在打开 PDF…', job => openDoc(meta, job), true), 'primary-button'),
-				button('更新', () => setUpdate(meta)), ask, button('删除', () => removeDoc(meta), 'danger-button'));
+			actions.append(button('查看', () => run('正在打开 PDF…', job => openDoc(meta, job), true), 'primary-button'), button('更新', () => setUpdate(meta)), ask, button('删除', () => removeDoc(meta), 'danger-button'));
 			card.append(allow, actions);
 			box.append(card);
 		}
@@ -453,6 +544,8 @@
 	}
 
 	function allowCurrentManual() {
+		if (state.allSaved)
+			return;
 		return run('等待资料授权…', async (job) => {
 			const doc = state.doc;
 			if (!doc || doc.meta.allowAi || !await confirmAction(`允许 Agent 读取《${doc.meta.title}》的正文和已保存图摘？相关片段可能发送给已配置的对话模型。`, '授权读取') || !job.current() || state.doc !== doc)
@@ -491,6 +584,8 @@
 	}
 
 	function importPdf(file, fromLibrary = false) {
+		if (state.allSaved)
+			return;
 		return run(file ? '正在读取 PDF…' : '正在下载 PDF…', async (job) => {
 			if (!state.device)
 				throw new Error('请先选择或填写器件型号。');
@@ -569,7 +664,11 @@
 				return;
 			progress('正在保存资料…');
 			const saved = await host('save', {
-				id: existing?.id, revision, url, pages, base64: base64 || bytesToBase64(bytes),
+				id: existing?.id,
+				revision,
+				url,
+				pages,
+				base64: base64 || bytesToBase64(bytes),
 				title: String(title || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 256) || 'datasheet.pdf',
 			}, 180000);
 			if (!job.current())
@@ -603,7 +702,8 @@
 
 	async function openDoc(meta, job, focus = {}) {
 		progress('正在打开 PDF…', true);
-		const data = await host('pdf', { id: meta.id }, 120000);
+		const allSaved = state.allSaved;
+		const data = await readDocument('pdf', meta, {}, 120000, allSaved);
 		if (!job.current())
 			return;
 		const reader = await readerFor(base64ToBytes(data));
@@ -611,18 +711,24 @@
 			await reader.destroy().catch(() => {});
 			return;
 		}
-		state.doc = { meta, reader, page: 0, search: 0, view: 0 };
+		state.doc = { meta, reader, allSaved, page: 0, search: 0, view: 0 };
 		setUpdate(null);
 		el('list-view').hidden = true;
 		el('doc-view').hidden = false;
 		el('doc-title').textContent = meta.title;
-		el('doc-meta').textContent = [`共 ${reader.pageCount} 页`, `可读 ${meta.readablePages} 页`, meta.revision && `版本 ${meta.revision}`,
-			meta.allowAi ? '已允许 Agent 读取' : '未允许 Agent 读取 · 请返回列表授权', meta.temporary && '仅本次会话', meta.warning].filter(Boolean).join(' · ');
+		el('doc-meta').textContent = [
+			`共 ${reader.pageCount} 页`,
+			`可读 ${meta.readablePages} 页`,
+			meta.revision && `版本 ${meta.revision}`,
+			allSaved ? `${ownerLabel(meta)} · 全库只读` : meta.allowAi ? '已允许 Agent 读取' : '未允许 Agent 读取 · 请返回列表授权',
+			meta.temporary && '仅本次会话',
+			meta.warning,
+		].filter(Boolean).join(' · ');
 		const warning = el('version-warning');
 		warning.hidden = !focus.updatedAt || focus.updatedAt === meta.updatedAt;
 		warning.textContent = warning.hidden ? '' : '这份资料在引用后已更新，可能已被替换。当前显示最新版本，请重新核对页码与内容。';
 		setAskAccess(el('ai-ask'), meta);
-		el('allow-current').hidden = Boolean(meta.allowAi);
+		el('allow-current').hidden = allSaved || Boolean(meta.allowAi);
 		el('page-total').textContent = `/ ${reader.pageCount}`;
 		el('page-input').max = String(reader.pageCount);
 		goPage(focus.page || 1);
@@ -674,7 +780,7 @@
 		});
 		if (doc.meta.figurePages?.includes(page)) {
 			const version = doc.meta.updatedAt;
-			host('query', { id: doc.meta.id, request: { tool: 'readDatasheetFigure', page } }).then((result) => {
+			readDocument('query', doc.meta, { request: { tool: 'readDatasheetFigure', page } }, 30000, doc.allSaved).then((result) => {
 				if (current() && version === doc.meta.updatedAt)
 					showFigure(page, result.pages[0]?.figure || result.note);
 			}).catch((error) => {
@@ -694,6 +800,8 @@
 
 	async function searchIndex(knowledge) {
 		const doc = state.doc;
+		if (!doc)
+			return;
 		const token = ++doc.search;
 		const current = () => doc === state.doc && token === doc.search;
 		const box = el('hits');
@@ -704,7 +812,7 @@
 		try {
 			const keywords = el('search').value.trim().split(/\s+/).filter(Boolean);
 			const request = knowledge ? { tool: 'getDeviceKnowledge' } : { tool: 'searchDatasheetContent', keywords };
-			const result = await host('query', { id: doc.meta.id, request }, 60000);
+			const result = await readDocument('query', doc.meta, { request }, 60000, doc.allSaved);
 			if (!current())
 				return;
 			const items = knowledge ? result.knowledge || [] : result.pages;
@@ -765,6 +873,8 @@
 	}
 
 	function openVisionConfig() {
+		if (state.allSaved)
+			return;
 		for (const id of ['vision-base', 'vision-model', 'vision-key'])
 			el(id).value = '';
 		state.visionDialog.showModal();
@@ -780,9 +890,14 @@
 		info.classList.remove('pb-ds-error');
 		info.textContent = save ? '正在保存配置…' : '正在读取配置…';
 		try {
-			const config = save ? await host('saveVisionConfig', {
-				clear, baseUrl: el('vision-base').value, model: el('vision-model').value, apiKey: clear ? '' : el('vision-key').value,
-			}) : await host('visionConfig');
+			const config = save
+				? await host('saveVisionConfig', {
+						clear,
+						baseUrl: el('vision-base').value,
+						model: el('vision-model').value,
+						apiKey: clear ? '' : el('vision-key').value,
+					})
+				: await host('visionConfig');
 			if (!current())
 				return;
 			el('vision-base').value = config.baseUrl || '';
@@ -804,6 +919,8 @@
 
 	function analyzeFigure() {
 		const doc = state.doc;
+		if (state.allSaved || !doc)
+			return;
 		const { page, view, meta } = doc;
 		const { id, updatedAt } = meta;
 		return run('正在检查视觉模型配置…', async (job) => {
@@ -835,7 +952,12 @@
 			job.sent = true;
 			progress(`正在识别第 ${page} 页并保存摘要…`);
 			const { summary, meta: saved } = await host('figure', {
-				id, page, image, updatedAt, baseUrl: config.baseUrl, visionModel: config.model,
+				id,
+				page,
+				image,
+				updatedAt,
+				baseUrl: config.baseUrl,
+				visionModel: config.model,
 			}, 120000);
 			if (!job.current())
 				return;
@@ -847,12 +969,12 @@
 	}
 
 	function setAskAccess(node, meta) {
-		node.disabled = meta.allowAi !== true;
-		node.title = node.disabled ? '请先在列表中允许 Agent 读取此资料' : '只预填分析任务，不自动发送';
+		node.disabled = state.allSaved || meta.allowAi !== true;
+		node.title = state.allSaved ? '全部手册视图仅供本地查看' : node.disabled ? '请先在列表中允许 Agent 读取此资料' : '只预填分析任务，不自动发送';
 	}
 
 	async function aiAsk(meta) {
-		if (meta.allowAi !== true || !state.device)
+		if (state.allSaved || meta.allowAi !== true || !state.device)
 			return;
 		const { model, supplierId, nodeId } = state.device;
 		const draft = `请依据 ${model} 的数据手册（资料ID ${meta.id}）分析典型应用电路、推荐参数与引脚连接。引用时标注 PDF 页码，区分正文和读图摘要，未读图或不确定的部分请明确说明。`;

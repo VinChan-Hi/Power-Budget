@@ -1,6 +1,6 @@
 # 电源预算 · 开发者文档
 
-> 面向使用者的介绍、安装与快速上手请看 **[README.md](./README.md)**。  
+> 面向使用者的介绍、安装与快速上手请看 **[README.md](./README.md)**。
 > 本文档面向开发者与贡献者，记录设计目标、实现细节、版本变更与测试方法。
 
 #嘉立创EDA AI生态热身赛 #嘉立创EDA #EasyEDA
@@ -158,7 +158,7 @@
 
 ### 工具栏与检查器（0.3.4）
 
-- 工具栏：`文件`（保存 / 另存为 / 导出 / 导入流程图）；`PDF` 紧邻文件右侧；`AI` 位于图层方向按钮左侧，并用竖线隔开；`联动/断联`（当前板子未联动时显示「联动」，已联动时显示「断联」，激活高亮表示已联动），绑定模式下其旁显示红粉色 **取消**；**收起** 按钮位于节点按钮（正极/变换/处理/负极/地网络）右侧，用分隔线与节点区隔开。窗口标题在展开状态为「电源预算 | 电源树驱动的硬件开发」，收起为紧凑栏时显示「电源树驱动的硬件开发（选中原理图后点击绑定）」；**展开**、**收起** 按钮按下时会变暗，松开后恢复原色。
+- 工具栏：`文件`（保存 / 另存为 / 导出 / 导入流程图）；`PDF` 紧邻文件右侧；`AI` 位于图层方向按钮左侧，并用竖线隔开；`联动/断联`（当前板子未联动时显示「联动」，已联动时显示「断联」，激活高亮表示已联动），绑定模式下其旁显示红粉色 **取消**；**收起** 按钮位于节点按钮（正极/变换/处理/负极/地网络）右侧，用分隔线与节点区隔开。窗口标题在展开状态为「电源预算 | 电源树驱动的硬件开发工具」，收起为紧凑栏时显示「电源树驱动的硬件开发工具（选中原理图后点击绑定）」；**展开**、**收起** 按钮按下时会变暗，松开后恢复原色。
 - 顶部 **电源预算** 菜单下提供 **启动电源预算** 子项；版本信息放在 **编辑器设置 → 关于**。
 - 右侧检查器：节点分组下方新增 **EDA 编辑器**，包含 **系统日志**、**Agent 生成流程图**、**当前原理图** 三个入口。
 - 节点树标题右侧的 **收起 / 展开** 可折叠节点分组，EDA 编辑器入口保持可见。
@@ -371,12 +371,15 @@ API Key 保存在扩展用户配置 `powerBudget.ai` 中，不会写入流程图
 
 扩展加载/激活时用 `sys_ExternalApi` 注册 `external.powerBudget.*`；外部 Agent 连接嘉立创 MCP（`lceda-pro --mcp stdio` 或 `lceda-pro --mcp http --port 3030 --token ...`）后，通过 `lceda-pro.call` → `path:"invoke"` → `code` 调用：
 
-```javascript
-// lceda-pro.call: path="invoke", input={session, code:"..."}
+下面是对应的 CLI 调用；将 `<session-id>` 替换为 `lceda-pro session list` 返回的会话 ID。`--code` 中的代码由 CLI 包装为异步函数体，`return` 返回调用结果：
+
+```bash
+lceda-pro invoke --session '<session-id>' --code "
 const skills = await external.powerBudget.listSkills();
-const skill = await external.powerBudget.getSkill({ id: "power-tree-drawing" });
+const skill = await external.powerBudget.getSkill({ id: 'power-tree-drawing' });
 const flow = await external.powerBudget.getFlow();
 return { skills, skill, flow };
+"
 ```
 
 - **读取 Skills**：`listSkills()` / `getSkill({id})`；内置 `power-tree-drawing`（绘制电源树与 `powerbudget-flow` 协议）、`schematicRead`、`schematicGenerate`、`schematicModify`、`power-budget-mcp`（调用指南）以及已确认且检测有效的自定义 Skills。完整指南见 [`Skill/power-budget-mcp/SKILL.md`](./Skill/power-budget-mcp/SKILL.md)。

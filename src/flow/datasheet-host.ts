@@ -12,8 +12,11 @@ import {
 	checkDatasheetFigureSource,
 	deleteDatasheet,
 	getDatasheetPdf,
+	getSavedDatasheetPdf,
 	listDatasheets,
+	listSavedDatasheets,
 	queryDatasheet,
+	querySavedDatasheet,
 	saveDatasheet,
 	saveDatasheetFigure,
 	setDatasheetAccess,
@@ -40,7 +43,25 @@ export interface DatasheetHostOptions {
 export async function invokeDatasheetHost(params: any, options: DatasheetHostOptions): Promise<any> {
 	const action = String(params?.action || '').trim();
 	const projectId = await checkProject(params?.projectId);
+	// 只有两个显式只读入口接受其他工程的归属；旧操作不能忽略 selector 后误写当前工程。
+	if (Object.prototype.hasOwnProperty.call(params, 'document') && action !== 'savedPdf' && action !== 'savedQuery')
+		throw new Error('资料归属标识仅可用于打开已保存手册，不支持此操作');
 	switch (action) {
+		case 'listSaved': {
+			const result = await listSavedDatasheets();
+			await checkProject(projectId);
+			return result;
+		}
+		case 'savedPdf': {
+			const result = await getSavedDatasheetPdf(params?.document);
+			await checkProject(projectId);
+			return result;
+		}
+		case 'savedQuery': {
+			const result = await querySavedDatasheet(params?.document, params?.request);
+			await checkProject(projectId);
+			return result;
+		}
 		case 'project':
 			return { projectId };
 		case 'autoPeek':

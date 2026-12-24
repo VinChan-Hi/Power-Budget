@@ -985,6 +985,8 @@ html[data-theme="dark"] #ai-mcp-status.is-error, html[data-theme="dark"] #ai-eda
 .pb-ds-head { display: flex; align-items: flex-start; justify-content: space-between; }
 .pb-ds-head h2 { margin: 2px 0 0; font-size: 17px; }
 .pb-ds-head .icon-button { color: var(--panel-muted); }
+.pb-ds-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; color: var(--panel-muted); font-size: 11px; }
+.pb-ds-scope button[aria-pressed="true"] { border-color: var(--accent); background: var(--soft-bg); }
 .pb-ds-device {
 	display: flex;
 	flex-wrap: wrap;
@@ -1240,7 +1242,12 @@ body.pb-collapsed .pb-collapsed-bar { display: flex; }
 .tab-separator { align-self: center; height: 22px; margin: 0 8px; }
 .tab-row > #pb-collapse { align-self: center; flex: 0 0 auto; }
 .tab-row > #pb-bind-toggle,
+.tab-row > #pb-locate-schematic,
 .tab-row > #pb-cancel-bind { align-self: center; flex: 0 0 auto; margin-right: 2px; }
+#pb-locate-schematic[hidden] { display: none; }
+#pb-locate-schematic { color: #f0c674; border-color: var(--accent); }
+html[data-theme="dark"] #pb-locate-schematic { color: #f2c08e; border-color: var(--accent); }
+.tab-row > #pb-locate-schematic:not([hidden]) ~ .node-palette { min-width: max-content; }
 
 .pb-pick-hint {
 	flex: 0 0 auto;
@@ -1997,3 +2004,23 @@ html[data-theme="dark"] .primary-button { border: 1px solid #c97b3d; background:
 html[data-theme="dark"] .primary-button:hover { border-color: #e4aa70; background: #d89155; }
 html[data-theme="dark"] .ai-compose-action { border-color: #3a4e63; background: #142030; color: #cbddee; }
 html[data-theme="dark"] .ai-compose-action:hover:not(:disabled) { border-color: #c97b3d; background: #302117; color: #ffdab8; }
+
+/* 状态语义色跨主题保持一致，避免切换明暗模式后误判。 */
+html[data-theme="dark"] .status-badge { fill: #45be8a; }
+html[data-theme="dark"] .status-badge.pending { fill: #e2ad4b; }
+html[data-theme="dark"] .status-badge.failed { fill: #e05a5a; }
+html[data-theme="dark"] .context-menu .status-option.status-pass,
+html[data-theme="dark"] .context-menu .status-option.status-pass.active,
+html[data-theme="dark"] .context-menu .status-option.status-pass:hover { color: #2f8f5b; }
+html[data-theme="dark"] .context-menu .status-option.status-pending,
+html[data-theme="dark"] .context-menu .status-option.status-pending.active,
+html[data-theme="dark"] .context-menu .status-option.status-pending:hover { color: #a97a1a; }
+html[data-theme="dark"] .context-menu .status-option.status-fail,
+html[data-theme="dark"] .context-menu .status-option.status-fail.active,
+html[data-theme="dark"] .context-menu .status-option.status-fail:hover { color: #c75c68; }
+html[data-theme="dark"] .context-menu .status-option.status-pass.active,
+html[data-theme="dark"] .context-menu .status-option.status-pass:hover { background: #173326; }
+html[data-theme="dark"] .context-menu .status-option.status-pending.active,
+html[data-theme="dark"] .context-menu .status-option.status-pending:hover { background: #352a16; }
+html[data-theme="dark"] .context-menu .status-option.status-fail.active,
+html[data-theme="dark"] .context-menu .status-option.status-fail:hover { background: #392124; }

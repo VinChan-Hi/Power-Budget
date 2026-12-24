@@ -352,7 +352,7 @@ try {
 	for (const name of Object.keys(globals))
 		(globalThis as any)[name] = undefined;
 	calls.length = 0;
-	for (const action of ['project', 'visionConfig', 'saveVisionConfig', 'search', 'download', 'save', 'list', 'pdf', 'access', 'query', 'figure', 'delete']) {
+	for (const action of ['project', 'visionConfig', 'saveVisionConfig', 'search', 'download', 'save', 'list', 'pdf', 'access', 'query', 'figure', 'delete', 'listSaved', 'savedPdf', 'savedQuery']) {
 		for (const wrong of [undefined, 'project-b'])
 			await assert.rejects(invoke(action, { ...device, projectId: wrong }, true), /工程/);
 	}
@@ -388,12 +388,71 @@ try {
 	const downloaded = await invoke('download', { url: `${pdfUrl}#page=2` }, true);
 	assert.equal(downloaded.base64, Buffer.from(pdf).toString('base64'));
 	assert.equal(calls.at(-1)?.options.signal, undefined);
+	assert.deepEqual(await invoke('listSaved'), [], '搜索和下载候选在保存前不进入全部手册目录');
 	const inputDoc = { ...device, ...downloaded, pages: ['第一页', '第二页'], allowAi: true };
 	const saved = await invoke('save', inputDoc);
 	const doc = { ...device, id: saved.id };
 	assert.equal(saved.allowAi, true);
 	assert.equal(saved.supplierId, 'C123');
 	assert.equal(await invoke('pdf', doc), downloaded.base64);
+
+	// 新入口无需当前器件；归属只用于显式读取持久资料，不扩展旧操作的工程或写入范围。
+	calls.length = 0;
+	current = 'project-b';
+	const foreignDevice = { model: 'OTHER-456', supplierId: 'C456' };
+	const foreignInput = { ...inputDoc, ...foreignDevice, projectId: current, pages: ['另一个工程的全文'] };
+	const foreign = await invoke('save', foreignInput);
+	await invoke('access', { ...foreignDevice, projectId: current, id: foreign.id, allowAi: false });
+	const hostStorage = (globalThis as any).eda.sys_Storage;
+	const originalWrite = hostStorage.setExtensionUserConfig;
+	hostStorage.setExtensionUserConfig = async () => false;
+	const temporary = await invoke('save', foreignInput);
+	hostStorage.setExtensionUserConfig = originalWrite;
+	assert.equal(temporary.temporary, true);
+	current = projectId;
+	const document = { projectId: 'project-b', ...foreignDevice, id: foreign.id };
+	const request = { tool: 'readDatasheetPages', pages: [1] };
+	assert.deepEqual(new Set((await invoke('listSaved')).map((meta: any) => meta.id)), new Set([saved.id, foreign.id]));
+	assert.equal(await invoke('savedPdf', { document }), downloaded.base64);
+	assert.equal((await invoke('savedQuery', { document, request, forAi: true })).pages[0].text, '另一个工程的全文');
+	for (const invalid of [
+		undefined, null, [], {}, { ...document, projectId: 5 }, { ...document, projectId: ' project-b ' },
+		{ ...document, model: '' }, { ...document, supplierId: 123 }, { ...document, supplierId: 'c456' },
+		{ ...document, id: '' }, { ...document, id: '../pdf' }, { ...document, temporary: true },
+		{ ...document, id: temporary.id }, { ...document, projectId }, { ...document, model: 'ABC-123' },
+	]) {
+		await assert.rejects(invoke('savedPdf', { document: invalid }));
+		await assert.rejects(invoke('savedQuery', { document: invalid, request }));
+	}
+	const readonlySnapshot = new Map(mockStorage);
+	for (const action of ['save', 'access', 'delete', 'figure', 'saveVisionConfig', 'autoComplete', 'pdf', 'query', 'list'])
+		await assert.rejects(invoke(action, { ...inputDoc, id: saved.id, document, request }), /归属标识/);
+	await assert.rejects(invoke('pdf', { ...foreignDevice, id: foreign.id }));
+	await assert.rejects(invoke('query', { ...foreignDevice, id: foreign.id, request }));
+	assert.deepEqual((await invoke('list', device)).map((meta: any) => meta.id), [saved.id]);
+	assert.deepEqual(mockStorage, readonlySnapshot, '外工程归属不能导致误写当前工程或配置');
+	const originalRead = hostStorage.getExtensionUserConfig;
+	const originalEnumeration = hostStorage.getExtensionAllUserConfigs;
+	for (const action of ['listSaved', 'savedPdf', 'savedQuery']) {
+		hostStorage.getExtensionUserConfig = (name: string) => {
+			current = 'project-b';
+			return originalRead(name);
+		};
+		hostStorage.getExtensionAllUserConfigs = () => {
+			current = 'project-b';
+			return originalEnumeration();
+		};
+		await assert.rejects(invoke(action, action === 'listSaved' ? {} : { document, request }), /工程/);
+		current = projectId;
+	}
+	hostStorage.getExtensionUserConfig = originalRead;
+	hostStorage.getExtensionAllUserConfigs = originalEnumeration;
+	assert.equal(calls.length, 0, '本地浏览不能触发网络或模型');
+	current = 'project-b';
+	await invoke('delete', { ...foreignDevice, projectId: current, id: temporary.id });
+	await invoke('delete', { ...foreignDevice, projectId: current, id: foreign.id });
+	current = projectId;
+
 	const confirmed = { ...doc, page: 2, image: figure.image, updatedAt: saved.updatedAt, baseUrl: config.baseUrl, visionModel: config.model };
 	calls.length = 0;
 	await assert.rejects(invoke('saveFigure', { ...doc, page: 1, summary: '伪造' }), /未知/);

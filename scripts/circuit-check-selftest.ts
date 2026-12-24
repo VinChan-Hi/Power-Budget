@@ -14,14 +14,15 @@ function node(id: string, changes: Partial<FlowCircuitBinding> = {}): FlowNode {
 	return { id, title: id, role: 'convert', x: 0, y: 0, binding: { circuit } };
 }
 
-function symbol(id: string) {
+function symbol(id: string, symbolUuid = 'sym') {
 	return {
 		getState_PrimitiveId: () => id,
 		getState_Designator: () => `U${id}`,
 		getState_UniqueId: () => `uid${id}`,
 		getState_Component: () => ({ name: 'LDO' }),
 		getState_SupplierId: () => 'C123',
-		getState_Symbol: () => ({ uuid: 'sym', libraryUuid: 'lib' }),
+		getState_Symbol: (): { uuid: string; libraryUuid: string } | undefined => ({ uuid: symbolUuid, libraryUuid: 'lib' }),
+		getState_OtherProperty: (): { PowerBudgetModuleId?: string; PowerBudgetPartId?: string } => ({}),
 		getAllPins: () => ['1', '2'].map(n => ({ getState_PinNumber: () => n, getState_PrimitiveId: () => `${id}:${n}`, getState_NoConnected: () => false })),
 	};
 }
@@ -56,6 +57,11 @@ const mock = {
 (globalThis as any).eda = mock;
 const run = async (target = first) => (await checkNodeCircuits([target], ctx))[0];
 const statuses = async (...nodes: FlowNode[]) => (await checkNodeCircuits(nodes, ctx)).map(r => r.status);
+async function expectIssue(status: 'error' | 'unknown', message: RegExp) {
+	const result = await run();
+	assert.equal(result.status, status);
+	assert.match(result.issues.map(issue => issue.message).join(), message);
+}
 const wrong = ['projectId', 'boardName', 'schematicUuid', 'pageUuid'].map(key => node('1', { [key]: 'other' }));
 assert.deepEqual(await statuses(...wrong), wrong.map(() => 'unknown'));
 for (const key of ['projectId', 'boardName', 'schematicUuid', 'pageUuid']) {
@@ -102,21 +108,51 @@ parts = [symbol('2')];
 assert.equal((await run()).status, 'error');
 parts = [];
 assert.equal((await run()).status, 'unknown');
-parts = [symbol('1')];
-parts[0].getState_Component = () => ({ name: 'wrong' });
-assert.equal((await run()).status, 'error');
-parts = [symbol('1')];
-parts[0].getState_Symbol = () => ({ uuid: 'wrong', libraryUuid: 'lib' });
-assert.equal((await run()).status, 'error');
+// Source 放置会复用工程库副本：实例的符号 UUID 与库搜索结果不同是常态，不能据此判失败。
+parts = [symbol('1', 'project-copy')];
+assert.equal((await run()).status, 'pass');
+assert.deepEqual((await run()).parts, { total: 1, matched: 1 });
 parts[0].getState_Symbol = () => ({ uuid: 'copy', libraryUuid: 'project' });
-assert.equal((await run()).status, 'unknown');
-parts = [symbol('1')];
-parts[0].getAllPins = () => symbol('1').getAllPins().slice(1);
-assert.equal((await run()).status, 'error');
-parts[0].getAllPins = () => [];
-assert.equal((await run()).status, 'unknown');
-parts[0].getAllPins = () => symbol('1').getAllPins().map(p => ({ ...p, getState_NoConnected: () => true }));
-assert.equal((await run()).status, 'error');
+assert.equal((await run()).status, 'pass');
+parts[0].getState_Symbol = () => undefined;
+assert.equal((await run()).status, 'pass');
+parts[0].getState_OtherProperty = () => ({ PowerBudgetModuleId: 'other' });
+await expectIssue('unknown', /绑定冲突/);
+parts[0].getState_OtherProperty = () => ({ PowerBudgetPartId: 'cap' });
+await expectIssue('unknown', /绑定冲突/);
+// UUID 相同或不同，都不能掩盖真实型号、供应商、绑定或逐脚核对的问题。
+for (const symbolUuid of ['sym', 'project-copy']) {
+	parts = [symbol('1', symbolUuid)];
+	parts[0].getState_Component = () => ({ name: 'wrong' });
+	await expectIssue('error', /型号或供应商编号不符/);
+	parts[0].getState_Component = symbol('1').getState_Component;
+	parts[0].getState_SupplierId = () => 'C999';
+	await expectIssue('error', /型号或供应商编号不符/);
+	parts[0].getState_SupplierId = symbol('1').getState_SupplierId;
+	for (const props of [{ PowerBudgetModuleId: 'other' }, { PowerBudgetPartId: 'cap' }]) {
+		parts[0].getState_OtherProperty = () => props;
+		await expectIssue('unknown', /绑定冲突/);
+	}
+	parts[0].getState_OtherProperty = () => ({});
+	assert.deepEqual(await statuses(first, node('other', { moduleParts: first.binding!.circuit!.moduleParts })),
+		['unknown', 'unknown'], 'two nodes must not claim the same primitive');
+	const pins = symbol('1').getAllPins();
+	parts[0].getAllPins = () => pins.slice(1);
+	await expectIssue('error', /符号缺少引脚/);
+	parts[0].getAllPins = () => [...pins, { ...pins[0], getState_PrimitiveId: () => '1:duplicate' }];
+	await expectIssue('unknown', /脚号不唯一/);
+	parts[0].getAllPins = () => [];
+	await expectIssue('unknown', /未读到引脚/);
+	parts[0].getAllPins = () => pins.map(p => ({ ...p, getState_NoConnected: () => true }));
+	await expectIssue('error', /漏连或标记为不连接/);
+	parts[0].getAllPins = () => pins;
+	raw = JSON.stringify({ components: [{ ...entry('1'), pinInfoMap: { key8: entry('1').pinInfoMap.key8 } }] });
+	await expectIssue('error', /漏连/);
+	raw = JSON.stringify({ components: [{ ...jlc.components[0], pins: [...jlc.components[0].pins, { number: '1', net: 'VIN' }] }] });
+	await expectIssue('unknown', /脚号不唯一/);
+	raw = JSON.stringify(easy);
+	assert.equal((await run()).status, 'pass', 'restoring identity, ownership and pins must restore a passing check');
+}
 parts = [symbol('1'), symbol('2')];
 for (file of ['', undefined]) {
 	for (raw of ['', '{', '{}', '{"components":[]}', JSON.stringify({ ...easy, projectId: 'other' })])

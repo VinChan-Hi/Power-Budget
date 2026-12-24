@@ -102,7 +102,7 @@ function markFlowWindowOpened(): void {
  */
 async function showFlowWindow(): Promise<void> {
 	ensureBridge();
-	const args = flowWindowOpenArgs('电源预算 | 电源树驱动的硬件开发');
+	const args = flowWindowOpenArgs('电源预算 | 电源树驱动的硬件开发工具');
 	const open = (): Promise<boolean> => eda.sys_IFrame.openIFrame(
 		'/iframe/index.html',
 		args.width,

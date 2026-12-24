@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-Hans">
 	<head>
-		<title>电源预算 | 电源树驱动的硬件开发</title>
+		<title>电源预算 | 电源树驱动的硬件开发工具</title>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<script>
@@ -24,6 +24,7 @@
 						<button class="icon-button" id="scroll-right" aria-label="向右浏览流程图" title="向右浏览">›</button>
 					</div>
 					<button class="ai-button" id="pb-bind-toggle" type="button" title="点击联动当前工程">联动</button>
+					<button class="ai-button" id="pb-locate-schematic" type="button" title="定位到当前电源树绑定的原理图" hidden>定位</button>
 					<button class="ai-button" id="pb-cancel-bind" type="button" title="取消绑定" hidden>取消</button>
 					<div class="node-palette" aria-label="添加节点">
 						<button class="palette-button" data-place="positive" title="添加正极 (Q)"><span class="node-symbol positive">+</span>正极</button>
@@ -277,7 +278,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.6</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.8</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

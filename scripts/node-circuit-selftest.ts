@@ -112,7 +112,8 @@ assert.equal(a.circuit.layoutTemplate, 'ldo');
 assert.equal(a.circuit.drawingReview?.status, 'unknown');
 assert.deepEqual(a.circuit.expectedNets, []);
 assert.deepEqual(a.circuit.routing, { direct: 0, stubs: 0, reused: 0 });
-assert.equal(parts[0].x - 5, (a.circuit.bbox.minX + a.circuit.bbox.maxX) / 2);
+// 主件居中于预留框；锚点吸附到 5 单位栅格后，允许半格以内的偏差。
+assert(Math.abs(parts[0].x - 5 - (a.circuit.bbox.minX + a.circuit.bbox.maxX) / 2) <= 2.5, 'core centered within half a grid');
 assert(a.circuit.bbox.maxX < 1600 && a.circuit.bbox.maxY < 1100, 'prefer the title-block safe area');
 assert.equal(frames.length, 0, 'cores reserve expandable virtual space');
 assert.equal(parts[0].properties.PowerBudgetNodeId, 'reg');

@@ -588,8 +588,8 @@ const spacerToolIndex = iframeHtml.indexOf('class="toolbar-spacer"');
 const arrowToolIndex = iframeHtml.indexOf('id="connect-one-way"');
 if (!(pdfToolIndex > iframeHtml.indexOf('id="file-menu-button"') && pdfToolIndex < spacerToolIndex && spacerToolIndex < aiToolIndex && aiToolIndex < arrowToolIndex))
 	failures.push('工具栏 AI / PDF 按钮位置不符合预期');
-const windowTitle = '电源预算 | 电源树驱动的硬件开发';
-const collapsedWindowTitle = '电源树驱动的硬件开发（选中原理图后点击绑定）';
+const windowTitle = '电源预算 | 电源树驱动的硬件开发工具';
+const collapsedWindowTitle = '电源树驱动的硬件开发工具（选中原理图后点击绑定）';
 if (!iframeEditor.includes(windowTitle) || !iframeEditor.includes(collapsedWindowTitle)
 	|| !iframeEditor.includes("document.body.classList.contains('pb-collapsed') ? PB_WINDOW_TITLE_GUIDE : PB_WINDOW_TITLE")
 	|| !iframeEditor.includes('function pbSyncWindowTitle'))

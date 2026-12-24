@@ -4,8 +4,11 @@ import { Buffer } from 'node:buffer';
 import {
 	deleteDatasheet,
 	getDatasheetPdf,
+	getSavedDatasheetPdf,
 	listDatasheets,
+	listSavedDatasheets,
 	queryDatasheet,
+	querySavedDatasheet,
 	saveDatasheet,
 	saveDatasheetFigure,
 	setDatasheetAccess,
@@ -197,6 +200,78 @@ finally {
 
 // 容量是整个插件的，不随所选工程、型号、供应商改变；写失败回退到会话也占一个名额。
 const tiny = { ...input, base64: Buffer.from('%PDF-1.7\n%%EOF').toString('base64'), pages: ['测试'] };
+
+// 查看全部只枚举两个工程、两个器件的持久目录；手动和自动缓存都可见，会话及孤立分块不可见。
+const savedKeys = [key, { ...key, model: 'TPS-2' }, { ...key, projectId: 'B' }, { ...key, projectId: 'B', model: 'TPS-2' }];
+try {
+	Date.now = () => 1700000000000;
+	const documents = await Promise.all(savedKeys.map((owner, i) => saveDatasheet(owner, { ...tiny, autoCache: i % 2 === 1 })));
+	await setDatasheetAccess(key, documents[0].id, true);
+	writesBeforeFailure = 0;
+	const temporary = await saveDatasheet(savedKeys[2], tiny);
+	writesBeforeFailure = Infinity;
+	assert.equal(temporary.temporary, true);
+	store.set('powerBudget.vision', 'config-secret');
+	store.set('powerBudget.datasheets.v1.%5B%22orphan%22%5D.fake.text.version.0', 'orphan-text');
+	const directoryName = [...store.keys()].find(name => name.endsWith('%5D'))!;
+	const directoryRaw = store.get(directoryName)!;
+	const directory = JSON.parse(directoryRaw);
+	directory[0].meta.privateText = 'not-metadata';
+	directory[0].pdfContent = 'not-a-pdf-result';
+	store.set(directoryName, JSON.stringify(directory));
+	const savedSnapshot = new Map(store);
+	reads.length = 0;
+	const all = await listSavedDatasheets();
+	assert.equal(all.length, 4);
+	assert.equal(all[0].id, documents[0].id, '最近更新排在最前面');
+	assert.equal(all.filter(meta => meta.cachedAt).length, 2);
+	assert.deepEqual(new Set(all.map(meta => meta.projectId)), new Set(['A|P', 'B']));
+	assert.deepEqual(new Set(all.map(meta => meta.model)), new Set(['TPS-1', 'TPS-2']));
+	assert.deepEqual(reads, [], '列表只用目录快照，不逐键读取 PDF、正文或摘要分块');
+	assert.doesNotMatch(JSON.stringify(all), /not-metadata|not-a-pdf-result|config-secret|orphan-text|temporary/);
+	assert.deepEqual(store, savedSnapshot, '只读枚举不写入、不迁移');
+	const reversed = [...store].reverse();
+	store.clear();
+	for (const [name, value] of reversed)
+		store.set(name, value);
+	assert.deepEqual(await listSavedDatasheets(), all, '时间相同时不依赖枚举顺序');
+	const document = { ...savedKeys[2], id: documents[2].id };
+	assert.equal(await getSavedDatasheetPdf(document), tiny.base64);
+	assert.equal((await querySavedDatasheet(document, overview)).pages[0].text, '测试');
+	for (const invalid of [
+		{ ...document, projectId: key.projectId }, { ...document, model: 'TPS-2' },
+		{ ...document, supplierId: undefined }, { ...document, id: temporary.id },
+	]) {
+		await assert.rejects(getSavedDatasheetPdf(invalid));
+		await assert.rejects(querySavedDatasheet(invalid, overview));
+	}
+	(globalThis as any).eda.sys_Storage = { ...storage, getExtensionUserConfig: () => { throw new Error('offline'); } };
+	await assert.rejects(getSavedDatasheetPdf(document), /不可用/);
+	await assert.rejects(querySavedDatasheet(document, overview), /不可用/);
+	for (const unavailable of [undefined, () => { throw new Error('offline'); }, () => null, () => []]) {
+		(globalThis as any).eda.sys_Storage = { ...storage, getExtensionAllUserConfigs: unavailable };
+		await assert.rejects(listSavedDatasheets(), /枚举不可用或资料目录损坏/);
+	}
+	(globalThis as any).eda.sys_Storage = storage;
+	store.set(directoryName, 'broken');
+	await assert.rejects(listSavedDatasheets(), /目录损坏/);
+	store.set(directoryName, directoryRaw);
+	const wrongOwner = JSON.parse(directoryRaw);
+	wrongOwner[0].meta.projectId = 'not-the-owner';
+	store.set(directoryName, JSON.stringify(wrongOwner));
+	await assert.rejects(listSavedDatasheets(), /目录损坏/);
+	await assert.rejects(getSavedDatasheetPdf({ ...key, id: documents[0].id }), /标识不匹配/);
+	store.set(directoryName, directoryRaw);
+	await deleteDatasheet(savedKeys[2], temporary.id);
+}
+finally {
+	Date.now = originalNow;
+	writesBeforeFailure = Infinity;
+	(globalThis as any).eda.sys_Storage = storage;
+	store.clear();
+}
+assert.deepEqual(await listSavedDatasheets(), []);
+
 const keys = Array.from({ length: 36 }, (_, i) => ({ projectId: `project.${i % 6}`, model: `TPS.${Math.floor(i / 6)}-%5D`, supplierId: `C${i}` }));
 const permanent = await Promise.all(keys.slice(0, 34).map(k => saveDatasheet(k, tiny)));
 assert.ok(permanent.every(entry => !entry.temporary));
