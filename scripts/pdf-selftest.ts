@@ -45,8 +45,8 @@ const pageUnits: Record<string, [number, number]> = {
 	'page-3': [1170, 825],
 };
 const pagePdfSizes: Record<string, [number, number]> = {
-	'page-1': [1198.08, 850.17],
-	'page-2': [1198.08, 850.17],
+	'page-1': [601.2, 426.81],
+	'page-2': [601.2, 426.81],
 	'page-3': [848.88, 601.77],
 };
 (globalThis as any).eda = {
@@ -108,7 +108,6 @@ const pagePdfSizes: Record<string, [number, number]> = {
 
 const result = await exportFlowchartPdf({
 	fileName: '测试导出.pdf',
-	boardName: 'Board1',
 	flow: {
 		title: '测试流程图',
 		caption: 'POWER BUDGET · FLOWCHART',
@@ -217,30 +216,26 @@ if (groundBorderIndex < 0 || flowContent.slice(groundBorderIndex, groundBorderIn
 	throw new Error('PDF 地网络容器描边应为实线');
 const allAnnotCounts = finalDoc.getPages().map(page => page.node.Annots()?.size() ?? 0);
 if (JSON.stringify(allAnnotCounts) !== JSON.stringify([4, 1, 1, 1, 1, 1, 1]))
-	throw new Error(`原理图页返回按钮或节点链接数量不符合预期：${JSON.stringify(allAnnotCounts)}`);
-const buttonFill = '1 1 1 rg';
-const buttonBorder = '0.7843137254901961 0.5882352941176471 0.24705882352941178 RG';
-const buttonText = '0.47843137254901963 0.35294117647058826 0.13333333333333333 rg';
+	throw new Error(`原理图页项目名称返回链接或节点链接数量不符合预期：${JSON.stringify(allAnnotCounts)}`);
+const widths = new Set<number>();
 for (let index = 1; index < finalDoc.getPageCount(); index++) {
 	const page = finalDoc.getPage(index);
+	widths.add(Math.round(page.getWidth() * 100) / 100);
 	const annotation: any = finalDoc.context.lookup(page.node.Annots()?.asArray()[0]);
 	const rect: number[] = annotation?.lookup(PDFName.of('Rect'))?.asArray().map((value: any) => value.asNumber());
 	const destination = annotation?.lookup(PDFName.of('A'))?.lookup(PDFName.of('D'));
 	const destinationArray = destination?.asArray?.() || [];
 	if (String(destinationArray[0]) !== String(flowPage.ref) || String(destinationArray[1]) !== '/Fit')
-		throw new Error(`第 ${index + 1} 页的板名按钮未跳回流程图首页：${String(destination)}`);
-	if (!(rect && Math.abs(rect[0]) < 0.01 && Math.abs(rect[3] - page.getHeight()) < 0.01 && rect[2] - rect[0] >= 66 && rect[3] - rect[1] >= 20))
-		throw new Error(`第 ${index + 1} 页的板名按钮未贴住左上角或尺寸异常：${JSON.stringify(rect)}`);
+		throw new Error(`第 ${index + 1} 页的项目名称链接未跳回流程图首页：${String(destination)}`);
+	const expected = [page.getWidth() - 359.361, 53.64, page.getWidth() - 10.44, 96.84];
+	if (!rect || rect.some((value, rectIndex) => Math.abs(value - expected[rectIndex]) > 0.01))
+		throw new Error(`第 ${index + 1} 页项目名称链接未适配当前图幅的项目名称单元格：${JSON.stringify({ width: page.getWidth(), rect, expected })}`);
 	const pageContent = decodePageContent(page);
-	if (!pageContent.includes(buttonFill) || !pageContent.includes(buttonBorder) || !pageContent.includes(buttonText))
-		throw new Error(`第 ${index + 1} 页未绘制板名按钮外观`);
-	const expectedBaseline = page.getHeight() - 12 - 11 * 0.315;
-	const buttonTextTransform = pageContent.match(/1 0 0 1 [\d.]+ ([\d.]+) cm\n1 0 0 1 0 0 cm\n1 0 0 -1 0 0 cm\n0\.47843137254901963/);
-	if (!buttonTextTransform || Math.abs(Number(buttonTextTransform[1]) - expectedBaseline) > 0.01)
-		throw new Error(`第 ${index + 1} 页板名文字未在按钮纵向居中：${buttonTextTransform?.[1]}`);
-	if (!pageContent.includes('0 0 m\n0 24 l\n') || pageContent.includes('0 24 0 18 v'))
-		throw new Error(`第 ${index + 1} 页板名按钮不是直角矩形`);
+	if (pageContent.trim())
+		throw new Error(`第 ${index + 1} 页不应再绘制左上角按钮：${pageContent.slice(0, 120)}`);
 }
+if (widths.size < 2)
+	throw new Error(`项目名称链接测试需要覆盖不同图幅，实际宽度：${JSON.stringify([...widths])}`);
 const output = {
 	result,
 	savedFileName,
@@ -248,7 +243,8 @@ const output = {
 	annotCounts,
 	flowLayers: { signalOpacity: signalLine.stroke, powerOpacity: powerLine.stroke, signalDash: signalLine.dash, powerDash: powerLine.dash, theme: 'light' },
 	groundBorder: 'solid',
-	boardButtons: allAnnotCounts.slice(1).length,
+	projectLinks: allAnnotCounts.slice(1).length,
+	projectLinkWidths: [...widths],
 	openCalls: calls.filter(call => call[0] === 'open').map(call => call[1]),
 	exportCalls: calls.filter(call => call[0] === 'export').length,
 	pdfHeader: new TextDecoder().decode(savedBytes.slice(0, 5)),

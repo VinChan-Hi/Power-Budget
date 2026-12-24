@@ -930,9 +930,10 @@ if (!pdfSource.includes('signal: 0.35') || !pdfSource.includes('power: 1') || !p
 if (pdfSource.includes('电源层 100% · 信号层 35%') || pdfSource.includes('const layerLabel')
 	|| iframeHtml.includes('电源层 100%') || iframeEditor.includes('信号层 35%'))
 	failures.push('PDF 图例仍显示不应出现的图层百分比文字');
-if (!pdfSource.includes('drawSchematicBoardButton') || !pdfSource.includes('addBackToFlowLink')
-	|| !iframeEditor.includes("boardName: activeDocument.boardBinding?.boardName"))
-	failures.push('PDF 原理图页缺少板名返回按钮或当前板名传参');
+if (pdfSource.includes('drawSchematicBoardButton') || pdfSource.includes('SCHEMATIC_BOARD_BUTTON')
+	|| !pdfSource.includes('schematicProjectLinkRect') || !pdfSource.includes('addBackToFlowLink')
+	|| !pdfSource.includes('right - 348.921') || iframeEditor.includes("boardName: activeDocument.boardBinding?.boardName"))
+	failures.push('PDF 原理图页应把返回链接放到项目名称单元格，且不再绘制左上角按钮');
 if (/\.network-box\s*\{[^}]*stroke-dasharray/.test(iframeCss) || pdfSource.includes('borderDashArray: [6, 5]'))
 	failures.push('地网络描边应改为实线，避免与信号层虚线冲突');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))

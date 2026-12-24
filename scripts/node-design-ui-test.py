@@ -729,7 +729,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const titleOf=id=>el(id)?.querySelector('.node-title, .network-label');
   const canvasClick=(x,y)=>{const point=q('#diagram').createSVGPoint();point.x=x;point.y=y;const screen=point.matrixTransform(q('#diagram').getScreenCTM());q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:screen.x,clientY:screen.y}))};
   const submitText=value=>{q('#text-input').value=value;q('#text-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
-  debug.open({format:'power-budget-flow',version:2,document:{title:'v1.1.9 节点标题测试',boardBinding:{projectId:'p',boardName:'测试板 B1'}},graph:{nodes:[],edges:[]}},null,'node titles');
+  debug.open({format:'power-budget-flow',version:2,document:{title:'v1.1.9 节点标题测试'},graph:{nodes:[],edges:[]}},null,'node titles');
   for(const [i,role] of roles.entries()){
    q(`[data-place="${role}"]`).click();canvasClick(200+i*210,150);
    const created=debug.graph().nodes.find(n=>n.role===role),[width,height,x,y]=sizes[role];
@@ -897,9 +897,40 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   q('#export-pdf-button').click();await wait(()=>pdfExports.length===1,'PDF export request');await wait(()=>q('#export-pdf-button').textContent==='PDF'&&!q('#export-pdf-button').disabled,'PDF export button restored');
   const pdfRequest=pdfExports[0];
   check(pdfRequest.flow?.edges?.some(edge=>edge.layer==='power')&&pdfRequest.flow?.edges?.some(edge=>edge.layer==='signal')&&!Object.prototype.hasOwnProperty.call(pdfRequest,'theme'),'PDF export payload carries both layers without a separate theme mode');
-  check(pdfRequest.boardName==='测试板 B1','PDF export payload carries current board name for schematic back buttons');
   check(q('#export-pdf-button').title.includes('日间外观')&&!q('#export-pdf-button').title.includes('100%')&&!q('#export-pdf-button').title.includes('35%'),'PDF export tooltip keeps day appearance without percentage legend');
   res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 15px first then 11px only when needed, x57 and status-lamp clearance',unchanged:'ground, free text, selection and status colors/geometry'};
+ }
+ {
+  // 连线吸附：指针落在地网络背景上时，若更接近容器内的普通节点，应优先吸附普通节点；远离节点时仍吸附地网络。
+  const snapGraph={format:'power-budget-flow',version:2,document:{title:'连线吸附测试'},graph:{nodes:[
+   {id:'snap-src',role:'positive',title:'输入源',x:80,y:120,width:105,height:30},
+   {id:'snap-gnd',role:'ground',title:'GND · 控制地',x:320,y:200,width:520,height:320},
+   {id:'snap-mcu',role:'process',title:'控制器 / MCU',x:440,y:300,width:135,height:60},
+  ],edges:[]}};
+  debug.open(snapGraph,null,'snap target');
+  const snapNode=id=>q(`#diagram .flow-node[data-node-id="${id}"]`);
+  const screenPoint=(x,y)=>{const p=q('#diagram').createSVGPoint();p.x=x;p.y=y;const s=p.matrixTransform(q('#diagram').getScreenCTM());return {clientX:s.x,clientY:s.y};};
+  const snapMove=(target,x,y)=>target.dispatchEvent(new w.PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerId:1,pointerType:'mouse',...screenPoint(x,y)}));
+  const snapClick=(target,x,y)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,...screenPoint(x,y)}));
+  const anchorPoint=()=>{const anchor=q('#connection-anchor-preview'),m=(anchor.getAttribute('transform')||'').match(/translate\(([-\d.]+) ([-\d.]+)\)/);return {x:m?+m[1]:NaN,y:m?+m[2]:NaN,visible:anchor.getAttribute('visibility')==='visible'};};
+  const rectDistance=(p,rect)=>Math.hypot(p.x<rect.x?rect.x-p.x:p.x>rect.x+rect.width?p.x-(rect.x+rect.width):0,p.y<rect.y?rect.y-p.y:p.y>rect.y+rect.height?p.y-(rect.y+rect.height):0);
+  q('[data-tool="connect"]').click();
+  snapClick(snapNode('snap-src'),132.5,135);
+  await wait(()=>q('.connection-preview'),'snap connection draft');
+  const snapGroundBox=snapNode('snap-gnd').querySelector('.network-box');
+  snapMove(snapGroundBox,428,330);await sleep(30);
+  const nearAnchor=anchorPoint();
+  check(nearAnchor.visible&&nearAnchor.x>=440&&nearAnchor.x<=446&&Math.abs(nearAnchor.y-330)<1&&rectDistance(nearAnchor,{x:440,y:300,width:135,height:60})<1,`near contained node should snap to MCU instead of ground, got ${JSON.stringify(nearAnchor)}`);
+  snapMove(snapGroundBox,335,480);await sleep(30);
+  const farAnchor=anchorPoint();
+  check(farAnchor.visible&&farAnchor.x<350&&farAnchor.y>=450,`ground should still win near its own border, got ${JSON.stringify(farAnchor)}`);
+  snapMove(snapGroundBox,428,330);await sleep(30);
+  snapClick(snapGroundBox,428,330);
+  await wait(()=>debug.graph().edges.some(edge=>edge.from==='snap-src'&&edge.to==='snap-mcu'),'snap connection to MCU');
+  const snapEdges=debug.graph().edges.filter(edge=>edge.from==='snap-src');
+  check(snapEdges.length===1&&snapEdges[0].to==='snap-mcu'&&snapEdges.every(edge=>edge.to!=='snap-gnd'),`contained node beats ground target on click: ${JSON.stringify(snapEdges)}`);
+  q('[data-tool="select"]').click();
+  res.snapPriority='contained node beats ground background; ground border still wins away from nodes';
  }
  q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  q('#ai-new-chat').click();await sleep(250);streamTest=true;send('滚动跟随测试');

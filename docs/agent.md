@@ -1,5 +1,11 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.15 项目名称返回链接与内部节点吸附优先
+
+PDF 原理图页不再绘制左上角板名按钮：`schematicProjectLinkRect(page)` 返回 `[page.getWidth() - 359.361, 53.64, page.getWidth() - 10.44, 96.84]`，覆盖右下角标题栏的项目名称单元格，经 `addBackToFlowLink` 添加指向流程图首页的 `GoTo` 注释；不同页宽（601.2 / 848.88 等）自动得到不同 x 范围。`PdfExportParams.boardName`、`ResolvedPage.boardName` 和 `drawSchematicBoardButton` 均已移除。
+
+`pbConnectionTargetNode(event, point)` 用于连线目标判定：当地网络容器命中指针时，遍历中心位于容器矩形内的普通节点，比较 `pbRectPointDistance` 与 `pbRectBorderDistance`，更接近内部节点则优先该节点，否则保留地网络；指针移、开始连线和点击完成均使用此函数，避免更接近内部节点时仍吸附地网络。
+
 ## 1.1.14 PDF 线型图例与信号虚线
 
 `drawLayerLegend` 在流程图 PDF 右上角绘制 `电源：` + 黑色实线示例、`信号：` + 黑色虚线示例，替代原百分比文字；`layerLabel` 与导出提示/日志中的百分比说明同时移除。`drawEdge` 对 `edge.layer === 'signal'` 使用 `borderDashArray: [8, 5]`、`LineCapStyle.Butt`，电源层保持无虚线、圆头实线；信号层透明度仍为 0.35，电源层为 1，箭头透明度同步。图例线段使用 24pt 实线/虚线示例、`COLORS.legendLine = #000000`，示例线 y = baselineY + size × 0.315，与文字视觉中线对齐；`LAYER_OPACITY` 和固定日间 `COLORS` 不变。
