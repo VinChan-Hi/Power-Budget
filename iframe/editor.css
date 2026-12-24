@@ -561,6 +561,15 @@ html[data-theme="dark"] #ai-mcp-status.is-error, html[data-theme="dark"] #ai-eda
 .ai-mcp-details[hidden] { display: none; }
 .ai-mcp-details code { display: block; padding: 6px 0; color: var(--panel-text); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
 .ai-mcp-details .form-field { margin-top: 10px; }
+.ai-mcp-guide { margin: 10px 0 4px; padding-top: 9px; border-top: 1px solid var(--border-soft); }
+.ai-mcp-guide-title { color: #455369; font-size: 11px; font-weight: 700; }
+html[data-theme="dark"] .ai-mcp-guide-title { color: #dbe7f4; }
+.ai-mcp-command-step { margin-top: 8px; }
+.ai-mcp-command-label { color: #68758a; font-size: 10px; line-height: 1.5; }
+html[data-theme="dark"] .ai-mcp-command-label { color: #aebbc9; }
+.ai-mcp-guide pre { margin: 4px 0 0; padding: 7px 8px; border: 1px solid var(--border-soft); border-radius: 5px; background: var(--soft-bg); overflow-x: auto; }
+.ai-mcp-guide pre code { display: block; padding: 0; color: var(--panel-text); font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 10.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ai-mcp-guide .pb-power-hint { margin-top: 8px; }
 .ai-capability-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ai-capability-heading strong { color: #455369; font-size: 11px; }
 .ai-capability-heading-spaced { margin-top: 12px; }

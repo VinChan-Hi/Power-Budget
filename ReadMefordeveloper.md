@@ -7,6 +7,10 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.1.11：CLI 配置页使用命令
+
+配置弹窗的「嘉立创 CLI · MCP HTTP」区块展示 PowerShell 分步命令：先用 `$token = [guid]::NewGuid().ToString("N")` 生成并输出令牌，再在同一窗口运行 `lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token $token --cors https://pro.lceda.cn`，随后把令牌填入「MCP Token」。移除 `<token>` / `<origin>` 占位单行命令，界面不写入或回显令牌；样式使用主题变量，适配浅色与暗色模式。
+
 ## 1.1.10：变换节点标题优先 15px
 
 变换节点（`convert-node`）的标题默认使用 15px。`pbApplyNodeTitle` 先按 15px 实测完整标题宽度，只有超出 `titleBox` 时才添加 `title-compact` 并使用 11px 重新测量；11px 仍放不下时才截断并保留最长前缀加 `...`。节点完整标题继续保存在 `data-title`、流程图数据与导出内容中；主题切换后按新字号重新计算显示。

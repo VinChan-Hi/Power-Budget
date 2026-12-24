@@ -281,7 +281,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.10</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.11</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -412,8 +412,19 @@
 							<div class="ai-capability-heading"><strong>嘉立创 CLI · MCP HTTP</strong><span class="ai-skill-badge">AI 工具仅限「完全权限」</span></div>
 							<label class="form-field"><span>MCP HTTP 地址（仅限本机，换地址需重新填写令牌）</span><input id="ai-mcp-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3030" /></label>
 							<label class="form-field"><span>MCP Token</span><input id="ai-mcp-token" type="password" autocomplete="off" spellcheck="false" placeholder="已保存，留空保持不变" /></label>
-							<div class="pb-power-hint">请在终端手动启动服务，插件不会启动 Shell。将 &lt;token&gt; 换成自设令牌，&lt;origin&gt; 换成允许访问的 EDA 来源，并在上方填写相同令牌。</div>
-							<code>lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token &lt;token&gt; --cors &lt;origin&gt;</code>
+							<div class="ai-mcp-guide" aria-label="CLI 使用命令">
+								<div class="ai-mcp-guide-title">使用命令 · PowerShell</div>
+								<div class="ai-mcp-command-step">
+									<div class="ai-mcp-command-label">1. 打开 PowerShell，生成令牌并回车（复制输出的令牌）</div>
+									<pre><code>$token = [guid]::NewGuid().ToString("N")
+$token</code></pre>
+								</div>
+								<div class="ai-mcp-command-step">
+									<div class="ai-mcp-command-label">2. 在同一个 PowerShell 窗口启动 MCP HTTP 服务</div>
+									<pre><code>lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token $token --cors https://pro.lceda.cn</code></pre>
+								</div>
+								<div class="pb-power-hint">把第 1 步输出的令牌粘贴到上方「MCP Token」，保存后点击「检测连接」。不要关闭运行服务的窗口；关闭后 CLI 即停止。</div>
+							</div>
 						</div>
 						<label class="ai-mcp-toggle-label"><input type="checkbox" id="ai-mcp-routing-lab" aria-describedby="ai-routing-lab-hint" /><span>启用官方原理图自动布线实验</span></label>
 						<div class="pb-power-hint" id="ai-routing-lab-hint">另建、保存并打开独立单页原理图 PB_ROUTE_TEST 或 PB_ROUTE_TEST_*，只放 2–16 个待测器件，不预先连线。官方布线经单独确认后会写入测试页；自研布线仅模拟，用于对比。</div>

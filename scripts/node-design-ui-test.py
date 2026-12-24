@@ -179,7 +179,9 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   q('#ai-reasoning-presets [data-reasoning-field="label"]').value='Maximum';q('#ai-reasoning-presets [data-reasoning-field="label"]').dispatchEvent(new w.Event('input',{bubbles:true}));
   q('#ai-reasoning-add').click();check(q('#ai-reasoning-presets').children.length===4,'add reasoning preset');
   q('#ai-reasoning-presets [data-reasoning-delete="high"]').click();check(q('#ai-reasoning-presets').children.length===3,'delete reasoning preset');
- check(q('#ai-mcp-details code').textContent==='lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token <token> --cors <origin>'&&q('#ai-mcp-hint').textContent.includes('未配置 Token'),'manual CLI instructions');
+  {const guide=q('#ai-mcp-details .ai-mcp-guide'),codes=guide?[...guide.querySelectorAll('pre code')]:[];
+   check(guide&&guide.textContent.includes('使用命令 · PowerShell')&&codes.length===2&&codes[0].textContent==='$token = [guid]::NewGuid().ToString("N")\n$token'&&codes[1].textContent==='lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token $token --cors https://pro.lceda.cn','manual CLI usage commands');
+   check(!q('#ai-mcp-details').textContent.includes('插件不会启动 Shell')&&!q('#ai-mcp-details').textContent.includes('<token>')&&!q('#ai-mcp-details').textContent.includes('<origin>')&&q('#ai-mcp-hint').textContent.includes('未配置 Token'),'obsolete placeholder CLI instructions removed');}
  check((await detect()).includes('原生')&&connectionChecks[0].mode==='prefer'&&connectionChecks[0].enabled,'native fallback');
  changeEngine('cli');check(status.hidden&&(await detect()).includes('缺少 Token')&&status.classList.contains('is-error'),'CLI blocked without token');
  token.value='test-only-secret';url.value='http://127.0.0.1:3031';const connected=await detect();
