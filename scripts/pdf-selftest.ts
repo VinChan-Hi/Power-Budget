@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PDFDocument } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { exportFlowchartPdf } from '../src/flow/pdf';
 
 const calls: any[] = [];
@@ -149,14 +149,59 @@ const savedBytes = new Uint8Array(await savedBlob.arrayBuffer());
 if (process.env.PDF_TEST_OUT)
 	fs.writeFileSync(process.env.PDF_TEST_OUT, savedBytes);
 const finalDoc = await PDFDocument.load(savedBytes);
-const annotCounts = finalDoc.getPages().slice(0, 2).map(page => page.node.Annots()?.size() ?? 0);
+const annotCounts = finalDoc.getPages().slice(0, 1).map(page => page.node.Annots()?.size() ?? 0);
+if (result.flowchartPages !== 1 || finalDoc.getPageCount() !== 7)
+	throw new Error(`流程图应合并为 1 页并接在原理图前，实际：${JSON.stringify({ flowchartPages: result.flowchartPages, pageCount: finalDoc.getPageCount() })}`);
 if (result.nodeLinks !== 4 || annotCounts.some(count => count !== 4))
 	throw new Error(`节点跳转链接数量不符合预期：${JSON.stringify({ nodeLinks: result.nodeLinks, annotCounts })}`);
+const flowPage = finalDoc.getPage(0);
+const flowContents = flowPage.node.Contents();
+const flowRefs = flowContents instanceof PDFArray ? flowContents.asArray() : [flowContents];
+let flowContent = '';
+for (const ref of flowRefs) {
+	const stream = finalDoc.context.lookup(ref);
+	if (stream instanceof PDFRawStream)
+		flowContent += Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
+}
+if (!flowContent)
+	throw new Error('无法读取流程图页面内容流');
+const extGState = flowPage.node.Resources()?.lookup(PDFName.of('ExtGState'), PDFDict);
+if (!extGState)
+	throw new Error('流程图页面缺少 ExtGState，无法验证图层透明度');
+const gsAt = (index: number) => {
+	const matches = [...flowContent.slice(0, index).matchAll(/\/(GS-[A-Za-z0-9]+) gs/g)];
+	const name = matches.at(-1)?.[1];
+	const state = name ? extGState.lookup(PDFName.of(name), PDFDict) : undefined;
+	if (!state)
+		throw new Error(`绘制位置 ${index} 前未找到透明度状态`);
+	return {
+		stroke: (state.lookup(PDFName.of('CA')) as any)?.asNumber?.(),
+		fill: (state.lookup(PDFName.of('ca')) as any)?.asNumber?.(),
+	};
+};
+const signalLineAlpha = gsAt(flowContent.indexOf('367.5 140 m'));
+const powerLineAlpha = gsAt(flowContent.indexOf('185 95 m'));
+if (signalLineAlpha.stroke !== 0.35 || powerLineAlpha.stroke !== 1)
+	throw new Error(`图层透明度不符合预期：${JSON.stringify({ signalLineAlpha, powerLineAlpha })}`);
+const alphaStates = extGState.entries().map(([, value]) => ({
+	stroke: (value.lookup(PDFName.of('CA')) as any)?.asNumber?.(),
+	fill: (value.lookup(PDFName.of('ca')) as any)?.asNumber?.(),
+}));
+if (!alphaStates.some(state => state.fill === 0.35) || !alphaStates.some(state => state.stroke === 0.35))
+	throw new Error('信号层 35% 透明度未同时作用于连线和箭头');
+const lightPaper = '1 0.9882352941176471 0.9647058823529412 rg';
+const darkPaper = '0.058823529411764705 0.09411764705882353 0.1450980392156863 rg';
+const darkNode = '0.18823529411764706 0.23137254901960785 0.2823529411764706 rg';
+if (!flowContent.includes(lightPaper) || flowContent.includes(darkPaper) || flowContent.includes(darkNode))
+	throw new Error('PDF 流程图未固定使用日间配色');
+if (!flowContent.includes('367.5 140 m') || !flowContent.includes('185 95 m'))
+	throw new Error('同一张流程图页面应同时绘制信号层与电源层连线');
 const output = {
 	result,
 	savedFileName,
 	pageCount: finalDoc.getPageCount(),
 	annotCounts,
+	flowLayers: { signalOpacity: signalLineAlpha.stroke, powerOpacity: powerLineAlpha.stroke, theme: 'light' },
 	openCalls: calls.filter(call => call[0] === 'open').map(call => call[1]),
 	exportCalls: calls.filter(call => call[0] === 'export').length,
 	pdfHeader: new TextDecoder().decode(savedBytes.slice(0, 5)),

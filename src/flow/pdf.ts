@@ -1,8 +1,10 @@
 /**
  * 电源预算 / PDF 导出
  *
- * 流程图由 iframe 提供结构化的节点/连线数据，宿主主线程用 pdf-lib 矢量绘制，
- * 并按电源层、信号层各生成一页；文字用 fontkit 取系统字体字形并绘制为矢量轮廓，
+ * 流程图由 iframe 提供结构化的节点/连线数据，宿主主线程用 pdf-lib 矢量绘制；
+ * 固定使用日间配色，不随编辑器浅色/暗色主题变化。电源层与信号层合并到同一页：
+ * 电源层 100% 显示，信号层以 35% 不透明度叠加在电源层下方。
+ * 文字用 fontkit 取系统字体字形并绘制为矢量轮廓，
  * 避免 pdf-lib 对 CID-keyed CFF 字体的编码问题。
  * 节点绑定过的原理图图页通过 EDA 的 sch_ManufactureData.getExportDocumentFile
  * 逐页导出为原生 PDF 后合并。
@@ -143,6 +145,7 @@ function hexColor(hex: string) {
 	return rgb(((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255);
 }
 
+/** PDF 流程图固定日间色板，不读取编辑器的浅色/暗色主题。 */
 const COLORS = {
 	paper: hexColor('#fffcf6'),
 	paperOuter: hexColor('#f7f3e8'),
@@ -165,6 +168,12 @@ const COLORS = {
 	headerRule: hexColor('#e4dccd'),
 	layerTag: hexColor('#9a7430'),
 };
+
+/** 导出图层叠加设置：电源层 100% 显示，信号层 35% 显示。 */
+const LAYER_OPACITY = {
+	power: 1,
+	signal: 0.35,
+} as const;
 
 const ROLE_LAYOUT: Record<string, { width: number; height: number; titleX: number; titleY: number }> = {
 	positive: { width: 105, height: 30, titleX: 64, titleY: 20 },
@@ -545,7 +554,7 @@ function drawFlowNode(context: PageContext, node: FlowVectorNode): void {
 		drawPortIcon(context, node);
 }
 
-function drawEdge(context: PageContext, edge: FlowVectorEdge): void {
+function drawEdge(context: PageContext, edge: FlowVectorEdge, opacity = 1): void {
 	const points = Array.isArray(edge.points) ? edge.points.filter(point => Number.isFinite(point?.x) && Number.isFinite(point?.y)) : [];
 	if (points.length < 2)
 		return;
@@ -556,6 +565,7 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge): void {
 		scale: context.scale,
 		borderColor: COLORS.wire,
 		borderWidth: 2.2,
+		borderOpacity: opacity,
 		borderLineCap: LineCapStyle.Round,
 	});
 	const drawArrow = (tip: { x: number; y: number }, from: { x: number; y: number }): void => {
@@ -579,6 +589,7 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge): void {
 			y: context.originTop,
 			scale: context.scale,
 			color: COLORS.arrow,
+			opacity,
 		});
 	};
 	drawArrow(points[points.length - 1], points[points.length - 2]);
@@ -586,7 +597,7 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge): void {
 		drawArrow(points[0], points[1]);
 }
 
-function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power' | 'signal', fonts: FlowFonts): FlowPageLayout {
+function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, fonts: FlowFonts): FlowPageLayout {
 	const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
 	const contentWidth = PAGE_WIDTH - MARGIN_X * 2;
 	const contentHeight = CONTENT_TOP - CONTENT_BOTTOM;
@@ -604,7 +615,7 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 
 	const title = fitText(flow.title || '流程图', contentWidth * 0.6, 12, fonts, 'bold');
 	drawOutlineAt(page, fonts, title, MARGIN_X, HEADER_BASELINE, 12, 'bold', COLORS.title);
-	const layerLabel = layer === 'power' ? '电源层' : '信号层';
+	const layerLabel = '电源层 100% · 信号层 35%';
 	drawOutlineAt(page, fonts, layerLabel, PAGE_WIDTH - MARGIN_X, HEADER_BASELINE, 11, 'bold', COLORS.layerTag, 'end');
 	page.drawLine({
 		start: { x: MARGIN_X, y: PAGE_HEIGHT - 30 },
@@ -636,9 +647,13 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, layer: 'power
 
 	const nodes = Array.isArray(flow.nodes) ? flow.nodes : [];
 	const edges = Array.isArray(flow.edges) ? flow.edges : [];
-	for (const edge of edges) {
-		if ((edge.layer || 'power') === layer)
-			drawEdge(context, edge);
+	// 先画 35% 的信号层，再画 100% 的电源层，避免半透明信号线盖住电源线。
+	for (const layer of ['signal', 'power'] as const) {
+		for (const edge of edges) {
+			const edgeLayer = edge.layer === 'signal' ? 'signal' : 'power';
+			if (edgeLayer === layer)
+				drawEdge(context, edge, LAYER_OPACITY[layer]);
+		}
 	}
 	for (const node of nodes) {
 		if (node?.role === 'ground')
@@ -929,10 +944,8 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 	const pdf = await PDFDocument.create();
 	const fonts = await loadFlowFonts();
 	const flowLayouts: FlowPageLayout[] = [];
-	if (flow) {
-		flowLayouts.push(drawFlowchartPage(pdf, flow, 'power', fonts));
-		flowLayouts.push(drawFlowchartPage(pdf, flow, 'signal', fonts));
-	}
+	if (flow)
+		flowLayouts.push(drawFlowchartPage(pdf, flow, fonts));
 
 	let previousDocumentUuid: string | undefined;
 	try {
@@ -1020,7 +1033,7 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 			ok: false,
 			error: String((error as Error).message || error),
 			fileName,
-			flowchartPages: flow ? 2 : 0,
+			flowchartPages: flow ? 1 : 0,
 			schematicPages,
 			totalBoundPages: resolved.length,
 			nodeLinks,
@@ -1032,7 +1045,7 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 	return {
 		ok: true,
 		fileName,
-		flowchartPages: flow ? 2 : 0,
+		flowchartPages: flow ? 1 : 0,
 		schematicPages,
 		totalBoundPages: resolved.length,
 		nodeLinks,

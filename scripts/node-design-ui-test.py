@@ -99,7 +99,7 @@ const dsHost=p=>{dsCalls.push(clone(p));
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
  const clone=x=>JSON.parse(JSON.stringify(x));
-  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[];
+  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[];
   let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
   let reasoningPresets=[{id:'max',label:'Max',value:'max'},{id:'high',label:'High',value:'high'},{id:'medium',label:'Medium',value:'medium'}],selectedReasoningPresetId='max';
   let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
@@ -133,6 +133,7 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
   if(locateTest){locateCalls++;check(p.scope.boardName==='A'&&p.scope.projectId==='p','owner scope');if(locateFail)return {opened:false,reason:'定位测试失败'};edaDoc={projectId:'p',documentUuid:'pg',documentType:1};}
   return {opened:true,context:clone(page),target:clone(page)};}
  case 'save':snapshots.push(clone(p.graph));return true;
+  case 'exportPdf':pdfExports.push(clone(p));return {ok:true,fileName:p.fileName,flowchartPages:p.flow?1:0,schematicPages:0,totalBoundPages:0,nodeLinks:0,skipped:[],warnings:[]};
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
  case 'validateNodeCircuitPlan':{planChecks.push(clone(p));if(!p.allowIncomplete&&planValidationError)throw new Error(planValidationError);return true;}
@@ -180,7 +181,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   q('#ai-reasoning-add').click();check(q('#ai-reasoning-presets').children.length===4,'add reasoning preset');
   q('#ai-reasoning-presets [data-reasoning-delete="high"]').click();check(q('#ai-reasoning-presets').children.length===3,'delete reasoning preset');
   {const guide=q('#ai-mcp-details .ai-mcp-guide'),codes=guide?[...guide.querySelectorAll('pre code')]:[];
-   check(guide&&guide.textContent.includes('使用命令 · PowerShell')&&codes.length===2&&codes[0].textContent==='$token = [guid]::NewGuid().ToString("N")\n$token'&&codes[1].textContent==='lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token $token --cors https://pro.lceda.cn','manual CLI usage commands');
+   check(guide&&guide.textContent.includes('使用命令 · PowerShell')&&codes.length===2&&codes[0].textContent==='powershell\n$token = [guid]::NewGuid().ToString("N")\n$token'&&codes[1].textContent==='lceda-pro --mcp http --host 127.0.0.1 --port 3030 --token $token --cors https://pro.lceda.cn','manual CLI usage commands');
    check(!q('#ai-mcp-details').textContent.includes('插件不会启动 Shell')&&!q('#ai-mcp-details').textContent.includes('<token>')&&!q('#ai-mcp-details').textContent.includes('<origin>')&&q('#ai-mcp-hint').textContent.includes('未配置 Token'),'obsolete placeholder CLI instructions removed');}
  check((await detect()).includes('原生')&&connectionChecks[0].mode==='prefer'&&connectionChecks[0].enabled,'native fallback');
  changeEngine('cli');check(status.hidden&&(await detect()).includes('缺少 Token')&&status.classList.contains('is-error'),'CLI blocked without token');
@@ -890,6 +891,12 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const titleChatCount=chats.length;replies.push(['flow',{format:'power-budget-flow-proposal',version:1,title:'只读名称核对',graph:clone(exportedTitles.graph)}]);send('仅预览：核对全部节点的完整名称，不要修改电源树');
   await wait(()=>chats.length===titleChatCount+1&&!q('.ai-pending')&&!q('.send-button').disabled,'full-title AI context');
   check([...expected].every(([id,{title}])=>chats.at(-1).context.nodes.some(n=>n.id===id&&n.title===title)),'AI context retains every full node name, not shortened canvas labels');
+  const pdfGraph=debug.graph();pdfGraph.edges.push({id:'appearance-pdf-power',from:'appearance-positive-0',to:'appearance-convert-0',layer:'power'});debug.apply(pdfGraph);
+  check(doc.documentElement.dataset.theme==='dark','PDF export test starts from dark editor theme');
+  q('#export-pdf-button').click();await wait(()=>pdfExports.length===1,'PDF export request');await wait(()=>q('#export-pdf-button').textContent==='PDF'&&!q('#export-pdf-button').disabled,'PDF export button restored');
+  const pdfRequest=pdfExports[0];
+  check(pdfRequest.flow?.edges?.some(edge=>edge.layer==='power')&&pdfRequest.flow?.edges?.some(edge=>edge.layer==='signal')&&!Object.prototype.hasOwnProperty.call(pdfRequest,'theme'),'PDF export payload carries both layers without a separate theme mode');
+  check(q('#export-pdf-button').title.includes('日间外观')&&q('#export-pdf-button').title.includes('100%')&&q('#export-pdf-button').title.includes('35%'),'PDF export advertises day appearance and 100%/35% layer opacity');
   res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 15px first then 11px only when needed, x57 and status-lamp clearance',unchanged:'ground, free text, selection and status colors/geometry'};
  }
  q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));

@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.12 PDF 单页图层叠加与日间外观
+
+`exportFlowchartPdf` 只为流程图生成 1 页（`flowchartPages` 为 1）：`LAYER_OPACITY.power = 1`、`LAYER_OPACITY.signal = 0.35`，`drawEdge` 将透明度同时应用到连线描边与箭头；绘制顺序先信号层、后电源层。节点、地网络、状态灯不受图层透明度影响。`COLORS` 固定为日间浅色色板，不读取 `html[data-theme]` 或编辑器主题，因此暗色模式导出仍为日间外观；页面右上角标注「电源层 100% · 信号层 35%」。节点跳转链接仍覆盖全部已绑定节点。
+
 ## 1.1.10 变换节点标题字号自适应
 
 变换节点标题默认 15px（`.node-title`），`pbApplyNodeTitle` 在 `titleBox` 内按实测宽度尝试完整显示；若 15px 下完整标题放不下，添加 `title-compact`（11px）再测一次，仍放不下才按最长可容纳前缀加 `...` 截断。完整标题始终保留在 `data-title`、流程图数据、检查器及导出中；切换浅色/暗色主题后按新字号重新测量，短标题保持 15px。
