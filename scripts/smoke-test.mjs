@@ -925,8 +925,11 @@ if (!ignoreRules.split(/\r?\n/).includes('/font/'))
 	failures.push('font/ 目录未从扩展包排除');
 if (!pdfSource.includes('sys_ClientUrl') || !pdfSource.includes('getDocumentsPath') || pdfSource.includes('getExtensionFile'))
 	failures.push('PDF 字体加载未切换为系统字体');
-if (!pdfSource.includes('signal: 0.35') || !pdfSource.includes('电源层 100% · 信号层 35%') || !pdfSource.includes('flowchartPages: flow ? 1 : 0'))
-	failures.push('PDF 流程图未按单页叠加日间外观导出（电源层 100% / 信号层 35%）');
+if (!pdfSource.includes('signal: 0.35') || !pdfSource.includes('power: 1') || !pdfSource.includes('borderDashArray: dashed ? [8, 5] : undefined') || !pdfSource.includes('drawLayerLegend(') || !pdfSource.includes("label: '电源：'") || !pdfSource.includes("label: '信号：'") || !pdfSource.includes('flowchartPages: flow ? 1 : 0'))
+	failures.push('PDF 流程图未按单页叠加日间外观导出（电源层实线 / 信号层虚线淡显）');
+if (pdfSource.includes('电源层 100% · 信号层 35%') || pdfSource.includes('const layerLabel')
+	|| iframeHtml.includes('电源层 100%') || iframeEditor.includes('信号层 35%'))
+	failures.push('PDF 图例仍显示不应出现的图层百分比文字');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

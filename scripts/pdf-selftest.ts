@@ -179,10 +179,15 @@ const gsAt = (index: number) => {
 		fill: (state.lookup(PDFName.of('ca')) as any)?.asNumber?.(),
 	};
 };
-const signalLineAlpha = gsAt(flowContent.indexOf('367.5 140 m'));
-const powerLineAlpha = gsAt(flowContent.indexOf('185 95 m'));
-if (signalLineAlpha.stroke !== 0.35 || powerLineAlpha.stroke !== 1)
-	throw new Error(`图层透明度不符合预期：${JSON.stringify({ signalLineAlpha, powerLineAlpha })}`);
+const dashAt = (index: number) => [...flowContent.slice(0, index).matchAll(/\[([^\]]*)\] [\d.]+ d/g)].at(-1)?.[1] ?? '';
+const signalLineIndex = flowContent.indexOf('367.5 140 m');
+const powerLineIndex = flowContent.indexOf('185 95 m');
+const signalLine = { ...gsAt(signalLineIndex), dash: dashAt(signalLineIndex) };
+const powerLine = { ...gsAt(powerLineIndex), dash: dashAt(powerLineIndex) };
+if (signalLine.stroke !== 0.35 || powerLine.stroke !== 1)
+	throw new Error(`图层透明度不符合预期：${JSON.stringify({ signalLine, powerLine })}`);
+if (signalLine.dash !== '8 5' || powerLine.dash !== '')
+	throw new Error(`图层线型不符合预期：${JSON.stringify({ signalLine, powerLine })}`);
 const alphaStates = extGState.entries().map(([, value]) => ({
 	stroke: (value.lookup(PDFName.of('CA')) as any)?.asNumber?.(),
 	fill: (value.lookup(PDFName.of('ca')) as any)?.asNumber?.(),
@@ -196,12 +201,18 @@ if (!flowContent.includes(lightPaper) || flowContent.includes(darkPaper) || flow
 	throw new Error('PDF 流程图未固定使用日间配色');
 if (!flowContent.includes('367.5 140 m') || !flowContent.includes('185 95 m'))
 	throw new Error('同一张流程图页面应同时绘制信号层与电源层连线');
+const legendSamples = [...flowContent.matchAll(/(\[[^\]]*\] [\d.]+ d)\n([\d.]+) 569\.28 m\n(?:[\d.]+ 569\.28 m\n)?([\d.]+) 569\.28 l\nS/g)]
+	.map(match => ({ dash: match[1], length: Number(match[3]) - Number(match[2]) }));
+const solidLegend = legendSamples.some(sample => sample.dash === '[] 0 d' && Math.abs(sample.length - 24) < 0.01);
+const dashedLegend = legendSamples.some(sample => sample.dash === '[4.5 3.5] 0 d' && Math.abs(sample.length - 24) < 0.01);
+if (!solidLegend || !dashedLegend)
+	throw new Error(`PDF 右上方缺少实线/虚线图例：${JSON.stringify(legendSamples)}`);
 const output = {
 	result,
 	savedFileName,
 	pageCount: finalDoc.getPageCount(),
 	annotCounts,
-	flowLayers: { signalOpacity: signalLineAlpha.stroke, powerOpacity: powerLineAlpha.stroke, theme: 'light' },
+	flowLayers: { signalOpacity: signalLine.stroke, powerOpacity: powerLine.stroke, signalDash: signalLine.dash, powerDash: powerLine.dash, theme: 'light' },
 	openCalls: calls.filter(call => call[0] === 'open').map(call => call[1]),
 	exportCalls: calls.filter(call => call[0] === 'export').length,
 	pdfHeader: new TextDecoder().decode(savedBytes.slice(0, 5)),

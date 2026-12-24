@@ -558,6 +558,7 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge, opacity = 1): void
 	const points = Array.isArray(edge.points) ? edge.points.filter(point => Number.isFinite(point?.x) && Number.isFinite(point?.y)) : [];
 	if (points.length < 2)
 		return;
+	const dashed = edge.layer === 'signal';
 	const path = points.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
 	context.page.drawSvgPath(path, {
 		x: context.originX,
@@ -566,7 +567,8 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge, opacity = 1): void
 		borderColor: COLORS.wire,
 		borderWidth: 2.2,
 		borderOpacity: opacity,
-		borderLineCap: LineCapStyle.Round,
+		borderLineCap: dashed ? LineCapStyle.Butt : LineCapStyle.Round,
+		borderDashArray: dashed ? [8, 5] : undefined,
 	});
 	const drawArrow = (tip: { x: number; y: number }, from: { x: number; y: number }): void => {
 		const dx = tip.x - from.x;
@@ -597,6 +599,35 @@ function drawEdge(context: PageContext, edge: FlowVectorEdge, opacity = 1): void
 		drawArrow(points[0], points[1]);
 }
 
+function drawLayerLegend(page: PDFPage, fonts: FlowFonts, rightX: number, baselineY: number): void {
+	const size = 11;
+	const sampleWidth = 24;
+	const labelGap = 4;
+	const entryGap = 12;
+	const entries = [
+		{ label: '电源：', dashed: false },
+		{ label: '信号：', dashed: true },
+	];
+	const widths = entries.map(entry => outlineText(fonts, 'bold', entry.label, size).width + labelGap + sampleWidth);
+	const totalWidth = widths.reduce((sum, width) => sum + width, 0) + entryGap * (entries.length - 1);
+	let x = rightX - totalWidth;
+	const y = baselineY - 4;
+	entries.forEach((entry, index) => {
+		if (index)
+			x += entryGap;
+		x += drawOutlineAt(page, fonts, entry.label, x, baselineY, size, 'bold', COLORS.layerTag);
+		x += labelGap;
+		page.drawLine({
+			start: { x, y },
+			end: { x: x + sampleWidth, y },
+			thickness: 1.7,
+			color: COLORS.layerTag,
+			dashArray: entry.dashed ? [4.5, 3.5] : undefined,
+		});
+		x += sampleWidth;
+	});
+}
+
 function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, fonts: FlowFonts): FlowPageLayout {
 	const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
 	const contentWidth = PAGE_WIDTH - MARGIN_X * 2;
@@ -615,8 +646,7 @@ function drawFlowchartPage(pdf: PDFDocument, flow: FlowVectorData, fonts: FlowFo
 
 	const title = fitText(flow.title || '流程图', contentWidth * 0.6, 12, fonts, 'bold');
 	drawOutlineAt(page, fonts, title, MARGIN_X, HEADER_BASELINE, 12, 'bold', COLORS.title);
-	const layerLabel = '电源层 100% · 信号层 35%';
-	drawOutlineAt(page, fonts, layerLabel, PAGE_WIDTH - MARGIN_X, HEADER_BASELINE, 11, 'bold', COLORS.layerTag, 'end');
+	drawLayerLegend(page, fonts, PAGE_WIDTH - MARGIN_X, HEADER_BASELINE);
 	page.drawLine({
 		start: { x: MARGIN_X, y: PAGE_HEIGHT - 30 },
 		end: { x: PAGE_WIDTH - MARGIN_X, y: PAGE_HEIGHT - 30 },

@@ -897,7 +897,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   q('#export-pdf-button').click();await wait(()=>pdfExports.length===1,'PDF export request');await wait(()=>q('#export-pdf-button').textContent==='PDF'&&!q('#export-pdf-button').disabled,'PDF export button restored');
   const pdfRequest=pdfExports[0];
   check(pdfRequest.flow?.edges?.some(edge=>edge.layer==='power')&&pdfRequest.flow?.edges?.some(edge=>edge.layer==='signal')&&!Object.prototype.hasOwnProperty.call(pdfRequest,'theme'),'PDF export payload carries both layers without a separate theme mode');
-  check(q('#export-pdf-button').title.includes('日间外观')&&q('#export-pdf-button').title.includes('100%')&&q('#export-pdf-button').title.includes('35%'),'PDF export advertises day appearance and 100%/35% layer opacity');
+  check(q('#export-pdf-button').title.includes('日间外观')&&!q('#export-pdf-button').title.includes('100%')&&!q('#export-pdf-button').title.includes('35%'),'PDF export tooltip keeps day appearance without percentage legend');
   res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 15px first then 11px only when needed, x57 and status-lamp clearance',unchanged:'ground, free text, selection and status colors/geometry'};
  }
  q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));

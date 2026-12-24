@@ -14686,7 +14686,7 @@
 		}
 		try {
 			const pages = pbCollectBoundSchematicPages();
-			pbLog(`正在生成矢量 PDF（固定日间外观）：流程图（电源层 100% / 信号层 35%）+ ${pages.length} 张已绑定原理图页面…`);
+			pbLog(`正在生成矢量 PDF（固定日间外观）：流程图 + ${pages.length} 张已绑定原理图页面…`);
 			const flow = pbCollectFlowVectorData();
 			const result = await pbRequest('exportPdf', {
 				fileName: `${activeDocument.title || '流程图'}.pdf`,
