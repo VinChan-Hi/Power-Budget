@@ -69,8 +69,6 @@ export interface PdfExportParams {
 	fileName?: string;
 	flow?: FlowVectorData;
 	pages?: BoundPageRef[];
-	/** 当前流程图联动板子的名称，用于原理图页左上角的返回按钮 */
-	boardName?: string;
 }
 
 interface ResolvedPage {
@@ -78,7 +76,6 @@ interface ResolvedPage {
 	pageName: string;
 	schematicUuid: string;
 	schematicName: string;
-	boardName: string;
 }
 
 interface FlowFonts {
@@ -170,9 +167,6 @@ const COLORS = {
 	caption: hexColor('#858585'),
 	headerRule: hexColor('#e4dccd'),
 	layerTag: hexColor('#9a7430'),
-	boardButtonFill: hexColor('#ffffff'),
-	boardButtonBorder: hexColor('#c8963f'),
-	boardButtonText: hexColor('#7a5a22'),
 	legendLine: hexColor('#000000'),
 };
 
@@ -828,36 +822,14 @@ function addBackToFlowLink(pdf: PDFDocument, sourcePage: PDFPage, rect: [number,
 	sourcePage.node.addAnnot(ref);
 }
 
-const SCHEMATIC_BOARD_BUTTON = {
-	marginX: 0,
-	marginTop: 0,
-	height: 24,
-	paddingX: 10,
-	fontSize: 11,
-	maxLabelWidth: 300,
-} as const;
-
-/** 原理图页左上角的可点击板名按钮：点击回到 PDF 首页（流程图页）。 */
-function drawSchematicBoardButton(pdf: PDFDocument, page: PDFPage, homePage: PDFPage, boardName: string, fonts: FlowFonts): void {
-	const rawName = String(boardName || '').trim().replace(/\s+/g, ' ') || '返回流程图';
-	const { marginX, marginTop, height, paddingX, fontSize, maxLabelWidth } = SCHEMATIC_BOARD_BUTTON;
-	const fitted = fitText(rawName, maxLabelWidth, fontSize, fonts, 'bold');
-	const label = `[ ${fitted} ]`;
-	const textWidth = outlineText(fonts, 'bold', label, fontSize).width;
-	const width = Math.max(66, Math.ceil(textWidth) + paddingX * 2);
-	const topY = page.getHeight() - marginTop;
-	const bottomY = topY - height;
-	page.drawRectangle({
-		x: marginX,
-		y: bottomY,
-		width,
-		height,
-		color: COLORS.boardButtonFill,
-		borderColor: COLORS.boardButtonBorder,
-		borderWidth: 1,
-	});
-	drawOutlineAt(page, fonts, label, marginX + (width - textWidth) / 2, bottomY + height / 2 - fontSize * 0.315, fontSize, 'bold', COLORS.boardButtonText);
-	addBackToFlowLink(pdf, page, [marginX, bottomY, marginX + width, topY], homePage);
+/**
+ * 原理图标题栏里项目名称（Power-Budget-Management）所在的单元格。
+ * 嘉立创 EDA 的标题栏以页面右下角为锚点、按图幅缩放：不同图幅的 x 位置不同，
+ * y 与距右边/下边的偏移保持一致。返回链接覆盖整个项目名称单元格，点击回到流程图首页。
+ */
+function schematicProjectLinkRect(page: PDFPage): [number, number, number, number] {
+	const right = page.getWidth() - 10.44;
+	return [right - 348.921, 53.64, right, 96.84];
 }
 
 /** 把单个绑定引用解析成当前工程内的图页 */
@@ -871,7 +843,6 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 					pageName: page.name,
 					schematicUuid: entry.uuid,
 					schematicName: entry.name,
-					boardName: entry.boardName || '',
 				};
 			}
 		}
@@ -890,7 +861,6 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 				pageName: page.name,
 				schematicUuid: entry.uuid,
 				schematicName: entry.name,
-				boardName: entry.boardName || '',
 			};
 		}
 		return undefined;
@@ -909,7 +879,6 @@ function resolveBoundPage(entries: ProjectSchematicEntry[], ref: BoundPageRef): 
 				pageName: page.name,
 				schematicUuid: entry.uuid,
 				schematicName: entry.name,
-				boardName: entry.boardName || '',
 			};
 		}
 	}
@@ -1038,7 +1007,6 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 	if (flow)
 		flowLayouts.push(drawFlowchartPage(pdf, flow, fonts));
 	const homePage = flowLayouts[0]?.page;
-	const activeBoardName = String(params.boardName || '').trim();
 
 	let previousDocumentUuid: string | undefined;
 	try {
@@ -1061,7 +1029,7 @@ export async function exportFlowchartPdf(params: PdfExportParams): Promise<{
 				schematicPages += 1;
 				if (homePage) {
 					for (const item of copied)
-						drawSchematicBoardButton(pdf, item, homePage, activeBoardName || page.boardName || page.schematicName, fonts);
+						addBackToFlowLink(pdf, item, schematicProjectLinkRect(item), homePage);
 				}
 				const targetPage = copied[0];
 				if (targetPage) {

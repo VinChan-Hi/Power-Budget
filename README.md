@@ -6,7 +6,7 @@
 
 让电源树标准化、让评审可视化、让Agent的生成模块化。
 
-`v1.1.14` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.1.15` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -62,7 +62,7 @@
 
 [📄 打开 / 下载 PDF](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf) · 7 页 · 支持点击跳转
 
-当前示例已更新为 1.1.14 导出：第 1 页为合并流程图（固定日间外观：电源层实线、信号层 35% 虚线淡显，地网络容器为实线描边，右上角黑色实线 / 虚线图例），后 6 页为已绑定原理图；每页原理图最左上角有纯白底直角的 `[ 当前板名 ]` 按钮，点击返回流程图首页。
+当前示例已更新为 1.1.15 导出：第 1 页为合并流程图（固定日间外观：电源层实线、信号层 35% 虚线淡显，地网络容器为实线描边，右上角黑色实线 / 虚线图例），后 6 页为已绑定原理图；点击每页标题栏的 `Power-Budget-Management` 项目名称区域即可返回流程图首页，链接位置会按当前图幅自动适配。
 
 [![小车电源树（示例）PDF 预览](images/pdf-sample-preview.jpg)](https://github.com/VinChan-Hi/Power-Budget/blob/main/sample/小车电源树（示例）.pdf)
 
@@ -397,4 +397,4 @@ powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.14
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.1.15

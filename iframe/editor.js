@@ -1192,6 +1192,52 @@
 		return { x, y, localX: local.x, localY: local.y, edgeAxis: null, outward: 0 };
 	}
 
+	function pbRectPointDistance(rect, point) {
+		const dx = point.x < rect.x ? rect.x - point.x : point.x > rect.x + rect.width ? point.x - rect.x - rect.width : 0;
+		const dy = point.y < rect.y ? rect.y - point.y : point.y > rect.y + rect.height ? point.y - rect.y - rect.height : 0;
+		return Math.hypot(dx, dy);
+	}
+
+	function pbRectBorderDistance(rect, point) {
+		const insideX = point.x >= rect.x && point.x <= rect.x + rect.width;
+		const insideY = point.y >= rect.y && point.y <= rect.y + rect.height;
+		if (insideX && insideY)
+			return Math.min(point.x - rect.x, rect.x + rect.width - point.x, point.y - rect.y, rect.y + rect.height - point.y);
+		return pbRectPointDistance(rect, point);
+	}
+
+	/**
+	 * 连线目标节点：当指针落在地网络容器上时，如果它离容器内的普通节点更近，
+	 * 优先吸附到该内部节点，而不是地网络容器边缘。
+	 */
+	function pbConnectionTargetNode(event, point) {
+		const targetNode = event?.target?.closest?.('.flow-node') || null;
+		if (!targetNode || targetNode.dataset.node !== 'ground' || !point)
+			return targetNode;
+		const groundRect = pbNodeRect(targetNode);
+		if (!groundRect)
+			return targetNode;
+		let bestNode = null;
+		let bestDistance = Infinity;
+		for (const candidate of diagram.querySelectorAll('.flow-node:not(.ground-node):not(.placement-preview)')) {
+			const rect = pbNodeRect(candidate);
+			if (!rect)
+				continue;
+			const cx = rect.x + rect.width / 2;
+			const cy = rect.y + rect.height / 2;
+			if (cx < groundRect.x || cx > groundRect.x + groundRect.width || cy < groundRect.y || cy > groundRect.y + groundRect.height)
+				continue;
+			const distance = pbRectPointDistance(rect, point);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				bestNode = candidate;
+			}
+		}
+		if (!bestNode)
+			return targetNode;
+		return bestDistance < pbRectBorderDistance(groundRect, point) ? bestNode : targetNode;
+	}
+
 	function isConnectionAllowed(start, end) {
 		if (start === end) {
 			notify('请选择另一个节点作为连线终点');
@@ -2849,6 +2895,17 @@
 		let wire = event.target.closest('.wire:not(.connection-preview)');
 		if (placementType)
 			return;
+		if (activeTool === 'connect') {
+			const point = toSvgPoint(event);
+			const targetNode = pbConnectionTargetNode(event, point);
+			if (!targetNode)
+				return;
+			if (!connectionDraft)
+				startConnection(targetNode, point);
+			else
+				finishConnection(targetNode, point);
+			return;
+		}
 		if (activeTool === 'select' && !node) {
 			if (!wire)
 				wire = pbFindNearbyWire(event);
@@ -2862,16 +2919,7 @@
 		}
 		if (!node)
 			return;
-		if (activeTool === 'connect') {
-			const point = toSvgPoint(event);
-			if (!connectionDraft) {
-				startConnection(node, point);
-			}
-			else {
-				finishConnection(node, point);
-			}
-		}
-		else if (activeTool === 'select') {
+		if (activeTool === 'select') {
 			if (event.shiftKey) {
 				pbToggleNodeSelection(node);
 				return;
@@ -3065,7 +3113,7 @@
 		if (placementPreview)
 			updatePlacementPreview(point);
 		if (connectionDraft) {
-			const targetNode = event.target.closest('.flow-node');
+			const targetNode = pbConnectionTargetNode(event, point);
 			const endpoint = targetNode
 				? pointOnNodeEdge(targetNode, point)
 				: { x: snap(point.x, 7.5), y: snap(point.y, 7.5) };
@@ -3076,7 +3124,7 @@
 			updateConnectionPreview(endpoint);
 		}
 		else if (activeTool === 'connect') {
-			const targetNode = event.target.closest('.flow-node');
+			const targetNode = pbConnectionTargetNode(event, point);
 			if (targetNode)
 				showConnectionAnchor(pointOnNodeEdge(targetNode, point));
 			else
@@ -14692,7 +14740,6 @@
 				fileName: `${activeDocument.title || '流程图'}.pdf`,
 				flow,
 				pages,
-				boardName: activeDocument.boardBinding?.boardName || '',
 			}, 180000);
 			if (!result?.ok) {
 				const message = result?.error || '导出失败';
