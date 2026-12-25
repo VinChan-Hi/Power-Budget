@@ -670,13 +670,15 @@ const reasoningIndex = aiComposeHtml.indexOf('id="ai-reasoning-preset-select"');
 const designScopeIndex = aiComposeHtml.indexOf('id="ai-design-scope"');
 const dashboardIndex = aiComposeHtml.indexOf('id="ai-dashboard"');
 const dashboardHtml = aiComposeHtml.slice(dashboardIndex, aiComposeHtml.indexOf('</details>', dashboardIndex));
-if (reasoningIndex < 0 || designScopeIndex <= reasoningIndex || dashboardIndex <= designScopeIndex
+if (reasoningIndex < 0 || designScopeIndex < 0 || reasoningIndex <= designScopeIndex || dashboardIndex <= reasoningIndex
 	|| iframeHtml.includes('ai-design-bar') || iframeHtml.includes('id="ai-design-range-mode"')
 	|| iframeHtml.includes('仅所选节点') || iframeHtml.includes('>整棵电源树<')
 	|| !dashboardHtml.includes('ai-dashboard-divider') || !dashboardHtml.includes('id="ai-design-range-group"')
 	|| !dashboardHtml.includes('data-ai-design-range="auto"') || !dashboardHtml.includes('data-ai-design-range="tree"')
-	|| !dashboardHtml.includes('>跟随选择</button>') || !dashboardHtml.includes('>全树选择</button>'))
-	failures.push('设计写入范围应移除仅所选节点，并将跟随选择/全树选择带分隔放进仪表盘，全树提示位于 High 旁');
+	|| !dashboardHtml.includes('>跟随选择</button>') || !dashboardHtml.includes('>全树选择</button>')
+	|| !iframeCss.includes('.chat-compose > .chat-compose-footer { justify-content: flex-start; }')
+	|| !iframeCss.includes('.ai-reasoning-select { width: 64px;'))
+	failures.push('设计写入范围应移除仅所选节点，并将跟随选择/全树选择带分隔放进仪表盘，全树提示位于左对齐的紧凑 High 左侧');
 if (!iframeEditor.includes('designRangeMode') || !iframeEditor.includes('function pbSetAiDesignRangeMode')
 	|| !iframeEditor.includes('function pbNormalizeDesignRangeMode'))
 	failures.push('设计写入范围模式缺少持久化或归一逻辑');

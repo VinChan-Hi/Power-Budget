@@ -11,7 +11,7 @@
 
 删除 `#ai-design-bar`、`#ai-design-range-mode` 与 `#ai-design-range`，不再提供「仅所选节点」模式。状态改由变量 `pbAiDesignRangeMode`（`auto | tree`）维护；`pbNormalizeDesignRangeMode` 把除 `tree` 外的值归一为 `auto`，`pbSetAiDesignRangeMode` 在切换时调用 `pbSaveSettings({ designRangeMode: mode })` 并刷新界面。`pbSettings()` 的默认值新增 `designRangeMode: 'auto'`；启动时先读取并归一该值，再初始化范围提示和菜单状态。`pbDesignFocus()` 在 `tree` 或没有选中节点时返回 `null`（全树），否则返回当前选中节点；原本强制仅所选的 `selected` 分支不再存在。`pbAiUpdateDesignScope()` 只更新范围提示 `#ai-design-scope` 与 `#ai-design-range-group` 的显隐和选项状态，不再查询设计栏。
 
-`#ai-dashboard` 的 `.ai-dashboard-menu` 在原三个入口（任务书/数据手册/设计审查）之后增加 `.ai-dashboard-divider` 与 `#ai-design-range-group`，内含两个 `.ai-design-range-option[data-ai-design-range]`（`auto` 跟随选择、`tree` 全树选择，`role=menuitemradio`、`aria-checked` 与 `.is-active` 表示当前项）。点击后持久化并收起菜单。`#ai-design-scope` 移到 `.chat-compose-actions` 中 `#ai-reasoning-preset-select` 右侧，仍按当前写入范围显示「全树 / 已选 N 个 / 节点名」，仅在 `fullAccess` 且有工程上下文时显示。
+`#ai-dashboard` 的 `.ai-dashboard-menu` 在原三个入口（任务书/数据手册/设计审查）之后增加 `.ai-dashboard-divider` 与 `#ai-design-range-group`，内含两个 `.ai-design-range-option[data-ai-design-range]`（`auto` 跟随选择、`tree` 全树选择，`role=menuitemradio`、`aria-checked` 与 `.is-active` 表示当前项）。点击后持久化并收起菜单。`#ai-design-scope` 移到 `.chat-compose-actions` 中 `#ai-reasoning-preset-select` 左侧，底栏 `.chat-compose > .chat-compose-footer { justify-content: flex-start; }` 左对齐且 `.ai-reasoning-select` 收窄为 64px，仍按当前写入范围显示「全树 / 已选 N 个 / 节点名」，仅在 `fullAccess` 且有工程上下文时显示。
 
 ## 1.1.16：地网络四边缩放、连线吸附范围与地网络内部折点
 
@@ -21,7 +21,7 @@
 
 预算助手欢迎页（`.assistant-message.ai-welcome`）只保留居中 Logo 与下一行标语「板子设计第一步，先画电源树！」；旧欢迎语、能力说明、推荐问题按钮及其点击绑定已移除。配置完成后输入框清除占位提示（未配置时仍提示先配置）。
 
-预算助手面板顶部改为单行：`.ai-panel-heading` 内依次为标题「预算助手」、`#ai-config-button`、`#ai-context-select`、`#ai-new-chat`、`#ai-history-button` 与 `#close-ai`；旧 `.ai-context` 行删除。`AI_CONTEXT_LABELS` 只保留 `agentFlow: 分析绘制电源树` 与 `fullAccess: 完全权限`；`AI_CONTEXT_ALIASES` 把旧值 `flow`、`schematic`、`schematicFlow` 统一归一为 `agentFlow`。`pbAiSchematicFlowContext` 改为内部辅助 `pbAiSchematicContextBundle`，仅由 `pbAiFullAccessContext` 调用；系统提示同步改名「分析绘制电源树模式」。`#ai-dashboard` 移到 `.chat-compose-actions` 中思考档位 `#ai-reasoning-preset-select` 右侧，菜单锚点改为向上展开；1.1.17 起设计写入范围也并入该菜单，`#ai-design-scope` 位于 High 右侧。
+预算助手面板顶部改为单行：`.ai-panel-heading` 内依次为标题「预算助手」、`#ai-config-button`、`#ai-context-select`、`#ai-new-chat`、`#ai-history-button` 与 `#close-ai`；旧 `.ai-context` 行删除。`AI_CONTEXT_LABELS` 只保留 `agentFlow: 分析绘制电源树` 与 `fullAccess: 完全权限`；`AI_CONTEXT_ALIASES` 把旧值 `flow`、`schematic`、`schematicFlow` 统一归一为 `agentFlow`。`pbAiSchematicFlowContext` 改为内部辅助 `pbAiSchematicContextBundle`，仅由 `pbAiFullAccessContext` 调用；系统提示同步改名「分析绘制电源树模式」。`#ai-dashboard` 移到 `.chat-compose-actions` 中思考档位 `#ai-reasoning-preset-select` 右侧，菜单锚点改为向上展开；1.1.17 起设计写入范围也并入该菜单，`#ai-design-scope` 位于 High 左侧，底栏左对齐且 High 下拉框收窄。
 
 ## 1.1.15：项目名称返回链接与内部节点吸附优先
 
