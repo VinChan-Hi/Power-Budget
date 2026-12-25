@@ -327,14 +327,9 @@
 					</div>
 					<div class="chat-messages" id="chat-messages">
 						<div class="assistant-message ai-welcome">
-							<div class="assistant-message-head">
-								<span class="assistant-avatar"><img src="../images/logo.png" alt="" draggable="false" /></span>
-								<b>预算助手</b>
-							</div>
-							<div class="assistant-message-body">
-								<p class="ai-message-text">你好！我是预算助手。我可以结合当前上下文中的节点、电源规格和连线，帮你分析电源树、检查整机功耗预算，并给出设计建议。</p>
-								<p class="ai-capability-note">「完全权限」下，明确要求画原理图或改网名的消息会在预检后直接写入并检测；只看方案请写明“仅预览”。流程图撤销不能撤销 EDA 写入。</p>
-								<div class="suggestion-list"><button data-ai-context="agentFlow">参考案例7，帮我绘制STM32的3.3V电源树。</button><button>检查整机功耗预算</button><button data-ai-context="agentFlow">帮我用DRV8833绘制12V电机驱动电路。</button><button data-ai-context="fullAccess">参考小车案例，设计电源树并给出核心器件候选供我选择。</button></div>
+							<div class="ai-welcome-brand">
+								<img class="ai-welcome-logo" src="../images/logo.png" alt="电源预算 Logo" draggable="false" />
+								<p class="ai-welcome-tagline">板子设计第一步，先画电源树！</p>
 							</div>
 						</div>
 					</div>

@@ -3749,7 +3749,7 @@
 		if (!pbAiConfig.configured)
 			input.placeholder = '使用预算助手前请先配置…';
 		else
-			input.placeholder = '描述要绘制和修改的电源树，或评审当前电源树。';
+			input.removeAttribute('placeholder');
 	}
 
 	function pbRenderAiConfigState() {
@@ -10783,14 +10783,6 @@
 		}
 		catch (error) { notify(`设计审查失败：${error.message}`); }
 	});
-	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {
-		const input = document.querySelector('#chat-input');
-		const suggestedContext = button.dataset.aiContext;
-		if (suggestedContext && Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, suggestedContext))
-			pbAiSetContextType(suggestedContext);
-		input.value = button.textContent;
-		input.focus();
-	}));
 	document.querySelector('#chat-form').addEventListener('submit', (event) => {
 		event.preventDefault();
 		const input = document.querySelector('#chat-input');

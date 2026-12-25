@@ -13,6 +13,8 @@
 
 连线吸附改为固定容差 `NODE_SNAP_TOLERANCE = 15`：普通节点在指针距其边界 1 格内吸附，地网络只在指针距容器边框 1 格内吸附，普通节点优先，容器深处不吸附。画布的折点监听把「位于地网络内部且未吸附到任何节点」的点击当作空白画布添加折点；吸附到节点或容器边框的那次点击只完成连线。`powerBudgetDebug.connection.draft()` 返回当前连线草稿的起点与折点，供回归测试使用。
 
+预算助手欢迎页（`.assistant-message.ai-welcome`）只保留居中 Logo 与下一行标语「板子设计第一步，先画电源树！」；旧欢迎语、能力说明、推荐问题按钮及其点击绑定已移除。配置完成后输入框清除占位提示（未配置时仍提示先配置）。
+
 ## 1.1.15：项目名称返回链接与内部节点吸附优先
 
 PDF 原理图页不再绘制左上角板名按钮。`schematicProjectLinkRect(page)` 按当前页宽计算嘉立创 EDA 标题栏右下角项目名称单元格 `Power-Budget-Management` 的矩形：`[page.getWidth() - 359.361, 53.64, page.getWidth() - 10.44, 96.84]`，通过 `addBackToFlowLink` 添加 `GoTo` 链接回到流程图首页。该位置的 x 随图幅变化（如 601.2pt 页为 `241.84..590.76`，848.88pt 页为 `489.52..838.44`），y 相对底边保持一致；不新增可见按钮，项目名称原文字保持不变。`PdfExportParams.boardName`、`ResolvedPage.boardName` 与左上角绘制代码已移除。

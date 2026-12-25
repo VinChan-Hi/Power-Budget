@@ -204,6 +204,8 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  q('#ai-context-select').value='fullAccess';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  check(!q('#ai-auto-task')&&!q('#ai-design-cores')&&!q('#ai-design-circuit'),'obsolete toolbar controls removed');
  check(q('#ai-design-bar').textContent.includes('仪表盘')&&q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-range').textContent.includes('读取全树'),'compact dashboard toolbar');
+ {const welcome=q('#chat-messages .assistant-message.ai-welcome');const logo=welcome?.querySelector('.ai-welcome-logo'),tagline=welcome?.querySelector('.ai-welcome-tagline');
+  check(Boolean(welcome)&&!welcome.hidden&&logo?.getAttribute('src')==='../images/logo.png'&&tagline?.textContent==='板子设计第一步，先画电源树！'&&!welcome.querySelector('.assistant-message-head, .ai-message-text, .ai-capability-note, .suggestion-list, button')&&welcome.textContent.trim()==='板子设计第一步，先画电源树！'&&q('#chat-input').placeholder==='','welcome page shows only logo and tagline, with no suggestions or input placeholder');}
  const send=message=>{q('#chat-input').value=message;q('#chat-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
   send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');check(chats[0].selectedReasoningPresetId==='medium','aiChat selected reasoning preset');q('.ai-flow-proposal-apply-new').click();
  await wait(()=>q('.ai-module-card select'),'choices');const sel=q('.ai-module-card select');sel.value='1';sel.dispatchEvent(new w.Event('change'));

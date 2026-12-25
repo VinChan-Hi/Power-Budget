@@ -847,10 +847,12 @@ if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.
 	failures.push('缺少 Agent 结构化提问卡片、选项/自定义回答或提示接入');
 if (!/\.signal-wire\s*\{[^}]*stroke-dasharray/.test(iframeCss))
 	failures.push('信号图层导线未使用虚线样式');
-if (!iframeHtml.includes('参考案例7，帮我绘制STM32的3.3V电源树。')
-	|| !iframeHtml.includes('帮我用DRV8833绘制12V电机驱动电路。')
-	|| !iframeEditor.includes('描述要绘制和修改的电源树，或评审当前电源树。'))
-	failures.push('欢迎页建议项或 Agent 输入框提示未更新');
+if (!iframeHtml.includes('class="ai-welcome-brand"') || !iframeHtml.includes('class="ai-welcome-logo"')
+	|| !iframeHtml.includes('板子设计第一步，先画电源树！')
+	|| iframeHtml.includes('参考案例7，帮我绘制STM32的3.3V电源树。') || iframeHtml.includes('你好！我是预算助手')
+	|| iframeHtml.includes('ai-capability-note') || iframeHtml.includes('suggestion-list')
+	|| iframeEditor.includes('描述要绘制和修改的电源树，或评审当前电源树。'))
+	failures.push('欢迎页应只展示 Logo 与「板子设计第一步，先画电源树！」');
 if (!iframeEditor.includes('function pbPowerGroundContainedLoads') || !iframeEditor.includes('function pbPowerReturnLoadsForInput')
 	|| !iframeEditor.includes('groupedClaimedLoads') || !iframeEditor.includes('hasGroupedTerm')
 	|| !iframeEditor.includes('plannedGroupIds') || !iframeEditor.includes('insideGroundReturn'))
@@ -891,7 +893,8 @@ if (!iframeCss.includes('.user-message-name') || !aiSource.includes('getAiUserPr
 	|| !aiSource.includes('getUserInfo') || !aiSource.includes('isOfflineMode')
 	|| !iframeEditor.includes('aiGetUserProfile'))
 	failures.push('缺少用户昵称显示或离线回退逻辑');
-if (!iframeHtml.includes('class="assistant-message-head"') || !iframeHtml.includes('class="assistant-message-body"')
+if (!iframeHtml.includes('class="ai-welcome-brand"') || !iframeHtml.includes('class="ai-welcome-logo"')
+	|| !iframeEditor.includes("head.className = 'assistant-message-head'") || !iframeEditor.includes("body.className = 'assistant-message-body'")
 	|| !iframeHtml.includes('../images/logo.png') || !iframeEditor.includes("avatarImage.src = '../images/logo.png'"))
 	failures.push('缺少预算助手 logo 头像或左侧正文消息结构');
 if (!iframeCss.includes('.assistant-message-body') || !iframeCss.includes('.ai-context-select')

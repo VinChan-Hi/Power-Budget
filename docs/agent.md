@@ -4,6 +4,8 @@
 
 地网络容器改为拖动上/下/左/右四条边框缩放，右下角手柄移除；被拖动的边按格栅吸附，最小尺寸 165×90，四角按上/下边处理。缩放热区保持透明，仅通过 `cursor` 显示缩放方向，不做悬停/选中高亮。连线吸附：普通节点在边界 1 格（15px）内吸附，地网络只在边框 1 格内吸附，普通节点优先，容器深处不吸附。连线途中在地网络内部未吸附任何节点的空白处点击会添加折点，与容器外一致。
 
+预算助手欢迎页只显示 `.ai-welcome-logo` 与 `.ai-welcome-tagline`（「板子设计第一步，先画电源树！」），不含问候语、能力说明、推荐问题按钮；已配置状态下 `#chat-input` 移除 placeholder，避免再出现旧输入提示。
+
 ## 1.1.15 项目名称返回链接与内部节点吸附优先
 
 PDF 原理图页不再绘制左上角板名按钮：`schematicProjectLinkRect(page)` 返回 `[page.getWidth() - 359.361, 53.64, page.getWidth() - 10.44, 96.84]`，覆盖右下角标题栏的项目名称单元格，经 `addBackToFlowLink` 添加指向流程图首页的 `GoTo` 注释；不同页宽（601.2 / 848.88 等）自动得到不同 x 范围。`PdfExportParams.boardName`、`ResolvedPage.boardName` 和 `drawSchematicBoardButton` 均已移除。
