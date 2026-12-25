@@ -378,7 +378,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 lceda-pro invoke ... --fn powerBudgetReadSchematicSnapshot
 ```
 
-内置 AI 的「仅电源分析」/「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
+内置 AI 的「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
 
 ### 修改：`powerBudgetApplySchematicOperations`
 
@@ -473,13 +473,13 @@ return { skills, guide, tree, result };
 
 - **自动完全权限**：外部 Agent 调用 `external.powerBudget.*` 不区分 MCP/API 模式，也不使用内置上下文选择；都属于完全权限调用。**外部调用不经过内置确认卡**，外部 Agent 应在写入前向用户确认，并在写入后读回验证。
 - **PCB 不在 powerBudget API 范围**：请用嘉立创 MCP 的原生 `lceda-pro.help/discover/call` → `invoke` 驱动 EDA API；其用户确认和安全要求仍适用。
-- **内置预算助手的嘉立创 MCP 桥接**：需先运行 `lceda-pro --mcp http --port 3030 --token <token>`，在预算助手配置的「嘉立创 MCP HTTP（仅完全权限）」启用并填地址/Token。只有完全权限上下文会加载 `lceda-pro.help/discover/call`；读类命令自动执行，写入/控制命令由宿主 `sys_Dialog` 确认。未配置 MCP 时完全权限保持原样；`分析与绘电源树`、`仅电源分析` 永不下发 MCP 工具。
+- **内置预算助手的嘉立创 MCP 桥接**：需先运行 `lceda-pro --mcp http --port 3030 --token <token>`，在预算助手配置的「嘉立创 MCP HTTP（仅完全权限）」启用并填地址/Token。只有完全权限上下文会加载 `lceda-pro.help/discover/call`；读类命令自动执行，写入/控制命令由宿主 `sys_Dialog` 确认。未配置 MCP 时完全权限保持原样；`分析绘制电源树` 永不下发 MCP 工具。
 - **检测联动**：完全权限且 MCP 已启用时，Skill 兼容性分析会把嘉立创 MCP / 原生 PCB 能力列为可用；MCP 开关变化会让已有检测结果失效并回到待复检。
 - 完整外部调用指南见 [`Skill/power-budget-mcp/SKILL.md`](../Skill/power-budget-mcp/SKILL.md)。旧版导出的 `powerBudget*` 函数仍保留在入口中供兼容；当前 CLI 4.1.128 报 `INVALID_ARGS: code must be a non-empty string` 的旧 `--fn` 示例请改用 `--code` + `external.powerBudget.*`。
 
 ## AI 对话读取原理图的板子自动切换（0.10.3）
 
-内置预算助手在「仅电源分析」「完全权限」中读取原理图前，会先根据当前流程图文档的 `document.boardBinding` 定位对应板子的原理图，并在当前停留在其他板子/图页时自动打开目标图页。目标页优先选择节点电路绑定最多的图页；当前页已在绑定板子且已有节点绑定（或无节点绑定信息）时保留当前页；没有节点绑定信息时使用绑定板子的第一页。独立原理图绑定按 `schematicUuid` 处理，不会跨板子解析。切换后的上下文 `project` 与 `schematic.snapshot` 都对应目标图页，并附带 `schematic.schematicTarget`（含 `switched`）或切换失败时的 `schematic.schematicTargetError`。「分析与绘电源树」只读取流程图，不触发图页切换。
+内置预算助手在「完全权限」中读取原理图前，会先根据当前流程图文档的 `document.boardBinding` 定位对应板子的原理图，并在当前停留在其他板子/图页时自动打开目标图页。目标页优先选择节点电路绑定最多的图页；当前页已在绑定板子且已有节点绑定（或无节点绑定信息）时保留当前页；没有节点绑定信息时使用绑定板子的第一页。独立原理图绑定按 `schematicUuid` 处理，不会跨板子解析。切换后的上下文 `project` 与 `schematic.snapshot` 都对应目标图页，并附带 `schematic.schematicTarget`（含 `switched`）或切换失败时的 `schematic.schematicTargetError`。「分析绘制电源树」只读取流程图，不触发图页切换。
 
 ## Agent 原理图动作的目标图页与写入保护（0.10.4）
 

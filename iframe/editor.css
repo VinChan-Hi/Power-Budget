@@ -255,7 +255,7 @@ button { color: inherit; }
 .ai-panel-heading h2 { font-size: 16px; white-space: nowrap; }
 .ai-config-button { height: 22px; padding: 0 6px; border: 1px solid #d6a64f; border-radius: 5px; background: #fffaf0; color: #856019; cursor: pointer; font-size: 10px; }
 .ai-config-button:hover { background: #fff4dc; color: #6e4f13; }
-#ai-eda-route { color: var(--panel-muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ai-eda-route { color: var(--panel-muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .ai-context { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); background: var(--soft-bg); }
 .ai-context-copy { display: flex; flex: 1; flex-direction: row; align-items: center; gap: 0; min-width: 0; }
 .ai-context strong { flex: 0 0 auto; color: #4a5669; font-size: 10px; white-space: nowrap; }
@@ -268,6 +268,14 @@ button { color: inherit; }
 .ai-context-action { height: 24px; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--card-bg); color: #6c788a; cursor: pointer; font-family: inherit; font-size: 10px; white-space: nowrap; }
 .ai-context-action:hover { border-color: #d6a64f; color: #856019; }
 .ai-context-action:disabled { opacity: .45; cursor: not-allowed; }
+.ai-panel-heading { gap: 4px; padding: 7px 8px; }
+.ai-heading-main { flex: 1 1 auto; gap: 4px; }
+.ai-panel-heading h2 { font-size: 15px; }
+.ai-heading-main .ai-config-button { flex: 0 0 auto; }
+.ai-heading-main .ai-context-select { flex: 0 1 auto; height: 24px; padding: 0 16px 0 6px; border: 1px solid var(--border); border-radius: 5px; background-color: var(--card-bg); background-position: right 4px center; color: #5a677b; font-size: 10px; font-weight: 600; }
+.ai-panel-heading .ai-context-actions { gap: 3px; }
+.ai-panel-heading .ai-context-action { height: 23px; padding: 0 5px; font-size: 9.5px; }
+.ai-panel-heading .icon-button { flex: 0 0 auto; width: 24px; height: 24px; font-size: 16px; }
 .ai-design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 10px; border-bottom: 1px solid var(--border-soft); }
 .ai-design-bar [hidden], #pb-node-dialog [hidden], #pb-port-summary[hidden] { display: none !important; }
 #ai-design-range { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #3a6670; min-width: 0; }
@@ -282,6 +290,10 @@ button { color: inherit; }
 .ai-dashboard-item { height: 26px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: #3f5660; text-align: left; }
 .ai-dashboard-item:hover { border-color: transparent; background: #f2f8f8; color: #1d5c63; }
 .ai-dashboard-item:disabled { opacity: .45; cursor: not-allowed; }
+.chat-compose .ai-design-bar { justify-content: flex-start; gap: 5px; padding: 0 0 4px; border-bottom: 0; }
+.chat-compose-actions .ai-dashboard { flex: 0 0 auto; }
+.chat-compose-actions .ai-dashboard-toggle { height: 23px; padding: 0 6px; font-size: 10px; }
+.chat-compose .ai-dashboard-menu { top: auto; bottom: calc(100% + 4px); left: auto; right: 0; }
 #pb-node-dialog { color-scheme: light; background: var(--panel-bg); color: var(--panel-text); width: min(505px, calc(100vw - 30px)); max-height: 90vh; margin: auto; padding: 0 18px 16px; font-size: 12px; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 54px #151a2355; }
 #pb-node-dialog::backdrop { background: #10151d99; }
 #pb-node-dialog-body { margin-top: 10px; line-height: 1.6; overflow-wrap: anywhere; }

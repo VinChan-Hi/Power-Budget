@@ -10,7 +10,7 @@
 
 这篇文档把“流程图 = 一块板子的电源树”这套建模思想写成可执行规则。它同时用于：
 
-- 内置预算助手的 **「分析与绘电源树」/「完全权限」** 模式（系统提示词 `src/flow/agent-prompt.ts`）；
+- 内置预算助手的 **「分析绘制电源树」/「完全权限」** 模式（系统提示词 `src/flow/agent-prompt.ts`）；
 - 外部 Agent 通过 `powerBudgetApplyFlow` 写入流程图；
 - `sample/` 示例与人工绘图。
 
@@ -134,7 +134,7 @@
 
 ## 8. 内置 Agent 绘图协议（摘要）
 
-选择 AI 面板的 **分析与绘电源树**（或 **完全权限**）上下文，模型在最终回复结尾输出唯一一个 `powerbudget-flow` 代码块：
+选择 AI 面板的 **分析绘制电源树**（或 **完全权限**）上下文，模型在最终回复结尾输出唯一一个 `powerbudget-flow` 代码块：
 
 ```json
 {
@@ -209,17 +209,16 @@
 
 ### 8.3 查看内置案例（`referenceCases`）
 
-- 「分析与绘电源树」/「完全权限」上下文会自动附带 `referenceCases`：7 个内置案例的 `caseNumber`（1–7）、`filename`、`title`、节点（含 `power` 参数与 description）、连线（含 `signal`）及地容器成员（`grounds`）。不包含坐标/走线/SVG 等几何冗余。
+- 「分析绘制电源树」/「完全权限」上下文会自动附带 `referenceCases`：7 个内置案例的 `caseNumber`（1–7）、`filename`、`title`、节点（含 `power` 参数与 description）、连线（含 `signal`）及地容器成员（`grounds`）。不包含坐标/走线/SVG 等几何冗余。
 - `caseNumber` 与工具栏「案例」菜单顺序一致：1 = 5V 电机与单片机供电，2 = 5V 转 3.3V 单片机供电，3 = 2400W ACDC 电源树，4 = PMIC 多路供电，5 = 小车电源树，6 = 具身智能 48V 多路降压，7 = 全 3.3V 模块统一供电。
 - 用户说「参考案例7」时，Agent 可按 `caseNumber === 7` 读取案例并参考其拓扑、命名、参数组织和地网络划分来裁剪或改写；不要照抄无关模块或直接套用示例数值。用户只要求评审/解释案例时无需输出绘图块；`referenceCases` 为空时不要编造案例。
 
 ### 8.4 读取原理图与修改原理图（0.7.0）
 
-AI 上下文选择器在 0.7.0 只保留三种模式：
+AI 上下文选择器只保留两种模式（旧版 `schematicFlow` 仅保留历史对话兼容，加载时归一为 `agentFlow`）：
 
-- **分析与绘电源树**（`agentFlow`）：完整流程图 + `referenceCases` + `powerbudget-flow` 绘图协议；可分析、可生成/修改流程图。
-- **仅电源分析**（`schematicFlow`）：完整流程图 + 当前原理图选区/绑定节点 + `schematic.snapshot`；只读、只分析。
-- **完全权限**（`fullAccess`）：在仅电源分析基础上附带 `referenceCases` 与绘图协议；还可输出 `powerbudget-schematic-action`，经用户确认后修改原理图。
+- **分析绘制电源树**（`agentFlow`）：完整流程图 + `referenceCases` + `powerbudget-flow` 绘图协议；可分析、可生成/修改流程图。
+- **完全权限**（`fullAccess`）：完整流程图 + 当前原理图选区/绑定节点 + `schematic.snapshot` + `referenceCases` + 绘图协议；可分析，也可在你明确要求时输出 `powerbudget-schematic-action`，经用户确认后修改原理图。
 
 `schematic.snapshot` 来自当前激活原理图页的 EDA 读取，结构为：
 
@@ -313,9 +312,9 @@ AI 上下文选择器在 0.7.0 只保留三种模式：
 ### 8.9 AI 原理图上下文自动定位到流程图绑定板子（0.10.3）
 
 - **问题**：流程图文档绑定的是某个板子（`document.boardBinding`），但用户可能当前打开另一个流程图/另一块板子的原理图；旧版 AI 只读取当前激活图页，导致分析错板子，绑定节点也为空。
-- **行为**：`仅电源分析` 与 `完全权限` 在读取原理图上下文前，调用宿主 `openFlowchartBoardSchematic`，按 `boardBinding` 限定板子范围并打开目标页，再采集 `status`、`captureSelection`、`readSchematicSnapshot`；随后发送的上下文 `project` 与 `schematic.snapshot` 都是目标图页。
+- **行为**：`完全权限` 在读取原理图上下文前，调用宿主 `openFlowchartBoardSchematic`，按 `boardBinding` 限定板子范围并打开目标页，再采集 `status`、`captureSelection`、`readSchematicSnapshot`；随后发送的上下文 `project` 与 `schematic.snapshot` 都是目标图页。
 - **目标页**：当前页在绑定板子内且已有节点电路绑定（或无任何节点绑定信息）→ 保留当前页；否则选节点电路绑定最多的图页；没有节点绑定信息 → 绑定板子的第一页。Board 绑定与独立原理图绑定（`schematicUuid`）都支持，不会跨板子回退。
-- **上下文**：`schematic.schematicTarget`（`pageUuid/schematicName/pageName/boardName/switched`）记录目标页与是否切换；`schematic.schematicTargetError` 记录未能切换的原因。`分析与绘电源树` 只发送流程图，不读取原理图，也不会切换图页。
+- **上下文**：`schematic.schematicTarget`（`pageUuid/schematicName/pageName/boardName/switched`）记录目标页与是否切换；`schematic.schematicTargetError` 记录未能切换的原因。`分析绘制电源树` 只发送流程图，不读取原理图，也不会切换图页。
 - 代码入口：`src/flow/engine.ts` 的 `openFlowchartBoardSchematic`；宿主桥接方法同名；编辑器在 `pbAiSchematicContext` 中调用。
 
 ### 8.10 Agent 原理图动作的目标图页与写入保护（0.10.4）

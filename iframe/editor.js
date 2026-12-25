@@ -117,14 +117,12 @@
 		incompatible: '不兼容',
 	};
 	const AI_CONTEXT_LABELS = {
-		agentFlow: '分析与绘电源树',
-		schematicFlow: '仅电源分析',
+		agentFlow: '分析绘制电源树',
 		fullAccess: '完全权限',
-		// 旧对话兼容：load 时统一归一到上面的三种上下文。
-		flow: '分析与绘电源树',
-		schematic: '仅电源分析',
+		// 旧对话兼容：load 时统一归一到上面的两种上下文。
+		flow: '分析绘制电源树',
 	};
-	const AI_CONTEXT_ALIASES = { flow: 'agentFlow', schematic: 'schematicFlow' };
+	const AI_CONTEXT_ALIASES = { flow: 'agentFlow', schematic: 'agentFlow', schematicFlow: 'agentFlow' };
 	function pbAiNormalizeContextType(value) {
 		const raw = String(value ?? '').trim();
 		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_ALIASES, raw))
@@ -3903,7 +3901,7 @@
 			button.disabled = true;
 		return button;
 	}
-	const PB_SKILL_SCOPES = { fullAccess: '仅完全权限 · 按需加载', flow: '电源树建模（含分析与绘电源树）', schematic: '原理图设计 · 仅完全权限', review: '只读审查（含仅电源分析）' };
+	const PB_SKILL_SCOPES = { fullAccess: '仅完全权限 · 按需加载', flow: '电源树建模（含分析绘制电源树）', schematic: '原理图设计 · 仅完全权限', review: '只读审查' };
 	function pbAiSkillRenderCustomItem(skill) {
 		const status = pbAiSkillStatus(skill);
 		const busy = pbAiSkillBusy;
@@ -5352,11 +5350,9 @@
 		return result;
 	}
 
-	async function pbAiSchematicFlowContext(data, briefOnly = false, useActiveDocument = false) {
+	async function pbAiSchematicContextBundle(data, briefOnly = false, useActiveDocument = false) {
 		const flow = pbAiFlowContext(data);
 		const base = {
-			contextType: 'schematicFlow',
-			contextLabel: AI_CONTEXT_LABELS.schematicFlow,
 			flowchartTitle: flow.flowchartTitle,
 			project: flow.project,
 			selectedNodeIds: flow.selectedNodeIds,
@@ -5526,7 +5522,7 @@
 			throw new Error('当前限定仅所选节点，请先选择节点或明确切换为整棵电源树。');
 		const selected = Boolean(focus);
 		const briefOnly = selected || /选型|核心器件候选|设计电源树|补绘电路|完整原理图|数据手册|参考电路/.test(message);
-		const combined = await pbAiSchematicFlowContext(data, briefOnly, pbAiUsesActiveDocument(message));
+		const combined = await pbAiSchematicContextBundle(data, briefOnly, pbAiUsesActiveDocument(message));
 		const referenceCases = selected ? [] : await pbAiRelevantCases(message);
 		return {
 			...combined,
@@ -5555,10 +5551,6 @@
 			};
 		}
 		const message = pbAiConversation.at(-1)?.content || '';
-		if (contextType === 'schematic')
-			return await pbAiSchematicContext(data);
-		if (contextType === 'schematicFlow')
-			return await pbAiSchematicFlowContext(data);
 		if (contextType === 'fullAccess')
 			return await pbAiFullAccessContext(data, message);
 		if (contextType === 'agentFlow')
@@ -6983,10 +6975,6 @@
 			notify('请等待当前对话回复完成后再应用绘图方案。');
 			return;
 		}
-		if (!pbAiContextAllowsFlowEdit()) {
-			notify('当前上下文只提供分析；请切换到「分析与绘电源树」或「完全权限」后再应用流程图方案。');
-			return;
-		}
 		pbAiClearErrorFollowup(warningsElement);
 		const resolved = pbAgentResolveFlowProposal(proposal);
 		if (!resolved.ok) {
@@ -7143,8 +7131,8 @@
 		const bar = document.querySelector('#ai-design-bar');
 		if (!bar)
 			return;
-		bar.hidden = !pbContext?.projectId;
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
+		bar.hidden = !pbContext?.projectId || !schematicEdit;
 		bar.querySelector('#ai-design-range').hidden = !schematicEdit;
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
 		const scope = bar.querySelector('#ai-design-scope');

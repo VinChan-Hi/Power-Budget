@@ -649,15 +649,24 @@ if (aiCodeWithoutComments.includes('globalThis'))
 const aiContextSelectHtml = (iframeHtml.match(/<select id="ai-context-select"[\s\S]*?<\/select>/) || [''])[0];
 const aiContextOptions = [...aiContextSelectHtml.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)]
 	.map(match => `${match[1]}:${match[2]}`);
-const expectedAiContextOptions = ['agentFlow:分析与绘电源树', 'schematicFlow:仅电源分析', 'fullAccess:完全权限'];
+const expectedAiContextOptions = ['agentFlow:分析绘制电源树', 'fullAccess:完全权限'];
 if (JSON.stringify(aiContextOptions) !== JSON.stringify(expectedAiContextOptions) || iframeHtml.includes('value="selection"'))
-	failures.push('预算助手上下文应只保留「分析与绘电源树 / 仅电源分析 / 完全权限」3 个选项');
-if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上下文：')
+	failures.push('预算助手上下文应只保留「分析绘制电源树 / 完全权限」2 个选项');
+if (!iframeHtml.includes('<h2>预算助手</h2>') || iframeHtml.includes('AI预算助手') || iframeHtml.includes('上下文：')
+	|| iframeHtml.includes('value="schematicFlow"') || iframeHtml.includes('仅电源分析')
 	|| !iframeHtml.includes('>历史</button>')
 	|| iframeHtml.includes('context-spark') || iframeCss.includes('context-spark')
 	|| iframeHtml.includes('ai-heading-actions') || iframeCss.includes('ai-heading-actions'))
 	failures.push('AI 面板顶部或上下文栏未按要求精简');
-if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicFlowContext')
+const aiHeaderHtml = iframeHtml.slice(iframeHtml.indexOf('<div class="panel-heading ai-panel-heading">'), iframeHtml.indexOf('<div class="ai-config-banner"'));
+const aiComposeStart = iframeHtml.indexOf('<form class="chat-compose"');
+const aiComposeHtml = iframeHtml.slice(aiComposeStart, iframeHtml.indexOf('</form>', aiComposeStart));
+const aiPreMessagesHtml = iframeHtml.slice(iframeHtml.indexOf('<div class="chat-messages"'), aiComposeStart);
+if (!aiHeaderHtml.includes('id="ai-context-select"') || !aiHeaderHtml.includes('id="ai-new-chat"')
+	|| !aiHeaderHtml.includes('id="ai-history-button"') || !aiComposeHtml.includes('id="ai-dashboard"')
+	|| aiPreMessagesHtml.includes('ai-design-bar') || aiPreMessagesHtml.includes('id="ai-dashboard"'))
+	failures.push('预算助手顶部应仅一行，仪表盘应移入底部输入区');
+if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicContextBundle')
 	|| !iframeEditor.includes('async function pbCollectAiContext') || !iframeEditor.includes('captureSelection'))
 	failures.push('缺少预算助手上下文构建逻辑');
 if (!iframeEditor.includes('function pbAiFlowProposalFromContent') || !iframeEditor.includes('function pbAgentResolveFlowProposal')
