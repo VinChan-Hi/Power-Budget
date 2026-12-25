@@ -143,11 +143,9 @@ button { color: inherit; }
 .network-box { fill: #d6a64f18; stroke: #b59456; stroke-width: 1.4; }
 .network-label { fill: #777; font-family: inherit; font-size: 13px; font-weight: 700; letter-spacing: .3px; }
 .ground-node.selected .network-box { fill: #dff8fa; stroke: var(--selection); stroke-width: 2.5; }
-/* 地网络缩放热区：贴在四条边框上的透明细条，上下边改高度、左右边改宽度；悬停或选中地网络时显示为提示条。 */
+/* 地网络缩放热区：贴在四条边框上的透明细条，上下边改高度、左右边改宽度；只切换缩放光标，不显示高亮。 */
 .network-resize-handle { fill: var(--accent); fill-opacity: 0; stroke: none; pointer-events: all; cursor: ns-resize; }
 .network-resize-handle[data-edge="left"], .network-resize-handle[data-edge="right"] { cursor: ew-resize; }
-.network-resize-handle:hover { fill-opacity: .4; }
-.network-resize-control.is-selected .network-resize-handle { fill-opacity: .18; }
 .connection-anchor-preview circle { fill: var(--card-bg); stroke: var(--selection); stroke-width: 2; }
 .wire { fill: none; stroke: var(--wire-color); stroke-width: var(--wire-width); stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
 .wire.selected { stroke: var(--wire-selected); stroke-width: var(--wire-selected-width); }

@@ -1020,12 +1020,14 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const rzEdges=[...(rzControl()?.querySelectorAll('.network-resize-handle')||[])];
   check(rzEdges.length===4&&rzEdges.every(handle=>['top','right','bottom','left'].includes(handle.dataset.edge)),'ground has exactly one resize hit strip per edge and no corner handle');
   check(w.getComputedStyle(rzHandle('left')).cursor==='ew-resize'&&w.getComputedStyle(rzHandle('top')).cursor==='ns-resize','edge strips show horizontal and vertical resize cursors');
+  check(rzEdges.every(handle=>w.getComputedStyle(handle).fillOpacity==='0'),'edge strips stay transparent at rest');
   check(rzHit(580,200)==='top'&&rzHit(580,520)==='bottom'&&rzHit(320,400)==='left'&&rzHit(840,400)==='right',`each border is hit-tested as its own edge: ${[rzHit(580,200),rzHit(580,520),rzHit(320,400),rzHit(840,400)]}`);
   check(rzHit(580,190)===null&&rzHit(830,360)==='rz-gnd',`beyond the border strip there is no resize hit area: ${rzHit(580,190)} / ${rzHit(830,360)}`);
   debug.power.select('rz-gnd');
-  check(rzControl().classList.contains('is-selected'),'selecting the ground highlights its edge strips');
+  check(rzControl().classList.contains('is-selected')&&w.getComputedStyle(rzHandle('left')).fillOpacity==='0'&&w.getComputedStyle(rzHandle('top')).fillOpacity==='0','selecting ground does not highlight its edge strips');
+  check(w.getComputedStyle(rzHandle('left')).cursor==='ew-resize'&&w.getComputedStyle(rzHandle('top')).cursor==='ns-resize','resize cursors remain without edge highlight');
   debug.power.select(null);
-  check(!rzControl().classList.contains('is-selected'),'deselecting hides the edge strip highlight');
+  check(!rzControl().classList.contains('is-selected')&&w.getComputedStyle(rzHandle('top')).fillOpacity==='0','deselecting keeps edge strips transparent');
   const rzWire=q('#diagram .wire[data-from="rz-neg"][data-to="rz-gnd"]');
   const rzWireRight=()=>{const box=rzWire.getBBox();return box.x+box.width;};
   const rzWireStart=rzWireRight(),rzGroundStart=rzSize().x;

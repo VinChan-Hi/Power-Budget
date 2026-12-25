@@ -936,6 +936,8 @@ if (pdfSource.includes('drawSchematicBoardButton') || pdfSource.includes('SCHEMA
 	failures.push('PDF 原理图页应把返回链接放到项目名称单元格，且不再绘制左上角按钮');
 if (/\.network-box\s*\{[^}]*stroke-dasharray/.test(iframeCss) || pdfSource.includes('borderDashArray: [6, 5]'))
 	failures.push('地网络描边应改为实线，避免与信号层虚线冲突');
+if (/\.network-resize-handle:hover\s*\{[^}]*fill-opacity/.test(iframeCss) || /\.network-resize-control\.is-selected\s+\.network-resize-handle\s*\{[^}]*fill-opacity/.test(iframeCss))
+	failures.push('地网络缩放热区只应切换缩放光标，不应显示侧边高亮');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

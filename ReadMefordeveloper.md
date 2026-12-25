@@ -9,7 +9,7 @@
 
 ## 1.1.16：地网络四边缩放、连线吸附范围与地网络内部折点
 
-地网络容器不再有右下角缩放手柄。`createGroundResizeHandle` 为每个地网络在 `.resize-handles` 图层生成四条贴边的透明热区（`.network-resize-handle[data-edge="top|right|bottom|left"]`，厚度 `GROUND_RESIZE_HIT = 8`；上下两条横贯整条边框，四角因此按上/下边处理）。指针按下时记录被拖动的边和容器原始位置，移动时把这条边按格栅吸附、对面的边保持不动，并套用最小尺寸（`GROUND_MIN_WIDTH` × `GROUND_MIN_HEIGHT` = 165 × 90）与画布边界；拖左/上边时同步改写节点的 `transform`。热区悬停时高亮，选中地网络时显示为提示条（`.network-resize-control.is-selected`，由 `pbSyncResizeSelection` 跟随选择状态）。`replaceScene` 会为每个地网络重建热区，所以旧场景或旧快照里的单手柄不会残留。
+地网络容器不再有右下角缩放手柄。`createGroundResizeHandle` 为每个地网络在 `.resize-handles` 图层生成四条贴边的透明热区（`.network-resize-handle[data-edge="top|right|bottom|left"]`，厚度 `GROUND_RESIZE_HIT = 8`；上下两条横贯整条边框，四角因此按上/下边处理）。指针按下时记录被拖动的边和容器原始位置，移动时把这条边按格栅吸附、对面的边保持不动，并套用最小尺寸（`GROUND_MIN_WIDTH` × `GROUND_MIN_HEIGHT` = 165 × 90）与画布边界；拖左/上边时同步改写节点的 `transform`。热区始终透明（`fill-opacity: 0`），悬停/选中都不显示侧边高亮，仅由 `cursor: ns-resize / ew-resize` 提示缩放方向；`pbSyncResizeSelection` 仍维护 `.is-selected` 状态。`replaceScene` 会为每个地网络重建热区，所以旧场景或旧快照里的单手柄不会残留。
 
 连线吸附改为固定容差 `NODE_SNAP_TOLERANCE = 15`：普通节点在指针距其边界 1 格内吸附，地网络只在指针距容器边框 1 格内吸附，普通节点优先，容器深处不吸附。画布的折点监听把「位于地网络内部且未吸附到任何节点」的点击当作空白画布添加折点；吸附到节点或容器边框的那次点击只完成连线。`powerBudgetDebug.connection.draft()` 返回当前连线草稿的起点与折点，供回归测试使用。
 
