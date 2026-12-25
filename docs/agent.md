@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.17 设计写入范围并入仪表盘并持久化
+
+预算助手的写入范围不再有独立 `#ai-design-bar` 与 `#ai-design-range-mode` 下拉，也移除了「仅所选节点」模式。`#ai-dashboard` 菜单在分隔线后提供两个 `role="menuitemradio"` 选项：`[data-ai-design-range="auto"]`「跟随选择」与 `[data-ai-design-range="tree"]`「全树选择」；当前范围提示 `#ai-design-scope` 位于输入框底栏、High（`#ai-reasoning-preset-select`）右侧，并仅在完全权限且有工程上下文时显示。`pbAiDesignRangeMode` 默认 `auto`；选择结果存入 `powerBudget.editorSettings.designRangeMode`，启动时经 `pbNormalizeDesignRangeMode` 归一（仅 `tree` 保留，其他值回到 `auto`）。`pbDesignFocus()` 在 `tree` 或未选中节点时返回 `null`（全树），其余返回选中节点 ID；`pbSetAiDesignRangeMode` 负责更新、持久化并刷新界面。
+
 ## 1.1.16 地网络四边缩放、连线吸附范围与地网络内部折点
 
 地网络容器改为拖动上/下/左/右四条边框缩放，右下角手柄移除；被拖动的边按格栅吸附，最小尺寸 165×90，四角按上/下边处理。缩放热区保持透明，仅通过 `cursor` 显示缩放方向，不做悬停/选中高亮。连线吸附：普通节点在边界 1 格（15px）内吸附，地网络只在边框 1 格内吸附，普通节点优先，容器深处不吸附。连线途中在地网络内部未吸附任何节点的空白处点击会添加折点，与容器外一致。

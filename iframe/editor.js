@@ -58,6 +58,7 @@
 	let pbBusy = false;
 	let pbChatScroll;
 	let pbAiContextType = 'agentFlow';
+	let pbAiDesignRangeMode = 'auto';
 	let selectedConnectionId = null;
 	const PB_PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
 	const PB_PCB_COPPER_OPTIONS = [0.5, 1, 2, 3];
@@ -5497,8 +5498,20 @@
 	}
 
 	function pbDesignFocus() {
-		const mode = document.querySelector('#ai-design-range-mode').value;
-		return mode === 'tree' || (mode === 'auto' && !selectedNodeIds.size) ? null : [...selectedNodeIds];
+		return pbAiDesignRangeMode === 'tree' || !selectedNodeIds.size ? null : [...selectedNodeIds];
+	}
+
+	function pbNormalizeDesignRangeMode(value) {
+		return value === 'tree' ? 'tree' : 'auto';
+	}
+
+	function pbSetAiDesignRangeMode(value) {
+		const mode = pbNormalizeDesignRangeMode(value);
+		if (mode === pbAiDesignRangeMode)
+			return;
+		pbAiDesignRangeMode = mode;
+		pbSaveSettings({ designRangeMode: mode });
+		pbAiUpdateDesignScope();
 	}
 
 	function pbVerifyDesignScope(ids, target) {
@@ -7128,15 +7141,23 @@
 	}
 
 	function pbAiUpdateDesignScope() {
-		const bar = document.querySelector('#ai-design-bar');
-		if (!bar)
-			return;
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
-		bar.hidden = !pbContext?.projectId || !schematicEdit;
-		bar.querySelector('#ai-design-range').hidden = !schematicEdit;
+		const available = Boolean(pbContext?.projectId) && schematicEdit;
+		const scope = document.querySelector('#ai-design-scope');
+		const rangeGroup = document.querySelector('#ai-design-range-group');
+		if (!scope)
+			return;
+		if (rangeGroup)
+			rangeGroup.hidden = !available;
+		document.querySelectorAll('.ai-design-range-option').forEach((button) => {
+			const active = button.dataset.aiDesignRange === pbAiDesignRangeMode;
+			button.classList.toggle('is-active', active);
+			button.setAttribute('aria-checked', active ? 'true' : 'false');
+		});
+		scope.hidden = !available;
+		if (!available)
+			return;
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
-		const scope = bar.querySelector('#ai-design-scope');
-		scope.hidden = !schematicEdit;
 		const focus = pbDesignFocus();
 		scope.textContent = !focus ? '全树' : labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '请选择节点';
 		scope.title = !focus ? '写入范围为全树；网络改名仅限当前图页' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
@@ -10756,7 +10777,10 @@
 		pbCloseAiDashboard();
 		void pbShowDesignBrief();
 	});
-	document.querySelector('#ai-design-range-mode').addEventListener('change', pbAiUpdateDesignScope);
+	document.querySelectorAll('.ai-design-range-option').forEach(button => button.addEventListener('click', () => {
+		pbSetAiDesignRangeMode(button.dataset.aiDesignRange);
+		pbCloseAiDashboard();
+	}));
 	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => {
 		pbCloseAiDashboard();
 		pbOpenDatasheetPanel();
@@ -10986,7 +11010,7 @@
 	}
 
 	function pbSettings() {
-		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'light', traceWidthUnit: 'mil' };
+		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'light', traceWidthUnit: 'mil', designRangeMode: 'auto' };
 		try {
 			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
 			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
@@ -16544,6 +16568,8 @@
 			pbSetCollapsedMessage(`展开失败：${error.message}`);
 		}
 	});
+	pbAiDesignRangeMode = pbNormalizeDesignRangeMode(pbSettings().designRangeMode);
+	pbAiUpdateDesignScope();
 	pbApplyTheme(pbSettings().theme);
 	pbRenderBindingFields();
 	pbUpdateBindButton();

@@ -197,21 +197,24 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  lab.click();await saveConfig();check(!configSaves[1].enabled&&configSaves[1].mode==='native'&&!configSaves[1].routingLab&&!configSaves[1].token,'save native and opt out');
  mcpConfig={enabled:false,hasToken:false};await openConfig();check(engine.value==='native'&&!lab.checked,'legacy disabled stays native');
   changeEngine('prefer');await saveConfig();check(configSaves.at(-1).mode==='prefer'&&configSaves.at(-1).enabled,'save preferred CLI');
-  const reasoningSelect=q('#ai-reasoning-preset-select');check(reasoningSelect.previousElementSibling===null&&reasoningSelect.nextElementSibling===q('#ai-dashboard')&&q('#ai-dashboard').nextElementSibling===q('#ai-copy-conversation-button')&&!q('#chat-form').textContent.includes('AI 建议仅供参考'),'reasoning select and dashboard immediately left of copy and footer hint removed');
+  const reasoningSelect=q('#ai-reasoning-preset-select');check(reasoningSelect.previousElementSibling===null&&reasoningSelect.nextElementSibling===q('#ai-design-scope')&&q('#ai-design-scope').nextElementSibling===q('#ai-dashboard')&&q('#ai-dashboard').nextElementSibling===q('#ai-copy-conversation-button')&&!q('#chat-form').textContent.includes('AI 建议仅供参考'),'reasoning select, scope and dashboard immediately left of copy and footer hint removed');
   reasoningSelect.value='medium';reasoningSelect.dispatchEvent(new w.Event('change',{bubbles:true}));await wait(()=>reasoningSaves.at(-1).selectedReasoningPresetId==='medium'&&!reasoningSelect.disabled,'reasoning selection saved');
  check(!bridgeCalls.includes('edaLastRoute')&&!bridgeCalls.includes('edaDocument'),'no polling while idle');
  res.engine='prefer, cli, native, legacy disabled, test unsaved, no token echo, stale check, routing opt-in';
  q('#ai-context-select').value='fullAccess';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  check(!q('#ai-auto-task')&&!q('#ai-design-cores')&&!q('#ai-design-circuit'),'obsolete toolbar controls removed');
- {const heading=q('.ai-panel-heading'),contextSelect=q('#ai-context-select'),dashboard=q('#ai-dashboard'),designBar=q('#ai-design-bar');
+ {const heading=q('.ai-panel-heading'),contextSelect=q('#ai-context-select'),dashboard=q('#ai-dashboard'),scope=q('#ai-design-scope'),rangeGroup=q('#ai-design-range-group');
   const contextOptions=[...contextSelect.options].map(option=>`${option.value}:${option.textContent}`);
-  const highRect=reasoningSelect.getBoundingClientRect(),dashRect=dashboard.querySelector('summary').getBoundingClientRect(),headingRect=heading.getBoundingClientRect(),barRect=designBar.getBoundingClientRect(),messagesRect=q('#chat-messages').getBoundingClientRect();
+  const rangeButtons=[...rangeGroup.querySelectorAll('.ai-design-range-option')];
+  const highRect=reasoningSelect.getBoundingClientRect(),scopeRect=scope.getBoundingClientRect(),dashRect=dashboard.querySelector('summary').getBoundingClientRect(),actionsRect=q('.chat-compose-actions').getBoundingClientRect();
   check(q('.ai-panel-heading h2').textContent==='预算助手'&&!q('#ai-panel').textContent.includes('AI预算助手')&&!heading.textContent.includes('上下文：')&&q('#ai-config-button').nextElementSibling===contextSelect&&[contextSelect,q('#ai-new-chat'),q('#ai-history-button')].every(el=>heading.contains(el))&&!q('.ai-context')&&heading.scrollWidth<=heading.clientWidth+1,'compact one-row assistant header with context and chat actions');
   check(contextOptions.join('|')==='agentFlow:分析绘制电源树|fullAccess:完全权限','only analysis-drawing and full-access context modes remain');
-  check(dashboard.closest('.chat-compose-actions')&&dashboard.previousElementSibling===reasoningSelect&&dashRect.left>=highRect.right-1&&dashRect.left-highRect.right<24&&Math.abs(dashRect.top-highRect.top)<4&&designBar.closest('#chat-form')&&!designBar.hidden&&barRect.top>=messagesRect.bottom-1&&!q('.ai-panel > .ai-context')&&!q('.ai-panel > .ai-design-bar'),'dashboard sits next to High in lower compose; top only keeps one row');
-  check(q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-range').textContent.includes('读取全树'),'compact dashboard menu entries');}
+  const scopeMid=scopeRect.top+scopeRect.height/2,highMid=highRect.top+highRect.height/2,dashMid=dashRect.top+dashRect.height/2;
+  check(dashboard.closest('.chat-compose-actions')&&dashboard.previousElementSibling===scope&&scope.previousElementSibling===reasoningSelect&&scopeRect.left>=highRect.right-1&&scopeRect.left-highRect.right<12&&Math.abs(scopeMid-highMid)<3&&dashRect.left>=scopeRect.right-1&&dashRect.left-scopeRect.right<24&&Math.abs(dashMid-highMid)<3&&!scope.hidden&&scope.textContent==='全树'&&actionsRect.right<=q('.chat-compose-footer').getBoundingClientRect().right+1&&!q('#ai-design-bar')&&!q('#ai-design-range-mode')&&!q('#ai-design-range'),`scope sits next to High and dashboard sits next to scope in lower compose: high=${JSON.stringify(highRect)} scope=${JSON.stringify(scopeRect)} dash=${JSON.stringify(dashRect)} actions=${JSON.stringify(actionsRect)} hidden=${scope.hidden} text=${scope.textContent}`);
+  check(q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&rangeButtons.map(button=>button.textContent).join('|')==='跟随选择|全树选择'&&rangeButtons.map(button=>button.dataset.aiDesignRange).join('|')==='auto|tree'&&Boolean(rangeGroup.querySelector('.ai-dashboard-divider'))&&rangeButtons[0].getAttribute('aria-checked')==='true'&&rangeButtons[1].getAttribute('aria-checked')==='false'&&!q('#ai-dashboard').textContent.includes('仅所选节点')&&!q('#ai-dashboard').textContent.includes('整棵电源树')&&!q('#ai-dashboard').textContent.includes('读取全树'),'dashboard menu has separated follow/tree write range options only');}
  {const welcome=q('#chat-messages .assistant-message.ai-welcome');const logo=welcome?.querySelector('.ai-welcome-logo'),tagline=welcome?.querySelector('.ai-welcome-tagline');
   check(Boolean(welcome)&&!welcome.hidden&&logo?.getAttribute('src')==='../images/logo.png'&&tagline?.textContent==='板子设计第一步，先画电源树！'&&!welcome.querySelector('.assistant-message-head, .ai-message-text, .ai-capability-note, .suggestion-list, button')&&welcome.textContent.trim()==='板子设计第一步，先画电源树！'&&q('#chat-input').placeholder==='','welcome page shows only logo and tagline, with no suggestions or input placeholder');}
+ const chooseDesignRange=async value=>{if(!q('#ai-dashboard').open)q('#ai-dashboard summary').click();await sleep(40);const button=q(`.ai-design-range-option[data-ai-design-range="${value}"]`);check(Boolean(button),'design range option');button.click();await sleep(40);};
  const send=message=>{q('#chat-input').value=message;q('#chat-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}))};
   send('设计电源树并给出核心器件候选');await wait(()=>q('.ai-flow-proposal-apply-new:not(:disabled)'),'flow');check(chats[0].selectedReasoningPresetId==='medium','aiChat selected reasoning preset');q('.ai-flow-proposal-apply-new').click();
  await wait(()=>q('.ai-module-card select'),'choices');const sel=q('.ai-module-card select');sel.value='1';sel.dispatchEvent(new w.Event('change'));
@@ -417,7 +420,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  clickNode('infilt');clickNode('neg',true);check(selected()==='infilt,neg','canvas Shift add');
  q('.tree-item[data-node-id="bat2s"]').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));
  check(selected()==='bat2s,infilt,neg','tree Shift add');clickNode('bat2s',true);check(selected()==='infilt,neg','canvas Shift remove');
- const target=q('#ai-design-range-mode');target.value='selected';target.dispatchEvent(new w.Event('change'));
+ check(q('#ai-design-scope').textContent==='已选 2 个'&&q('.ai-design-range-option[data-ai-design-range="auto"]').getAttribute('aria-checked')==='true','follow-selection range follows selected nodes');
  let prior=chats.length;replies.push(['schematic-action',{action:'ports',nodeId:'infilt',returnNet:'BAT_NEG'}]);send('核对所选节点的独立回流');
  await wait(()=>chats.length===prior+1&&[...doc.querySelectorAll('.ai-module-card button')].some(b=>b.textContent==='核对端口'),'ports card');
  const scoped=chats.at(-1).context;
@@ -525,7 +528,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  check(!chats.at(-1).autoTask&&calls.length===autoWrites+1,'diagnostic message must not execute');
  replies.push(['schematic-action',{...circuit,action:'modify',operations:[{op:'removeWire',primitiveId:'wire'}]}]);send('请补绘当前节点');await wait(()=>q('#chat-messages').textContent.includes('不会执行删线重画'),'unexpected modify blocked');await sleep(250);
  check(calls.length===autoWrites+1,'unexpected action type must not execute');
- q('#ai-design-range-mode').value='tree';q('#ai-design-range-mode').dispatchEvent(new w.Event('change'));
+ await chooseDesignRange('tree');check(q('#ai-design-scope').textContent==='全树'&&q('.ai-design-range-option[data-ai-design-range="tree"]').getAttribute('aria-checked')==='true','tree range selection updates indicator');check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').designRangeMode==='tree','design range is persisted');
  lastRoute={route:'native',method:'renameSchematicNets',message:'原生改名'};
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
  send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');
@@ -1083,6 +1086,15 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  await wait(()=>!q('.ai-pending')&&!q('.send-button').disabled,'stream final');
  check(chat.scrollTop===finalChat,'final response must preserve reading position');
  res.scroll='stream, manual pause, independent resume, final reply';
+ {const persisted=JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}');check(persisted.designRangeMode==='tree','persisted tree range stored');
+  frame.contentWindow.location.reload();await wait(()=>frame.contentWindow.powerBudgetDebug&&frame.contentWindow.document!==doc&&frame.contentWindow.document.querySelector('#ai-dashboard'),'reload app for settings');await sleep(800);
+  const rw=frame.contentWindow,rq=selector=>rw.document.querySelector(selector);
+  if(rq('#ai-panel').hidden)rq('#toggle-ai').click();await sleep(200);
+  rq('#ai-context-select').value='fullAccess';rq('#ai-context-select').dispatchEvent(new rw.Event('change',{bubbles:true}));
+  await wait(()=>!rq('#ai-design-scope').hidden,'reload full-access design scope');await sleep(100);
+  if(!rq('#ai-dashboard').open)rq('#ai-dashboard summary').click();await sleep(40);
+  check(rq('.ai-design-range-option[data-ai-design-range="tree"]').getAttribute('aria-checked')==='true'&&rq('#ai-design-scope').textContent==='全树','persisted design range restored after reload');
+  res.designRange='follow/tree in dashboard, scope beside High, no selected-only mode, persisted across reload';}
  res.ok=true;res.steps=['PCB info + power trace width','tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''

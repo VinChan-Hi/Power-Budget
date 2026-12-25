@@ -278,7 +278,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.16</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.1.17</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>
@@ -318,22 +318,22 @@
 							<span>正在修改这条消息，发送后会重新生成后续回复。</span>
 							<button type="button" id="ai-edit-cancel">取消修改</button>
 						</div>
-						<div class="ai-design-bar" id="ai-design-bar" hidden>
-							<label id="ai-design-range" title="设计写入范围">
-								<select id="ai-design-range-mode" aria-label="设计写入范围"><option value="auto">跟随选择</option><option value="selected">仅所选节点</option><option value="tree">整棵电源树</option></select>
-							</label>
-							<span id="ai-design-scope"></span>
-						</div>
 						<textarea id="chat-input" rows="3" placeholder="使用预算助手前请先配置…"></textarea>
 						<div class="chat-compose-footer">
 							<div class="chat-compose-actions">
 								<select class="ai-reasoning-select" id="ai-reasoning-preset-select" aria-label="思考档位" title="思考档位"></select>
+								<span id="ai-design-scope" hidden></span>
 								<details class="ai-dashboard" id="ai-dashboard">
 									<summary class="ai-dashboard-toggle" aria-label="打开仪表盘菜单">仪表盘</summary>
 									<div class="ai-dashboard-menu" role="menu" aria-label="仪表盘">
 										<button class="ai-context-action ai-dashboard-item" type="button" role="menuitem" id="ai-design-brief" title="查看本地生成的节点任务书，不发送给模型">任务书</button>
 										<button class="ai-context-action ai-dashboard-item" type="button" role="menuitem" id="ai-design-datasheets" title="按器件导入数据手册、查看原页并单页读图；授权后供 Agent 阅读与引用">数据手册</button>
 										<button class="ai-context-action ai-dashboard-item" type="button" role="menuitem" id="ai-design-review" title="查看节点进度、手册缺口和检查结果，可单独请求只读审查">设计审查</button>
+										<div class="ai-dashboard-range" id="ai-design-range-group" role="group" aria-label="设计写入范围" hidden>
+											<div class="ai-dashboard-divider" role="separator"></div>
+											<button class="ai-dashboard-item ai-design-range-option" type="button" role="menuitemradio" aria-checked="false" data-ai-design-range="auto" id="ai-design-range-auto">跟随选择</button>
+											<button class="ai-dashboard-item ai-design-range-option" type="button" role="menuitemradio" aria-checked="false" data-ai-design-range="tree" id="ai-design-range-tree">全树选择</button>
+										</div>
 									</div>
 								</details>
 								<button class="ai-compose-action" id="ai-copy-conversation-button" type="button" title="复制完整会话（保留 Markdown 格式）" disabled>复制会话</button>
