@@ -906,6 +906,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
    {id:'snap-src',role:'positive',title:'输入源',x:80,y:120,width:105,height:30},
    {id:'snap-gnd',role:'ground',title:'GND · 控制地',x:320,y:200,width:520,height:320},
    {id:'snap-mcu',role:'process',title:'控制器 / MCU',x:440,y:300,width:135,height:60},
+   {id:'snap-edge',role:'process',title:'边缘节点',x:680,y:450,width:135,height:60},
   ],edges:[]}};
   debug.open(snapGraph,null,'snap target');
   const snapNode=id=>q(`#diagram .flow-node[data-node-id="${id}"]`);
@@ -921,16 +922,137 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   snapMove(snapGroundBox,428,330);await sleep(30);
   const nearAnchor=anchorPoint();
   check(nearAnchor.visible&&nearAnchor.x>=440&&nearAnchor.x<=446&&Math.abs(nearAnchor.y-330)<1&&rectDistance(nearAnchor,{x:440,y:300,width:135,height:60})<1,`near contained node should snap to MCU instead of ground, got ${JSON.stringify(nearAnchor)}`);
-  snapMove(snapGroundBox,335,480);await sleep(30);
-  const farAnchor=anchorPoint();
-  check(farAnchor.visible&&farAnchor.x<350&&farAnchor.y>=450,`ground should still win near its own border, got ${JSON.stringify(farAnchor)}`);
+  snapMove(snapGroundBox,420,330);await sleep(30);
+  check(!anchorPoint().visible,'ordinary node beyond 1 grid must not snap');
+  snapMove(snapGroundBox,620,300);await sleep(30);
+  check(!anchorPoint().visible,'deep inside ground (>1 grid from edge) must not snap to ground');
+  snapMove(snapGroundBox,330,400);await sleep(30);
+  const borderAnchor=anchorPoint();
+  check(borderAnchor.visible&&borderAnchor.x<335&&borderAnchor.y>=390&&borderAnchor.y<=405,`ground border within 1 grid should snap to its edge, got ${JSON.stringify(borderAnchor)}`);
+  snapMove(q('#diagram'),312,400);await sleep(30);
+  const outsideNearAnchor=anchorPoint();
+  check(outsideNearAnchor.visible&&outsideNearAnchor.x<335&&outsideNearAnchor.y>=390&&outsideNearAnchor.y<=405,`ground border within 1 grid from outside should snap, got ${JSON.stringify(outsideNearAnchor)}`);
+  snapMove(q('#diagram'),300,400);await sleep(30);
+  check(!anchorPoint().visible,'outside ground beyond 1 grid must not snap to ground');
+  snapMove(snapGroundBox,700,517);await sleep(30);
+  const priorityAnchor=anchorPoint();
+  check(priorityAnchor.visible&&priorityAnchor.x>=680&&priorityAnchor.x<=810&&priorityAnchor.y>=500&&priorityAnchor.y<=512,`ordinary node priority should beat a closer ground border, got ${JSON.stringify(priorityAnchor)}`);
   snapMove(snapGroundBox,428,330);await sleep(30);
   snapClick(snapGroundBox,428,330);
   await wait(()=>debug.graph().edges.some(edge=>edge.from==='snap-src'&&edge.to==='snap-mcu'),'snap connection to MCU');
   const snapEdges=debug.graph().edges.filter(edge=>edge.from==='snap-src');
   check(snapEdges.length===1&&snapEdges[0].to==='snap-mcu'&&snapEdges.every(edge=>edge.to!=='snap-gnd'),`contained node beats ground target on click: ${JSON.stringify(snapEdges)}`);
   q('[data-tool="select"]').click();
-  res.snapPriority='contained node beats ground background; ground border still wins away from nodes';
+  res.snapPriority='all nodes snap within ±1 grid; ground snaps only ±1 grid from its border; ordinary nodes outrank ground';
+ }
+ {
+  // 地网络内部折点：连线途中点击地网络容器的空白处（未吸附任何节点）应添加折点，不能因为容器本身是节点而被忽略。
+  const waypointGraph={format:'power-budget-flow',version:2,document:{title:'地网络内部折点测试'},graph:{nodes:[
+   {id:'wp-src',role:'positive',title:'输入源',x:80,y:120,width:105,height:30},
+   {id:'wp-neg',role:'negative',title:'回流',x:80,y:170,width:105,height:30},
+   {id:'wp-gnd',role:'ground',title:'GND · 控制地',x:320,y:200,width:520,height:320},
+   {id:'wp-mcu',role:'process',title:'控制器 / MCU',x:440,y:300,width:135,height:60},
+  ],edges:[]}};
+  debug.open(waypointGraph,null,'ground waypoint');
+  const wpNode=id=>q(`#diagram .flow-node[data-node-id="${id}"]`);
+  const wpScreen=(x,y)=>{const p=q('#diagram').createSVGPoint();p.x=x;p.y=y;const s=p.matrixTransform(q('#diagram').getScreenCTM());return {clientX:s.x,clientY:s.y};};
+  const wpClick=(target,x,y)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,...wpScreen(x,y)}));
+  const wpExpected=v=>q('#snap-setting').checked?Math.round(v/7.5)*7.5:v;
+  const wpDraft=()=>debug.connection.draft();
+  const wpWire=(from,to)=>[...doc.querySelectorAll('#diagram .wire')].find(item=>item.dataset.from===from&&item.dataset.to===to);
+  const wpBox=wpNode('wp-gnd').querySelector('.network-box');
+  // 点击点取 7.5 格栅的正格点，避免合成事件的亚像素误差跨过取整边界。
+  q('[data-tool="connect"]').click();
+  wpClick(wpBox,622.5,300);
+  check(!wpDraft()&&!q('.connection-preview'),'clicking ground blank without a draft must not start a connection');
+  wpClick(wpNode('wp-src'),132.5,135);
+  await wait(()=>wpDraft()?.from==='wp-src','waypoint connection draft');
+  wpClick(wpBox,622.5,300);await sleep(30);
+  let draft=wpDraft();
+  check(draft?.waypoints.length===1&&Math.abs(draft.waypoints[0].x-wpExpected(622.5))<0.01&&Math.abs(draft.waypoints[0].y-wpExpected(300))<0.01,`clicking ground blank adds a waypoint: ${JSON.stringify(draft)}`);
+  check(debug.graph().edges.length===0,'waypoint click inside ground must not finish the connection');
+  wpClick(wpBox,382.5,457.5);await sleep(30);
+  draft=wpDraft();
+  check(draft?.waypoints.length===2&&Math.abs(draft.waypoints[1].x-wpExpected(382.5))<0.01&&Math.abs(draft.waypoints[1].y-wpExpected(457.5))<0.01,`second ground blank click adds another waypoint: ${JSON.stringify(draft)}`);
+  // 吸附到容器内的节点完成连线：完成的那一下不能再记成折点。
+  wpClick(wpBox,428,330);
+  await wait(()=>debug.graph().edges.length===1,'finish on contained node after ground waypoints');
+  let wire=wpWire('wp-src','wp-mcu');
+  check(wire&&JSON.parse(wire.dataset.waypoints).length===2&&wpDraft()===null,`finishing on a contained node keeps exactly the two ground waypoints: ${wire?.dataset.waypoints}`);
+  // 地网络只能与负极连线：从负极出发，容器边框 1 格内点击完成到地网络，折点数保持不变。
+  wpClick(wpNode('wp-neg'),132.5,185);
+  await wait(()=>wpDraft()?.from==='wp-neg','negative waypoint draft');
+  wpClick(wpBox,622.5,300);await sleep(30);
+  check(wpDraft()?.waypoints.length===1,'ground blank adds a waypoint for a negative source');
+  wpClick(wpBox,330,400);
+  await wait(()=>debug.graph().edges.length===2,'finish on ground border after a ground waypoint');
+  wire=wpWire('wp-neg','wp-gnd');
+  check(wire&&JSON.parse(wire.dataset.waypoints).length===1&&wpDraft()===null,`finishing on the ground border keeps exactly one waypoint: ${wire?.dataset.waypoints}`);
+  // 容器外的空白画布仍然照旧添加折点。
+  wpClick(wpNode('wp-src'),132.5,135);
+  await wait(()=>wpDraft()?.from==='wp-src','outside waypoint draft');
+  wpClick(q('#diagram'),250,400);await sleep(30);
+  check(wpDraft()?.waypoints.length===1,'clicking blank canvas outside ground still adds a waypoint');
+  q('[data-tool="select"]').click();
+  check(!wpDraft()&&!q('.connection-preview'),'leaving the connect tool cancels the leftover draft');
+  res.groundWaypoints='blank clicks inside a ground container add waypoints; snapping to the border or a contained node finishes without extra waypoints';
+ }
+ {
+  // 地网络边缘缩放：四条边框都可拖动改大小，右下角不再有缩放手柄。
+  const rzGraph={format:'power-budget-flow',version:2,document:{title:'地网络边缘缩放测试'},graph:{nodes:[
+   {id:'rz-gnd',role:'ground',title:'GND · 缩放',x:320,y:200,width:520,height:320},
+   {id:'rz-neg',role:'negative',title:'回流',x:80,y:250,width:105,height:30},
+   {id:'rz-mcu',role:'process',title:'控制器 / MCU',x:440,y:300,width:135,height:60},
+  ],edges:[{id:'rz-wire',from:'rz-neg',to:'rz-gnd',layer:'power'}]}};
+  debug.open(rzGraph,null,'ground edge resize');
+  q('[data-tool="select"]').click();
+  // 撤销/重做会整体重建画布节点，所以节点和手柄都按需重新查询，不持有旧元素。
+  const rzNode=()=>q('#diagram .flow-node[data-node-id="rz-gnd"]');
+  const rzControl=()=>q('#diagram .network-resize-control[data-resize-id="rz-gnd"]');
+  const rzHandle=edge=>rzControl()?.querySelector(`.network-resize-handle[data-edge="${edge}"]`);
+  const rzScreen=(x,y)=>{const p=q('#diagram').createSVGPoint();p.x=x;p.y=y;const s=p.matrixTransform(q('#diagram').getScreenCTM());return {clientX:s.x,clientY:s.y};};
+  const rzPointer=(target,type,x,y)=>target.dispatchEvent(new w.PointerEvent(type,{bubbles:true,cancelable:true,button:0,pointerId:1,pointerType:'mouse',...rzScreen(x,y)}));
+  const rzDrag=(edge,x1,y1,x2,y2)=>{rzPointer(rzHandle(edge),'pointerdown',x1,y1);rzPointer(q('#diagram'),'pointermove',(x1+x2)/2,(y1+y2)/2);rzPointer(q('#diagram'),'pointermove',x2,y2);rzPointer(q('#diagram'),'pointerup',x2,y2);};
+  const rzSize=()=>{const m=rzNode().getAttribute('transform').match(/translate\(([-\d.]+) ([-\d.]+)\)/);return {x:+m[1],y:+m[2],w:Number(rzNode().dataset.width),h:Number(rzNode().dataset.height)};};
+  const rzExpect=(expected,label)=>{const actual=rzSize();check(['x','y','w','h'].every(key=>Math.abs(actual[key]-expected[key])<0.01),`${label}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);};
+  // 用真实的命中测试确认四条边的热区，而不是直接往手柄上派发事件。
+  const rzHit=(x,y)=>{const s=rzScreen(x,y),hit=doc.elementFromPoint(s.clientX,s.clientY);return hit?.closest('.network-resize-handle')?.dataset.edge||hit?.closest('.flow-node')?.dataset.nodeId||null;};
+  const rzEdges=[...(rzControl()?.querySelectorAll('.network-resize-handle')||[])];
+  check(rzEdges.length===4&&rzEdges.every(handle=>['top','right','bottom','left'].includes(handle.dataset.edge)),'ground has exactly one resize hit strip per edge and no corner handle');
+  check(w.getComputedStyle(rzHandle('left')).cursor==='ew-resize'&&w.getComputedStyle(rzHandle('top')).cursor==='ns-resize','edge strips show horizontal and vertical resize cursors');
+  check(rzHit(580,200)==='top'&&rzHit(580,520)==='bottom'&&rzHit(320,400)==='left'&&rzHit(840,400)==='right',`each border is hit-tested as its own edge: ${[rzHit(580,200),rzHit(580,520),rzHit(320,400),rzHit(840,400)]}`);
+  check(rzHit(580,190)===null&&rzHit(830,360)==='rz-gnd',`beyond the border strip there is no resize hit area: ${rzHit(580,190)} / ${rzHit(830,360)}`);
+  debug.power.select('rz-gnd');
+  check(rzControl().classList.contains('is-selected'),'selecting the ground highlights its edge strips');
+  debug.power.select(null);
+  check(!rzControl().classList.contains('is-selected'),'deselecting hides the edge strip highlight');
+  const rzWire=q('#diagram .wire[data-from="rz-neg"][data-to="rz-gnd"]');
+  const rzWireRight=()=>{const box=rzWire.getBBox();return box.x+box.width;};
+  const rzWireStart=rzWireRight(),rzGroundStart=rzSize().x;
+  check(rzWire&&Math.abs(rzWireStart-rzGroundStart)<0.6,`wire attached to the ground border ends on the border: ${rzWireStart} vs ${rzGroundStart}`);
+  rzExpect({x:320,y:200,w:520,h:320},'initial ground size');
+  // 拖动目标都落在 15 格栅的正格点上，避免合成事件的坐标误差跨过吸附边界。
+  rzDrag('right',840,360,870,360);rzExpect({x:320,y:200,w:550,h:320},'dragging the right edge changes only the width');
+  rzDrag('bottom',580,520,580,510);rzExpect({x:320,y:200,w:550,h:310},'dragging the bottom edge changes only the height');
+  rzDrag('left',320,400,360,400);rzExpect({x:360,y:200,w:510,h:310},'dragging the left edge moves that border and keeps the right border fixed');
+  rzDrag('top',600,200,600,240);rzExpect({x:360,y:240,w:510,h:270},'dragging the top edge moves that border and keeps the bottom border fixed');
+  check(Math.abs((rzWireRight()-rzWireStart)-(rzSize().x-rzGroundStart))<0.6,`wire attached to the left border follows the resized border: ${rzWireRight()}`);
+  rzDrag('left',360,370,960,370);rzExpect({x:705,y:240,w:165,h:270},'left edge stops at the minimum width');
+  rzDrag('top',787.5,240,787.5,600);rzExpect({x:705,y:420,w:165,h:90},'top edge stops at the minimum height');
+  rzDrag('left',705,465,-300,465);rzExpect({x:16,y:420,w:854,h:90},'left edge stops at the canvas margin');
+  const rzBox=rzNode().querySelector('.network-box');
+  check(Number(rzBox.getAttribute('width'))===854&&Number(rzBox.getAttribute('height'))===90&&Number(rzNode().querySelector('.network-label').getAttribute('y'))===82,'box and label follow the resized height');
+  check(rzHit(870,465)==='right'&&Math.abs(Number(rzHandle('right').getAttribute('x'))-850)<0.01,'hit strips follow the resized border');
+  q('#undo').click();rzExpect({x:705,y:420,w:165,h:90},'undo restores the previous size');
+  check(rzControl()?.querySelectorAll('.network-resize-handle[data-edge]').length===4&&Math.abs(Number(rzHandle('right').getAttribute('x'))-161)<0.01,'undo rebuilds the edge strips at the restored size');
+  q('#redo').click();rzExpect({x:16,y:420,w:854,h:90},'redo reapplies the resize');
+  // 旧版本保存的场景里是右下角单手柄，恢复场景时必须重建成四条边。
+  rzControl().innerHTML='<rect class="network-resize-handle" width="12" height="12" rx="2"></rect>';
+  q('#undo').click();q('#redo').click();
+  check(rzControl()?.querySelectorAll('.network-resize-handle[data-edge]').length===4&&!rzControl().querySelector('.network-resize-handle:not([data-edge])'),'legacy corner-only resize handle is rebuilt as four edge strips when a scene is restored');
+  rzExpect({x:16,y:420,w:854,h:90},'size survives the legacy handle rebuild');
+  debug.power.select(null);
+  res.groundResize='four border hit strips replace the corner handle; each edge drags with grid snap, minimum size and canvas margin; undo/redo and legacy scenes rebuild the strips';
  }
  q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  q('#ai-new-chat').click();await sleep(250);streamTest=true;send('滚动跟随测试');

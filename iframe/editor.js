@@ -512,6 +512,8 @@
 		if (placementPreview && placementType)
 			diagram.append(placementPreview);
 		pbSyncAllStatusBadges();
+		// 场景里保存的缩放手柄可能来自旧版本（右下角单手柄），按当前的四边热区规则重建。
+		diagram.querySelectorAll('.flow-node.ground-node').forEach(createGroundResizeHandle);
 	}
 
 	function renderTabs() {
@@ -713,6 +715,7 @@
 		selectedNodeId = selected[0]?.dataset.nodeId || null;
 		selectedConnectionId = null;
 		inspectorMode = selected.length === 1 && openProperties ? 'properties' : 'tree';
+		pbSyncResizeSelection();
 		renderInspector();
 		pbRenderWireHandles();
 		if (dispatch)
@@ -739,6 +742,7 @@
 		diagram.querySelectorAll('.flow-node.selected, .wire.selected').forEach(item => item.classList.remove('selected'));
 		selectedNodeIds.clear();
 		selectedNodeId = null;
+		pbSyncResizeSelection();
 		selectedConnectionId = wire?.dataset.connectionId || null;
 		if (wire)
 			wire.classList.add('selected');
@@ -1206,36 +1210,54 @@
 		return pbRectPointDistance(rect, point);
 	}
 
+	/** 像素/格栅容差：所有节点均在鼠标距节点边界 ±1 个格栅（15px）内才吸附。 */
+	const NODE_SNAP_TOLERANCE = 15;
+
 	/**
-	 * 连线目标节点：当指针落在地网络容器上时，如果它离容器内的普通节点更近，
-	 * 优先吸附到该内部节点，而不是地网络容器边缘。
+	 * 连线目标节点：
+	 * - 普通节点：指针在节点内或距节点边界 1 个格栅（15px）内才吸附；
+	 * - 地网络：只在指针位于容器边框内外 ±1 个格栅时吸附到边缘，容器深处不吸附；
+	 * - 普通节点优先级始终高于地网络节点（两者都命中时先选更近的普通节点）。
 	 */
 	function pbConnectionTargetNode(event, point) {
 		const targetNode = event?.target?.closest?.('.flow-node') || null;
-		if (!targetNode || targetNode.dataset.node !== 'ground' || !point)
+		if (!point)
 			return targetNode;
-		const groundRect = pbNodeRect(targetNode);
-		if (!groundRect)
-			return targetNode;
+		const tolerance = NODE_SNAP_TOLERANCE + 0.001;
 		let bestNode = null;
 		let bestDistance = Infinity;
 		for (const candidate of diagram.querySelectorAll('.flow-node:not(.ground-node):not(.placement-preview)')) {
 			const rect = pbNodeRect(candidate);
 			if (!rect)
 				continue;
-			const cx = rect.x + rect.width / 2;
-			const cy = rect.y + rect.height / 2;
-			if (cx < groundRect.x || cx > groundRect.x + groundRect.width || cy < groundRect.y || cy > groundRect.y + groundRect.height)
-				continue;
 			const distance = pbRectPointDistance(rect, point);
-			if (distance < bestDistance) {
-				bestDistance = distance;
+			if (distance > tolerance)
+				continue;
+			if (distance < bestDistance || (distance === bestDistance && candidate === targetNode)) {
 				bestNode = candidate;
+				bestDistance = distance;
 			}
 		}
-		if (!bestNode)
-			return targetNode;
-		return bestDistance < pbRectBorderDistance(groundRect, point) ? bestNode : targetNode;
+		if (bestNode)
+			return bestNode;
+		if (targetNode && targetNode.dataset.node !== 'ground')
+			return null;
+		let bestGround = null;
+		let bestBorderDistance = Infinity;
+		const grounds = targetNode
+			? [targetNode]
+			: [...diagram.querySelectorAll('.flow-node.ground-node:not(.placement-preview)')];
+		for (const candidate of grounds) {
+			const rect = pbNodeRect(candidate);
+			if (!rect)
+				continue;
+			const borderDistance = pbRectBorderDistance(rect, point);
+			if (borderDistance <= tolerance && borderDistance < bestBorderDistance) {
+				bestGround = candidate;
+				bestBorderDistance = borderDistance;
+			}
+		}
+		return bestGround;
 	}
 
 	function isConnectionAllowed(start, end) {
@@ -1636,6 +1658,12 @@
 		};
 	}
 
+	/** 地网络缩放：四条边框各有一条贴边的透明热区，上下边改高度，左右边改宽度；四角按上/下边处理。 */
+	const GROUND_RESIZE_EDGES = ['top', 'right', 'bottom', 'left'];
+	const GROUND_RESIZE_HIT = 8;
+	const GROUND_MIN_WIDTH = 165;
+	const GROUND_MIN_HEIGHT = 90;
+
 	function resizeGroundNode(node, width, height) {
 		const box = node.querySelector('.network-box');
 		box.setAttribute('width', String(width));
@@ -1647,18 +1675,32 @@
 	}
 
 	function createGroundResizeHandle(node) {
+		// 旧场景或旧快照里可能带着右下角的旧手柄，统一按当前规则重建。
+		diagram.querySelector(`.network-resize-control[data-resize-id="${node.dataset.nodeId}"]`)?.remove();
 		const control = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 		control.setAttribute('class', 'network-resize-control');
 		control.dataset.resizeId = node.dataset.nodeId;
-		const handle = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-		handle.setAttribute('class', 'network-resize-handle');
-		handle.setAttribute('width', '12');
-		handle.setAttribute('height', '12');
-		handle.setAttribute('rx', '2');
-		handle.setAttribute('title', '拖动调整地网络大小');
-		control.append(handle);
-		diagram.querySelector('.resize-handles').append(control);
+		for (const edge of GROUND_RESIZE_EDGES) {
+			const handle = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+			handle.setAttribute('class', 'network-resize-handle');
+			handle.dataset.edge = edge;
+			handle.setAttribute('title', edge === 'top' || edge === 'bottom' ? '拖动调整地网络高度' : '拖动调整地网络宽度');
+			control.append(handle);
+		}
+		control.classList.toggle('is-selected', selectedNodeIds.has(node.dataset.nodeId));
+		pbResizeHandleLayer().append(control);
 		syncGroundResizeHandle(node);
+	}
+
+	/** 缩放热区所在图层固定在画布最上层；极旧的场景没有这一层时补建。 */
+	function pbResizeHandleLayer() {
+		let layer = diagram.querySelector('.resize-handles');
+		if (!layer) {
+			layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			layer.setAttribute('class', 'resize-handles');
+			diagram.append(layer);
+		}
+		return layer;
 	}
 
 	function syncGroundResizeHandle(node) {
@@ -1668,10 +1710,31 @@
 		const matrix = node.transform.baseVal.consolidate()?.matrix;
 		const width = Number(node.dataset.width);
 		const height = Number(node.dataset.height);
+		const half = GROUND_RESIZE_HIT / 2;
 		control.setAttribute('transform', `translate(${matrix?.e || 0} ${matrix?.f || 0})`);
-		const handle = control.querySelector('.network-resize-handle');
-		handle.setAttribute('x', String(width - 12));
-		handle.setAttribute('y', String(height - 12));
+		// 上下两条热区横贯整条边框，四角因此按上/下边处理；左右热区只覆盖上下角之间的部分。
+		const bounds = {
+			top: [0, -half, width, GROUND_RESIZE_HIT],
+			right: [width - half, half, GROUND_RESIZE_HIT, height - GROUND_RESIZE_HIT],
+			bottom: [0, height - half, width, GROUND_RESIZE_HIT],
+			left: [-half, half, GROUND_RESIZE_HIT, height - GROUND_RESIZE_HIT],
+		};
+		for (const handle of control.querySelectorAll('.network-resize-handle')) {
+			const [x, y, handleWidth, handleHeight] = bounds[handle.dataset.edge] || [];
+			if (!handleWidth)
+				continue;
+			handle.setAttribute('x', String(x));
+			handle.setAttribute('y', String(y));
+			handle.setAttribute('width', String(handleWidth));
+			handle.setAttribute('height', String(handleHeight));
+		}
+	}
+
+	/** 选中地网络时它的四条缩放热区才显示为提示条；未选中时热区照常可拖，只是不可见。 */
+	function pbSyncResizeSelection() {
+		diagram.querySelectorAll('.network-resize-control').forEach((control) => {
+			control.classList.toggle('is-selected', selectedNodeIds.has(control.dataset.resizeId));
+		});
 	}
 
 	function parseWireVertices(wire) {
@@ -2930,7 +2993,10 @@
 	});
 
 	diagram.addEventListener('click', (event) => {
-		if ((event.target.closest('.flow-node') && !placementType) || (!placementType && activeTool !== 'text' && activeTool !== 'connect')) {
+		const node = event.target.closest('.flow-node');
+		// 地网络容器的空白处也算画布：连线途中没有吸附到任何节点时，点击即添加折点。
+		const groundBlank = Boolean(node && node.dataset.node === 'ground' && !placementType && activeTool === 'connect' && connectionDraft);
+		if ((node && !placementType && !groundBlank) || (!placementType && activeTool !== 'text' && activeTool !== 'connect')) {
 			return;
 		}
 		const point = toSvgPoint(event);
@@ -2938,6 +3004,9 @@
 			createNode(placementType, point.x, point.y);
 		}
 		else if (activeTool === 'connect' && connectionDraft) {
+			// 落点吸附到节点或地网络边框时，上一个监听已完成连线，这里不再补折点。
+			if (groundBlank && pbConnectionTargetNode(event, point))
+				return;
 			const waypoint = { x: snap(point.x, 7.5), y: snap(point.y, 7.5) };
 			connectionDraft.waypoints.push(waypoint);
 			updateConnectionPreview(waypoint);
@@ -2995,19 +3064,30 @@
 		const resizeHandle = event.target.closest('.network-resize-handle');
 		if (resizeHandle) {
 			const control = resizeHandle.closest('.network-resize-control');
-			resizeTarget = diagram.querySelector(`.flow-node[data-node-id="${control.dataset.resizeId}"]`);
-			if (!resizeTarget)
+			const edge = resizeHandle.dataset.edge;
+			const target = diagram.querySelector(`.flow-node.ground-node[data-node-id="${control?.dataset.resizeId}"]`);
+			if (!target || !GROUND_RESIZE_EDGES.includes(edge))
 				return;
+			const matrix = target.transform.baseVal.consolidate()?.matrix;
 			const point = toSvgPoint(event);
+			resizeTarget = target;
 			resizeOrigin = {
+				edge,
 				pointerX: point.x,
 				pointerY: point.y,
-				width: Number(resizeTarget.dataset.width),
-				height: Number(resizeTarget.dataset.height),
+				x: matrix?.e || 0,
+				y: matrix?.f || 0,
+				width: Number(target.dataset.width),
+				height: Number(target.dataset.height),
 				moved: false,
 			};
 			event.preventDefault();
-			resizeHandle.setPointerCapture?.(event.pointerId);
+			try {
+				resizeHandle.setPointerCapture?.(event.pointerId);
+			}
+			catch {
+				// 指针已释放或非真实指针（自动化事件）时无法捕获，拖动仍由画布上的 pointermove 接续。
+			}
 			return;
 		}
 		const node = event.target.closest('.flow-node');
@@ -3131,16 +3211,49 @@
 				hideConnectionAnchor();
 		}
 		if (resizeTarget && resizeOrigin) {
-			const matrix = resizeTarget.transform.baseVal.consolidate()?.matrix;
-			const maxWidth = FLOW_CANVAS_WIDTH - FLOW_MARGIN_X - (matrix?.e || 0);
-			const maxHeight = FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP - (matrix?.f || 0);
-			const width = Math.max(165, Math.min(maxWidth, snap(resizeOrigin.width + point.x - resizeOrigin.pointerX)));
-			const height = Math.max(90, Math.min(maxHeight, snap(resizeOrigin.height + point.y - resizeOrigin.pointerY)));
-			if (width !== resizeOrigin.width || height !== resizeOrigin.height) {
-				if (!resizeOrigin.moved) {
-					snapshot();
-					resizeOrigin.moved = true;
+			const origin = resizeOrigin;
+			// 被拖动的那条边按格栅吸附，对面的边保持不动。
+			const right = origin.x + origin.width;
+			const bottom = origin.y + origin.height;
+			let x = origin.x;
+			let y = origin.y;
+			let width = origin.width;
+			let height = origin.height;
+			if (origin.edge === 'right') {
+				width = Math.min(FLOW_CANVAS_WIDTH - FLOW_MARGIN_X, snap(right + point.x - origin.pointerX)) - x;
+			}
+			else if (origin.edge === 'left') {
+				x = Math.max(FLOW_MARGIN_X, snap(origin.x + point.x - origin.pointerX));
+				width = right - x;
+			}
+			else if (origin.edge === 'bottom') {
+				height = Math.min(FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP, snap(bottom + point.y - origin.pointerY)) - y;
+			}
+			else {
+				y = Math.max(FLOW_MARGIN_TOP, snap(origin.y + point.y - origin.pointerY));
+				height = bottom - y;
+			}
+			// 小于最小尺寸时：向右、向下拖夹住宽高，向左、向上拖把边推回最小尺寸处。
+			if (width < GROUND_MIN_WIDTH) {
+				if (origin.edge === 'left') {
+					x = right - GROUND_MIN_WIDTH;
 				}
+				width = GROUND_MIN_WIDTH;
+			}
+			if (height < GROUND_MIN_HEIGHT) {
+				if (origin.edge === 'top') {
+					y = bottom - GROUND_MIN_HEIGHT;
+				}
+				height = GROUND_MIN_HEIGHT;
+			}
+			const matrix = resizeTarget.transform.baseVal.consolidate()?.matrix;
+			if (width !== Number(resizeTarget.dataset.width) || height !== Number(resizeTarget.dataset.height)
+				|| x !== (matrix?.e || 0) || y !== (matrix?.f || 0)) {
+				if (!origin.moved) {
+					snapshot();
+					origin.moved = true;
+				}
+				resizeTarget.setAttribute('transform', `translate(${x} ${y})`);
 				resizeGroundNode(resizeTarget, width, height);
 				updateConnectedWires(resizeTarget);
 				pbRenderNodeLocation();
@@ -16500,6 +16613,9 @@
 					: null;
 				updateConnectionSelection(wire);
 			},
+			draft: () => (connectionDraft
+				? { from: connectionDraft.startNode.dataset.nodeId, waypoints: connectionDraft.waypoints.map(point => ({ ...point })) }
+				: null),
 			signalSpec: id => pbSignalStored(id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null),
 			auto: (id) => {
 				const wire = id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null;

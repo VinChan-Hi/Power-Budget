@@ -7,6 +7,12 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.1.16：地网络四边缩放、连线吸附范围与地网络内部折点
+
+地网络容器不再有右下角缩放手柄。`createGroundResizeHandle` 为每个地网络在 `.resize-handles` 图层生成四条贴边的透明热区（`.network-resize-handle[data-edge="top|right|bottom|left"]`，厚度 `GROUND_RESIZE_HIT = 8`；上下两条横贯整条边框，四角因此按上/下边处理）。指针按下时记录被拖动的边和容器原始位置，移动时把这条边按格栅吸附、对面的边保持不动，并套用最小尺寸（`GROUND_MIN_WIDTH` × `GROUND_MIN_HEIGHT` = 165 × 90）与画布边界；拖左/上边时同步改写节点的 `transform`。热区悬停时高亮，选中地网络时显示为提示条（`.network-resize-control.is-selected`，由 `pbSyncResizeSelection` 跟随选择状态）。`replaceScene` 会为每个地网络重建热区，所以旧场景或旧快照里的单手柄不会残留。
+
+连线吸附改为固定容差 `NODE_SNAP_TOLERANCE = 15`：普通节点在指针距其边界 1 格内吸附，地网络只在指针距容器边框 1 格内吸附，普通节点优先，容器深处不吸附。画布的折点监听把「位于地网络内部且未吸附到任何节点」的点击当作空白画布添加折点；吸附到节点或容器边框的那次点击只完成连线。`powerBudgetDebug.connection.draft()` 返回当前连线草稿的起点与折点，供回归测试使用。
+
 ## 1.1.15：项目名称返回链接与内部节点吸附优先
 
 PDF 原理图页不再绘制左上角板名按钮。`schematicProjectLinkRect(page)` 按当前页宽计算嘉立创 EDA 标题栏右下角项目名称单元格 `Power-Budget-Management` 的矩形：`[page.getWidth() - 359.361, 53.64, page.getWidth() - 10.44, 96.84]`，通过 `addBackToFlowLink` 添加 `GoTo` 链接回到流程图首页。该位置的 x 随图幅变化（如 601.2pt 页为 `241.84..590.76`，848.88pt 页为 `489.52..838.44`），y 相对底边保持一致；不新增可见按钮，项目名称原文字保持不变。`PdfExportParams.boardName`、`ResolvedPage.boardName` 与左上角绘制代码已移除。
