@@ -677,8 +677,12 @@ if (reasoningIndex < 0 || designScopeIndex < 0 || reasoningIndex <= designScopeI
 	|| !dashboardHtml.includes('data-ai-design-range="auto"') || !dashboardHtml.includes('data-ai-design-range="tree"')
 	|| !dashboardHtml.includes('>跟随选择</button>') || !dashboardHtml.includes('>全树选择</button>')
 	|| !iframeCss.includes('.chat-compose > .chat-compose-footer { justify-content: flex-start; }')
-	|| !iframeCss.includes('.ai-reasoning-select { width: 64px;'))
-	failures.push('设计写入范围应移除仅所选节点，并将跟随选择/全树选择带分隔放进仪表盘，全树提示位于左对齐的紧凑 High 左侧');
+	|| !iframeCss.includes('.chat-compose-actions { display: flex; flex: 1 1 auto;')
+	|| !iframeCss.includes('#ai-copy-conversation-button { margin-left: auto; }')
+	|| !iframeCss.includes('.ai-reasoning-select { width: 68px;') || !iframeCss.includes('appearance: none;')
+	|| !iframeCss.includes('#ai-design-scope { flex: 0 0 52px; width: 52px;')
+	|| !iframeEditor.includes('function pbAiShortDesignScopeText'))
+	failures.push('设计写入范围应移除仅所选节点，全树提示固定四字宽度并位于左对齐的紧凑 High 左侧，复制会话与发送右对齐');
 if (!iframeEditor.includes('designRangeMode') || !iframeEditor.includes('function pbSetAiDesignRangeMode')
 	|| !iframeEditor.includes('function pbNormalizeDesignRangeMode'))
 	failures.push('设计写入范围模式缺少持久化或归一逻辑');

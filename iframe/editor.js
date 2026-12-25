@@ -7140,6 +7140,11 @@
 		}
 	}
 
+	function pbAiShortDesignScopeText(text) {
+		const characters = Array.from(String(text ?? ''));
+		return characters.length > 4 ? `${characters.slice(0, 4).join('').trimEnd()}…` : characters.join('');
+	}
+
 	function pbAiUpdateDesignScope() {
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
 		const available = Boolean(pbContext?.projectId) && schematicEdit;
@@ -7159,7 +7164,8 @@
 			return;
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
 		const focus = pbDesignFocus();
-		scope.textContent = !focus ? '全树' : labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '请选择节点';
+		const fullScopeText = !focus ? '全树' : labels.length > 1 ? `已选${labels.length}个` : labels[0] || '请选择节点';
+		scope.textContent = pbAiShortDesignScopeText(fullScopeText);
 		scope.title = !focus ? '写入范围为全树；网络改名仅限当前图页' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
 	}
 
