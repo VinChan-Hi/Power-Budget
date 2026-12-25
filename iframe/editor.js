@@ -7142,7 +7142,7 @@
 
 	function pbAiShortDesignScopeText(text) {
 		const characters = Array.from(String(text ?? ''));
-		return characters.length > 4 ? `${characters.slice(0, 4).join('').trimEnd()}…` : characters.join('');
+		return characters.length > 6 ? `${characters.slice(0, 6).join('').trimEnd()}…` : characters.join('');
 	}
 
 	function pbAiUpdateDesignScope() {
@@ -12325,6 +12325,41 @@
 		return messages.map(message => `<div class="pb-power-message pb-power-message-${message.tone}">${pbEscape(message.text)}</div>`).join('');
 	}
 
+	/**
+	 * 选中节点的同一上级还有哪些其他输出支路（递归包含这些支路的下级需求）。
+	 * 支路功率沿用现有“下级功率合计”的口径（下级负载的最大功率/最大需求）。
+	 */
+	function pbPowerOtherBranchPower(model, id) {
+		const parentId = pbPowerFirstInput(model, id);
+		let total = 0;
+		const branches = [];
+		for (const siblingId of parentId ? model.outputs.get(parentId) || [] : []) {
+			if (siblingId === id)
+				continue;
+			const power = pbPowerRequiredInputPower(model, siblingId, new Set(), 0);
+			if (power > 0.0001) {
+				total += power;
+				branches.push({ id: siblingId, power });
+			}
+		}
+		return { total, branches };
+	}
+
+	function pbPowerAvailablePower(model, id) {
+		const upstreamId = pbPowerFirstInput(model, id);
+		if (!upstreamId)
+			return null;
+		const powerMin = pbPowerEffectivePower(model, upstreamId, false);
+		const powerMax = pbPowerEffectivePower(model, upstreamId, true);
+		const other = pbPowerOtherBranchPower(model, id);
+		return {
+			min: powerMin === undefined ? undefined : Math.max(0, powerMin - other.total),
+			max: powerMax === undefined ? undefined : Math.max(0, powerMax - other.total),
+			otherTotal: other.total,
+			otherBranches: other.branches,
+		};
+	}
+
 	function pbPowerInputSpecsHtml(model, id) {
 		const role = model.roles.get(id);
 		if (role === 'negative' || role === 'ground')
@@ -12349,7 +12384,12 @@
 		html += pbPowerAutoRow('输出电流', pbPowerFormatRange(currentMin, currentMax, 2), 'A');
 		html += pbPowerAutoRow('纹波', pbPowerFormatRange(rippleMin, rippleMax, 1), '%');
 		html += pbPowerAutoRow('效率', pbPowerFormatRange(efficiencyMin, efficiencyMax, 1), '%');
-		html += pbPowerAutoRow('输入功率（自动）', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		html += pbPowerAutoRow('输入总功率', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		const available = pbPowerAvailablePower(model, id);
+		const hasInputPower = (powerMin !== undefined && powerMin > 0) || (powerMax !== undefined && powerMax > 0);
+		if (hasInputPower)
+			html += pbPowerAutoRow('可用功率', pbPowerFormatRange(available?.min, available?.max, 2), 'W');
+		html += pbPowerAutoRow('旁路功率', pbPowerFormatNumber(available?.otherTotal ?? 0, 2), 'W');
 		return html;
 	}
 

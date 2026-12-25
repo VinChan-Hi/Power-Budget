@@ -11,7 +11,7 @@
 
 删除 `#ai-design-bar`、`#ai-design-range-mode` 与 `#ai-design-range`，不再提供「仅所选节点」模式。状态改由变量 `pbAiDesignRangeMode`（`auto | tree`）维护；`pbNormalizeDesignRangeMode` 把除 `tree` 外的值归一为 `auto`，`pbSetAiDesignRangeMode` 在切换时调用 `pbSaveSettings({ designRangeMode: mode })` 并刷新界面。`pbSettings()` 的默认值新增 `designRangeMode: 'auto'`；启动时先读取并归一该值，再初始化范围提示和菜单状态。`pbDesignFocus()` 在 `tree` 或没有选中节点时返回 `null`（全树），否则返回当前选中节点；原本强制仅所选的 `selected` 分支不再存在。`pbAiUpdateDesignScope()` 只更新范围提示 `#ai-design-scope` 与 `#ai-design-range-group` 的显隐和选项状态，不再查询设计栏。
 
-`#ai-dashboard` 的 `.ai-dashboard-menu` 在原三个入口（任务书/数据手册/设计审查）之后增加 `.ai-dashboard-divider` 与 `#ai-design-range-group`，内含两个 `.ai-design-range-option[data-ai-design-range]`（`auto` 跟随选择、`tree` 全树选择，`role=menuitemradio`、`aria-checked` 与 `.is-active` 表示当前项）。点击后持久化并收起菜单。`#ai-design-scope` 移到 `.chat-compose-actions` 中 `#ai-reasoning-preset-select` 左侧，底栏 `.chat-compose > .chat-compose-footer { justify-content: flex-start; }` 左对齐，`.ai-reasoning-select` 用自定义下拉箭头固定 68px 宽（`appearance: none`），完整显示 Max/High/Medium 而不截断；`.chat-compose-actions { flex: 1 1 auto; }` 配合 `#ai-copy-conversation-button { margin-left: auto; }` 把复制会话与发送按钮推到右对齐。`#ai-design-scope` 固定 52px 宽、左对齐，仍按当前写入范围显示文本，但由 `pbAiShortDesignScopeText` 限制为最多 4 个字，超过时显示前 4 字加省略号（如「滤波电路…」），完整名称保留在 `title`；仅在 `fullAccess` 且有工程上下文时显示。
+`#ai-dashboard` 的 `.ai-dashboard-menu` 在原三个入口（任务书/数据手册/设计审查）之后增加 `.ai-dashboard-divider` 与 `#ai-design-range-group`，内含两个 `.ai-design-range-option[data-ai-design-range]`（`auto` 跟随选择、`tree` 全树选择，`role=menuitemradio`、`aria-checked` 与 `.is-active` 表示当前项）。点击后持久化并收起菜单。`#ai-design-scope` 移到 `.chat-compose-actions` 中 `#ai-reasoning-preset-select` 左侧，底栏 `.chat-compose > .chat-compose-footer { justify-content: flex-start; }` 左对齐，`.ai-reasoning-select` 用自定义下拉箭头固定 68px 宽（`appearance: none`），完整显示 Max/High/Medium 而不截断；`.chat-compose-actions { flex: 1 1 auto; }` 配合 `#ai-copy-conversation-button { margin-left: auto; }` 把复制会话与发送按钮推到右对齐。`#ai-design-scope` 固定 72px 宽、左对齐，仍按当前写入范围显示文本，但由 `pbAiShortDesignScopeText` 限制为最多 6 个字，超过时显示前 6 字加省略号（如「滤波电路芯片…」），完整名称保留在 `title`；仅在 `fullAccess` 且有工程上下文时显示。
 
 ## 1.1.16：地网络四边缩放、连线吸附范围与地网络内部折点
 
@@ -275,10 +275,12 @@ PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，�
   - 滤波模式：输出电压/电流/功率/效率继承上级，只使用自身纹波；下级取电按透传计算。
   - 负载模式：需求取「最大功率」（未填则取额定功率，均未填则为 0），默认不向下级供电。勾选 **输出功率** 后，该节点在自身负载之外向下级提供所填功率，输出电压继承上级；面板同时显示继承的输出电压与自动输出电流。
   - 面板显示上级可提供功率与「本级最大功率 + 下级需求」的比较；下级需求超过输出功率时给出错误提示。
-- **上级输入特性（自动）**：显示输入节点 1 的有效输出电压、输出电流、纹波、效率与输入功率；**继承上级** 会把上级输出规格复制到当前节点（上级为处理/滤波节点时使用其有效规格），不复制额定/最大功率、损耗与接地电阻。
+- **上级输入特性（自动）**：显示输入节点 1 的有效输出电压、输出电流、纹波、效率、输入总功率与可用功率；**继承上级** 会把上级输出规格复制到当前节点（上级为处理/滤波节点时使用其有效规格），不复制额定/最大功率、损耗与接地电阻。
 - **接地与回流**：
   - 回流电流按各输入上游负载的最大功率与有效电压计算；电压有范围时给出电流范围。负载电流范围按「最大功率 ÷ 最大电压」到「最大功率 ÷ 最小电压」换算。
   - 接地节点按每路输入默认 20 mΩ 计算电阻功率 `I²R`（同时给出最小/最大电流对应的功率范围）。回流节点和接地节点都显示回流电流合计。
+
+- **可用功率与旁路功率**：`pbPowerAvailablePower(model,id)` 取输入节点 1 的有效功率范围（即「输入总功率」），再由 `pbPowerOtherBranchPower(model,id)` 对同一直接上游节点（`pbPowerFirstInput`）的其他输出支路计算 `pbPowerRequiredInputPower` 并求和（递归包含各支路的下级负载，沿用「下级功率合计」的最大需求口径并计入支路变换损耗），排除本节点自己所在支路。可用功率 = 输入总功率 − 旁路合计，最小值和最大值分别扣减并钳制为不低于 0 W；仅当输入总功率至少一端大于 0 时显示，为 0 或未填（`--`）时隐藏。旁路功率始终显示，无旁路时为 0.00 W。当前节点自己的下游负载不扣减；例如选中「降压至 3.3 V」时，会扣除同一上级下经「电机驱动」「上位机」等旁路的功率。
 
 节点 `power` 字段的完整字段名、默认值与保留规则见 [`docs/agent.md`](./docs/agent.md)。
 
@@ -317,7 +319,7 @@ PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，�
 - **自动计算效率**：勾选 **导通电阻** 并填写阻值后，只要上级或本节点有电压/电流/功率数据，效率不再显示 `Auto`，而是按实际线损自动计算并显示（如 98.65%）。
 - **显示功率参数**：**功率参数** 区改为自动模式，依次显示 **上级继承功率**、**计算电流**、**线损功率（I²R）**、**输出功率（扣除线损）**；输出功率行从「输出特性」移到此处，并给出计算说明。
 - **输出功率口径**：计入功率按本节点输出电压×电流计算（输出规格为空时按上级继承规格显示并参与计算，且不超过上级最大功率）；`线损 = I²R`；`输出功率 = 计入功率 − 线损`；`效率 = 输出功率 ÷ 计入功率`。本节点额定/最大功率不参与导通电阻计算，来源节点的额定/最大功率仍参与系统过载、超额定校验。
-- **下级继承**：扣除线损后的输出功率作为下级节点的上级可提供功率，下级「输入功率」与负载校验都按扣损后的值显示；滤波节点的效率也会继续继承上级（此前固定为 100%）。
+- **下级继承**：扣除线损后的输出功率作为下级节点的上级可提供功率，下级「输入总功率」与负载校验都按扣损后的值显示；滤波节点的效率也会继续继承上级（此前固定为 100%）。
 - **动态继承显示**：导通电阻节点未填写输出电压/电流时，字段会显示上级继承值并在计算中使用；点 **继承上级** 才会把规格写入本节点，因此上级参数变化时可自动跟随。
 - **缺数据提示**：上级与本节点都没有功率/输出规格时，显示 `0 W`、`0 A`、`100%` 并提示补全数据，不再只显示 `--` / `Auto`。
 - 版本号升至 0.4.5。

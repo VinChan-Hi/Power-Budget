@@ -2,7 +2,9 @@
 
 ## 1.1.17 设计写入范围并入仪表盘并持久化
 
-预算助手的写入范围不再有独立 `#ai-design-bar` 与 `#ai-design-range-mode` 下拉，也移除了「仅所选节点」模式。`#ai-dashboard` 菜单在分隔线后提供两个 `role="menuitemradio"` 选项：`[data-ai-design-range="auto"]`「跟随选择」与 `[data-ai-design-range="tree"]`「全树选择」；当前范围提示 `#ai-design-scope` 位于输入框底栏、High（`#ai-reasoning-preset-select`）左侧，底栏 `.chat-compose-footer` 左对齐；`.ai-reasoning-select` 改用自定义箭头并固定 68px 宽以完整显示档位名；`.chat-compose-actions` 占满底栏，`#ai-copy-conversation-button { margin-left: auto; }` 使复制会话与发送按钮右对齐。`#ai-design-scope` 固定 52px 宽、左对齐，最多显示 4 个字，超出由 `pbAiShortDesignScopeText` 截为 4 字加省略号（如「滤波电路…」），仅在完全权限且有工程上下文时显示。`pbAiDesignRangeMode` 默认 `auto`；选择结果存入 `powerBudget.editorSettings.designRangeMode`，启动时经 `pbNormalizeDesignRangeMode` 归一（仅 `tree` 保留，其他值回到 `auto`）。`pbDesignFocus()` 在 `tree` 或未选中节点时返回 `null`（全树），其余返回选中节点 ID；`pbSetAiDesignRangeMode` 负责更新、持久化并刷新界面。
+**功率面板输入总功率、可用功率与旁路功率**：`pbPowerInputSpecsHtml` 将输入功率行改名为「输入总功率」，其下显示「可用功率」与「旁路功率」。`pbPowerAvailablePower(model,id)` 取输入节点 1 的有效功率范围；`pbPowerOtherBranchPower(model,id)` 对同一直接上游节点（`pbPowerFirstInput`）的其他输出支路逐个计算 `pbPowerRequiredInputPower`（递归包含其下级负载，口径与「下级功率合计」一致的最大需求并计入变换损耗），排除本节点自己所在的支路。可用功率 = 输入总功率 − 旁路合计，最小/最大两端分别扣除并夹到不小于 0；仅当输入总功率至少一端大于 0 时显示，为 0/未填（`--`）时隐藏。旁路功率始终显示（无旁路为 0.00 W）。本节点自己的下游负载不扣减。
+
+预算助手的写入范围不再有独立 `#ai-design-bar` 与 `#ai-design-range-mode` 下拉，也移除了「仅所选节点」模式。`#ai-dashboard` 菜单在分隔线后提供两个 `role="menuitemradio"` 选项：`[data-ai-design-range="auto"]`「跟随选择」与 `[data-ai-design-range="tree"]`「全树选择」；当前范围提示 `#ai-design-scope` 位于输入框底栏、High（`#ai-reasoning-preset-select`）左侧，底栏 `.chat-compose-footer` 左对齐；`.ai-reasoning-select` 改用自定义箭头并固定 68px 宽以完整显示档位名；`.chat-compose-actions` 占满底栏，`#ai-copy-conversation-button { margin-left: auto; }` 使复制会话与发送按钮右对齐。`#ai-design-scope` 固定 72px 宽、左对齐，最多显示 6 个字，超出由 `pbAiShortDesignScopeText` 截为 6 字加省略号（如「滤波电路芯片…」），仅在完全权限且有工程上下文时显示。`pbAiDesignRangeMode` 默认 `auto`；选择结果存入 `powerBudget.editorSettings.designRangeMode`，启动时经 `pbNormalizeDesignRangeMode` 归一（仅 `tree` 保留，其他值回到 `auto`）。`pbDesignFocus()` 在 `tree` 或未选中节点时返回 `null`（全树），其余返回选中节点 ID；`pbSetAiDesignRangeMode` 负责更新、持久化并刷新界面。
 
 ## 1.1.16 地网络四边缩放、连线吸附范围与地网络内部折点
 

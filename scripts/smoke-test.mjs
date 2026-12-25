@@ -678,14 +678,19 @@ if (reasoningIndex < 0 || designScopeIndex < 0 || reasoningIndex <= designScopeI
 	|| !dashboardHtml.includes('>跟随选择</button>') || !dashboardHtml.includes('>全树选择</button>')
 	|| !iframeCss.includes('.chat-compose > .chat-compose-footer { justify-content: flex-start; }')
 	|| !iframeCss.includes('.chat-compose-actions { display: flex; flex: 1 1 auto;')
-	|| !iframeCss.includes('#ai-copy-conversation-button { margin-left: auto; }')
+	|| !iframeCss.includes('#ai-copy-conversation-button { margin-left: auto; padding: 0 4px; }')
 	|| !iframeCss.includes('.ai-reasoning-select { width: 68px;') || !iframeCss.includes('appearance: none;')
-	|| !iframeCss.includes('#ai-design-scope { flex: 0 0 52px; width: 52px;')
+	|| !iframeCss.includes('#ai-design-scope { flex: 0 0 72px; width: 72px;')
 	|| !iframeEditor.includes('function pbAiShortDesignScopeText'))
-	failures.push('设计写入范围应移除仅所选节点，全树提示固定四字宽度并位于左对齐的紧凑 High 左侧，复制会话与发送右对齐');
+	failures.push('设计写入范围应移除仅所选节点，全树提示固定宽度并位于左对齐的紧凑 High 左侧，复制会话与发送右对齐');
 if (!iframeEditor.includes('designRangeMode') || !iframeEditor.includes('function pbSetAiDesignRangeMode')
 	|| !iframeEditor.includes('function pbNormalizeDesignRangeMode'))
 	failures.push('设计写入范围模式缺少持久化或归一逻辑');
+if (!iframeEditor.includes("pbPowerAutoRow('输入总功率'") || !iframeEditor.includes("pbPowerAutoRow('可用功率'")
+	|| !iframeEditor.includes("pbPowerAutoRow('旁路功率'") || !iframeEditor.includes('hasInputPower')
+	|| !iframeEditor.includes('function pbPowerAvailablePower') || !iframeEditor.includes('function pbPowerOtherBranchPower')
+	|| iframeEditor.includes('输入功率（自动）'))
+	failures.push('功率面板缺少输入总功率、可用功率或旁路功率计算');
 if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicContextBundle')
 	|| !iframeEditor.includes('async function pbCollectAiContext') || !iframeEditor.includes('captureSelection'))
 	failures.push('缺少预算助手上下文构建逻辑');
