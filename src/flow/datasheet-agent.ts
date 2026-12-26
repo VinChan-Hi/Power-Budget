@@ -125,13 +125,29 @@ export function buildDatasheetDeviceWhitelist(context: unknown): { projectId: st
 			catch { /* 忽略非法项，不因此阻断对话 */ }
 		}
 	}
-	return { projectId, devices: devices.slice(0, 8) };
+	// 用户在数据手册面板中命名并导入的独立器件（不属于任何电源树节点）也进入白名单；
+	// 仅当前工程、且仍由 buildDatasheetScopedReader 过滤 allowAi==true 的资料。
+	const standalone = Array.isArray(raw?.datasheetDevices) ? raw.datasheetDevices : [];
+	for (const item of standalone.slice(0, 16)) {
+		if (!item || typeof item !== 'object')
+			continue;
+		try {
+			const normalized = normalizeDatasheetDevice(item.model ?? item.name, item.supplierId ?? '');
+			const key = `${normalized.model}\u0000${normalized.supplierId ?? ''}`;
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			devices.push({ ...normalized, nodeId: '', nodeTitle: String(item.nodeTitle || '独立器件').replace(/\s+/g, ' ').trim().slice(0, 120) });
+		}
+		catch { /* 忽略非法独立器件项，不阻断对话 */ }
+	}
+	return { projectId, devices: devices.slice(0, 12) };
 }
 
 /** 构建请求作用域的只读 reader：只覆盖当前工程 + 白名单器件中已开启 allowAi 的资料。 */
 export async function buildDatasheetScopedReader(projectId: string, devices: DatasheetAgentDevice[], docId?: string): Promise<DatasheetScopedReader | null> {
 	const byDoc = new Map<string, { key: DatasheetKey; meta: DatasheetMeta }>();
-	for (const device of devices.slice(0, 8)) {
+	for (const device of devices.slice(0, 12)) {
 		const key: DatasheetKey = { projectId, model: device.model, ...(device.supplierId ? { supplierId: device.supplierId } : {}) };
 		let metas: DatasheetMeta[] = [];
 		try {

@@ -15,6 +15,7 @@
 		job: null,
 		reader: null,
 		localImport: null,
+		importFile: null,
 		timer: null,
 		allSaved: false,
 		savedLoaded: false,
@@ -146,6 +147,18 @@
 					<div class="pb-ds-toolbar pb-ds-search-toolbar">
 						<input id="pb-ds-search-query" maxlength="256" placeholder="搜索嘉立创器件库：型号、C 编号或关键词，如 8MHz 晶振" aria-label="搜索嘉立创器件库">
 						<button type="button" class="secondary-button" id="pb-ds-search">搜索</button>
+						<button type="button" class="secondary-button" id="pb-ds-import-pdf" title="导入本地 PDF 到当前器件，或新建一个不属于任何节点的独立器件">导入PDF</button>
+					</div>
+					<div class="pb-ds-import-choice" id="pb-ds-import-choice" hidden role="dialog" aria-label="选择 PDF 导入位置">
+						<div class="pb-ds-import-choice-head"><b>导入 PDF</b><span id="pb-ds-import-picked-name"></span></div>
+						<label class="pb-ds-import-target"><input type="radio" name="pb-ds-import-target" id="pb-ds-import-target-current" value="current"> 导入到当前器件：<span id="pb-ds-import-current-label"></span></label>
+						<label class="pb-ds-import-target"><input type="radio" name="pb-ds-import-target" id="pb-ds-import-target-new" value="new"> 新建独立器件（不关联任何节点）</label>
+						<input id="pb-ds-import-new-name" maxlength="256" placeholder="输入新器件名称，如 X50328MSB2GI" aria-label="新器件名称">
+						<small class="pb-ds-import-note">新器件只用于数据手册管理和 Agent 读取，不会加入电源树节点。</small>
+						<div class="pb-ds-import-choice-actions">
+							<button type="button" class="primary-button" id="pb-ds-import-confirm">确认导入</button>
+							<button type="button" class="secondary-button" id="pb-ds-import-cancel">取消</button>
+						</div>
 					</div>
 					<div class="pb-ds-hits" id="pb-ds-candidates"></div>
 					<div class="pb-ds-notice" id="pb-ds-notice" hidden></div>
@@ -231,18 +244,31 @@
 				void searchDatasheets();
 			}
 		};
+		el('import-pdf').onclick = () => {
+			state.localImport = null;
+			state.importFile = null;
+			el('local-file').click();
+		};
 		el('local-file').onchange = () => {
 			const file = el('local-file').files[0];
 			el('local-file').value = '';
 			const pending = state.localImport;
 			state.localImport = null;
-			if (!file || !pending)
+			if (!file)
 				return;
+			if (!pending) {
+				openImportChoice(file);
+				return;
+			}
 			if (pending.mode === 'reader')
 				void importReaderLocalPdf(file, pending.candidate);
 			else
 				void importLocalDatasheet(file, pending.candidate);
 		};
+		el('import-target-current').onchange = () => syncImportChoice();
+		el('import-target-new').onchange = () => syncImportChoice();
+		el('import-confirm').onclick = () => confirmImportChoice();
+		el('import-cancel').onclick = () => closeImportChoice();
 		el('allow-current').onclick = allowCurrentManual;
 		el('prev').onclick = () => goPage(state.doc.page - 1);
 		el('next').onclick = () => goPage(state.doc.page + 1);
@@ -302,7 +328,12 @@
 		el('search-query').value = '';
 		el('candidates').replaceChildren();
 		state.localImport = null;
+		state.importFile = null;
 		el('local-file').value = '';
+		el('import-choice').hidden = true;
+		el('import-new-name').value = '';
+		el('import-target-current').checked = false;
+		el('import-target-new').checked = false;
 		state.devices.clear();
 		state.device = null;
 		state.docs = [];
@@ -717,6 +748,8 @@
 			device = normalize({ model: candidate?.name || saved.model || '', supplierId: candidate?.supplierId || saved.supplierId || '' });
 			state.devices.set(key, device);
 			el('device').add(new Option([device.model, device.supplierId].filter(Boolean).join(' · '), key));
+			if (typeof state.env.onStandaloneDevice === 'function')
+				state.env.onStandaloneDevice({ model: device.model, supplierId: device.supplierId || '' });
 		}
 		el('device').value = key;
 		state.device = device;
@@ -784,12 +817,79 @@
 		}, true);
 	}
 
+	function syncImportChoice() {
+		const creating = el('import-target-new').checked;
+		el('import-new-name').disabled = !creating;
+		if (creating)
+			el('import-new-name').focus();
+	}
+
+	function openImportChoice(file) {
+		if (state.allSaved || state.job)
+			return;
+		state.importFile = file;
+		const hasDevice = Boolean(state.device?.model);
+		el('import-picked-name').textContent = file.name;
+		el('import-target-current').disabled = !hasDevice;
+		el('import-current-label').textContent = hasDevice ? [state.device.model, state.device.supplierId].filter(Boolean).join(' · ') : '（未选择器件）';
+		el('import-target-current').checked = hasDevice;
+		el('import-target-new').checked = !hasDevice;
+		el('import-new-name').value = file.name.replace(/\.pdf$/i, '').slice(0, 256);
+		el('import-new-name').disabled = hasDevice;
+		el('import-choice').hidden = false;
+		el('candidates').hidden = true;
+		if (!hasDevice)
+			el('import-new-name').focus();
+	}
+
+	function closeImportChoice() {
+		state.importFile = null;
+		el('import-choice').hidden = true;
+		el('import-new-name').value = '';
+		el('import-target-current').checked = false;
+		el('import-target-new').checked = false;
+		el('candidates').hidden = !el('candidates').children.length;
+	}
+
+	function confirmImportChoice() {
+		const file = state.importFile;
+		if (!file) {
+			closeImportChoice();
+			return;
+		}
+		let candidate;
+		if (el('import-target-current').checked) {
+			if (!state.device?.model) {
+				status('请先选择要导入的器件。', true);
+				return;
+			}
+			candidate = { name: state.device.model, supplierId: state.device.supplierId || '', links: [] };
+		}
+		else {
+			const name = el('import-new-name').value.trim().replace(/\s+/g, ' ');
+			if (!name) {
+				status('请输入新器件名称。', true);
+				el('import-new-name').focus();
+				return;
+			}
+			if (name.length > 256) {
+				status('新器件名称不能超过 256 个字符。', true);
+				return;
+			}
+			candidate = { name, supplierId: '', links: [] };
+		}
+		closeImportChoice();
+		void importLocalDatasheet(file, candidate);
+	}
+
 	function showList() {
 		finishJob();
 		const old = state.doc;
 		state.doc = null;
 		if (old)
 			void old.reader.destroy().catch(() => {});
+		el('import-choice').hidden = true;
+		state.importFile = null;
 		el('list-view').hidden = false;
 		el('doc-view').hidden = true;
 		el('page-img').removeAttribute('src');

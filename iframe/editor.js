@@ -5247,6 +5247,7 @@
 			selectedNodeIds: [...selectedNodeIds],
 			flowchartNodeCount: data.nodes.length,
 			flowchartEdgeCount: data.edges.length,
+			datasheetDevices: pbStandaloneDatasheetDevices(),
 		};
 	}
 
@@ -5359,6 +5360,7 @@
 			selectedNodeIds: flow.selectedNodeIds,
 			flowchartNodeCount: flow.flowchartNodeCount,
 			flowchartEdgeCount: flow.flowchartEdgeCount,
+			datasheetDevices: pbStandaloneDatasheetDevices(),
 			flowchart: {
 				nodeCount: flow.nodeCount,
 				edgeCount: flow.edgeCount,
@@ -7189,6 +7191,53 @@
 		return element;
 	}
 
+	const PB_STANDALONE_DATASHEET_KEY = 'powerBudget.standaloneDatasheetDevices';
+	let pbStandaloneDatasheetCache = {};
+
+	function pbStandaloneDatasheetDevices() {
+		const projectId = pbContext?.projectId;
+		if (!projectId)
+			return [];
+		try {
+			const stored = JSON.parse(window.localStorage.getItem(PB_STANDALONE_DATASHEET_KEY) || '{}');
+			if (stored && typeof stored === 'object' && !Array.isArray(stored))
+				pbStandaloneDatasheetCache = stored;
+		}
+		catch { /* localStorage 不可用时沿用当前会话缓存 */ }
+		const list = Array.isArray(pbStandaloneDatasheetCache?.[projectId]) ? pbStandaloneDatasheetCache[projectId] : [];
+		const seen = new Set();
+		const devices = [];
+		for (const item of list) {
+			const model = String(item?.model || '').trim().replace(/\s+/g, ' ');
+			const supplierId = String(item?.supplierId || '').trim().toUpperCase();
+			if (!model || model.length > 256 || supplierId.length > 256)
+				continue;
+			const key = `${model}\u0000${supplierId}`;
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			devices.push({ model, ...(supplierId ? { supplierId } : {}) });
+		}
+		return devices;
+	}
+
+	function pbRegisterStandaloneDatasheetDevice(device) {
+		const projectId = pbContext?.projectId;
+		const model = String(device?.model || '').trim().replace(/\s+/g, ' ');
+		const supplierId = String(device?.supplierId || '').trim().toUpperCase();
+		if (!projectId || !model || model.length > 256 || supplierId.length > 256)
+			return;
+		const list = pbStandaloneDatasheetDevices();
+		if (list.some(item => item.model === model && (item.supplierId || '') === supplierId))
+			return;
+		const next = [...list, { model, ...(supplierId ? { supplierId } : {}) }].slice(-24);
+		pbStandaloneDatasheetCache = { ...(pbStandaloneDatasheetCache || {}), [projectId]: next };
+		try {
+			window.localStorage.setItem(PB_STANDALONE_DATASHEET_KEY, JSON.stringify(pbStandaloneDatasheetCache));
+		}
+		catch { /* localStorage 不可用时仅当前会话有效 */ }
+	}
+
 	// 数据手册面板：按选中节点优先列出整棵电源树的器件，供导入/查看/授权/读图与 AI 任务预填。
 	function pbDatasheetPanelDevices() {
 		const graph = pbGraph();
@@ -7213,6 +7262,13 @@
 				devices.push({ nodeId: id, nodeTitle: title, model, supplierId });
 			}
 		}
+		for (const device of pbStandaloneDatasheetDevices()) {
+			const key = `${device.model}\u0000${device.supplierId || ''}`;
+			if (seen.has(key))
+				continue;
+			seen.add(key);
+			devices.push({ nodeTitle: '独立器件', model: device.model, supplierId: device.supplierId || '' });
+		}
 		return devices;
 	}
 
@@ -7225,6 +7281,7 @@
 			projectId,
 			focus,
 			devices: pbDatasheetPanelDevices(),
+			onStandaloneDevice: (device) => pbRegisterStandaloneDatasheetDevice(device),
 			request: (method, params, timeout) => pbRequest(method, params, timeout),
 			notify: message => notify(message),
 			confirm: (message, title, confirmText, cancelText) => pbConfirmAction(message, title, confirmText, cancelText),

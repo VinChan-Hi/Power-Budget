@@ -289,7 +289,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  check(['auto-search','vision-config','vision-dialog','knowledge','analyze','search-btn','search-cancel','text','hits','figure'].every(id=>!q('#pb-ds-'+id)),'manual extraction controls removed');
  check(!dsDlg.textContent.includes('识别参考电路')&&!dsDlg.textContent.includes('自动搜索候选')&&!dsDlg.textContent.includes('知识档案')&&!dsDlg.textContent.includes('视觉模型配置'),'removed feature labels absent');
  check(!q('#pb-ds-agent-enabled')&&!q('#pb-ds-custom-model')&&!q('#pb-ds-custom-supplier')&&!q('#pb-ds-device-custom')&&!q('#pb-ds-revision')&&!q('#pb-ds-import-file')&&!q('#pb-ds-library')&&!q('#pb-ds-url')&&!q('#pb-ds-download')&&!q('#pb-ds-open-url'),'agent toggle, custom inputs, revision/import/library/url controls removed');
- check(q('#pb-ds-search-query')&&q('#pb-ds-search').textContent.trim()==='搜索'&&q('.pb-ds-toolbar').contains(q('#pb-ds-search-query'))&&q('.pb-ds-toolbar').contains(q('#pb-ds-search'))&&q('.pb-ds-toolbar').children.length===2,'datasheet list keeps only one search field and button');
+ check(q('#pb-ds-search-query')&&q('#pb-ds-search').textContent.trim()==='搜索'&&q('#pb-ds-import-pdf').textContent.trim()==='导入PDF'&&q('.pb-ds-toolbar').contains(q('#pb-ds-search-query'))&&q('.pb-ds-toolbar').contains(q('#pb-ds-search'))&&q('.pb-ds-toolbar').contains(q('#pb-ds-import-pdf'))&&q('.pb-ds-toolbar').children.length===3&&q('#pb-ds-import-pdf').getBoundingClientRect().left>=q('#pb-ds-search').getBoundingClientRect().right&&q('#pb-ds-import-choice').hidden&&q('#pb-ds-local-file').hidden,'datasheet list toolbar has search field, search button and import PDF button to its right');
  check(!dsDlg.textContent.includes('启用只读资料子智能体')&&!dsDlg.textContent.includes('器件型号，如 TPS54302')&&!dsDlg.textContent.includes('粘贴公网 HTTPS'),'global agent toggle and removed input labels absent');
  const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&!dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options exclude custom option');
  const dsDev=q('#pb-ds-device');dsDev.value=dsDevOpts.find(o=>o.value.includes('STM32G474CBT6')).value;dsDev.dispatchEvent(new w.Event('change'));await sleep(250);
@@ -381,8 +381,37 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='X50328MSB2GI-local.pdf','local import opens imported manual');
   await wait(()=>!q('#pb-ds-page-img').hidden,'local PDF page render');
   check(q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取'),'local import keeps default Agent access');
-  res.datasheet='simplified LCSC search only; no agent toggle/custom inputs/local/url/library controls; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode; download failure exposes browser URLs and local PDF import fallback';
-  res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore, download-failure browser URL and local import';
+  q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden,'back for import PDF');
+  const importSavedBase=dsSaved.length;
+  q('#pb-ds-import-pdf').click();await sleep(40);
+  const currentTransfer=new w.DataTransfer();currentTransfer.items.add(new w.File([Uint8Array.from(w.atob(PDF_B64),c=>c.charCodeAt(0))],'current-extra.pdf',{type:'application/pdf'}));
+  q('#pb-ds-local-file').files=currentTransfer.files;q('#pb-ds-local-file').dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait(()=>!q('#pb-ds-import-choice').hidden&&q('#pb-ds-import-picked-name').textContent==='current-extra.pdf','import PDF target chooser opens');
+  check(q('#pb-ds-import-target-current').checked&&!q('#pb-ds-import-target-current').disabled&&q('#pb-ds-import-current-label').textContent.includes('X50328MSB2GI')&&q('#pb-ds-import-current-label').textContent.includes('C115963')&&q('#pb-ds-import-new-name').disabled===true,'import PDF defaults to the current device');
+  q('#pb-ds-import-confirm').click();
+  await wait(()=>dsSaved.length===importSavedBase+1&&dsSaved.at(-1).title==='current-extra.pdf'&&dsSaved.at(-1).model==='X50328MSB2GI','import PDF into current device');
+  check(dsSaved.at(-1).allowAi===true&&dsSaved.at(-1).supplierId==='C115963','current-device import is Agent-readable and keeps supplier');
+  await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='current-extra.pdf','current-device import opens its PDF');
+  q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden,'back for new-device import');
+  const treeNodesBeforeNew=doc.querySelectorAll('svg .flow-node').length;
+  q('#pb-ds-import-pdf').click();await sleep(40);
+  const newTransfer=new w.DataTransfer();newTransfer.items.add(new w.File([Uint8Array.from(w.atob(PDF_B64),c=>c.charCodeAt(0))],'MYCUSTOM.pdf',{type:'application/pdf'}));
+  q('#pb-ds-local-file').files=newTransfer.files;q('#pb-ds-local-file').dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait(()=>!q('#pb-ds-import-choice').hidden&&q('#pb-ds-import-picked-name').textContent==='MYCUSTOM.pdf','import PDF chooser for a new device');
+  q('#pb-ds-import-target-new').click();await sleep(20);
+  check(q('#pb-ds-import-target-new').checked&&!q('#pb-ds-import-new-name').disabled&&q('#pb-ds-import-new-name').value==='MYCUSTOM','new standalone option enables editable device name');
+  q('#pb-ds-import-new-name').value='MY-INDEPENDENT';q('#pb-ds-import-confirm').click();
+  await wait(()=>dsSaved.some(meta=>meta.model==='MY-INDEPENDENT'&&meta.supplierId===''&&meta.title==='MYCUSTOM.pdf'),'new standalone device PDF saved');
+  check(dsSaved.at(-1).allowAi===true&&dsSaved.at(-1).pageCount===2,'new standalone PDF is Agent-readable');
+  await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='MYCUSTOM.pdf'&&[...q('#pb-ds-device').options].some(o=>o.selected&&o.textContent.includes('MY-INDEPENDENT')),'new standalone device is selected and its PDF opens');
+  check(doc.querySelectorAll('svg .flow-node').length===treeNodesBeforeNew,'new standalone device does not alter power-tree nodes');
+  const storedStandalone=JSON.parse(w.localStorage.getItem('powerBudget.standaloneDatasheetDevices')||'{}');
+  check(Object.values(storedStandalone).some(list=>Array.isArray(list)&&list.some(device=>device.model==='MY-INDEPENDENT')),'standalone device persisted for Agent context');
+  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet after standalone import');
+  q('#ai-design-datasheets').click();await sleep(250);
+  check([...q('#pb-ds-device').options].some(o=>o.textContent.includes('独立器件')&&o.textContent.includes('MY-INDEPENDENT')),'standalone device is restored after reopening datasheet panel');
+  res.datasheet='simplified LCSC search plus importPDF; import into current device or named standalone device; standalone persisted for Agent context; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode; download failure exposes browser URLs and local PDF import fallback';
+  res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore, download-failure browser URL and local import, import PDF current vs new standalone device';
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}
