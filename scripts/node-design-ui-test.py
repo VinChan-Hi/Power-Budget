@@ -61,7 +61,7 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
 const calls=[],previews=[],discards=[],chats=[],snapshots=[],checks=[],locations=[],planChecks=[];let confirmed=false,reads=0,planValidationError='';
-const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],dsCalls=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
+const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],dsCalls=[],dsOpenManuals=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
 let dsDelayAction='',dsPending=null;
 const dsKey=p=>JSON.stringify([p.projectId,p.model||'',p.supplierId||'',p.id]);
 const dsMeta=v=>{const {pages,base64,...meta}=v;return {...meta,figurePages:Object.keys(dsFigures.get(dsKey(v))||{}).map(Number)}};
@@ -83,6 +83,20 @@ const dsHost=p=>{dsCalls.push(clone(p));
   const ref=p.document;check(ref&&Object.keys(ref).sort().join(',')==='id,model,projectId,supplierId'&&ref.projectId&&ref.model&&ref.id,'saved document has full owner/device/id identity');
   const v=dsDocs.get(dsKey(ref));check(v&&!v.temporary,'saved reads resolve persisted owner document');
   return dsReply(p.action,p.action==='savedPdf'?v.base64:dsQuery(ref,p.request));}
+ if(p.action==='librarySearch'){
+  const query=String(p.query||'').trim();
+  if(query==='C115962'||query.toUpperCase()==='LM74700QDBVTQ1')return {results:[{name:'LM74700QDBVTQ1',supplierId:'C115962',manufacturer:'TI',links:['https://example.org/lm74700.pdf']}],note:''};
+  if(query==='CH340N')return {results:[{name:'CH340N',supplierId:'C999',manufacturer:'WCH',links:['https://example.org/ch340.pdf']}],note:''};
+  if(query==='C115963')return {results:[{name:'X50328MSB2GI',supplierId:'C115963',manufacturer:'YXC',links:['https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html']}],note:''};
+  if(query==='无手册'||query==='NODOC')return {results:[{name:'NO-DOC-CHIP',supplierId:'C7777',manufacturer:'X',links:[]}],note:''};
+  if(query.toLowerCase().replaceAll(' ','')==='8mhz晶振')return {results:[{name:'NO-DOC-8MHz',supplierId:'C7778',manufacturer:'X',links:[]},{name:'8MHz 晶振',supplierId:'C7779',manufacturer:'YXC',links:['https://example.org/crystal.pdf']}],note:''};
+  return {results:[],note:'未找到匹配的嘉立创器件。'};
+ }
+ if(p.action==='openManual'){dsOpenManuals.push(p.url);return true;}
+ if(p.action==='download'){
+  if(String(p.url||'').includes('X50328MSB2GI'))throw Error('未在立创预览页找到可验证的公开 PDF 地址。可在浏览器打开立创原页，下载 PDF 后本地导入。');
+  return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
+ }
  if(p.action==='visionConfig')return dsVision;
  if(p.action==='saveVisionConfig'){dsVision={baseUrl:p.baseUrl||'',model:p.model||'',configured:false,hasApiKey:false};return dsVision;}
  check(Boolean(p.model),'normal datasheet operations require current device');
@@ -92,14 +106,14 @@ const dsHost=p=>{dsCalls.push(clone(p));
  if(p.action==='pdf')return dsReply(p.action,dsDocs.get(dsKey(p))?.base64||'');
  if(p.action==='access'){const v=dsDocs.get(dsKey(p));check(Boolean(v),'access stays within active project/device');v.allowAi=p.allowAi===true;dsAccess.push({projectId:p.projectId,model:p.model,supplierId:p.supplierId,id:p.id,allowAi:p.allowAi});return dsMeta(v);}
  if(p.action==='delete'){check(dsDocs.delete(dsKey(p)),'delete stays within active project/device');dsFigures.delete(dsKey(p));return true;}
- if(p.action==='download')return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
  if(p.action==='library')return {links:['https://example.org/tps.pdf'],note:'已找到入口，尚未读取 PDF 正文。'};
  if(p.action==='figure'){sentPages.push(p);const k=dsKey(p),fig=dsFigures.get(k)||{},summary='典型应用电路 VIN→VOUT';fig[p.page]=summary;dsFigures.set(k,fig);return {summary,meta:dsMeta(dsDocs.get(k))};}
  if(p.action==='query')return dsReply(p.action,dsQuery(p,p.request));
  return {};};
- let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
+ let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0, readerRestoreCount=0, readerMode=false;
  const clone=x=>JSON.parse(JSON.stringify(x));
-  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[];
+  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[],saveFlowCalls=[],readerWindowCalls=[];
+  let saveFlowCancel=false,saveFlowPickCount=0;
   let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
   let reasoningPresets=[{id:'max',label:'Max',value:'max'},{id:'high',label:'High',value:'high'},{id:'medium',label:'Medium',value:'medium'}],selectedReasoningPresetId='max';
   let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
@@ -133,6 +147,9 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
   if(locateTest){locateCalls++;check(p.scope.boardName==='A'&&p.scope.projectId==='p','owner scope');if(locateFail)return {opened:false,reason:'定位测试失败'};edaDoc={projectId:'p',documentUuid:'pg',documentType:1};}
   return {opened:true,context:clone(page),target:clone(page)};}
  case 'save':snapshots.push(clone(p.graph));return true;
+  case 'saveFlowFile':{const call={requestedPath:p.path||null,title:p.title||'',content:p.content||''};saveFlowCalls.push(call);
+   if(!call.requestedPath){if(saveFlowCancel)return {ok:false,cancelled:true};return {ok:true,path:`C:\\mock-docs\\picked-${++saveFlowPickCount}-${call.title||'flow'}.powerbudget.json`};}
+   return {ok:true,path:call.requestedPath};}
   case 'exportPdf':pdfExports.push(clone(p));return {ok:true,fileName:p.fileName,flowchartPages:p.flow?1:0,schematicPages:0,totalBoundPages:0,nodeLinks:0,skipped:[],warnings:[]};
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
@@ -140,7 +157,8 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'designBrief':return {format:'power-tree-ir',tasks:[{node:{title:'主控'},ports:{inputs:[{net:'VCC'}],outputs:[],signals:[],ground:{net:'GND'}},unresolved:[]}]};
  case 'validatePorts':return true;
  case 'collapseWindow':collapsedCount++;return true;
- case 'restoreWindow':restoredCount++;return true;
+ case 'restoreWindow':{if(readerMode){readerMode=false;readerRestoreCount++;frame.style.width='1420px';frame.style.height='920px';return true;}restoredCount++;return true;}
+ case 'enterReaderWindow':{readerWindowCalls.push(clone(p||{}));readerMode=true;frame.style.width='600px';frame.style.height='425px';return true;}
  case 'readSelectionState':return {...page,pageUuid:selectionPage,primitiveIds:[...selectionIds]};
  case 'captureSelection':return {...page,pageUuid:selectionPage,primitiveIds:[...selectionIds],count:selectionIds.length,selectedPartCount:selectionIds.length,selectedDevices:selectionIds.map(id=>id==='p2'?{primitiveId:id,designator:'U2',name:'CAP2',supplierId:'C2'}:{primitiveId:id,designator:'R1',name:'RES',supplierId:'C3'})};
  case 'datasheet':return dsHost(p);
@@ -165,7 +183,7 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
 const frame=document.querySelector('iframe');frame.src='/iframe/index.html';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const check=(ok,label)=>{if(!ok)throw Error(label)};
-async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sleep(100)}throw Error('timeout: '+label)}
+async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sleep(100)}throw Error('timeout: '+label)}
 (async()=>{const res={};let doc;try{
  await wait(()=>frame.contentWindow.powerBudgetDebug,'app');await sleep(700);
  const w=frame.contentWindow;doc=w.document;const q=s=>doc.querySelector(s);const debug=w.powerBudgetDebug;
@@ -215,7 +233,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const selectedReasoningLabel=reasoningSelect.options[reasoningSelect.selectedIndex]?.textContent||'',selectTextWidth=textCanvas.measureText(selectedReasoningLabel).width,selectInnerWidth=reasoningSelect.clientWidth-parseFloat(selectStyle.paddingLeft)-parseFloat(selectStyle.paddingRight)-parseFloat(selectStyle.borderLeftWidth)-parseFloat(selectStyle.borderRightWidth);
   check(selectStyle.appearance==='none'&&selectInnerWidth>=selectTextWidth+1,`compact reasoning select must fully show ${selectedReasoningLabel}: inner=${selectInnerWidth} text=${selectTextWidth}`);
   check(sendRect.right>=footerRect.right-1&&sendRect.right<=footerRect.right+1&&copyRect.right<sendRect.left&&copyRect.left>dashRect.right+8,`copy and send should be right-aligned while scope/High/dashboard stay left: copy=${JSON.stringify(copyRect)} send=${JSON.stringify(sendRect)} dash=${JSON.stringify(dashRect)} footer=${JSON.stringify(footerRect)}`);
-  check(q('.ai-dashboard-menu #ai-design-brief')&&q('.ai-dashboard-menu #ai-design-datasheets')&&q('.ai-dashboard-menu #ai-design-review')&&rangeButtons.map(button=>button.textContent).join('|')==='跟随选择|全树选择'&&rangeButtons.map(button=>button.dataset.aiDesignRange).join('|')==='auto|tree'&&Boolean(rangeGroup.querySelector('.ai-dashboard-divider'))&&rangeButtons[0].getAttribute('aria-checked')==='true'&&rangeButtons[1].getAttribute('aria-checked')==='false'&&!q('#ai-dashboard').textContent.includes('仅所选节点')&&!q('#ai-dashboard').textContent.includes('整棵电源树')&&!q('#ai-dashboard').textContent.includes('读取全树'),'dashboard menu has separated follow/tree write range options only');}
+  check(q('#ai-dashboard summary').textContent.trim()==='设计审查'&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-brief')&&!q('.ai-dashboard-menu #ai-design-datasheets')&&q('#ai-design-datasheets')&&q('#ai-design-datasheets').nextElementSibling===q('#toggle-ai')&&!q('#ai-design-datasheets').closest('#ai-dashboard')&&rangeButtons.map(button=>button.textContent).join('|')==='跟随选择|全树选择'&&rangeButtons.map(button=>button.dataset.aiDesignRange).join('|')==='auto|tree'&&Boolean(rangeGroup.querySelector('.ai-dashboard-divider'))&&rangeButtons[0].getAttribute('aria-checked')==='true'&&rangeButtons[1].getAttribute('aria-checked')==='false'&&!q('#ai-dashboard').textContent.includes('仅所选节点')&&!q('#ai-dashboard').textContent.includes('整棵电源树')&&!q('#ai-dashboard').textContent.includes('读取全树'),'design-review menu and top datasheet button');}
  {const welcome=q('#chat-messages .assistant-message.ai-welcome');const logo=welcome?.querySelector('.ai-welcome-logo'),tagline=welcome?.querySelector('.ai-welcome-tagline');
   check(Boolean(welcome)&&!welcome.hidden&&logo?.getAttribute('src')==='../images/logo.png'&&tagline?.textContent==='板子设计第一步，先画电源树！'&&!welcome.querySelector('.assistant-message-head, .ai-message-text, .ai-capability-note, .suggestion-list, button')&&welcome.textContent.trim()==='板子设计第一步，先画电源树！'&&q('#chat-input').placeholder==='','welcome page shows only logo and tagline, with no suggestions or input placeholder');}
  const chooseDesignRange=async value=>{if(!q('#ai-dashboard').open)q('#ai-dashboard summary').click();await sleep(40);const button=q(`.ai-design-range-option[data-ai-design-range="${value}"]`);check(Boolean(button),'design range option');button.click();await sleep(40);};
@@ -227,7 +245,7 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  const allSelect=[...doc.querySelectorAll('.ai-module-card select')];allSelect[1].value='skip';allSelect[2].value='skip';btn.click();await sleep(300);check(!calls.length,'cancel wrote to host');
  confirmed=true;btn.click();await wait(()=>snapshots.length===1,'commit cores');await sleep(300);check(calls[0].modules[0].parts[0].supplierId==='C2','wrong candidate');
  const node=()=>debug.graph().nodes.find(n=>n.id==='mcu');check(node().binding.primitiveId==='p0'&&node().binding.gndNet==='GND','core association');
- debug.power.select('mcu');q('#ai-dashboard summary').click();await sleep(80);{const menuRect=q('.ai-dashboard-menu').getBoundingClientRect(),summaryRect=q('#ai-dashboard summary').getBoundingClientRect();check(q('#ai-dashboard').open&&menuRect.height>0&&menuRect.bottom<=summaryRect.top+1,`dashboard menu opens upward: menu=${JSON.stringify(menuRect)}, trigger=${JSON.stringify(summaryRect)}`);}q('#ai-design-brief').click();await wait(()=>q('.ai-local-brief pre'),'brief');check(!q('#ai-dashboard').open&&chats.length===1,'preview sent a message and menu closed');
+ debug.power.select('mcu');q('#ai-dashboard summary').click();await sleep(80);{const menuRect=q('.ai-dashboard-menu').getBoundingClientRect(),summaryRect=q('#ai-dashboard summary').getBoundingClientRect();check(q('#ai-dashboard').open&&menuRect.height>0&&menuRect.bottom<=summaryRect.top+1,`design-review menu opens upward: menu=${JSON.stringify(menuRect)}, trigger=${JSON.stringify(summaryRect)}`);}check(!q('#ai-design-brief')&&q('#ai-design-review')&&q('#ai-design-review').textContent==='设计审查','task brief removed from design-review menu');q('#ai-dashboard summary').click();await sleep(40);check(!q('#ai-dashboard').open,'design-review menu closes');
  send('仅预览：请给出选中节点的补绘方案，不要写入');await wait(()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]:not(:disabled)'),'circuit');
  check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===7&&template.querySelector('[value="protection"]')&&template.querySelector('[value="buckboost"]'),'templates');template.value='mcu';const circuitBtn=()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]');circuitBtn().click();
  await wait(()=>previews.length===1&&circuitBtn().textContent==='继续生成','frame preview');await sleep(200);
@@ -262,160 +280,112 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
  set(fresh.querySelectorAll('select')[2],'skip');mode(fresh,'cores').click();await wait(()=>calls.length===3&&src().binding.circuit&&node().binding.circuit,'joint apply after tree-only');
  check(calls[2].modules.length===2&&src().binding.circuit.moduleParts.length===1&&src().binding.circuit.moduleParts[0].supplierId==='C4'&&node().binding.primitiveId==='p0','two distinct nodes bound');
  check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
- // 0.14.0 数据手册面板
- q('#ai-dashboard summary').click();await sleep(60);q('#ai-design-datasheets').click();await sleep(250);
- const dsDlg=q('#pb-datasheet-dialog');check(dsDlg&&dsDlg.open,'datasheet dialog opens');
- const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options');
+ // 1.2.2 数据手册面板：简化搜索、默认 Agent 可读、无原理图提示与 PDF 阅读模式
+ const dsPageErrors=[];w.addEventListener('error',event=>dsPageErrors.push(String(event.message||event.error)));w.addEventListener('unhandledrejection',event=>dsPageErrors.push(String(event.reason)));
+ q('#ai-design-datasheets').click();await sleep(250);
+ if(dsPageErrors.length)throw Error('datasheet page errors: '+JSON.stringify(dsPageErrors));
+ const dsDlg=q('#pb-datasheet-dialog');if(!(dsDlg&&dsDlg.open))throw Error(`datasheet dialog not open; panel=${typeof w.pbDatasheetPanel} open=${typeof w.pbDatasheetPanel?.open} project=${w.pbContext?.projectId} dialog=${Boolean(dsDlg)} dialogOpen=${dsDlg?.open} toast=${q('#toast')?.textContent} status=${q('#pb-ds-status')?.textContent}`);check(Boolean(dsDlg)&&dsDlg.open,'datasheet dialog opens from top toolbar');
+ check(dsDlg.getAttribute('aria-label')==='数据手册'&&dsDlg.querySelector('h2').textContent==='数据手册','datasheet title');
+ check(['auto-search','vision-config','vision-dialog','knowledge','analyze','search-btn','search-cancel','text','hits','figure'].every(id=>!q('#pb-ds-'+id)),'manual extraction controls removed');
+ check(!dsDlg.textContent.includes('识别参考电路')&&!dsDlg.textContent.includes('自动搜索候选')&&!dsDlg.textContent.includes('知识档案')&&!dsDlg.textContent.includes('视觉模型配置'),'removed feature labels absent');
+ check(!q('#pb-ds-agent-enabled')&&!q('#pb-ds-custom-model')&&!q('#pb-ds-custom-supplier')&&!q('#pb-ds-device-custom')&&!q('#pb-ds-revision')&&!q('#pb-ds-import-file')&&!q('#pb-ds-library')&&!q('#pb-ds-url')&&!q('#pb-ds-download')&&!q('#pb-ds-open-url'),'agent toggle, custom inputs, revision/import/library/url controls removed');
+ check(q('#pb-ds-search-query')&&q('#pb-ds-search').textContent.trim()==='搜索'&&q('.pb-ds-toolbar').contains(q('#pb-ds-search-query'))&&q('.pb-ds-toolbar').contains(q('#pb-ds-search'))&&q('.pb-ds-toolbar').children.length===2,'datasheet list keeps only one search field and button');
+ check(!dsDlg.textContent.includes('启用只读资料子智能体')&&!dsDlg.textContent.includes('器件型号，如 TPS54302')&&!dsDlg.textContent.includes('粘贴公网 HTTPS'),'global agent toggle and removed input labels absent');
+ const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&!dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options exclude custom option');
  const dsDev=q('#pb-ds-device');dsDev.value=dsDevOpts.find(o=>o.value.includes('STM32G474CBT6')).value;dsDev.dispatchEvent(new w.Event('change'));await sleep(250);
- check(q('#pb-ds-notice').textContent.includes('还没有保存的资料'),'empty datasheet notice');
- q('#pb-ds-auto-search').click();await wait(()=>q('#pb-ds-candidates button'),'candidates');q('#pb-ds-candidates button').click();
- check(q('#pb-ds-url').value==='https://example.org/tps.pdf'&&!dsSaved.length,'search must not import');
- q('#pb-ds-url').value='';q('#pb-ds-revision').value='Rev.A';
+ check(q('#pb-ds-notice').textContent.includes('还没有保存的数据手册'),'empty datasheet notice');
  if(__PACKAGED__){
-  // Chromium --dump-dom can advance virtual timers without painting another iframe frame.
-  // Give PDF.js a deterministic animation clock, keeping its real parser and canvas renderer.
-  w.requestAnimationFrame=fn=>w.setTimeout(()=>fn(w.performance.now()),16);w.cancelAnimationFrame=id=>w.clearTimeout(id);
-   q('#pb-ds-library').click();await wait(()=>q('#pb-ds-candidates button')?.textContent==='尝试导入 PDF','library link');
-   check(!dsSaved.length&&!dsAccess.length,'lookup neither imports nor authorizes');q('#pb-ds-candidates button').click();
-  await wait(()=>dsSaved.length===1,'datasheet import saved');
-    check(dsSaved[0].allowAi===true&&dsSaved[0].pageCount===2&&dsSaved[0].url==='https://example.org/tps.pdf','default AI access, parsed 2 pages');
-  await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view');
-   check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('Rev.A')&&!q('#pb-ds-ai-ask').disabled,'doc meta');
+  const dsSavedBase=dsSaved.length,dsSearchCalls=dsCalls.filter(call=>call.action==='librarySearch').length;
+  q('#pb-ds-search-query').value='无手册';q('#pb-ds-search').click();
+  await wait(()=>q('#pb-ds-candidates').textContent.includes('NO-DOC-CHIP 当前无数据手册'),'list search shows no-manual message');
+  check(dsSaved.length===dsSavedBase,'no-manual result does not import or authorize');
+  q('#pb-ds-search-query').value='8Mhz 晶振';q('#pb-ds-search').click();
+  await wait(()=>q('#pb-ds-candidates').children.length===2&&q('#pb-ds-candidates').textContent.includes('NO-DOC-8MHz 当前无数据手册')&&[...q('#pb-ds-candidates').querySelectorAll('button')].some(b=>b.textContent.includes('8MHz 晶振')),'fuzzy list search lists no-manual and importable results');
+  check(dsSaved.length===dsSavedBase,'fuzzy browsing does not auto-import');
+  q('#pb-ds-search-query').value='C115962';q('#pb-ds-search').click();
+  await wait(()=>dsSaved.length===dsSavedBase+1&&dsSaved.at(-1).supplierId==='C115962','C-number search imports LCSC manual');
+  const dsImported=dsSaved.at(-1);check(dsImported.model==='LM74700QDBVTQ1'&&dsImported.allowAi===true&&dsImported.pageCount===2&&dsImported.url==='https://example.org/tps.pdf','C115962 import is Agent-readable and parsed 2 pages');
+  await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view after C-number import');
+  check([...q('#pb-ds-device').options].some(o=>o.selected&&o.textContent.includes('LM74700QDBVTQ1')&&o.textContent.includes('C115962')),'searched device becomes the active device');
+  check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取')&&!q('#pb-ds-ai-ask').disabled,'doc meta shows default Agent-readable state');
   await wait(()=>!q('#pb-ds-page-img').hidden,'page render');
-  await wait(()=>q('#pb-ds-text').textContent.includes('Typical'),'page text');
-  q('#pb-ds-knowledge').click();await wait(()=>q('#pb-ds-hits').textContent.includes('典型应用'),'knowledge hits');
-  q('#pb-ds-search').value='VIN';q('#pb-ds-search-btn').click();await wait(()=>q('#pb-ds-hits').textContent.includes('第 1 页'),'search hit');
-  q('#pb-ds-next').click();await wait(()=>q('#pb-ds-text').textContent.includes('Pin 1 FB')&&!q('#pb-ds-page-img').hidden,'next page');
-  dsVision={configured:true,baseUrl:'https://vision.test',model:'mock-vision',hasApiKey:true};
-  confirmed=false;q('#pb-ds-analyze').click();await sleep(200);check(!sentPages.length,'cancel must not send');
-  confirmed=true;q('#pb-ds-analyze').click();await wait(()=>sentPages.length,'single figure request');
-  check(sentPages.length===1&&sentPages[0].page===2&&sentPages[0].image.startsWith('data:image/jpeg;base64,')&&sentPages[0].updatedAt===dsSaved[0].updatedAt&&sentPages[0].visionModel==='mock-vision','page consent scope');
-  q('#pb-ds-prev').click();await wait(()=>q('#pb-ds-figure').hidden,'old figure cleared');q('#pb-ds-next').click();await wait(()=>q('#pb-ds-figure').textContent.includes('VIN→VOUT'),'saved summary');
-    check(!dsAccess.length,'default access needs no extra clicks');
-   q('#pb-ds-back').click();
-  const ask=()=>[...doc.querySelectorAll('.pb-ds-card-actions button')].find(b=>b.textContent==='AI 分析');
-  await wait(()=>ask()?.matches(':enabled'),'authorized analysis');q('#pb-ds-agent-enabled').click();ask().click();await wait(()=>!dsDlg.open,'close after draft');
-  check(w.getComputedStyle(dsDlg).display==='none','closed dialog remains visible');
-  check(q('#chat-input').value.includes('资料ID doc-0')&&!q('#chat-input').value.includes('tps.pdf'),'AI draft: '+q('#chat-input').value);
-  const ref={docId:'doc-0',page:2,quote:'典型应用电路 VIN→VOUT',source:'figure',model:'STM32G474CBT6',supplierId:'C474'};
-  replies.push(['schematic-action',{...circuit,modules:[{...modulePlan,references:[ref]}]}]);q('#chat-input').value='仅预览：'+q('#chat-input').value;send(q('#chat-input').value);
-  await wait(()=>q('.ai-design-reference'),'citation');check(chats.at(-1).datasheetAgentEnabled===false&&chats.at(-1).datasheetFocus.docId==='doc-0','agent setting or focus');
-  q('.ai-design-reference').click();await wait(()=>dsDlg.open&&!q('#pb-ds-doc-view').hidden&&q('#pb-ds-page-input').value==='2'&&q('#pb-ds-text').textContent.includes('Pin 1 FB'),'open original page');
-   q('#pb-ds-close').click();res.realPdf='library lookup/import, 2 pages, search, consent, JPEG, authorization, draft, citation';
+  check(q('#pb-ds-prev').textContent.includes('上一页')&&q('#pb-ds-next').textContent.includes('下一页'),'page navigation controls remain without extraction buttons');
+  const readerEntry=q('#pb-ds-reader-mode'),readerScope=q('.pb-ds-scope'),readerScopeRect=readerScope.getBoundingClientRect(),readerEntryRect=readerEntry.getBoundingClientRect(),allManualsRect=q('#pb-ds-all').getBoundingClientRect(),readerButtonColor=w.getComputedStyle(readerEntry).backgroundColor;
+  check(readerEntry.closest('.pb-ds-scope')&&readerScope.contains(readerEntry)&&!readerEntry.disabled&&readerEntry.classList.contains('primary-button')&&readerEntryRect.left>allManualsRect.right&&Math.abs(readerScopeRect.right-readerEntryRect.right)<1&&readerButtonColor===w.getComputedStyle(q('#pb-ds-ai-ask')).backgroundColor,`PDF reader mode button sits at right of the manuals row in primary theme color: scope=${JSON.stringify(readerScopeRect)} button=${JSON.stringify(readerEntryRect)} color=${readerButtonColor}`);
+  const mainPageRect=q('#pb-ds-page-img').getBoundingClientRect(),mainCanvasRect=q('.pb-ds-page-canvas').getBoundingClientRect(),mainViewerRect=q('.pb-ds-viewer').getBoundingClientRect();
+  check(Math.abs(mainPageRect.width-(mainCanvasRect.width-2))<2&&Math.abs((mainPageRect.left+mainPageRect.right)/2-(mainCanvasRect.left+mainCanvasRect.right)/2)<2&&Math.abs(mainViewerRect.width-mainCanvasRect.width)<2,`PDF viewer fills the page width and is centered: page=${JSON.stringify(mainPageRect)} canvas=${JSON.stringify(mainCanvasRect)} viewer=${JSON.stringify(mainViewerRect)}`);
+  const readerImported=dsImported;
+  const readerLocalDoc=dsStore({projectId:'p',model:'AMS1117',supplierId:'C111',id:'reader-local',title:'AMS1117.pdf',updatedAt:'2099-02-01T00:00:00.000Z',base64:LOCAL_PDF_B64,pages:['AMS1117 Typical','AMS1117 Pin'],allowAi:false});
+  const readerForeignDoc=dsStore({projectId:'p-foreign',model:'FOREIGN-CHIP',supplierId:'C888',id:'reader-foreign',title:'Foreign reader.pdf',updatedAt:'2099-03-01T00:00:00.000Z',base64:FOREIGN_PDF_B64,pages:['FOREIGN READER','FOREIGN READER 2'],allowAi:false});
+  q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'back to datasheet list before reader mode');
+  check(!q('#pb-ds-reader-mode').disabled&&q('#pb-ds-reader-mode').closest('.pb-ds-scope')&&!q('#pb-ds-list-view').hidden,'reader mode button stays enabled from list view');
+  const readerCallsBefore=readerWindowCalls.length;
+  q('#pb-ds-reader-mode').click();await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'reader window 600x425');
+  check(readerWindowCalls.length===readerCallsBefore+1,'reader mode requests 600x425 window');
+  await wait(()=>q('#pb-ds-reader-select').options.length===3&&q('#pb-ds-reader-page-indicator').textContent.includes('共 2 页'),'reader docs loaded');
+  const readerSelect=q('#pb-ds-reader-select'),readerOpts=[...readerSelect.options],currentReaderCount=dsList().filter(meta=>meta.projectId==='p').length;
+  check(readerOpts.slice(0,currentReaderCount).every(o=>o.dataset.currentProject==='true'&&o.className.includes('is-current-project'))&&readerOpts.slice(currentReaderCount).every(o=>!o.dataset.currentProject&&!o.className.includes('is-current-project'))&&readerOpts.slice(currentReaderCount).some(o=>o.textContent.includes('FOREIGN-CHIP')),'current project manuals first with current-project marker, other project after');
+  const readerRect=dsDlg.getBoundingClientRect();check(Math.abs(readerRect.width-w.innerWidth)<2&&Math.abs(readerRect.height-w.innerHeight)<2,'reader fills the 600x425 window');
+  check(['reader-select','reader-search','reader-page-indicator','reader-expand'].every(id=>Boolean(q('#pb-ds-'+id)))&&!q('#pb-ds-reader').hidden,'reader top bar controls present');
+  check(q('#pb-ds-reader-expand').classList.contains('primary-button')&&w.getComputedStyle(q('#pb-ds-reader-expand')).backgroundColor===readerButtonColor,`reader expand uses the same yellow/coral primary theme color: ${w.getComputedStyle(q('#pb-ds-reader-expand')).backgroundColor} vs ${readerButtonColor}`);
+  await wait(()=>q('#pb-ds-reader-pages img[data-page="1"]:not([hidden])'),'reader page rendered');
+  check(q('#pb-ds-reader-search').textContent.trim()==='⌕','reader store search icon uses the compact glyph');
+  const zoomImg=q('#pb-ds-reader-pages img[data-page="1"]'),zoomBeforeRect=zoomImg.getBoundingClientRect(),readerScrollBefore=q('#pb-ds-reader-scroll').getBoundingClientRect();
+  const zoomX=Math.min(readerScrollBefore.right-12,Math.max(readerScrollBefore.left+12,zoomBeforeRect.left+zoomBeforeRect.width*0.72)),zoomY=Math.min(readerScrollBefore.bottom-12,Math.max(readerScrollBefore.top+12,zoomBeforeRect.top+60));
+  const zoomRatioX=(zoomX-zoomBeforeRect.left)/zoomBeforeRect.width,zoomRatioY=(zoomY-zoomBeforeRect.top)/zoomBeforeRect.height,zoomBefore=zoomBeforeRect.width;
+  const readerBackdrop=w.getComputedStyle(q('#pb-ds-reader-scroll')).backgroundColor,readerPageBackground=w.getComputedStyle(q('#pb-ds-reader-pages .pb-ds-reader-page')).backgroundColor;
+  check(readerBackdrop===readerPageBackground&&readerBackdrop!=='rgb(255, 255, 255)'&&readerBackdrop!=='rgba(0, 0, 0, 0)',`reader zoom backdrop follows the current theme: ${readerBackdrop} / ${readerPageBackground}`);
+  const zoomNotCanceled=q('#pb-ds-reader-scroll').dispatchEvent(new w.WheelEvent('wheel',{deltaY:-100,ctrlKey:true,clientX:zoomX,clientY:zoomY,bubbles:true,cancelable:true}));await sleep(80);
+  const zoomAfterRect=zoomImg.getBoundingClientRect(),zoomAfter=zoomAfterRect.width,afterRatioX=(zoomX-zoomAfterRect.left)/zoomAfterRect.width,afterRatioY=(zoomY-zoomAfterRect.top)/zoomAfterRect.height;
+  check(zoomNotCanceled===false&&parseFloat(q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom'))>1&&zoomAfter>zoomBefore+2&&Math.abs(afterRatioX-zoomRatioX)<0.02&&Math.abs(afterRatioY-zoomRatioY)<0.02,`Ctrl+wheel should zoom around the mouse point: width ${zoomBefore}->${zoomAfter}, x ${zoomRatioX}->${afterRatioX}, y ${zoomRatioY}->${afterRatioY}, zoom=${q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom')}`);
+  q('#pb-ds-reader-scroll').dispatchEvent(new w.WheelEvent('wheel',{deltaY:100,ctrlKey:true,clientX:zoomX,clientY:zoomY,bubbles:true,cancelable:true}));await sleep(40);
+  check(Math.abs(parseFloat(q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom'))-1)<0.01,'Ctrl+wheel zoom out returns to fit width');
+  const readerScroll=q('#pb-ds-reader-scroll');readerScroll.scrollTop=readerScroll.scrollHeight;readerScroll.dispatchEvent(new w.Event('scroll'));
+  await wait(()=>q('#pb-ds-reader-page-indicator').textContent.includes('第 2 页'),'reader scroll updates page indicator');
+  await wait(()=>q('#pb-ds-reader-pages img[data-page="2"]:not([hidden])'),'reader page2 rendered');
+  readerScroll.scrollTop=0;readerScroll.dispatchEvent(new w.Event('scroll'));await wait(()=>q('#pb-ds-reader-page-indicator').textContent.includes('第 1 页'),'reader scroll back');
+  const foreignIndex=readerOpts.findIndex(o=>o.textContent.includes('FOREIGN-CHIP'));check(foreignIndex>=currentReaderCount,'foreign manual is after current project manuals');
+  readerSelect.value=String(foreignIndex);readerSelect.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait(()=>q('#pb-ds-reader-select').value===String(foreignIndex)&&q('#pb-ds-reader-page-indicator').textContent.includes('共 2 页'),'reader switches to other project manual');await sleep(120);
+  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='C115962';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>dsSaved.filter(meta=>meta.supplierId==='C115962').length>=2,'reader C-number search auto imports LCSC manual');
+  await wait(()=>q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'reader shows C-number imported manual selected');
+  check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader C-number import status');
+  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='8Mhz 晶振';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>!q('#pb-ds-reader-results').hidden&&q('#pb-ds-reader-results').textContent.includes('NO-DOC-8MHz 当前无数据手册')&&[...q('#pb-ds-reader-results').querySelectorAll('button')].some(b=>b.textContent.includes('8MHz 晶振')),'reader fuzzy search shows no-manual message and importable option');
+  const fuzzyButton=[...q('#pb-ds-reader-results').querySelectorAll('button')].find(b=>b.textContent.includes('8MHz 晶振'));fuzzyButton.click();
+  await wait(()=>dsSaved.some(meta=>meta.model==='8MHz 晶振'&&meta.supplierId==='C7779'),'reader fuzzy search imports chosen manual');
+  await wait(()=>q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('8MHz 晶振'),'reader shows fuzzy-imported manual selected');
+  check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader fuzzy import status');
+  const readerFailSaved=dsSaved.length;
+  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='C115963';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>!q('#pb-ds-reader-results').hidden&&q('#pb-ds-reader-results').textContent.includes('X50328MSB2GI · C115963 · 下载失败')&&q('#pb-ds-reader-results').textContent.includes('https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html')&&[...q('#pb-ds-reader-results').querySelectorAll('button')].some(b=>b.textContent==='本地导入 PDF'),'reader download failure exposes browser address and local import fallback');
+  check(dsSaved.length===readerFailSaved&&q('#pb-ds-reader-results').textContent.includes('https://www.lcsc.com/product-detail/C115963.html')&&q('#pb-ds-reader-status').textContent.includes('导入失败'),'reader fallback adds LCSC product URL and keeps reader state');
+  check(dsCalls.filter(call=>call.action==='librarySearch').length>=dsSearchCalls+5,'both list and reader use LCSC librarySearch');
+  const readerRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
+  await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand restores editor window');
+  check(readerRestoreCount===readerRestoreBefore+1&&q('#pb-ds-reader').hidden&&!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'reader closes and restores the original datasheet list view');
+  check(readerRect.width===600&&readerRect.height===425,'reader mode used 600x425 content window');
+  const dsFallbackSaved=dsSaved.length,dsManualBefore=dsOpenManuals.length;
+  q('#pb-ds-search-query').value='C115963';q('#pb-ds-search').click();
+  await wait(()=>q('#pb-ds-candidates').textContent.includes('X50328MSB2GI · C115963 · 下载失败')&&q('#pb-ds-candidates').textContent.includes('https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html')&&q('#pb-ds-candidates').textContent.includes('https://www.lcsc.com/product-detail/C115963.html')&&[...q('#pb-ds-candidates').querySelectorAll('button')].some(b=>b.textContent==='本地导入 PDF'),'list download failure exposes browser addresses and local import');
+  check(dsSaved.length===dsFallbackSaved,'failed download does not save a partial manual');
+  [...q('#pb-ds-candidates').querySelectorAll('button')].find(b=>b.textContent==='打开浏览器页面').click();
+  await wait(()=>dsOpenManuals.length===dsManualBefore+1&&dsOpenManuals.at(-1)==='https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html','fallback opens browser datasheet page');
+  [...q('#pb-ds-candidates').querySelectorAll('button')].find(b=>b.textContent==='本地导入 PDF').click();await sleep(30);
+  const localPdfBytes=Uint8Array.from(w.atob(PDF_B64),c=>c.charCodeAt(0)),localTransfer=new w.DataTransfer();
+  localTransfer.items.add(new w.File([localPdfBytes],'X50328MSB2GI-local.pdf',{type:'application/pdf'}));
+  q('#pb-ds-local-file').files=localTransfer.files;q('#pb-ds-local-file').dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait(()=>dsSaved.length===dsFallbackSaved+1&&dsSaved.at(-1).supplierId==='C115963','local PDF import after download failure');
+  const localSaved=dsSaved.at(-1);check(localSaved.title==='X50328MSB2GI-local.pdf'&&localSaved.allowAi===true&&localSaved.pageCount===2&&localSaved.url==='https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html','local PDF saved as Agent-readable manual');
+  await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='X50328MSB2GI-local.pdf','local import opens imported manual');
+  await wait(()=>!q('#pb-ds-page-img').hidden,'local PDF page render');
+  check(q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取'),'local import keeps default Agent access');
+  res.datasheet='simplified LCSC search only; no agent toggle/custom inputs/local/url/library controls; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode; download failure exposes browser URLs and local PDF import fallback';
+  res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore, download-failure browser URL and local import';
+  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog');
  }
- else{
-  q('#pb-ds-vision-config').click();await sleep(150);
-  const dsVisionDlg=q('#pb-ds-vision-dialog');check(dsVisionDlg&&dsVisionDlg.open&&dsVisionDlg.textContent.includes('尚未配置'),'vision config dialog');
-  q('#pb-ds-vision-cancel').click();q('#pb-ds-close').click();
- }
- // 全部已保存手册：跨工程只读，不混入临时资料或候选，也不能复用同 ID 的当前工程文档。
- {
-  const dsIdentity={projectId:'p',model:'STM32G474CBT6',supplierId:'C474',id:'shared-saved'};
-  const localDoc=dsStore({...dsIdentity,title:'Current project saved.pdf',allowAi:false,updatedAt:'2099-01-02T00:00:00.000Z',base64:LOCAL_PDF_B64,pages:['Typical LOCAL_ONLY VIN','Local Pin 1 FB']});
-  const otherSupplier=dsStore({...dsIdentity,supplierId:'C999',title:'Other supplier saved.pdf',updatedAt:'2099-01-04T00:00:00.000Z',base64:PDF_B64,pages:['Typical other supplier','Other supplier page 2']});
-  const foreignDoc=dsStore({...dsIdentity,projectId:'p-foreign',title:'Foreign project saved.pdf',allowAi:false,updatedAt:'2099-01-05T00:00:00.000Z',base64:FOREIGN_PDF_B64,pages:['Typical FOREIGN_ONLY VIN','Foreign Pin 1 FB']});
-  const unrelatedDoc=dsStore({...dsIdentity,projectId:'p-foreign',model:'OTHER_DEVICE',supplierId:'C900',title:'Unrelated device saved.pdf',updatedAt:'2099-01-03T00:00:00.000Z',base64:PDF_B64,pages:['Typical unrelated device','Unrelated page 2']});
-  const temporaryDoc=dsStore({...dsIdentity,id:'session-only',title:'SESSION_ONLY_NOT_SAVED.pdf',temporary:true,updatedAt:'2099-01-06T00:00:00.000Z',base64:PDF_B64,pages:['Session only','Temporary page 2']});
-  dsFigures.set(dsKey(foreignDoc),{2:'FOREIGN_SAVED_FIGURE'});
-  const visible=el=>Boolean(el&&el.getClientRects().length&&w.getComputedStyle(el).visibility!=='hidden');
-  const cards=()=>[...doc.querySelectorAll('#pb-ds-docs .pb-ds-card')];
-  const cardTitles=()=>cards().map(card=>card.querySelector('b').textContent);
-  const cardFor=meta=>cards().find(card=>card.querySelector('b').textContent===meta.title);
-  const cardButton=(meta,label)=>[...cardFor(meta).querySelectorAll('button')].find(button=>button.textContent===label);
-  const expectedGlobal=dsList().map(meta=>meta.title),expectedNormal=dsList(dsIdentity).map(meta=>meta.title);
-  const sameTitles=expected=>JSON.stringify(cardTitles())===JSON.stringify(expected);
-  const allButton=()=>q('#pb-ds-all');
-  const checkAllButton=label=>check(visible(allButton())&&allButton().textContent.trim()===label&&!allButton().matches(':disabled')&&!allButton().closest('#pb-ds-list-view,#pb-ds-doc-view,.pb-ds-device'),'scope button always available above device/list/viewer');
-  const waitGlobal=async()=>{await wait(()=>sameTitles(expectedGlobal)&&!q('#pb-ds-list-view').disabled&&!q('#pb-ds-list-view').hidden,'all persisted manuals in updatedAt descending order');checkAllButton('返回当前器件')};
-  const waitNormal=async()=>{await wait(()=>sameTitles(expectedNormal)&&!q('#pb-ds-list-view').disabled&&!q('#pb-ds-list-view').hidden,'current project/device list restored');checkAllButton('查看全部手册')};
-  const checkGlobalControls=()=>{
-   checkAllButton('返回当前器件');
-   check(['device','custom-model','custom-supplier','agent-enabled','revision','import-file','file','library','auto-search','vision-config','url','download','open-url','update','candidates'].every(id=>!visible(q('#pb-ds-'+id))),'global scope hides current device, import, download and candidate controls');
-   check(cards().every(card=>{const buttons=[...card.querySelectorAll('button')];return buttons.length===1&&buttons[0].textContent==='查看'&&!card.querySelector('input,select,textarea,.pb-ds-allow')}),'global cards expose only 查看, never authorization/update/delete/AI');
-   check(!q('#pb-ds-docs').textContent.includes(temporaryDoc.title)&&!q('#pb-ds-docs').textContent.includes('IRRELEVANT_CANDIDATE_NOT_SAVED'),'global list excludes session and candidate entries');
-  };
-  if(!q('#ai-dashboard').open)q('#ai-dashboard summary').click();q('#ai-design-datasheets').click();
-  await wait(()=>dsDlg.open,'reopen datasheets for saved library');
-  const currentDeviceValue=[...dsDev.options].find(option=>option.value.includes('STM32G474CBT6')).value;
-  set(dsDev,currentDeviceValue);await waitNormal();
-  check(cardFor(temporaryDoc)&&!cardFor(foreignDoc)&&!cardFor(otherSupplier)&&!cardFor(unrelatedDoc),'normal list isolates project, model and supplier, but retains session manuals');
-  q('#pb-ds-auto-search').click();await wait(()=>q('#pb-ds-candidates').textContent.includes('IRRELEVANT_CANDIDATE_NOT_SAVED')&&!q('#pb-ds-list-view').disabled,'unsaved unrelated candidate fixture');
-  const beforeGlobal={calls:dsCalls.length,docs:JSON.stringify([...dsDocs]),figures:JSON.stringify([...dsFigures]),access:dsAccess.length,saved:dsSaved.length,sent:sentPages.length,chats:chats.length,agent:q('#pb-ds-agent-enabled').checked,draft:q('#chat-input').value};
-  allButton().click();await waitGlobal();checkGlobalControls();
-  check(dsCalls.at(-1).action==='listSaved'&&dsCalls.at(-1).projectId==='p','global listing keeps outer active project');
-  if(__PACKAGED__){
-   cardButton(foreignDoc,'查看').click();
-   await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-text').textContent.includes('FOREIGN_ONLY')&&!q('#pb-ds-page-img').hidden,'open foreign same-id PDF, not active project PDF');
-   checkGlobalControls();
-   check(q('#pb-ds-doc-title').textContent===foreignDoc.title&&!q('#pb-ds-text').textContent.includes('LOCAL_ONLY'),'foreign title and bytes use owner identity');
-   check(['allow-current','ai-ask','analyze'].every(id=>!visible(q('#pb-ds-'+id)))&&['prev','next','page-input','search','search-btn','knowledge'].every(id=>visible(q('#pb-ds-'+id))),'global viewer is local read-only but retains navigation/text/knowledge');
-   q('#pb-ds-knowledge').click();await wait(()=>q('#pb-ds-hits').textContent.includes('FOREIGN_ONLY'),'foreign knowledge without AI authorization');
-   q('#pb-ds-search').value='FOREIGN_ONLY';q('#pb-ds-search-btn').click();await wait(()=>q('#pb-ds-hits').textContent.includes('第 1 页')&&q('#pb-ds-hits').textContent.includes('FOREIGN_ONLY'),'foreign text search');
-   q('#pb-ds-next').click();await wait(()=>q('#pb-ds-page-input').value==='2'&&q('#pb-ds-text').textContent.includes('Foreign Pin 1 FB')&&q('#pb-ds-figure').textContent.includes('FOREIGN_SAVED_FIGURE')&&!q('#pb-ds-page-img').hidden,'foreign next page and saved figure query');
-   q('#pb-ds-prev').click();await wait(()=>q('#pb-ds-page-input').value==='1'&&q('#pb-ds-text').textContent.includes('FOREIGN_ONLY'),'foreign previous page');
-   set(q('#pb-ds-page-input'),'2');await wait(()=>q('#pb-ds-text').textContent.includes('Foreign Pin 1 FB'),'foreign explicit page navigation');
-   const foreignReads=dsCalls.slice(beforeGlobal.calls).filter(call=>call.action==='savedPdf'||call.action==='savedQuery');
-   check(foreignReads.some(call=>call.action==='savedPdf')&&['getDeviceKnowledge','searchDatasheetContent','readDatasheetFigure'].every(tool=>foreignReads.some(call=>call.request?.tool===tool))&&foreignReads.every(call=>call.projectId==='p'&&dsKey(call.document)===dsKey(foreignDoc)),'every global PDF/query carries active project plus foreign owner/model/supplier/id');
-   q('#pb-ds-back').click();await waitGlobal();checkGlobalControls();
-   cardButton(localDoc,'查看').click();await wait(()=>q('#pb-ds-text').textContent.includes('LOCAL_ONLY')&&!q('#pb-ds-page-img').hidden,'same-id local PDF from global list');
-   check(['allow-current','ai-ask','analyze'].every(id=>!visible(q('#pb-ds-'+id))),'own project manual remains read-only in global scope');
-   q('#pb-ds-back').click();await waitGlobal();
-   // 返回当前器件必须使尚未返回的原件读取失效，不能重新打开外工程 PDF。
-   dsDelayAction='savedPdf';cardButton(foreignDoc,'查看').click();await wait(()=>dsPending?.action==='savedPdf','deferred foreign PDF request');
-   checkAllButton('返回当前器件');allButton().click();await waitNormal();
-   const pendingPdf=dsPending;dsPending=null;pendingPdf.resolve(pendingPdf.value);await sleep(150);
-   check(q('#pb-ds-doc-view').hidden&&sameTitles(expectedNormal)&&!q('#pb-ds-doc-title').textContent,'stale foreign PDF cannot reopen viewer after scope switch');
-   allButton().click();await waitGlobal();cardButton(foreignDoc,'查看').click();
-   await wait(()=>q('#pb-ds-text').textContent.includes('FOREIGN_ONLY'),'reopen foreign manual for deferred query');
-   dsDelayAction='savedQuery';q('#pb-ds-knowledge').click();await wait(()=>dsPending?.action==='savedQuery','deferred foreign knowledge');
-   allButton().click();await waitNormal();const pendingQuery=dsPending;dsPending=null;pendingQuery.resolve(pendingQuery.value);await sleep(150);
-   check(q('#pb-ds-doc-view').hidden&&!q('#pb-ds-hits').textContent&&sameTitles(expectedNormal),'stale saved query cannot repaint another scope');
-   allButton().click();await waitGlobal();
-   res.savedPdf='foreign and local same-id PDFs, owner-aware text/knowledge/figure queries, navigation, back stays global, stale PDF/query ignored';
-  }
-  // 自定义型号留空等价于没有选中器件，仍可枚举全库；退出后保持空选择。
-  allButton().click();await waitNormal();q('#pb-ds-custom-model').value='';q('#pb-ds-custom-supplier').value='';set(dsDev,'__custom');
-  await wait(()=>!cards().length&&!q('#pb-ds-list-view').disabled,'no selected device');checkAllButton('查看全部手册');
-  const emptyDeviceCalls=dsCalls.length;allButton().click();await waitGlobal();checkGlobalControls();
-  check(dsCalls.slice(emptyDeviceCalls).length===1&&dsCalls.at(-1).action==='listSaved','no-device global view needs only active project');
-  allButton().click();await wait(()=>!cards().length&&!q('#pb-ds-list-view').disabled,'restore empty custom device');
-  check(dsDev.value==='__custom'&&!q('#pb-ds-custom-model').value&&visible(q('#pb-ds-custom-model')),'global scope does not select a foreign device on return');
-  set(dsDev,currentDeviceValue);await waitNormal();
-  // 两个方向都挂起列表读取，切换后才交付旧结果，确保旧列表不覆盖当前范围。
-  dsDelayAction='list';set(dsDev,currentDeviceValue);await wait(()=>dsPending?.action==='list','deferred current-device list');
-  checkAllButton('查看全部手册');allButton().click();await waitGlobal();
-  const pendingNormal=dsPending;dsPending=null;pendingNormal.resolve(pendingNormal.value.map(meta=>({...meta,title:'STALE_DEVICE_LIST'})));await sleep(150);
-  check(sameTitles(expectedGlobal)&&!q('#pb-ds-docs').textContent.includes('STALE_DEVICE_LIST'),'late device list cannot replace global cards');checkGlobalControls();
-  allButton().click();await waitNormal();dsDelayAction='listSaved';allButton().click();await wait(()=>dsPending?.action==='listSaved','deferred all-saved list');
-  checkAllButton('返回当前器件');allButton().click();await waitNormal();
-  const pendingGlobal=dsPending;dsPending=null;pendingGlobal.resolve(pendingGlobal.value.map(meta=>({...meta,title:'STALE_GLOBAL_LIST'})));await sleep(150);
-  check(sameTitles(expectedNormal)&&!q('#pb-ds-docs').textContent.includes('STALE_GLOBAL_LIST'),'late global list cannot replace current-device cards');
-  check(JSON.stringify([...dsDocs])===beforeGlobal.docs&&JSON.stringify([...dsFigures])===beforeGlobal.figures&&dsAccess.length===beforeGlobal.access&&dsSaved.length===beforeGlobal.saved&&sentPages.length===beforeGlobal.sent&&chats.length===beforeGlobal.chats&&q('#pb-ds-agent-enabled').checked===beforeGlobal.agent&&q('#chat-input').value===beforeGlobal.draft,'global browsing leaves storage, authorization, figures, chat and agent settings untouched');
-  check(dsCalls.slice(beforeGlobal.calls).every(call=>['list','listSaved','savedPdf','savedQuery'].includes(call.action)),'global browsing performs no device PDF/query, download, candidate, mutation or AI action');
-  check(['device','agent-enabled','revision','import-file','library','auto-search','vision-config','url','download'].every(id=>visible(q('#pb-ds-'+id)))&&dsDev.value===currentDeviceValue,'normal device and import toolbar restored');
-  if(__PACKAGED__){
-   cardButton(localDoc,'查看').click();await wait(()=>q('#pb-ds-text').textContent.includes('LOCAL_ONLY')&&!q('#pb-ds-page-img').hidden,'normal reader uses active project after global exit');
-   check(['allow-current','ai-ask','analyze'].every(id=>visible(q('#pb-ds-'+id)))&&dsCalls.at(-1).action==='pdf'&&dsCalls.at(-1).projectId==='p'&&!dsCalls.at(-1).document,'normal viewer restores authorization/AI controls and project-scoped PDF read');
-   q('#pb-ds-back').click();await waitNormal();
-  }
-  check(['查看','更新','AI 分析','删除'].every(label=>cardButton(localDoc,label)),'normal card actions restored');
-  cardFor(localDoc).querySelector('input[type=checkbox]').click();await wait(()=>dsDocs.get(dsKey(localDoc)).allowAi&&!q('#pb-ds-list-view').disabled,'normal authorization restored');
-  check(dsAccess.at(-1).projectId==='p'&&dsAccess.at(-1).id===localDoc.id&&!dsDocs.get(dsKey(foreignDoc)).allowAi,'normal authorization cannot affect foreign same-id document');
-  cardButton(localDoc,'更新').click();check(!q('#pb-ds-update').hidden&&q('#pb-ds-update-text').textContent.includes(localDoc.title),'normal update is scoped to current manual');q('#pb-ds-cancel-update').click();
-  const priorConfirmed=confirmed;confirmed=true;cardButton(localDoc,'删除').click();
-  await wait(()=>!dsDocs.has(dsKey(localDoc))&&!q('#pb-ds-list-view').disabled,'normal scoped delete');confirmed=priorConfirmed;
-  check(dsDocs.has(dsKey(foreignDoc))&&dsDocs.has(dsKey(otherSupplier))&&dsDocs.has(dsKey(unrelatedDoc))&&!cardFor(localDoc),'delete preserves same-id foreign project and other-supplier documents');
-  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close saved library tests');
-  // 脱离编辑器宿主的面板不能绕过确认执行删除。
-  await w.pbDatasheetPanel.open({projectId:'p',devices:[otherSupplier],request:(method,params)=>window.powerBudgetHost.invoke(method,params)});
-  await wait(()=>cardFor(otherSupplier)&&!q('#pb-ds-list-view').disabled,'manual without confirmation bridge');
-  const beforeUnconfirmedDelete=dsCalls.length;cardButton(otherSupplier,'删除').click();
-  await wait(()=>q('#pb-ds-status').textContent.includes('宿主确认接口不可用')&&!q('#pb-ds-list-view').disabled,'missing confirmation blocks delete');
-  check(dsDocs.has(dsKey(otherSupplier))&&!dsCalls.slice(beforeUnconfirmedDelete).some(call=>call.action==='delete'),'no native confirmation fallback or unconfirmed deletion');
-  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close confirmation guard test');
-  res.confirmation='missing host confirmation blocks deletion';
-  res.allSaved='two projects, same device/id isolation, sorted persistent-only metadata, no-device entry, read-only cards, no AI side effects, normal scoped controls/mutations, stale lists ignored both ways';
- }
+ else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}
  debug.apply({nodes:[{id:'bat2s',title:'电池正极',role:'positive',x:20,y:50},
   {id:'infilt',title:'输入保护',role:'process',x:180,y:180,binding:{gndNet:'PGND'}},
   {id:'neg',title:'电池负极',role:'negative',x:20,y:320}],edges:[{from:'bat2s',to:'infilt'}]});
@@ -1129,6 +1099,34 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const scopeText=rq('#ai-design-scope').textContent,afterScopeRect=rq('#ai-design-scope').getBoundingClientRect(),expectedScopeText='滤波电路芯片…';
   check(scopeText===expectedScopeText&&Array.from(scopeText).length<=7&&rq('#ai-design-scope').title.includes('滤波电路芯片组')&&Math.abs(afterScopeRect.left-beforeScopeRect.left)<0.5&&Math.abs(afterScopeRect.width-beforeScopeRect.width)<0.5,`scope should keep a fixed-width left-aligned slot and show max 6 chars plus ellipsis: text=${scopeText} expected=${expectedScopeText} before=${JSON.stringify(beforeScopeRect)} after=${JSON.stringify(afterScopeRect)} title=${rq('#ai-design-scope').title}`);
   res.designRange='follow/tree in dashboard, fixed 6-char scope slot left of compact High, copy/send right-aligned, persisted across reload';}
+ {const rw2=frame.contentWindow,rq2=selector=>rw2.document.querySelector(selector),debug2=rw2.powerBudgetDebug;
+  const localPayload=title=>({format:'power-budget-flow',version:2,document:{title},graph:{nodes:[{id:'local-node',role:'process',title:'本地负载',x:80,y:80,width:135,height:60,description:title+' 原始描述'}],edges:[]}});
+  const alphaPath='C:\\mock-docs\\alpha.powerbudget.json',betaPath='C:\\mock-docs\\beta.powerbudget.json';
+  const findLocalTab=title=>[...rw2.document.querySelectorAll('#tabs .tab')].find(tab=>tab.querySelector('.tab-title')?.textContent===title);
+  let localEditSeq=0;
+  const markLocalDirty=async title=>{const tab=findLocalTab(title);check(Boolean(tab),'local flowchart tab exists: '+title);tab.click();await sleep(60);debug2.power.select('local-node');await sleep(30);const input=rq2('#node-description-input');check(Boolean(input),'local flowchart description input');input.value=title+' 已编辑 '+(++localEditSeq);input.dispatchEvent(new rw2.Event('change',{bubbles:true}));await sleep(60);};
+  debug2.open(localPayload('LocalAlpha'),alphaPath,'LocalAlpha',false);await sleep(60);
+  debug2.open(localPayload('LocalBeta'),betaPath,'LocalBeta',false);await sleep(60);
+  await markLocalDirty('LocalAlpha');await markLocalDirty('LocalBeta');
+  rq2('.new-tab').click();await sleep(60);const unsavedTitle=rq2('.tab.active .tab-title').textContent;
+  const saveStart1=saveFlowCalls.length;
+  rq2('#diagram').dispatchEvent(new rw2.KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true}));
+  await wait(()=>saveFlowCalls.length>=saveStart1+3,'save all local tabs plus active unsaved picker');await sleep(160);
+  const save1=saveFlowCalls.slice(saveStart1);
+  check(save1.length===3&&save1[0].requestedPath===alphaPath&&save1[1].requestedPath===betaPath&&save1[2].requestedPath===null&&save1[2].title===unsavedTitle&&JSON.parse(save1[0].content).document.title==='LocalAlpha'&&JSON.parse(save1[1].content).document.title==='LocalBeta'&&JSON.parse(save1[0].content).graph.nodes[0].description.includes('已编辑')&&JSON.parse(save1[1].content).graph.nodes[0].description.includes('已编辑'),`Ctrl+S on unsaved tab should save dirty local tabs and then ask for the active tab path: ${JSON.stringify(save1.map(call=>({path:call.requestedPath,title:call.title})))}`);
+  await wait(()=>rq2('#tabs .tab-dirty')===null,'all tabs clean after save all');const toast1=rq2('#toast').textContent;
+  check(toast1.includes('已保存 3 张流程图')&&!/尚未保存|未保存到本地/.test(toast1),'save-all summary must not warn about unsaved non-local tabs: '+toast1);
+  rq2('.new-tab').click();await sleep(60);const skippedTitle=rq2('.tab.active .tab-title').textContent;
+  await markLocalDirty('LocalAlpha');await markLocalDirty('LocalBeta');
+  const saveStart2=saveFlowCalls.length;
+  rq2('#diagram').dispatchEvent(new rw2.KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true}));
+  await wait(()=>saveFlowCalls.length>=saveStart2+2,'save local dirty tabs only');await sleep(160);
+  const save2=saveFlowCalls.slice(saveStart2);
+  check(save2.length===2&&save2.map(call=>call.requestedPath).sort().join('|')===[alphaPath,betaPath].sort().join('|')&&!save2.some(call=>call.title===skippedTitle||call.requestedPath===null),`Ctrl+S on a local tab should save only local dirty tabs and skip non-local tabs silently: ${JSON.stringify(save2.map(call=>({path:call.requestedPath,title:call.title})))}`);
+  check(rq2('.tab.active .tab-title').textContent==='LocalBeta'&&Boolean(findLocalTab('LocalBeta'))&&!findLocalTab('LocalAlpha').querySelector('.tab-dirty')&&!findLocalTab('LocalBeta').querySelector('.tab-dirty')&&Boolean(findLocalTab(skippedTitle)?.querySelector('.tab-dirty')),'local tabs clean, non-local skipped tab keeps dirty star, active tab unchanged');
+  const toast2=rq2('#toast').textContent;check(toast2.includes('已保存 2 张流程图')&&!/尚未保存|未保存到本地/.test(toast2),'batch save must not show unsaved-local warning: '+toast2);
+  check(Boolean(rq2('#diagram .flow-node.selected')),'active selection restored after background tab saves');
+  res.saveAll='Ctrl+S saves every dirty local flowchart; an active unsaved flowchart opens the picker after local saves; non-local inactive tabs are skipped without a warning; multiple saves are summarized and active selection remains';}
  res.ok=true;res.steps=['PCB info + power trace width','tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''

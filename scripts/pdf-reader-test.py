@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from pypdf import PdfWriter
+from pypdf.constants import UserAccessPermissions
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = r'''
@@ -59,8 +60,12 @@ TEST = r'''
         await doc.destroy(); await doc.destroy();
         res.step = 'encryption';
         await reject(doc.text(1), /关闭/);
-        await reject(open(bytes('locked')), /加密/);
-        await reject(open(bytes('restricted')), /加密/);
+        await reject(open(bytes('locked')), /密码|加密/);
+        const restricted = await open(bytes('restricted'));
+        check(restricted.pageCount === 1, 'read-only (owner-password only) PDF should open');
+        const restrictedImage = await restricted.render(1, 200);
+        check(restrictedImage.startsWith('data:image/jpeg;base64,'), 'read-only PDF should render');
+        await restricted.destroy();
         res.step = 'page limits';
         await reject(open(bytes('overflow')), /1500/);
         const long = await open(bytes('last'));
@@ -86,7 +91,7 @@ def main():
     for key, password in [('locked', 'test-only'), ('restricted', '')]:
         writer = PdfWriter()
         writer.add_blank_page(200, 200)
-        writer.encrypt(password, 'owner-test-only')
+        writer.encrypt(password, 'owner-test-only', use_128bit=False, permissions_flag=UserAccessPermissions.PRINT)
         output = io.BytesIO()
         writer.write(output)
         fixtures[key] = base64.b64encode(output.getvalue()).decode('ascii')

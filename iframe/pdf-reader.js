@@ -5,7 +5,7 @@
 	const MAX_BYTES = 20 * 1024 * 1024;
 	const MAX_PAGES = 1500;
 	const MAX_EDGE = 3072;
-	const ENCRYPTED = '暂不支持加密或受密码保护的 PDF，请使用未加密的手册。';
+	const ENCRYPTED = '这份 PDF 需要密码才能打开，暂不支持受密码保护的加密 PDF。';
 
 	function asset(name) {
 		const data = __PB_PDF_ASSETS__[name];
@@ -144,9 +144,8 @@
 			doc = await task.promise;
 			if (doc.numPages < 1 || doc.numPages > MAX_PAGES)
 				throw new Error(`PDF 页数必须在 1 至 ${MAX_PAGES} 之间。`);
-			// 即使空密码可打开，也不处理带权限限制的文档。
-			if (await doc.getPermissions() !== null)
-				throw new Error(ENCRYPTED);
+			// 带所有者密码/只读权限但空密码可打开的 PDF 允许本地阅读；
+			// 只有真正需要用户输入密码的文档才会在 task.promise 处抛出 PasswordException。
 		}
 		catch (error) {
 			await task.destroy();

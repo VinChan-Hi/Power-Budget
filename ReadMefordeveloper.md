@@ -7,6 +7,41 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.3：立创预览页解析失败后的浏览器地址与本地导入回退
+
+**原因**：`downloadDatasheet()` 对 `item.szlcsc.com/datasheet/...html` 先获取预览页 HTML，再由 `lcscIframePdf()` 严格查找静态 `<iframe id="myPdfIframe" src="https://atta.szlcsc.com/upload/public/pdf/source/YYYYMMDD/<32位hex>.pdf">`。C115962 等页面的原始 HTML 已是动态/新版结构，找不到该 iframe 时抛出「未在立创预览页找到可验证的公开 PDF 地址」。请求已到达页面（非 CORS/无手册），只是解析规则不再匹配；1.2.2 又移除了本地导入，因此旧提示无法操作。
+
+**回退**：新增 `candidateBrowserUrls()`（候选 `links` 中的立创预览/手册地址 + 按 `C\d+` 生成的 `https://www.lcsc.com/product-detail/<C号>.html`）、`showLibraryFallback()`、`openCandidateBrowser()`（走宿主既有 `datasheet.openManual`）。`importLibraryCandidate()`/`importReaderCandidate()` 下载失败时分别在 `#pb-ds-candidates` / `#pb-ds-reader-results` 显示失败卡：原因、可点击复制的 URL、「打开浏览器页面」「本地导入 PDF」。隐藏的 `#pb-ds-local-file` 仅由失败卡的本地导入按钮触发；`importLocalDatasheet()` / `importReaderLocalPdf()` 用 `extractPdfIndex()` 解析（20 MiB 限制、正文索引）与 `saveCandidatePdf()` 保存，再复用器件切换/打开或阅读小窗打开流程。`downloadLibraryCandidate()` 也复用 `extractPdfIndex()` 与 `saveCandidatePdf()`。普通界面仍只保留 `#pb-ds-search-query` + `#pb-ds-search`。
+
+**只读加密 PDF**：`iframe/pdf-reader.js` 不再用 `doc.getPermissions() !== null` 一刀切拒绝。仅所有者密码/只读权限位、空用户密码即可打开的 PDF，PDF.js 能正常解密、渲染与提取正文；仅在 `task.promise` 抛出 `PasswordException`（确实需要用户输入密码）时提示「这份 PDF 需要密码才能打开，暂不支持受密码保护的加密 PDF。」。`scripts/pdf-reader-test.py` 的 restricted 样例改为 RC4-40、空用户密码、仅打印权限，断言可打开并渲染；locked 密码样例仍拒绝。
+
+## 1.2.2：数据手册面板精简为立创器件库搜索
+
+- 移除 `#pb-ds-agent-enabled` 全局资料子智能体开关及 `onAgentChange`/`pbDatasheetAgentEnabled` 状态；`iframe/editor.js` 的 `aiChat` 固定传 `datasheetAgentEnabled: true`，Agent 默认读取已授权数据手册（单份手册的 `allowAi` 与卡片勾选仍保留）。
+- 移除 `#pb-ds-custom-model`、`#pb-ds-custom-supplier`、`#pb-ds-device-custom` 和 `__custom` 下拉选项；移除 `#pb-ds-revision`、`#pb-ds-import-file`/`#pb-ds-file`、`#pb-ds-library`、`#pb-ds-url`、`#pb-ds-download`、`#pb-ds-open-url`、`#pb-ds-update`/`#pb-ds-cancel-update` 以及卡片「更新」按钮。列表工具栏只剩 `#pb-ds-search-query` + `#pb-ds-search`「搜索」。
+- 新增 `searchDatasheets()`：调用 `datasheet.librarySearch`（`src/flow/datasheet-host.ts` 现在保留无链接候选），列表显示候选。唯一/精确匹配（型号或 C 编号）自动进入 `importLibraryCandidate()`；多候选由 `renderLibraryCandidates()` 展示，有 `links` 的候选可点击导入，无 links 显示「`候选名` 当前无数据手册」，空结果显示「`query` 当前无数据手册」。导入成功后候选器件自动加入 `#pb-ds-device` 并成为 `state.device`，再打开该手册。
+- 公共 `downloadLibraryCandidate()` 统一处理下载、20 MiB 限制、`pbPdfReader` 正文索引、`save`；列表导入 `importLibraryCandidate()` 与阅读小窗导入 `importReaderCandidate()` 共用。`searchReaderManuals()` 同样支持型号/C 编号/模糊关键词及无手册提示；多候选通过 `#pb-ds-reader-results` 展示。
+
+## 1.2.1：PDF 阅读模式鼠标锚点缩放与主题背景
+
+`#pb-ds-reader-scroll` 的 Ctrl/Meta+滚轮缩放现在会先由 `readerAnchorAt(clientX, clientY)` 记录光标命中页面图片（隐藏时退回页面 wrapper）的相对坐标 `ratioX/ratioY`，调用 `setReaderZoom` 调整 `--pb-reader-zoom` 后再用 `keepReaderAnchor` 把 `scrollLeft/scrollTop` 校正到新布局，使光标下的 PDF 坐标保持不动。普通滚轮不拦截，仍作纵向滚动。`.pb-ds-reader-page` 背景由纯白改为 `var(--soft-bg)`（深色蓝 / 奶白色），与 `#pb-ds-reader-scroll` 背景一致；`.pb-ds-reader-page-placeholder` 透明并占满宽度。搜索按钮 `#pb-ds-reader-search` 的图标文字改为 `⌕`。
+
+## 1.2.0：数据手册面板精简与 PDF 阅读模式
+
+数据手册面板（`iframe/datasheet-panel.js`）移除了手动提取功能：`#pb-ds-analyze`「识别参考电路」、`#pb-ds-auto-search`「自动搜索候选」、`#pb-ds-knowledge`「知识档案」、`#pb-ds-vision-config`「视觉模型配置」以及正文搜索/文本展示/读图摘要/视觉配置弹窗均不再生成；面板标题改为「数据手册」。保留本地 PDF 导入、查库手册、直链下载、原页查看、AI 分析预填、Agent 读取授权和全部已保存手册视图。导入时仍用 `pbPdfReader` 为 Agent 建立正文索引（`pages`），界面不再展示或搜索它。宿主侧 Agent 的 `readDatasheet`、`searchDatasheetContent`、`readDatasheetFigure`、`getDeviceKnowledge` 等只读工具保持可用。
+
+数据手册文档视图新增 `#pb-ds-reader-mode`「PDF 阅读模式」：按钮位于 `.pb-ds-scope` 的「查看全部手册」右侧，以 `margin-left:auto` 右对齐，使用 `.primary-button` 主题主色（日间 `#b58124` 黄色、夜间 `#c97b3d` 珊瑚黄），列表页不设置禁用，未打开手册时会自动选择当前 `state.docs` 的第一份本地手册；若没有则按 `state.devices` 顺序匹配当前工程已保存手册，最后回退到全库第一份。`.pb-ds` 宽度改为最多 1120px；`.pb-ds-viewer` 改为单列纵向布局，`.pb-ds-page-canvas` 居中铺满，图片宽度 100%。进入时 `enterReaderMode` 调用宿主新接口 `enterReaderWindow`：`src/flow/host.ts` 新增窗口状态 `reader` 与布局 `reader:{x,y}`，通过 `applyWindowRect(..., 'reader')` 把窗口调整为 **600×425**（保存展开布局不变，阅读模式拖动的独立位置记录在 `layout.reader`）。面板进入 `.pb-ds.is-reading`，只显示 `.pb-ds-reader`（页面填满窗口）：顶栏含 `#pb-ds-reader-select`（`host('listSaved')` 的持久化手册；当前 `projectId` 的手册排在前面，option 带 `.is-current-project` 绿色背景标识，其他工程在后）、`#pb-ds-reader-search`、`#pb-ds-reader-page-indicator`（`第 N 页 / 共 M 页`）与 `#pb-ds-reader-expand`（同样使用 `.primary-button` 主题主色）。阅读内容以 `reader.render(page,1600)` 按需渲染成可连续滚动的页面列表，`syncReaderScroll` 根据视口中线更新页码并渲染相邻页。`state.reader.zoom` 保存缩放（0.5–3.0），`setReaderZoom` 写入 `#pb-ds-reader-pages` 的 `--pb-reader-zoom` 并让图片按比例铺满/横向滚动；`#pb-ds-reader-scroll` 的 `wheel` 事件在按住 Ctrl/Meta 时阻止默认滚动并每档调整 10%。点击「展开」调用 `restoreWindow` 恢复 1180×720 与之前的完整数据手册视图（主 `state.doc` 和列表状态不被阅读模式替换）。
+
+阅读模式搜索按钮展开 `#pb-ds-reader-searchbox`；输入型号/C 编号后调用宿主新动作 `datasheet.librarySearch`（`src/flow/datasheet-host.ts` 中用 `searchDevices` 和 `readLibraryDatasheetLinks` 查找带手册入口的候选）。唯一/精确匹配会自动下载、建立正文索引并 `save` 到资料库，多个候选则在 `#pb-ds-reader-results` 中选择。导入会刷新 `listSaved` 下拉并自动打开新手册，同时保留其他工程手册的只读访问。
+
+预算助手工具栏：`#ai-design-datasheets`「数据手册」移到顶部 `.tool-row`，紧邻 `#toggle-ai` 左侧；底部 `#ai-dashboard`（`<details>`）的 summary 从「仪表盘」改名为「设计审查」，移除 `#ai-design-brief`「任务书」和数据手册菜单项，保留 `#ai-design-review` 与写入范围 `#ai-design-range-group`。由于 summary 变长，底部范围/High/菜单/复制/发送的间距略有收紧；`.pb-ds-reader-*` 对应阅读模式样式位于数据手册样式块末尾。
+
+## 1.1.18：Ctrl+S 批量保存全部已编辑流程图
+
+`pbSaveAllDocuments()` 是 `#file-save` 与捕获阶段 Ctrl+S 的共同入口。它收集 `documents.filter(item => item.dirty && item.filePath)`，把当前标签（若在列表中）排在最前，逐个调用 `pbSaveDocument(doc, false, { silent: true })`，因此所有已编辑且已有本地路径的标签都会落盘。当前标签没有 `filePath` 时，先完成其他本地标签保存，再调用 `pbSaveDocument(activeDocument, false, { silent: true })`，由宿主 `saveFlowFile`（无 path）负责弹出保存位置选择（含目录选择兜底）。其他没有本地路径的非当前标签静默跳过，不弹“有文件尚未保存到本地”的提示。
+
+后台保存为构建各标签载荷会临时 `activateDocument`；完成后恢复当前标签的 `currentViewBox`、`activeLayer`、节点/连线选择和 `inspectorMode`，并用快照恢复 `history`/`redoHistory`。`pbSaveAllBusy` 防止重复触发。`pbSaveDocument` 的第三个参数 `options.silent` 仅用于抑制逐文件的成功提示；单文件保存显示 `已保存：路径`，多文件显示 `已保存 N 张流程图`，失败仍显示错误。文件菜单按钮同步改为「保存全部已编辑流程图」，「另存为」仍只针对当前标签。
+
 ## 1.1.17：设计写入范围并入仪表盘并持久化
 
 删除 `#ai-design-bar`、`#ai-design-range-mode` 与 `#ai-design-range`，不再提供「仅所选节点」模式。状态改由变量 `pbAiDesignRangeMode`（`auto | tree`）维护；`pbNormalizeDesignRangeMode` 把除 `tree` 外的值归一为 `auto`，`pbSetAiDesignRangeMode` 在切换时调用 `pbSaveSettings({ designRangeMode: mode })` 并刷新界面。`pbSettings()` 的默认值新增 `designRangeMode: 'auto'`；启动时先读取并归一该值，再初始化范围提示和菜单状态。`pbDesignFocus()` 在 `tree` 或没有选中节点时返回 `null`（全树），否则返回当前选中节点；原本强制仅所选的 `selected` 分支不再存在。`pbAiUpdateDesignScope()` 只更新范围提示 `#ai-design-scope` 与 `#ai-design-range-group` 的显隐和选项状态，不再查询设计栏。
@@ -513,7 +548,7 @@ return { skills, skill, flow };
   - 已有本地路径的流程图：直接绑定原路径。
   - 从别处导入的流程图：绑定会自动保存一份工程副本到 `文档\PowerBudget\<工程名>-<工程ID前8位>\<流程图名>.powerbudget.json`，不再弹出选择文件夹。
   - 新建、尚未保存的流程图：弹出「另存为」文件对话框，选择文件名和位置并保存后再绑定。
-- **文件 → 保存当前流程图 / 另存为本地文件…**：通过 `SYS_FileSystem` 写入 JSON，并记住文件绝对路径；另存为使用系统保存对话框。**`Ctrl+S`** 可直接保存当前流程图；有未保存修改时，Tab 名称右侧与状态栏名称会显示 `*`，保存成功后消失。
+- **文件 → 保存全部已编辑流程图 / 另存为本地文件…**：通过 `SYS_FileSystem` 写入 JSON，并记住文件绝对路径；另存为只针对当前标签并使用系统保存对话框。**`Ctrl+S`** 与文件菜单保存都会批量保存全部已修改且已有本地路径的流程图；当前标签尚未落盘时先保存其他本地已修改标签，再为当前标签选择位置，其他未落盘的非当前标签静默跳过且不提示“有文件尚未保存到本地”。有未保存修改时，Tab 名称右侧与状态栏名称会显示 `*`，保存成功后消失。
 - **文件 → 导出流程图工程 / 导入流程图工程**：导出或从文件选择器导入 JSON 流程图；导入后在新标签页打开（不覆盖当前画布，原标签的工程联动保持不变），可另存到本地并绑定。
 - 绑定信息与各流程图绝对路径写入扩展用户配置 `powerBudget.startup`（按工程 UUID 存储）。扩展打开时自动打开当前工程绑定的流程图；文件不存在或不是有效 JSON 时会在日志中提示并跳过。
 - 解绑后下次打开本工程不再自动打开这些流程图，也不再自动记录；同时会清除该工程旧的流程图快照缓存，避免旧样例被再次自动载入。再次点击「绑定」恢复。

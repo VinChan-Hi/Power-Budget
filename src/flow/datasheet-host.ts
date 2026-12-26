@@ -82,6 +82,33 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 				throw new Error('联网下载已关闭：请先在「配置 → 可关闭能力」中开启联网搜索与网页读取，或改用本地 PDF 导入。');
 			return downloadDatasheet(String(params?.url || '').trim(), eda.sys_ClientUrl);
 		}
+		case 'librarySearch': {
+			if (options.deviceSearch === false)
+				throw new Error('请先开启元件库搜索能力。');
+			const query = String(params?.query || '').trim();
+			if (!query)
+				throw new Error('请输入芯片型号或 C 编号。');
+			const candidates = await searchDevices(query, 10);
+			const results = [];
+			for (const candidate of candidates.slice(0, 8)) {
+				let links: string[] = [];
+				try {
+					links = (await readLibraryDatasheetLinks(candidate)).links || [];
+				}
+				catch {
+					links = [];
+				}
+				results.push({
+					name: candidate.name,
+					supplierId: candidate.supplierId || '',
+					manufacturer: candidate.manufacturer || '',
+					description: candidate.description || '',
+					links: links.slice(0, 2),
+				});
+			}
+			await checkProject(projectId);
+			return { results: results.slice(0, 8), note: results.length ? '' : '未找到匹配的嘉立创器件。' };
+		}
 	}
 	const key: DatasheetKey = { projectId, ...normalizeDatasheetDevice(params?.model, params?.supplierId) };
 	switch (action) {

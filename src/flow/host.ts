@@ -106,13 +106,14 @@ export interface FlowWindowRect {
 export interface FlowWindowLayout {
 	expanded?: FlowWindowRect;
 	collapsed?: { x: number; y: number };
+	reader?: { x: number; y: number };
 }
 
 const LAYOUT_KEY = 'powerBudget.windowLayout';
 const DEFAULT_FLOW_RECT: FlowWindowRect = { x: 80, y: 60, width: 1180, height: 720 };
 let layoutCache: FlowWindowLayout | null = null;
 let lastReportedRect: { x: number; y: number; width: number; height: number } | null = null;
-let currentWindowState: 'expanded' | 'collapsed' = 'expanded';
+let currentWindowState: 'expanded' | 'collapsed' | 'reader' = 'expanded';
 let suppressWindowReportsUntil = 0;
 
 function loadFlowLayout(): FlowWindowLayout {
@@ -156,7 +157,7 @@ function handleWindowRect(raw: any, collapsed: boolean): void {
 	if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number')
 		return;
 	const rect = { x: raw.x, y: raw.y, width: Number(raw.width) || 0, height: Number(raw.height) || 0 };
-	const state = collapsed ? 'collapsed' : 'expanded';
+	const state = collapsed ? 'collapsed' : currentWindowState === 'reader' ? 'reader' : 'expanded';
 	const layout = loadFlowLayout();
 
 	if (!lastReportedRect || state !== currentWindowState) {
@@ -185,6 +186,14 @@ function handleWindowRect(raw: any, collapsed: boolean): void {
 		}
 		return;
 	}
+	if (state === 'reader') {
+		if (layout.reader) {
+			layout.reader.x += Math.round(dx);
+			layout.reader.y += Math.round(dy);
+			persistFlowLayout();
+		}
+		return;
+	}
 
 	const expanded = layout.expanded;
 	if (!expanded)
@@ -199,7 +208,7 @@ function handleWindowRect(raw: any, collapsed: boolean): void {
 }
 
 /** 应用窗口位置/尺寸；应用后短暂忽略上报，等 iframe 稳定后再继续按增量跟踪 */
-async function applyWindowRect(target: FlowWindowRect, state: 'expanded' | 'collapsed'): Promise<boolean> {
+async function applyWindowRect(target: FlowWindowRect, state: 'expanded' | 'collapsed' | 'reader'): Promise<boolean> {
 	const params: Record<string, number> = {};
 	if (Number.isFinite(target.width))
 		params.width = Number(target.width);
@@ -415,6 +424,15 @@ async function invokeNative(method: string, params?: Record<string, any>): Promi
 				layout.collapsed = { x: expanded.x, y: expanded.y };
 			persistFlowLayout();
 			return applyWindowRect({ x: layout.collapsed.x, y: layout.collapsed.y, width: 380, height: 44 }, 'collapsed');
+		}
+
+		case 'enterReaderWindow': {
+			const expanded = prepareFlowWindowLayout();
+			const layout = loadFlowLayout();
+			if (!layout.reader)
+				layout.reader = { x: expanded.x, y: expanded.y };
+			persistFlowLayout();
+			return applyWindowRect({ x: layout.reader.x, y: layout.reader.y, width: 600, height: 425 }, 'reader');
 		}
 
 		case 'restoreWindow': {
