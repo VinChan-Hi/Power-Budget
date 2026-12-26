@@ -1489,6 +1489,12 @@ if (!datasheetPanelSource.includes('id="pb-ds-search-query"') || !datasheetPanel
 if (!iframeEditor.includes('datasheetAgentEnabled: true') || iframeEditor.includes('pbDatasheetAgentEnabled')
 	|| iframeEditor.includes('onAgentChange'))
 	failures.push('1.2.2 应默认允许 Agent 读取数据手册并移除开关参数');
+if (!datasheetPanelSource.includes('function showLibraryFallback') || !datasheetPanelSource.includes('function candidateBrowserUrls')
+	|| !datasheetPanelSource.includes('function openCandidateBrowser') || !datasheetPanelSource.includes('function importLocalDatasheet')
+	|| !datasheetPanelSource.includes('function importReaderLocalPdf') || !datasheetPanelSource.includes('id="pb-ds-local-file"')
+	|| !datasheetPanelSource.includes('www.lcsc.com/product-detail/') || !datasheetPanelSource.includes('浏览器地址（打开后下载 PDF）')
+	|| !datasheetPanelSource.includes("action: 'openManual'"))
+	failures.push('1.2.3 下载失败后应显示浏览器地址并支持本地 PDF 导入回退');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))

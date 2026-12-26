@@ -61,7 +61,7 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
 const calls=[],previews=[],discards=[],chats=[],snapshots=[],checks=[],locations=[],planChecks=[];let confirmed=false,reads=0,planValidationError='';
-const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],dsCalls=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
+const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],dsCalls=[],dsOpenManuals=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
 let dsDelayAction='',dsPending=null;
 const dsKey=p=>JSON.stringify([p.projectId,p.model||'',p.supplierId||'',p.id]);
 const dsMeta=v=>{const {pages,base64,...meta}=v;return {...meta,figurePages:Object.keys(dsFigures.get(dsKey(v))||{}).map(Number)}};
@@ -87,11 +87,16 @@ const dsHost=p=>{dsCalls.push(clone(p));
   const query=String(p.query||'').trim();
   if(query==='C115962'||query.toUpperCase()==='LM74700QDBVTQ1')return {results:[{name:'LM74700QDBVTQ1',supplierId:'C115962',manufacturer:'TI',links:['https://example.org/lm74700.pdf']}],note:''};
   if(query==='CH340N')return {results:[{name:'CH340N',supplierId:'C999',manufacturer:'WCH',links:['https://example.org/ch340.pdf']}],note:''};
+  if(query==='C115963')return {results:[{name:'X50328MSB2GI',supplierId:'C115963',manufacturer:'YXC',links:['https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html']}],note:''};
   if(query==='无手册'||query==='NODOC')return {results:[{name:'NO-DOC-CHIP',supplierId:'C7777',manufacturer:'X',links:[]}],note:''};
   if(query.toLowerCase().replaceAll(' ','')==='8mhz晶振')return {results:[{name:'NO-DOC-8MHz',supplierId:'C7778',manufacturer:'X',links:[]},{name:'8MHz 晶振',supplierId:'C7779',manufacturer:'YXC',links:['https://example.org/crystal.pdf']}],note:''};
   return {results:[],note:'未找到匹配的嘉立创器件。'};
  }
- if(p.action==='download')return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
+ if(p.action==='openManual'){dsOpenManuals.push(p.url);return true;}
+ if(p.action==='download'){
+  if(String(p.url||'').includes('X50328MSB2GI'))throw Error('未在立创预览页找到可验证的公开 PDF 地址。可在浏览器打开立创原页，下载 PDF 后本地导入。');
+  return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
+ }
  if(p.action==='visionConfig')return dsVision;
  if(p.action==='saveVisionConfig'){dsVision={baseUrl:p.baseUrl||'',model:p.model||'',configured:false,hasApiKey:false};return dsVision;}
  check(Boolean(p.model),'normal datasheet operations require current device');
@@ -352,13 +357,32 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>dsSaved.some(meta=>meta.model==='8MHz 晶振'&&meta.supplierId==='C7779'),'reader fuzzy search imports chosen manual');
   await wait(()=>q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('8MHz 晶振'),'reader shows fuzzy-imported manual selected');
   check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader fuzzy import status');
-  check(dsCalls.filter(call=>call.action==='librarySearch').length>=dsSearchCalls+4,'both list and reader use LCSC librarySearch');
+  const readerFailSaved=dsSaved.length;
+  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='C115963';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>!q('#pb-ds-reader-results').hidden&&q('#pb-ds-reader-results').textContent.includes('X50328MSB2GI · C115963 · 下载失败')&&q('#pb-ds-reader-results').textContent.includes('https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html')&&[...q('#pb-ds-reader-results').querySelectorAll('button')].some(b=>b.textContent==='本地导入 PDF'),'reader download failure exposes browser address and local import fallback');
+  check(dsSaved.length===readerFailSaved&&q('#pb-ds-reader-results').textContent.includes('https://www.lcsc.com/product-detail/C115963.html')&&q('#pb-ds-reader-status').textContent.includes('导入失败'),'reader fallback adds LCSC product URL and keeps reader state');
+  check(dsCalls.filter(call=>call.action==='librarySearch').length>=dsSearchCalls+5,'both list and reader use LCSC librarySearch');
   const readerRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
   await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand restores editor window');
   check(readerRestoreCount===readerRestoreBefore+1&&q('#pb-ds-reader').hidden&&!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'reader closes and restores the original datasheet list view');
   check(readerRect.width===600&&readerRect.height===425,'reader mode used 600x425 content window');
-  res.datasheet='simplified LCSC search only; no agent toggle/custom inputs/local/url/library controls; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode';
-  res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore';
+  const dsFallbackSaved=dsSaved.length,dsManualBefore=dsOpenManuals.length;
+  q('#pb-ds-search-query').value='C115963';q('#pb-ds-search').click();
+  await wait(()=>q('#pb-ds-candidates').textContent.includes('X50328MSB2GI · C115963 · 下载失败')&&q('#pb-ds-candidates').textContent.includes('https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html')&&q('#pb-ds-candidates').textContent.includes('https://www.lcsc.com/product-detail/C115963.html')&&[...q('#pb-ds-candidates').querySelectorAll('button')].some(b=>b.textContent==='本地导入 PDF'),'list download failure exposes browser addresses and local import');
+  check(dsSaved.length===dsFallbackSaved,'failed download does not save a partial manual');
+  [...q('#pb-ds-candidates').querySelectorAll('button')].find(b=>b.textContent==='打开浏览器页面').click();
+  await wait(()=>dsOpenManuals.length===dsManualBefore+1&&dsOpenManuals.at(-1)==='https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html','fallback opens browser datasheet page');
+  [...q('#pb-ds-candidates').querySelectorAll('button')].find(b=>b.textContent==='本地导入 PDF').click();await sleep(30);
+  const localPdfBytes=Uint8Array.from(w.atob(PDF_B64),c=>c.charCodeAt(0)),localTransfer=new w.DataTransfer();
+  localTransfer.items.add(new w.File([localPdfBytes],'X50328MSB2GI-local.pdf',{type:'application/pdf'}));
+  q('#pb-ds-local-file').files=localTransfer.files;q('#pb-ds-local-file').dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait(()=>dsSaved.length===dsFallbackSaved+1&&dsSaved.at(-1).supplierId==='C115963','local PDF import after download failure');
+  const localSaved=dsSaved.at(-1);check(localSaved.title==='X50328MSB2GI-local.pdf'&&localSaved.allowAi===true&&localSaved.pageCount===2&&localSaved.url==='https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html','local PDF saved as Agent-readable manual');
+  await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='X50328MSB2GI-local.pdf','local import opens imported manual');
+  await wait(()=>!q('#pb-ds-page-img').hidden,'local PDF page render');
+  check(q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取'),'local import keeps default Agent access');
+  res.datasheet='simplified LCSC search only; no agent toggle/custom inputs/local/url/library controls; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode; download failure exposes browser URLs and local PDF import fallback';
+  res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore, download-failure browser URL and local import';
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}

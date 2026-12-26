@@ -6,7 +6,7 @@
 
 让电源树标准化、让评审可视化、让Agent的生成模块化。
 
-`v1.2.2` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
+`v1.2.3` · `Open Source` · `Apache-2.0` · `嘉立创 EDA 专业版扩展`
 
 #嘉立创EDA AI生态热身赛 · [GitHub · Power-Budget](https://github.com/VinChan-Hi/Power-Budget/tree/main)
 
@@ -398,4 +398,4 @@ powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"
 
 ## License
 
-[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.2.2
+[Apache-2.0](./LICENSE) · 电源预算 Power Budget · v1.2.3

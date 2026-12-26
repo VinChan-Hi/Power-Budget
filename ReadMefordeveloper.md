@@ -7,6 +7,12 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.3：立创预览页解析失败后的浏览器地址与本地导入回退
+
+**原因**：`downloadDatasheet()` 对 `item.szlcsc.com/datasheet/...html` 先获取预览页 HTML，再由 `lcscIframePdf()` 严格查找静态 `<iframe id="myPdfIframe" src="https://atta.szlcsc.com/upload/public/pdf/source/YYYYMMDD/<32位hex>.pdf">`。C115962 等页面的原始 HTML 已是动态/新版结构，找不到该 iframe 时抛出「未在立创预览页找到可验证的公开 PDF 地址」。请求已到达页面（非 CORS/无手册），只是解析规则不再匹配；1.2.2 又移除了本地导入，因此旧提示无法操作。
+
+**回退**：新增 `candidateBrowserUrls()`（候选 `links` 中的立创预览/手册地址 + 按 `C\d+` 生成的 `https://www.lcsc.com/product-detail/<C号>.html`）、`showLibraryFallback()`、`openCandidateBrowser()`（走宿主既有 `datasheet.openManual`）。`importLibraryCandidate()`/`importReaderCandidate()` 下载失败时分别在 `#pb-ds-candidates` / `#pb-ds-reader-results` 显示失败卡：原因、可点击复制的 URL、「打开浏览器页面」「本地导入 PDF」。隐藏的 `#pb-ds-local-file` 仅由失败卡的本地导入按钮触发；`importLocalDatasheet()` / `importReaderLocalPdf()` 用 `extractPdfIndex()` 解析（20 MiB 限制、正文索引）与 `saveCandidatePdf()` 保存，再复用器件切换/打开或阅读小窗打开流程。`downloadLibraryCandidate()` 也复用 `extractPdfIndex()` 与 `saveCandidatePdf()`。普通界面仍只保留 `#pb-ds-search-query` + `#pb-ds-search`。
+
 ## 1.2.2：数据手册面板精简为立创器件库搜索
 
 - 移除 `#pb-ds-agent-enabled` 全局资料子智能体开关及 `onAgentChange`/`pbDatasheetAgentEnabled` 状态；`iframe/editor.js` 的 `aiChat` 固定传 `datasheetAgentEnabled: true`，Agent 默认读取已授权数据手册（单份手册的 `allowAi` 与卡片勾选仍保留）。

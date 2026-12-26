@@ -14,6 +14,7 @@
 		dialog: null,
 		job: null,
 		reader: null,
+		localImport: null,
 		timer: null,
 		allSaved: false,
 		savedLoaded: false,
@@ -197,7 +198,8 @@
 					<div class="pb-ds-reader-pages" id="pb-ds-reader-pages"></div>
 				</div>
 				<div class="pb-ds-reader-status" id="pb-ds-reader-status" role="status" aria-live="polite"></div>
-			</div>`;
+			</div>
+			<input type="file" id="pb-ds-local-file" accept="application/pdf,.pdf" hidden>`;
 		document.body.append(dialog);
 		dialog.onclose = () => {
 			if (dialog.open)
@@ -228,6 +230,18 @@
 				event.preventDefault();
 				void searchDatasheets();
 			}
+		};
+		el('local-file').onchange = () => {
+			const file = el('local-file').files[0];
+			el('local-file').value = '';
+			const pending = state.localImport;
+			state.localImport = null;
+			if (!file || !pending)
+				return;
+			if (pending.mode === 'reader')
+				void importReaderLocalPdf(file, pending.candidate);
+			else
+				void importLocalDatasheet(file, pending.candidate);
 		};
 		el('allow-current').onclick = allowCurrentManual;
 		el('prev').onclick = () => goPage(state.doc.page - 1);
@@ -287,6 +301,8 @@
 		el('reader-searchbox').hidden = true;
 		el('search-query').value = '';
 		el('candidates').replaceChildren();
+		state.localImport = null;
+		el('local-file').value = '';
 		state.devices.clear();
 		state.device = null;
 		state.docs = [];
@@ -483,6 +499,7 @@
 	async function searchDatasheets() {
 		if (state.allSaved || state.job)
 			return;
+		state.localImport = null;
 		const query = el('search-query').value.trim();
 		if (!query) {
 			status('请输入器件型号、C 编号或关键词，如 8MHz 晶振。', true);
@@ -561,18 +578,76 @@
 		return window.pbPdfReader.open(bytes);
 	}
 
-	async function downloadLibraryCandidate(candidate, onProgress = () => {}) {
-		const { projectId } = state.env;
-		const url = candidate.links?.[0];
-		if (!url)
-			throw new Error(`${candidate.name} 当前无数据手册`);
-		onProgress('正在下载 PDF…');
-		const downloaded = await state.env.request('datasheet', { projectId, action: 'download', url }, 60000);
-		onProgress('正在解析 PDF…');
-		const pdfBytes = base64ToBytes(downloaded.base64);
-		if (pdfBytes.length > 20 * 1024 * 1024)
+	function candidateBrowserUrls(candidate) {
+		const urls = [];
+		for (const link of candidate?.links || []) {
+			if (/^https:\/\//i.test(link))
+				urls.push(link);
+		}
+		if (/^C\d+$/i.test(candidate?.supplierId || ''))
+			urls.push(`https://www.lcsc.com/product-detail/${candidate.supplierId.toUpperCase()}.html`);
+		return [...new Set(urls)].slice(0, 3);
+	}
+
+	function showLibraryFallback(candidate, error, mode = 'list') {
+		const box = el(mode === 'reader' ? 'reader-results' : 'candidates');
+		box.replaceChildren();
+		const card = make('div', 'pb-ds-fallback', '');
+		const name = [candidate?.name, candidate?.supplierId].filter(Boolean).join(' · ');
+		card.append(make('b', '', `${name || '数据手册'} · 下载失败`));
+		card.append(make('div', 'pb-ds-fallback-text', message(error)));
+		const urls = candidateBrowserUrls(candidate);
+		if (urls.length)
+			card.append(make('div', 'pb-ds-fallback-text', '浏览器地址（打开后下载 PDF）：'));
+		for (const url of urls) {
+			const line = make('div', 'pb-ds-fallback-url', '');
+			const link = document.createElement('a');
+			link.href = url;
+			link.target = '_blank';
+			link.rel = 'noopener noreferrer';
+			link.textContent = url;
+			link.onclick = (event) => {
+				event.preventDefault();
+				void openCandidateBrowser(url, mode);
+			};
+			line.append(link);
+			card.append(line);
+		}
+		const actions = make('div', 'pb-ds-fallback-actions', '');
+		if (urls.length)
+			actions.append(button('打开浏览器页面', () => void openCandidateBrowser(urls[0], mode)));
+		actions.append(button('本地导入 PDF', () => {
+			state.localImport = { candidate, mode };
+			el('local-file').click();
+		}, 'primary-button'));
+		card.append(actions);
+		box.append(card);
+		box.hidden = false;
+	}
+
+	async function openCandidateBrowser(url, mode = 'list') {
+		try {
+			await state.env.request('datasheet', { projectId: state.env.projectId, action: 'openManual', url }, 15000);
+			const text = '已打开浏览器原页。下载 PDF 后回到这里点「本地导入 PDF」选择文件。';
+			if (mode === 'reader')
+				setReaderStatus(text);
+			else
+				status(text);
+		}
+		catch (error) {
+			const text = `无法打开浏览器：${message(error)} 请复制上方地址到浏览器打开。`;
+			if (mode === 'reader')
+				setReaderStatus(text, true);
+			else
+				status(text, true);
+		}
+	}
+
+	async function extractPdfIndex(bytes, onProgress = () => {}) {
+		if (bytes.length > 20 * 1024 * 1024)
 			throw new Error('PDF 不能超过 20 MiB。');
-		const reader = await readerFor(pdfBytes);
+		onProgress('正在解析 PDF…');
+		const reader = await readerFor(bytes);
 		const pages = [];
 		let total = 0;
 		let clipped = 0;
@@ -601,19 +676,60 @@
 		finally {
 			await reader.destroy().catch(() => {});
 		}
-		onProgress('正在保存资料…');
-		const saved = await state.env.request('datasheet', {
-			projectId,
+		const warning = failed || clipped ? `正文索引：${failed} 页提取失败，${clipped} 页过长被截断。原始 PDF 不受影响。` : '';
+		return { pages, warning };
+	}
+
+	async function saveCandidatePdf(candidate, { title, url, base64, pages }) {
+		return state.env.request('datasheet', {
+			projectId: state.env.projectId,
 			action: 'save',
-			model: candidate.name,
-			supplierId: candidate.supplierId || '',
+			model: candidate?.name || 'datasheet',
+			supplierId: candidate?.supplierId || '',
+			title: String(title || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 256) || `${candidate?.name || 'datasheet'}.pdf`,
+			url: url || '',
+			base64,
+			pages,
+		}, 180000);
+	}
+
+	async function downloadLibraryCandidate(candidate, onProgress = () => {}) {
+		const url = candidate.links?.[0];
+		if (!url)
+			throw new Error(`${candidate.name} 当前无数据手册`);
+		onProgress('正在下载 PDF…');
+		const downloaded = await state.env.request('datasheet', { projectId: state.env.projectId, action: 'download', url }, 60000);
+		const { pages, warning } = await extractPdfIndex(base64ToBytes(downloaded.base64), onProgress);
+		onProgress('正在保存资料…');
+		const saved = await saveCandidatePdf(candidate, {
 			title: downloaded.title || `${candidate.name}.pdf`,
 			url: downloaded.url || url,
 			base64: downloaded.base64,
 			pages,
-		}, 180000);
-		const warning = failed || clipped ? `正文索引：${failed} 页提取失败，${clipped} 页过长被截断。原始 PDF 不受影响。` : '';
+		});
 		return { saved, warning };
+	}
+
+	async function adoptSavedCandidate(saved, candidate, job) {
+		const key = deviceKey(normalize({ model: candidate?.name || saved.model || '', supplierId: candidate?.supplierId || saved.supplierId || '' }));
+		let device = state.devices.get(key);
+		if (!device) {
+			device = normalize({ model: candidate?.name || saved.model || '', supplierId: candidate?.supplierId || saved.supplierId || '' });
+			state.devices.set(key, device);
+			el('device').add(new Option([device.model, device.supplierId].filter(Boolean).join(' · '), key));
+		}
+		el('device').value = key;
+		state.device = device;
+		const docs = await host('list');
+		if (!job.current())
+			return false;
+		state.docs = docs;
+		const box = el('candidates');
+		box.replaceChildren();
+		box.hidden = true;
+		renderDocs();
+		await openDoc(saved, job);
+		return true;
 	}
 
 	async function importLibraryCandidate(candidate) {
@@ -624,25 +740,47 @@
 			return;
 		}
 		return run(`正在下载并导入 ${candidate.name} 的手册…`, async (job) => {
-			const { saved, warning } = await downloadLibraryCandidate(candidate, text => progress(text, true));
-			if (!job.current())
-				return;
-			const key = deviceKey(normalize({ model: candidate.name, supplierId: candidate.supplierId || '' }));
-			let device = state.devices.get(key);
-			if (!device) {
-				device = normalize({ model: candidate.name, supplierId: candidate.supplierId || '' });
-				state.devices.set(key, device);
-				el('device').add(new Option([device.model, device.supplierId].filter(Boolean).join(' · '), key));
+			try {
+				const { saved, warning } = await downloadLibraryCandidate(candidate, text => progress(text, true));
+				if (!job.current())
+					return;
+				if (!await adoptSavedCandidate(saved, candidate, job))
+					return;
+				return `资料已保存，Agent 可直接读取正文。${warning || ''}`;
 			}
-			el('device').value = key;
-			state.device = device;
-			const docs = await host('list');
-			if (!job.current())
-				return;
-			state.docs = docs;
-			renderDocs();
-			await openDoc(saved, job);
-			return `资料已保存，Agent 可直接读取正文。${warning || ''}`;
+			catch (error) {
+				showLibraryFallback(candidate, error, 'list');
+				throw error;
+			}
+		}, true);
+	}
+
+	function importLocalDatasheet(file, candidate) {
+		if (state.allSaved || state.job)
+			return;
+		return run(`正在读取本地 PDF：${file.name}…`, async (job) => {
+			try {
+				const bytes = new Uint8Array(await file.arrayBuffer());
+				if (bytes.length > 20 * 1024 * 1024)
+					throw new Error('PDF 不能超过 20 MiB。');
+				const { pages, warning } = await extractPdfIndex(bytes, text => progress(text, true));
+				progress('正在保存资料…');
+				const saved = await saveCandidatePdf(candidate, {
+					title: file.name,
+					url: candidate?.links?.[0] || '',
+					base64: bytesToBase64(bytes),
+					pages,
+				});
+				if (!job.current())
+					return;
+				if (!await adoptSavedCandidate(saved, candidate, job))
+					return;
+				return `已从本地 PDF 保存，Agent 可直接读取正文。${warning || ''}`;
+			}
+			catch (error) {
+				showLibraryFallback(candidate, error, 'list');
+				throw error;
+			}
 		}, true);
 	}
 
@@ -1051,8 +1189,45 @@
 			setReaderStatus(`已导入并打开：${saved.title}${warning ? `。${warning}` : ''}`);
 		}
 		catch (error) {
-			if (state.reader === readerState)
+			if (state.reader === readerState) {
+				showLibraryFallback(candidate, error, 'reader');
 				setReaderStatus(`导入失败：${message(error)}`, true);
+			}
+		}
+		finally {
+			if (state.reader === readerState)
+				readerState.busy = false;
+		}
+	}
+
+	async function importReaderLocalPdf(file, candidate) {
+		const readerState = state.reader;
+		if (!readerState || readerState.busy)
+			return;
+		readerState.busy = true;
+		setReaderStatus(`正在读取本地 PDF：${file.name}…`);
+		try {
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			const { pages, warning } = await extractPdfIndex(bytes, text => setReaderStatus(text));
+			setReaderStatus('正在保存资料…');
+			const saved = await saveCandidatePdf(candidate, {
+				title: file.name,
+				url: candidate?.links?.[0] || '',
+				base64: bytesToBase64(bytes),
+				pages,
+			});
+			if (state.reader !== readerState)
+				return;
+			await refreshReaderDocs(saved);
+			await openReaderDoc(saved, 1);
+			closeReaderSearch();
+			setReaderStatus(`已导入并打开本地 PDF：${saved.title}${warning ? `。${warning}` : ''}`);
+		}
+		catch (error) {
+			if (state.reader === readerState) {
+				showLibraryFallback(candidate, error, 'reader');
+				setReaderStatus(`本地导入失败：${message(error)}`, true);
+			}
 		}
 		finally {
 			if (state.reader === readerState)
