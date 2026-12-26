@@ -7,6 +7,16 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.0：数据手册面板精简与 PDF 阅读模式
+
+数据手册面板（`iframe/datasheet-panel.js`）移除了手动提取功能：`#pb-ds-analyze`「识别参考电路」、`#pb-ds-auto-search`「自动搜索候选」、`#pb-ds-knowledge`「知识档案」、`#pb-ds-vision-config`「视觉模型配置」以及正文搜索/文本展示/读图摘要/视觉配置弹窗均不再生成；面板标题改为「数据手册」。保留本地 PDF 导入、查库手册、直链下载、原页查看、AI 分析预填、Agent 读取授权和全部已保存手册视图。导入时仍用 `pbPdfReader` 为 Agent 建立正文索引（`pages`），界面不再展示或搜索它。宿主侧 Agent 的 `readDatasheet`、`searchDatasheetContent`、`readDatasheetFigure`、`getDeviceKnowledge` 等只读工具保持可用。
+
+数据手册文档视图新增 `#pb-ds-reader-mode`「PDF 阅读模式」。进入时 `enterReaderMode` 调用宿主新接口 `enterReaderWindow`：`src/flow/host.ts` 新增窗口状态 `reader` 与布局 `reader:{x,y}`，通过 `applyWindowRect(..., 'reader')` 把窗口调整为 **600×425**（保存展开布局不变，阅读模式拖动的独立位置记录在 `layout.reader`）。面板进入 `.pb-ds.is-reading`，只显示 `.pb-ds-reader`（页面填满窗口）：顶栏含 `#pb-ds-reader-select`（`host('listSaved')` 的持久化手册；当前 `projectId` 的手册排在前面，option 带 `.is-current-project` 绿色背景标识，其他工程在后）、`#pb-ds-reader-search`、`#pb-ds-reader-page-indicator`（`第 N 页 / 共 M 页`）与 `#pb-ds-reader-expand`。阅读内容以 `reader.render(page,1600)` 按需渲染成可连续滚动的页面列表，`syncReaderScroll` 根据视口中线更新页码并渲染相邻页。点击「展开」调用 `restoreWindow` 恢复 1180×720 与之前的完整数据手册视图（主 `state.doc` 和列表状态不被阅读模式替换）。
+
+阅读模式搜索按钮展开 `#pb-ds-reader-searchbox`；输入型号/C 编号后调用宿主新动作 `datasheet.librarySearch`（`src/flow/datasheet-host.ts` 中用 `searchDevices` 和 `readLibraryDatasheetLinks` 查找带手册入口的候选）。唯一/精确匹配会自动下载、建立正文索引并 `save` 到资料库，多个候选则在 `#pb-ds-reader-results` 中选择。导入会刷新 `listSaved` 下拉并自动打开新手册，同时保留其他工程手册的只读访问。
+
+预算助手工具栏：`#ai-design-datasheets`「数据手册」移到顶部 `.tool-row`，紧邻 `#toggle-ai` 左侧；底部 `#ai-dashboard`（`<details>`）的 summary 从「仪表盘」改名为「设计审查」，移除 `#ai-design-brief`「任务书」和数据手册菜单项，保留 `#ai-design-review` 与写入范围 `#ai-design-range-group`。由于 summary 变长，底部范围/High/菜单/复制/发送的间距略有收紧；`.pb-ds-reader-*` 对应阅读模式样式位于数据手册样式块末尾。
+
 ## 1.1.18：Ctrl+S 批量保存全部已编辑流程图
 
 `pbSaveAllDocuments()` 是 `#file-save` 与捕获阶段 Ctrl+S 的共同入口。它收集 `documents.filter(item => item.dirty && item.filePath)`，把当前标签（若在列表中）排在最前，逐个调用 `pbSaveDocument(doc, false, { silent: true })`，因此所有已编辑且已有本地路径的标签都会落盘。当前标签没有 `filePath` 时，先完成其他本地标签保存，再调用 `pbSaveDocument(activeDocument, false, { silent: true })`，由宿主 `saveFlowFile`（无 path）负责弹出保存位置选择（含目录选择兜底）。其他没有本地路径的非当前标签静默跳过，不弹“有文件尚未保存到本地”的提示。

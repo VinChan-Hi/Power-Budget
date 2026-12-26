@@ -10779,10 +10779,6 @@
 			aiDashboard.querySelector('summary')?.focus();
 		}
 	});
-	document.querySelector('#ai-design-brief')?.addEventListener('click', () => {
-		pbCloseAiDashboard();
-		void pbShowDesignBrief();
-	});
 	document.querySelectorAll('.ai-design-range-option').forEach(button => button.addEventListener('click', () => {
 		pbSetAiDesignRangeMode(button.dataset.aiDesignRange);
 		pbCloseAiDashboard();

@@ -686,6 +686,11 @@ if (reasoningIndex < 0 || designScopeIndex < 0 || reasoningIndex <= designScopeI
 if (!iframeEditor.includes('designRangeMode') || !iframeEditor.includes('function pbSetAiDesignRangeMode')
 	|| !iframeEditor.includes('function pbNormalizeDesignRangeMode'))
 	failures.push('设计写入范围模式缺少持久化或归一逻辑');
+if (!iframeHtml.includes('<button class="ai-button" id="ai-design-datasheets" type="button" title="打开数据手册">数据手册</button>')
+	|| iframeHtml.indexOf('id="ai-design-datasheets"') > iframeHtml.indexOf('id="toggle-ai"')
+	|| !dashboardHtml.includes('>设计审查</summary>') || dashboardHtml.includes('id="ai-design-brief"')
+	|| dashboardHtml.includes('任务书') || dashboardHtml.includes('id="ai-design-datasheets"'))
+	failures.push('数据手册应移到顶部 AI 按钮左侧，底部菜单改为设计审查并移除任务书/数据手册项');
 if (!iframeEditor.includes("pbPowerAutoRow('输入总功率'") || !iframeEditor.includes("pbPowerAutoRow('可用功率'")
 	|| !iframeEditor.includes("pbPowerAutoRow('旁路功率'") || !iframeEditor.includes('hasInputPower')
 	|| !iframeEditor.includes('function pbPowerAvailablePower') || !iframeEditor.includes('function pbPowerOtherBranchPower')
@@ -850,7 +855,7 @@ if (!iframeEditor.includes('pbAiPrepareSchematicModifyOperations') || !iframeEdi
 	|| !builtinSkillSources.some(source => source.includes('nodeId') && source.includes('待检测'))
 	|| !agentPromptSource.includes('addComponent 操作里写上该节点的 nodeId'))
 	failures.push('缺少 0.11.4 应用修改后绑定流程图节点并设为待检测的实现');
-if (!iframeHtml.includes(`<span class="footer-shortcut">${JSON.parse(metaBytes.toString('utf8')).version}</span>`) || !iframeHtml.includes('id="ai-design-brief"')
+if (!iframeHtml.includes(`<span class="footer-shortcut">${JSON.parse(metaBytes.toString('utf8')).version}</span>`)
 	|| !iframeEditor.includes('pbAiAppendModuleCard') || !iframeEditor.includes('pbApplyModuleCard')
 	|| !code.includes('power-tree-ir') || !code.includes('PowerBudgetModuleId') || !code.includes('devicePins'))
 	failures.push('0.12.0 缺少电气任务书或节点电路工作流');
@@ -1454,10 +1459,16 @@ if (!iframeHtml.includes('id="ai-design-datasheets"')
 	|| !iframeCss.includes('.pb-ds') || !iframeCss.includes('.pb-ds-card') || !iframeCss.includes('.ai-design-references'))
 	failures.push('0.14.0 缺少数据手册面板入口、脚本标签、证据展示或对话框快捷键防护');
 if (!datasheetPanelSource.includes('window.pbDatasheetPanel')
-	|| !datasheetPanelSource.includes('pbPdfReader.open') || !datasheetPanelSource.includes('识别参考电路')
-	|| !datasheetPanelSource.includes('textContent') || !datasheetPanelSource.includes('allowAi')
-	|| !datasheetPanelSource.includes('visionConfig') || !datasheetPanelSource.includes('20 MiB'))
-	failures.push('0.14.0 数据手册面板缺少 PDF 打开、读图、授权或安全文案');
+	|| !datasheetPanelSource.includes('pbPdfReader.open') || !datasheetPanelSource.includes('allowAi')
+	|| !datasheetPanelSource.includes('20 MiB') || !datasheetPanelSource.includes('enterReaderWindow')
+	|| !datasheetPanelSource.includes('pb-ds-reader')
+	|| datasheetPanelSource.includes('识别参考电路') || datasheetPanelSource.includes('自动搜索候选')
+	|| datasheetPanelSource.includes('知识档案') || datasheetPanelSource.includes('视觉模型配置'))
+	failures.push('1.2.0 数据手册面板应移除手动截取功能并支持 PDF 阅读模式');
+if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
+	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
+	|| !hostSource.includes("'reader'"))
+	failures.push('1.2.0 缺少 600×425 阅读窗口宿主接口或立创商店手册搜索接口');
 if (!code.includes('invokeDatasheetHost') || !hostSource.includes("case 'datasheet'")
 	|| !code.includes('runDatasheetAgent') || !code.includes('buildDatasheetScopedReader')
 	|| !code.includes('buildDatasheetDeviceWhitelist') || !code.includes('sanitizeDesignReferences')
