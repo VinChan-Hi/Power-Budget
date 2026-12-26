@@ -1,5 +1,17 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.17 设计写入范围并入仪表盘并持久化
+
+**功率面板输入总功率、可用功率与旁路功率**：`pbPowerInputSpecsHtml` 将输入功率行改名为「输入总功率」，其下显示「可用功率」与「旁路功率」。`pbPowerAvailablePower(model,id)` 取输入节点 1 的有效功率范围；`pbPowerOtherBranchPower(model,id)` 对同一直接上游节点（`pbPowerFirstInput`）的其他输出支路逐个计算 `pbPowerRequiredInputPower`（递归包含其下级负载，口径与「下级功率合计」一致的最大需求并计入变换损耗），排除本节点自己所在的支路。可用功率 = 输入总功率 − 旁路合计，最小/最大两端分别扣除并夹到不小于 0；仅当输入总功率至少一端大于 0 时显示，为 0/未填（`--`）时隐藏。旁路功率始终显示（无旁路为 0.00 W）。本节点自己的下游负载不扣减。
+
+预算助手的写入范围不再有独立 `#ai-design-bar` 与 `#ai-design-range-mode` 下拉，也移除了「仅所选节点」模式。`#ai-dashboard` 菜单在分隔线后提供两个 `role="menuitemradio"` 选项：`[data-ai-design-range="auto"]`「跟随选择」与 `[data-ai-design-range="tree"]`「全树选择」；当前范围提示 `#ai-design-scope` 位于输入框底栏、High（`#ai-reasoning-preset-select`）左侧，底栏 `.chat-compose-footer` 左对齐；`.ai-reasoning-select` 改用自定义箭头并固定 68px 宽以完整显示档位名；`.chat-compose-actions` 占满底栏，`#ai-copy-conversation-button { margin-left: auto; }` 使复制会话与发送按钮右对齐。`#ai-design-scope` 固定 72px 宽、左对齐，最多显示 6 个字，超出由 `pbAiShortDesignScopeText` 截为 6 字加省略号（如「滤波电路芯片…」），仅在完全权限且有工程上下文时显示。`pbAiDesignRangeMode` 默认 `auto`；选择结果存入 `powerBudget.editorSettings.designRangeMode`，启动时经 `pbNormalizeDesignRangeMode` 归一（仅 `tree` 保留，其他值回到 `auto`）。`pbDesignFocus()` 在 `tree` 或未选中节点时返回 `null`（全树），其余返回选中节点 ID；`pbSetAiDesignRangeMode` 负责更新、持久化并刷新界面。
+
+## 1.1.16 地网络四边缩放、连线吸附范围与地网络内部折点
+
+地网络容器改为拖动上/下/左/右四条边框缩放，右下角手柄移除；被拖动的边按格栅吸附，最小尺寸 165×90，四角按上/下边处理。缩放热区保持透明，仅通过 `cursor` 显示缩放方向，不做悬停/选中高亮。连线吸附：普通节点在边界 1 格（15px）内吸附，地网络只在边框 1 格内吸附，普通节点优先，容器深处不吸附。连线途中在地网络内部未吸附任何节点的空白处点击会添加折点，与容器外一致。
+
+预算助手欢迎页只显示 `.ai-welcome-logo` 与 `.ai-welcome-tagline`（「板子设计第一步，先画电源树！」），不含问候语、能力说明、推荐问题按钮；已配置状态下 `#chat-input` 移除 placeholder，避免再出现旧输入提示。
+
 ## 1.1.15 项目名称返回链接与内部节点吸附优先
 
 PDF 原理图页不再绘制左上角板名按钮：`schematicProjectLinkRect(page)` 返回 `[page.getWidth() - 359.361, 53.64, page.getWidth() - 10.44, 96.84]`，覆盖右下角标题栏的项目名称单元格，经 `addBackToFlowLink` 添加指向流程图首页的 `GoTo` 注释；不同页宽（601.2 / 848.88 等）自动得到不同 x 范围。`PdfExportParams.boardName`、`ResolvedPage.boardName` 和 `drawSchematicBoardButton` 均已移除。
@@ -372,7 +384,7 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 lceda-pro invoke ... --fn powerBudgetReadSchematicSnapshot
 ```
 
-内置 AI 的「仅电源分析」/「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
+内置 AI 的「完全权限」上下文会自动附带同款数据为 `schematic.snapshot`；不需要手动调用此函数。
 
 ### 修改：`powerBudgetApplySchematicOperations`
 
@@ -467,13 +479,13 @@ return { skills, guide, tree, result };
 
 - **自动完全权限**：外部 Agent 调用 `external.powerBudget.*` 不区分 MCP/API 模式，也不使用内置上下文选择；都属于完全权限调用。**外部调用不经过内置确认卡**，外部 Agent 应在写入前向用户确认，并在写入后读回验证。
 - **PCB 不在 powerBudget API 范围**：请用嘉立创 MCP 的原生 `lceda-pro.help/discover/call` → `invoke` 驱动 EDA API；其用户确认和安全要求仍适用。
-- **内置预算助手的嘉立创 MCP 桥接**：需先运行 `lceda-pro --mcp http --port 3030 --token <token>`，在预算助手配置的「嘉立创 MCP HTTP（仅完全权限）」启用并填地址/Token。只有完全权限上下文会加载 `lceda-pro.help/discover/call`；读类命令自动执行，写入/控制命令由宿主 `sys_Dialog` 确认。未配置 MCP 时完全权限保持原样；`分析与绘电源树`、`仅电源分析` 永不下发 MCP 工具。
+- **内置预算助手的嘉立创 MCP 桥接**：需先运行 `lceda-pro --mcp http --port 3030 --token <token>`，在预算助手配置的「嘉立创 MCP HTTP（仅完全权限）」启用并填地址/Token。只有完全权限上下文会加载 `lceda-pro.help/discover/call`；读类命令自动执行，写入/控制命令由宿主 `sys_Dialog` 确认。未配置 MCP 时完全权限保持原样；`分析绘制电源树` 永不下发 MCP 工具。
 - **检测联动**：完全权限且 MCP 已启用时，Skill 兼容性分析会把嘉立创 MCP / 原生 PCB 能力列为可用；MCP 开关变化会让已有检测结果失效并回到待复检。
 - 完整外部调用指南见 [`Skill/power-budget-mcp/SKILL.md`](../Skill/power-budget-mcp/SKILL.md)。旧版导出的 `powerBudget*` 函数仍保留在入口中供兼容；当前 CLI 4.1.128 报 `INVALID_ARGS: code must be a non-empty string` 的旧 `--fn` 示例请改用 `--code` + `external.powerBudget.*`。
 
 ## AI 对话读取原理图的板子自动切换（0.10.3）
 
-内置预算助手在「仅电源分析」「完全权限」中读取原理图前，会先根据当前流程图文档的 `document.boardBinding` 定位对应板子的原理图，并在当前停留在其他板子/图页时自动打开目标图页。目标页优先选择节点电路绑定最多的图页；当前页已在绑定板子且已有节点绑定（或无节点绑定信息）时保留当前页；没有节点绑定信息时使用绑定板子的第一页。独立原理图绑定按 `schematicUuid` 处理，不会跨板子解析。切换后的上下文 `project` 与 `schematic.snapshot` 都对应目标图页，并附带 `schematic.schematicTarget`（含 `switched`）或切换失败时的 `schematic.schematicTargetError`。「分析与绘电源树」只读取流程图，不触发图页切换。
+内置预算助手在「完全权限」中读取原理图前，会先根据当前流程图文档的 `document.boardBinding` 定位对应板子的原理图，并在当前停留在其他板子/图页时自动打开目标图页。目标页优先选择节点电路绑定最多的图页；当前页已在绑定板子且已有节点绑定（或无节点绑定信息）时保留当前页；没有节点绑定信息时使用绑定板子的第一页。独立原理图绑定按 `schematicUuid` 处理，不会跨板子解析。切换后的上下文 `project` 与 `schematic.snapshot` 都对应目标图页，并附带 `schematic.schematicTarget`（含 `switched`）或切换失败时的 `schematic.schematicTargetError`。「分析绘制电源树」只读取流程图，不触发图页切换。
 
 ## Agent 原理图动作的目标图页与写入保护（0.10.4）
 

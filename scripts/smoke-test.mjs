@@ -649,15 +649,49 @@ if (aiCodeWithoutComments.includes('globalThis'))
 const aiContextSelectHtml = (iframeHtml.match(/<select id="ai-context-select"[\s\S]*?<\/select>/) || [''])[0];
 const aiContextOptions = [...aiContextSelectHtml.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)]
 	.map(match => `${match[1]}:${match[2]}`);
-const expectedAiContextOptions = ['agentFlow:分析与绘电源树', 'schematicFlow:仅电源分析', 'fullAccess:完全权限'];
+const expectedAiContextOptions = ['agentFlow:分析绘制电源树', 'fullAccess:完全权限'];
 if (JSON.stringify(aiContextOptions) !== JSON.stringify(expectedAiContextOptions) || iframeHtml.includes('value="selection"'))
-	failures.push('预算助手上下文应只保留「分析与绘电源树 / 仅电源分析 / 完全权限」3 个选项');
-if (!iframeHtml.includes('<h2>AI预算助手</h2>') || !iframeHtml.includes('上下文：')
+	failures.push('预算助手上下文应只保留「分析绘制电源树 / 完全权限」2 个选项');
+if (!iframeHtml.includes('<h2>预算助手</h2>') || iframeHtml.includes('AI预算助手') || iframeHtml.includes('上下文：')
+	|| iframeHtml.includes('value="schematicFlow"') || iframeHtml.includes('仅电源分析')
 	|| !iframeHtml.includes('>历史</button>')
 	|| iframeHtml.includes('context-spark') || iframeCss.includes('context-spark')
 	|| iframeHtml.includes('ai-heading-actions') || iframeCss.includes('ai-heading-actions'))
 	failures.push('AI 面板顶部或上下文栏未按要求精简');
-if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicFlowContext')
+const aiHeaderHtml = iframeHtml.slice(iframeHtml.indexOf('<div class="panel-heading ai-panel-heading">'), iframeHtml.indexOf('<div class="ai-config-banner"'));
+const aiComposeStart = iframeHtml.indexOf('<form class="chat-compose"');
+const aiComposeHtml = iframeHtml.slice(aiComposeStart, iframeHtml.indexOf('</form>', aiComposeStart));
+const aiPreMessagesHtml = iframeHtml.slice(iframeHtml.indexOf('<div class="chat-messages"'), aiComposeStart);
+if (!aiHeaderHtml.includes('id="ai-context-select"') || !aiHeaderHtml.includes('id="ai-new-chat"')
+	|| !aiHeaderHtml.includes('id="ai-history-button"') || !aiComposeHtml.includes('id="ai-dashboard"')
+	|| aiPreMessagesHtml.includes('ai-design-bar') || aiPreMessagesHtml.includes('id="ai-dashboard"'))
+	failures.push('预算助手顶部应仅一行，仪表盘应移入底部输入区');
+const reasoningIndex = aiComposeHtml.indexOf('id="ai-reasoning-preset-select"');
+const designScopeIndex = aiComposeHtml.indexOf('id="ai-design-scope"');
+const dashboardIndex = aiComposeHtml.indexOf('id="ai-dashboard"');
+const dashboardHtml = aiComposeHtml.slice(dashboardIndex, aiComposeHtml.indexOf('</details>', dashboardIndex));
+if (reasoningIndex < 0 || designScopeIndex < 0 || reasoningIndex <= designScopeIndex || dashboardIndex <= reasoningIndex
+	|| iframeHtml.includes('ai-design-bar') || iframeHtml.includes('id="ai-design-range-mode"')
+	|| iframeHtml.includes('仅所选节点') || iframeHtml.includes('>整棵电源树<')
+	|| !dashboardHtml.includes('ai-dashboard-divider') || !dashboardHtml.includes('id="ai-design-range-group"')
+	|| !dashboardHtml.includes('data-ai-design-range="auto"') || !dashboardHtml.includes('data-ai-design-range="tree"')
+	|| !dashboardHtml.includes('>跟随选择</button>') || !dashboardHtml.includes('>全树选择</button>')
+	|| !iframeCss.includes('.chat-compose > .chat-compose-footer { justify-content: flex-start; }')
+	|| !iframeCss.includes('.chat-compose-actions { display: flex; flex: 1 1 auto;')
+	|| !iframeCss.includes('#ai-copy-conversation-button { margin-left: auto; padding: 0 4px; }')
+	|| !iframeCss.includes('.ai-reasoning-select { width: 68px;') || !iframeCss.includes('appearance: none;')
+	|| !iframeCss.includes('#ai-design-scope { flex: 0 0 72px; width: 72px;')
+	|| !iframeEditor.includes('function pbAiShortDesignScopeText'))
+	failures.push('设计写入范围应移除仅所选节点，全树提示固定宽度并位于左对齐的紧凑 High 左侧，复制会话与发送右对齐');
+if (!iframeEditor.includes('designRangeMode') || !iframeEditor.includes('function pbSetAiDesignRangeMode')
+	|| !iframeEditor.includes('function pbNormalizeDesignRangeMode'))
+	failures.push('设计写入范围模式缺少持久化或归一逻辑');
+if (!iframeEditor.includes("pbPowerAutoRow('输入总功率'") || !iframeEditor.includes("pbPowerAutoRow('可用功率'")
+	|| !iframeEditor.includes("pbPowerAutoRow('旁路功率'") || !iframeEditor.includes('hasInputPower')
+	|| !iframeEditor.includes('function pbPowerAvailablePower') || !iframeEditor.includes('function pbPowerOtherBranchPower')
+	|| iframeEditor.includes('输入功率（自动）'))
+	failures.push('功率面板缺少输入总功率、可用功率或旁路功率计算');
+if (!iframeEditor.includes('function pbAiSchematicContext') || !iframeEditor.includes('function pbAiSchematicContextBundle')
 	|| !iframeEditor.includes('async function pbCollectAiContext') || !iframeEditor.includes('captureSelection'))
 	failures.push('缺少预算助手上下文构建逻辑');
 if (!iframeEditor.includes('function pbAiFlowProposalFromContent') || !iframeEditor.includes('function pbAgentResolveFlowProposal')
@@ -847,10 +881,12 @@ if (!iframeEditor.includes('function pbAiQuestionFromContent') || !iframeEditor.
 	failures.push('缺少 Agent 结构化提问卡片、选项/自定义回答或提示接入');
 if (!/\.signal-wire\s*\{[^}]*stroke-dasharray/.test(iframeCss))
 	failures.push('信号图层导线未使用虚线样式');
-if (!iframeHtml.includes('参考案例7，帮我绘制STM32的3.3V电源树。')
-	|| !iframeHtml.includes('帮我用DRV8833绘制12V电机驱动电路。')
-	|| !iframeEditor.includes('描述要绘制和修改的电源树，或评审当前电源树。'))
-	failures.push('欢迎页建议项或 Agent 输入框提示未更新');
+if (!iframeHtml.includes('class="ai-welcome-brand"') || !iframeHtml.includes('class="ai-welcome-logo"')
+	|| !iframeHtml.includes('板子设计第一步，先画电源树！')
+	|| iframeHtml.includes('参考案例7，帮我绘制STM32的3.3V电源树。') || iframeHtml.includes('你好！我是预算助手')
+	|| iframeHtml.includes('ai-capability-note') || iframeHtml.includes('suggestion-list')
+	|| iframeEditor.includes('描述要绘制和修改的电源树，或评审当前电源树。'))
+	failures.push('欢迎页应只展示 Logo 与「板子设计第一步，先画电源树！」');
 if (!iframeEditor.includes('function pbPowerGroundContainedLoads') || !iframeEditor.includes('function pbPowerReturnLoadsForInput')
 	|| !iframeEditor.includes('groupedClaimedLoads') || !iframeEditor.includes('hasGroupedTerm')
 	|| !iframeEditor.includes('plannedGroupIds') || !iframeEditor.includes('insideGroundReturn'))
@@ -891,7 +927,8 @@ if (!iframeCss.includes('.user-message-name') || !aiSource.includes('getAiUserPr
 	|| !aiSource.includes('getUserInfo') || !aiSource.includes('isOfflineMode')
 	|| !iframeEditor.includes('aiGetUserProfile'))
 	failures.push('缺少用户昵称显示或离线回退逻辑');
-if (!iframeHtml.includes('class="assistant-message-head"') || !iframeHtml.includes('class="assistant-message-body"')
+if (!iframeHtml.includes('class="ai-welcome-brand"') || !iframeHtml.includes('class="ai-welcome-logo"')
+	|| !iframeEditor.includes("head.className = 'assistant-message-head'") || !iframeEditor.includes("body.className = 'assistant-message-body'")
 	|| !iframeHtml.includes('../images/logo.png') || !iframeEditor.includes("avatarImage.src = '../images/logo.png'"))
 	failures.push('缺少预算助手 logo 头像或左侧正文消息结构');
 if (!iframeCss.includes('.assistant-message-body') || !iframeCss.includes('.ai-context-select')
@@ -936,6 +973,8 @@ if (pdfSource.includes('drawSchematicBoardButton') || pdfSource.includes('SCHEMA
 	failures.push('PDF 原理图页应把返回链接放到项目名称单元格，且不再绘制左上角按钮');
 if (/\.network-box\s*\{[^}]*stroke-dasharray/.test(iframeCss) || pdfSource.includes('borderDashArray: [6, 5]'))
 	failures.push('地网络描边应改为实线，避免与信号层虚线冲突');
+if (/\.network-resize-handle:hover\s*\{[^}]*fill-opacity/.test(iframeCss) || /\.network-resize-control\.is-selected\s+\.network-resize-handle\s*\{[^}]*fill-opacity/.test(iframeCss))
+	failures.push('地网络缩放热区只应切换缩放光标，不应显示侧边高亮');
 if (iframeHtml.includes('id="file-roundtrip"') || iframeHtml.includes('id="file-open-local"') || iframeHtml.includes('id="file-bind"'))
 	failures.push('文件菜单仍包含应移除的项');
 if (!iframeEditor.includes('tab-dirty'))

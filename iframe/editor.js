@@ -58,6 +58,7 @@
 	let pbBusy = false;
 	let pbChatScroll;
 	let pbAiContextType = 'agentFlow';
+	let pbAiDesignRangeMode = 'auto';
 	let selectedConnectionId = null;
 	const PB_PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
 	const PB_PCB_COPPER_OPTIONS = [0.5, 1, 2, 3];
@@ -117,14 +118,12 @@
 		incompatible: '不兼容',
 	};
 	const AI_CONTEXT_LABELS = {
-		agentFlow: '分析与绘电源树',
-		schematicFlow: '仅电源分析',
+		agentFlow: '分析绘制电源树',
 		fullAccess: '完全权限',
-		// 旧对话兼容：load 时统一归一到上面的三种上下文。
-		flow: '分析与绘电源树',
-		schematic: '仅电源分析',
+		// 旧对话兼容：load 时统一归一到上面的两种上下文。
+		flow: '分析绘制电源树',
 	};
-	const AI_CONTEXT_ALIASES = { flow: 'agentFlow', schematic: 'schematicFlow' };
+	const AI_CONTEXT_ALIASES = { flow: 'agentFlow', schematic: 'agentFlow', schematicFlow: 'agentFlow' };
 	function pbAiNormalizeContextType(value) {
 		const raw = String(value ?? '').trim();
 		if (Object.prototype.hasOwnProperty.call(AI_CONTEXT_ALIASES, raw))
@@ -512,6 +511,8 @@
 		if (placementPreview && placementType)
 			diagram.append(placementPreview);
 		pbSyncAllStatusBadges();
+		// 场景里保存的缩放手柄可能来自旧版本（右下角单手柄），按当前的四边热区规则重建。
+		diagram.querySelectorAll('.flow-node.ground-node').forEach(createGroundResizeHandle);
 	}
 
 	function renderTabs() {
@@ -713,6 +714,7 @@
 		selectedNodeId = selected[0]?.dataset.nodeId || null;
 		selectedConnectionId = null;
 		inspectorMode = selected.length === 1 && openProperties ? 'properties' : 'tree';
+		pbSyncResizeSelection();
 		renderInspector();
 		pbRenderWireHandles();
 		if (dispatch)
@@ -739,6 +741,7 @@
 		diagram.querySelectorAll('.flow-node.selected, .wire.selected').forEach(item => item.classList.remove('selected'));
 		selectedNodeIds.clear();
 		selectedNodeId = null;
+		pbSyncResizeSelection();
 		selectedConnectionId = wire?.dataset.connectionId || null;
 		if (wire)
 			wire.classList.add('selected');
@@ -1206,36 +1209,54 @@
 		return pbRectPointDistance(rect, point);
 	}
 
+	/** 像素/格栅容差：所有节点均在鼠标距节点边界 ±1 个格栅（15px）内才吸附。 */
+	const NODE_SNAP_TOLERANCE = 15;
+
 	/**
-	 * 连线目标节点：当指针落在地网络容器上时，如果它离容器内的普通节点更近，
-	 * 优先吸附到该内部节点，而不是地网络容器边缘。
+	 * 连线目标节点：
+	 * - 普通节点：指针在节点内或距节点边界 1 个格栅（15px）内才吸附；
+	 * - 地网络：只在指针位于容器边框内外 ±1 个格栅时吸附到边缘，容器深处不吸附；
+	 * - 普通节点优先级始终高于地网络节点（两者都命中时先选更近的普通节点）。
 	 */
 	function pbConnectionTargetNode(event, point) {
 		const targetNode = event?.target?.closest?.('.flow-node') || null;
-		if (!targetNode || targetNode.dataset.node !== 'ground' || !point)
+		if (!point)
 			return targetNode;
-		const groundRect = pbNodeRect(targetNode);
-		if (!groundRect)
-			return targetNode;
+		const tolerance = NODE_SNAP_TOLERANCE + 0.001;
 		let bestNode = null;
 		let bestDistance = Infinity;
 		for (const candidate of diagram.querySelectorAll('.flow-node:not(.ground-node):not(.placement-preview)')) {
 			const rect = pbNodeRect(candidate);
 			if (!rect)
 				continue;
-			const cx = rect.x + rect.width / 2;
-			const cy = rect.y + rect.height / 2;
-			if (cx < groundRect.x || cx > groundRect.x + groundRect.width || cy < groundRect.y || cy > groundRect.y + groundRect.height)
-				continue;
 			const distance = pbRectPointDistance(rect, point);
-			if (distance < bestDistance) {
-				bestDistance = distance;
+			if (distance > tolerance)
+				continue;
+			if (distance < bestDistance || (distance === bestDistance && candidate === targetNode)) {
 				bestNode = candidate;
+				bestDistance = distance;
 			}
 		}
-		if (!bestNode)
-			return targetNode;
-		return bestDistance < pbRectBorderDistance(groundRect, point) ? bestNode : targetNode;
+		if (bestNode)
+			return bestNode;
+		if (targetNode && targetNode.dataset.node !== 'ground')
+			return null;
+		let bestGround = null;
+		let bestBorderDistance = Infinity;
+		const grounds = targetNode
+			? [targetNode]
+			: [...diagram.querySelectorAll('.flow-node.ground-node:not(.placement-preview)')];
+		for (const candidate of grounds) {
+			const rect = pbNodeRect(candidate);
+			if (!rect)
+				continue;
+			const borderDistance = pbRectBorderDistance(rect, point);
+			if (borderDistance <= tolerance && borderDistance < bestBorderDistance) {
+				bestGround = candidate;
+				bestBorderDistance = borderDistance;
+			}
+		}
+		return bestGround;
 	}
 
 	function isConnectionAllowed(start, end) {
@@ -1636,6 +1657,12 @@
 		};
 	}
 
+	/** 地网络缩放：四条边框各有一条贴边的透明热区，上下边改高度，左右边改宽度；四角按上/下边处理。 */
+	const GROUND_RESIZE_EDGES = ['top', 'right', 'bottom', 'left'];
+	const GROUND_RESIZE_HIT = 8;
+	const GROUND_MIN_WIDTH = 165;
+	const GROUND_MIN_HEIGHT = 90;
+
 	function resizeGroundNode(node, width, height) {
 		const box = node.querySelector('.network-box');
 		box.setAttribute('width', String(width));
@@ -1647,18 +1674,32 @@
 	}
 
 	function createGroundResizeHandle(node) {
+		// 旧场景或旧快照里可能带着右下角的旧手柄，统一按当前规则重建。
+		diagram.querySelector(`.network-resize-control[data-resize-id="${node.dataset.nodeId}"]`)?.remove();
 		const control = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 		control.setAttribute('class', 'network-resize-control');
 		control.dataset.resizeId = node.dataset.nodeId;
-		const handle = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-		handle.setAttribute('class', 'network-resize-handle');
-		handle.setAttribute('width', '12');
-		handle.setAttribute('height', '12');
-		handle.setAttribute('rx', '2');
-		handle.setAttribute('title', '拖动调整地网络大小');
-		control.append(handle);
-		diagram.querySelector('.resize-handles').append(control);
+		for (const edge of GROUND_RESIZE_EDGES) {
+			const handle = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+			handle.setAttribute('class', 'network-resize-handle');
+			handle.dataset.edge = edge;
+			handle.setAttribute('title', edge === 'top' || edge === 'bottom' ? '拖动调整地网络高度' : '拖动调整地网络宽度');
+			control.append(handle);
+		}
+		control.classList.toggle('is-selected', selectedNodeIds.has(node.dataset.nodeId));
+		pbResizeHandleLayer().append(control);
 		syncGroundResizeHandle(node);
+	}
+
+	/** 缩放热区所在图层固定在画布最上层；极旧的场景没有这一层时补建。 */
+	function pbResizeHandleLayer() {
+		let layer = diagram.querySelector('.resize-handles');
+		if (!layer) {
+			layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+			layer.setAttribute('class', 'resize-handles');
+			diagram.append(layer);
+		}
+		return layer;
 	}
 
 	function syncGroundResizeHandle(node) {
@@ -1668,10 +1709,31 @@
 		const matrix = node.transform.baseVal.consolidate()?.matrix;
 		const width = Number(node.dataset.width);
 		const height = Number(node.dataset.height);
+		const half = GROUND_RESIZE_HIT / 2;
 		control.setAttribute('transform', `translate(${matrix?.e || 0} ${matrix?.f || 0})`);
-		const handle = control.querySelector('.network-resize-handle');
-		handle.setAttribute('x', String(width - 12));
-		handle.setAttribute('y', String(height - 12));
+		// 上下两条热区横贯整条边框，四角因此按上/下边处理；左右热区只覆盖上下角之间的部分。
+		const bounds = {
+			top: [0, -half, width, GROUND_RESIZE_HIT],
+			right: [width - half, half, GROUND_RESIZE_HIT, height - GROUND_RESIZE_HIT],
+			bottom: [0, height - half, width, GROUND_RESIZE_HIT],
+			left: [-half, half, GROUND_RESIZE_HIT, height - GROUND_RESIZE_HIT],
+		};
+		for (const handle of control.querySelectorAll('.network-resize-handle')) {
+			const [x, y, handleWidth, handleHeight] = bounds[handle.dataset.edge] || [];
+			if (!handleWidth)
+				continue;
+			handle.setAttribute('x', String(x));
+			handle.setAttribute('y', String(y));
+			handle.setAttribute('width', String(handleWidth));
+			handle.setAttribute('height', String(handleHeight));
+		}
+	}
+
+	/** 选中地网络时它的四条缩放热区才显示为提示条；未选中时热区照常可拖，只是不可见。 */
+	function pbSyncResizeSelection() {
+		diagram.querySelectorAll('.network-resize-control').forEach((control) => {
+			control.classList.toggle('is-selected', selectedNodeIds.has(control.dataset.resizeId));
+		});
 	}
 
 	function parseWireVertices(wire) {
@@ -2930,7 +2992,10 @@
 	});
 
 	diagram.addEventListener('click', (event) => {
-		if ((event.target.closest('.flow-node') && !placementType) || (!placementType && activeTool !== 'text' && activeTool !== 'connect')) {
+		const node = event.target.closest('.flow-node');
+		// 地网络容器的空白处也算画布：连线途中没有吸附到任何节点时，点击即添加折点。
+		const groundBlank = Boolean(node && node.dataset.node === 'ground' && !placementType && activeTool === 'connect' && connectionDraft);
+		if ((node && !placementType && !groundBlank) || (!placementType && activeTool !== 'text' && activeTool !== 'connect')) {
 			return;
 		}
 		const point = toSvgPoint(event);
@@ -2938,6 +3003,9 @@
 			createNode(placementType, point.x, point.y);
 		}
 		else if (activeTool === 'connect' && connectionDraft) {
+			// 落点吸附到节点或地网络边框时，上一个监听已完成连线，这里不再补折点。
+			if (groundBlank && pbConnectionTargetNode(event, point))
+				return;
 			const waypoint = { x: snap(point.x, 7.5), y: snap(point.y, 7.5) };
 			connectionDraft.waypoints.push(waypoint);
 			updateConnectionPreview(waypoint);
@@ -2995,19 +3063,30 @@
 		const resizeHandle = event.target.closest('.network-resize-handle');
 		if (resizeHandle) {
 			const control = resizeHandle.closest('.network-resize-control');
-			resizeTarget = diagram.querySelector(`.flow-node[data-node-id="${control.dataset.resizeId}"]`);
-			if (!resizeTarget)
+			const edge = resizeHandle.dataset.edge;
+			const target = diagram.querySelector(`.flow-node.ground-node[data-node-id="${control?.dataset.resizeId}"]`);
+			if (!target || !GROUND_RESIZE_EDGES.includes(edge))
 				return;
+			const matrix = target.transform.baseVal.consolidate()?.matrix;
 			const point = toSvgPoint(event);
+			resizeTarget = target;
 			resizeOrigin = {
+				edge,
 				pointerX: point.x,
 				pointerY: point.y,
-				width: Number(resizeTarget.dataset.width),
-				height: Number(resizeTarget.dataset.height),
+				x: matrix?.e || 0,
+				y: matrix?.f || 0,
+				width: Number(target.dataset.width),
+				height: Number(target.dataset.height),
 				moved: false,
 			};
 			event.preventDefault();
-			resizeHandle.setPointerCapture?.(event.pointerId);
+			try {
+				resizeHandle.setPointerCapture?.(event.pointerId);
+			}
+			catch {
+				// 指针已释放或非真实指针（自动化事件）时无法捕获，拖动仍由画布上的 pointermove 接续。
+			}
 			return;
 		}
 		const node = event.target.closest('.flow-node');
@@ -3131,16 +3210,49 @@
 				hideConnectionAnchor();
 		}
 		if (resizeTarget && resizeOrigin) {
-			const matrix = resizeTarget.transform.baseVal.consolidate()?.matrix;
-			const maxWidth = FLOW_CANVAS_WIDTH - FLOW_MARGIN_X - (matrix?.e || 0);
-			const maxHeight = FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP - (matrix?.f || 0);
-			const width = Math.max(165, Math.min(maxWidth, snap(resizeOrigin.width + point.x - resizeOrigin.pointerX)));
-			const height = Math.max(90, Math.min(maxHeight, snap(resizeOrigin.height + point.y - resizeOrigin.pointerY)));
-			if (width !== resizeOrigin.width || height !== resizeOrigin.height) {
-				if (!resizeOrigin.moved) {
-					snapshot();
-					resizeOrigin.moved = true;
+			const origin = resizeOrigin;
+			// 被拖动的那条边按格栅吸附，对面的边保持不动。
+			const right = origin.x + origin.width;
+			const bottom = origin.y + origin.height;
+			let x = origin.x;
+			let y = origin.y;
+			let width = origin.width;
+			let height = origin.height;
+			if (origin.edge === 'right') {
+				width = Math.min(FLOW_CANVAS_WIDTH - FLOW_MARGIN_X, snap(right + point.x - origin.pointerX)) - x;
+			}
+			else if (origin.edge === 'left') {
+				x = Math.max(FLOW_MARGIN_X, snap(origin.x + point.x - origin.pointerX));
+				width = right - x;
+			}
+			else if (origin.edge === 'bottom') {
+				height = Math.min(FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP, snap(bottom + point.y - origin.pointerY)) - y;
+			}
+			else {
+				y = Math.max(FLOW_MARGIN_TOP, snap(origin.y + point.y - origin.pointerY));
+				height = bottom - y;
+			}
+			// 小于最小尺寸时：向右、向下拖夹住宽高，向左、向上拖把边推回最小尺寸处。
+			if (width < GROUND_MIN_WIDTH) {
+				if (origin.edge === 'left') {
+					x = right - GROUND_MIN_WIDTH;
 				}
+				width = GROUND_MIN_WIDTH;
+			}
+			if (height < GROUND_MIN_HEIGHT) {
+				if (origin.edge === 'top') {
+					y = bottom - GROUND_MIN_HEIGHT;
+				}
+				height = GROUND_MIN_HEIGHT;
+			}
+			const matrix = resizeTarget.transform.baseVal.consolidate()?.matrix;
+			if (width !== Number(resizeTarget.dataset.width) || height !== Number(resizeTarget.dataset.height)
+				|| x !== (matrix?.e || 0) || y !== (matrix?.f || 0)) {
+				if (!origin.moved) {
+					snapshot();
+					origin.moved = true;
+				}
+				resizeTarget.setAttribute('transform', `translate(${x} ${y})`);
 				resizeGroundNode(resizeTarget, width, height);
 				updateConnectedWires(resizeTarget);
 				pbRenderNodeLocation();
@@ -3636,7 +3748,7 @@
 		if (!pbAiConfig.configured)
 			input.placeholder = '使用预算助手前请先配置…';
 		else
-			input.placeholder = '描述要绘制和修改的电源树，或评审当前电源树。';
+			input.removeAttribute('placeholder');
 	}
 
 	function pbRenderAiConfigState() {
@@ -3790,7 +3902,7 @@
 			button.disabled = true;
 		return button;
 	}
-	const PB_SKILL_SCOPES = { fullAccess: '仅完全权限 · 按需加载', flow: '电源树建模（含分析与绘电源树）', schematic: '原理图设计 · 仅完全权限', review: '只读审查（含仅电源分析）' };
+	const PB_SKILL_SCOPES = { fullAccess: '仅完全权限 · 按需加载', flow: '电源树建模（含分析绘制电源树）', schematic: '原理图设计 · 仅完全权限', review: '只读审查' };
 	function pbAiSkillRenderCustomItem(skill) {
 		const status = pbAiSkillStatus(skill);
 		const busy = pbAiSkillBusy;
@@ -5239,11 +5351,9 @@
 		return result;
 	}
 
-	async function pbAiSchematicFlowContext(data, briefOnly = false, useActiveDocument = false) {
+	async function pbAiSchematicContextBundle(data, briefOnly = false, useActiveDocument = false) {
 		const flow = pbAiFlowContext(data);
 		const base = {
-			contextType: 'schematicFlow',
-			contextLabel: AI_CONTEXT_LABELS.schematicFlow,
 			flowchartTitle: flow.flowchartTitle,
 			project: flow.project,
 			selectedNodeIds: flow.selectedNodeIds,
@@ -5388,8 +5498,20 @@
 	}
 
 	function pbDesignFocus() {
-		const mode = document.querySelector('#ai-design-range-mode').value;
-		return mode === 'tree' || (mode === 'auto' && !selectedNodeIds.size) ? null : [...selectedNodeIds];
+		return pbAiDesignRangeMode === 'tree' || !selectedNodeIds.size ? null : [...selectedNodeIds];
+	}
+
+	function pbNormalizeDesignRangeMode(value) {
+		return value === 'tree' ? 'tree' : 'auto';
+	}
+
+	function pbSetAiDesignRangeMode(value) {
+		const mode = pbNormalizeDesignRangeMode(value);
+		if (mode === pbAiDesignRangeMode)
+			return;
+		pbAiDesignRangeMode = mode;
+		pbSaveSettings({ designRangeMode: mode });
+		pbAiUpdateDesignScope();
 	}
 
 	function pbVerifyDesignScope(ids, target) {
@@ -5413,7 +5535,7 @@
 			throw new Error('当前限定仅所选节点，请先选择节点或明确切换为整棵电源树。');
 		const selected = Boolean(focus);
 		const briefOnly = selected || /选型|核心器件候选|设计电源树|补绘电路|完整原理图|数据手册|参考电路/.test(message);
-		const combined = await pbAiSchematicFlowContext(data, briefOnly, pbAiUsesActiveDocument(message));
+		const combined = await pbAiSchematicContextBundle(data, briefOnly, pbAiUsesActiveDocument(message));
 		const referenceCases = selected ? [] : await pbAiRelevantCases(message);
 		return {
 			...combined,
@@ -5442,10 +5564,6 @@
 			};
 		}
 		const message = pbAiConversation.at(-1)?.content || '';
-		if (contextType === 'schematic')
-			return await pbAiSchematicContext(data);
-		if (contextType === 'schematicFlow')
-			return await pbAiSchematicFlowContext(data);
 		if (contextType === 'fullAccess')
 			return await pbAiFullAccessContext(data, message);
 		if (contextType === 'agentFlow')
@@ -6870,10 +6988,6 @@
 			notify('请等待当前对话回复完成后再应用绘图方案。');
 			return;
 		}
-		if (!pbAiContextAllowsFlowEdit()) {
-			notify('当前上下文只提供分析；请切换到「分析与绘电源树」或「完全权限」后再应用流程图方案。');
-			return;
-		}
 		pbAiClearErrorFollowup(warningsElement);
 		const resolved = pbAgentResolveFlowProposal(proposal);
 		if (!resolved.ok) {
@@ -7026,18 +7140,32 @@
 		}
 	}
 
+	function pbAiShortDesignScopeText(text) {
+		const characters = Array.from(String(text ?? ''));
+		return characters.length > 6 ? `${characters.slice(0, 6).join('').trimEnd()}…` : characters.join('');
+	}
+
 	function pbAiUpdateDesignScope() {
-		const bar = document.querySelector('#ai-design-bar');
-		if (!bar)
-			return;
-		bar.hidden = !pbContext?.projectId;
 		const schematicEdit = pbAiContextAllowsSchematicEdit();
-		bar.querySelector('#ai-design-range').hidden = !schematicEdit;
+		const available = Boolean(pbContext?.projectId) && schematicEdit;
+		const scope = document.querySelector('#ai-design-scope');
+		const rangeGroup = document.querySelector('#ai-design-range-group');
+		if (!scope)
+			return;
+		if (rangeGroup)
+			rangeGroup.hidden = !available;
+		document.querySelectorAll('.ai-design-range-option').forEach((button) => {
+			const active = button.dataset.aiDesignRange === pbAiDesignRangeMode;
+			button.classList.toggle('is-active', active);
+			button.setAttribute('aria-checked', active ? 'true' : 'false');
+		});
+		scope.hidden = !available;
+		if (!available)
+			return;
 		const labels = [...selectedNodeIds].map(id => pbAiNodeTitle(pbNode(id)) || id);
-		const scope = bar.querySelector('#ai-design-scope');
-		scope.hidden = !schematicEdit;
 		const focus = pbDesignFocus();
-		scope.textContent = !focus ? '全树' : labels.length > 1 ? `已选 ${labels.length} 个` : labels[0] || '请选择节点';
+		const fullScopeText = !focus ? '全树' : labels.length > 1 ? `已选${labels.length}个` : labels[0] || '请选择节点';
+		scope.textContent = pbAiShortDesignScopeText(fullScopeText);
 		scope.title = !focus ? '写入范围为全树；网络改名仅限当前图页' : `仅可提交：${labels.join('、') || '尚未选择'}；其余节点只读`;
 	}
 
@@ -10655,7 +10783,10 @@
 		pbCloseAiDashboard();
 		void pbShowDesignBrief();
 	});
-	document.querySelector('#ai-design-range-mode').addEventListener('change', pbAiUpdateDesignScope);
+	document.querySelectorAll('.ai-design-range-option').forEach(button => button.addEventListener('click', () => {
+		pbSetAiDesignRangeMode(button.dataset.aiDesignRange);
+		pbCloseAiDashboard();
+	}));
 	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => {
 		pbCloseAiDashboard();
 		pbOpenDatasheetPanel();
@@ -10670,14 +10801,6 @@
 		}
 		catch (error) { notify(`设计审查失败：${error.message}`); }
 	});
-	document.querySelectorAll('.suggestion-list button').forEach(button => button.addEventListener('click', () => {
-		const input = document.querySelector('#chat-input');
-		const suggestedContext = button.dataset.aiContext;
-		if (suggestedContext && Object.prototype.hasOwnProperty.call(AI_CONTEXT_LABELS, suggestedContext))
-			pbAiSetContextType(suggestedContext);
-		input.value = button.textContent;
-		input.focus();
-	}));
 	document.querySelector('#chat-form').addEventListener('submit', (event) => {
 		event.preventDefault();
 		const input = document.querySelector('#chat-input');
@@ -10893,7 +11016,7 @@
 	}
 
 	function pbSettings() {
-		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'light', traceWidthUnit: 'mil' };
+		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'light', traceWidthUnit: 'mil', designRangeMode: 'auto' };
 		try {
 			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
 			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
@@ -12202,6 +12325,41 @@
 		return messages.map(message => `<div class="pb-power-message pb-power-message-${message.tone}">${pbEscape(message.text)}</div>`).join('');
 	}
 
+	/**
+	 * 选中节点的同一上级还有哪些其他输出支路（递归包含这些支路的下级需求）。
+	 * 支路功率沿用现有“下级功率合计”的口径（下级负载的最大功率/最大需求）。
+	 */
+	function pbPowerOtherBranchPower(model, id) {
+		const parentId = pbPowerFirstInput(model, id);
+		let total = 0;
+		const branches = [];
+		for (const siblingId of parentId ? model.outputs.get(parentId) || [] : []) {
+			if (siblingId === id)
+				continue;
+			const power = pbPowerRequiredInputPower(model, siblingId, new Set(), 0);
+			if (power > 0.0001) {
+				total += power;
+				branches.push({ id: siblingId, power });
+			}
+		}
+		return { total, branches };
+	}
+
+	function pbPowerAvailablePower(model, id) {
+		const upstreamId = pbPowerFirstInput(model, id);
+		if (!upstreamId)
+			return null;
+		const powerMin = pbPowerEffectivePower(model, upstreamId, false);
+		const powerMax = pbPowerEffectivePower(model, upstreamId, true);
+		const other = pbPowerOtherBranchPower(model, id);
+		return {
+			min: powerMin === undefined ? undefined : Math.max(0, powerMin - other.total),
+			max: powerMax === undefined ? undefined : Math.max(0, powerMax - other.total),
+			otherTotal: other.total,
+			otherBranches: other.branches,
+		};
+	}
+
 	function pbPowerInputSpecsHtml(model, id) {
 		const role = model.roles.get(id);
 		if (role === 'negative' || role === 'ground')
@@ -12226,7 +12384,12 @@
 		html += pbPowerAutoRow('输出电流', pbPowerFormatRange(currentMin, currentMax, 2), 'A');
 		html += pbPowerAutoRow('纹波', pbPowerFormatRange(rippleMin, rippleMax, 1), '%');
 		html += pbPowerAutoRow('效率', pbPowerFormatRange(efficiencyMin, efficiencyMax, 1), '%');
-		html += pbPowerAutoRow('输入功率（自动）', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		html += pbPowerAutoRow('输入总功率', pbPowerFormatRange(powerMin, powerMax, 2), 'W');
+		const available = pbPowerAvailablePower(model, id);
+		const hasInputPower = (powerMin !== undefined && powerMin > 0) || (powerMax !== undefined && powerMax > 0);
+		if (hasInputPower)
+			html += pbPowerAutoRow('可用功率', pbPowerFormatRange(available?.min, available?.max, 2), 'W');
+		html += pbPowerAutoRow('旁路功率', pbPowerFormatNumber(available?.otherTotal ?? 0, 2), 'W');
 		return html;
 	}
 
@@ -16451,6 +16614,8 @@
 			pbSetCollapsedMessage(`展开失败：${error.message}`);
 		}
 	});
+	pbAiDesignRangeMode = pbNormalizeDesignRangeMode(pbSettings().designRangeMode);
+	pbAiUpdateDesignScope();
 	pbApplyTheme(pbSettings().theme);
 	pbRenderBindingFields();
 	pbUpdateBindButton();
@@ -16500,6 +16665,9 @@
 					: null;
 				updateConnectionSelection(wire);
 			},
+			draft: () => (connectionDraft
+				? { from: connectionDraft.startNode.dataset.nodeId, waypoints: connectionDraft.waypoints.map(point => ({ ...point })) }
+				: null),
 			signalSpec: id => pbSignalStored(id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null),
 			auto: (id) => {
 				const wire = id ? diagram.querySelector(`.wire[data-connection-id="${id}"]`) : null;
