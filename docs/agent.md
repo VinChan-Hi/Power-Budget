@@ -1,5 +1,29 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.3 立创预览页解析失败后的浏览器地址与本地导入
+
+立创预览页若不再含静态 `iframe#myPdfIframe`，`downloadDatasheet` 会报「未在立创预览页找到可验证的公开 PDF 地址」。现在 `showLibraryFallback` 在列表 `#pb-ds-candidates` 与阅读小窗 `#pb-ds-reader-results` 显示候选的浏览器地址（原手册链接 + `https://www.lcsc.com/product-detail/<C号>.html`）、`打开浏览器页面`（`datasheet.openManual`）和 `本地导入 PDF`。点击本地导入会触发隐藏 `#pb-ds-local-file`，由 `importLocalDatasheet`/`importReaderLocalPdf` 用 `extractPdfIndex` 解析并按候选型号/C 编号保存（默认 Agent 可读），再打开或进入阅读小窗。
+
+只读加密 PDF：`iframe/pdf-reader.js` 允许空用户密码、仅所有者密码/只读权限位（如 `/P -28` 的 RC4-40 只读 PDF）；只有真正需要密码的 `PasswordException` 才提示不支持。这类手册可正常导入、读图/提取正文、查看与阅读模式缩放。
+
+## 1.2.2 数据手册面板单一立创库搜索与默认 Agent 读取
+
+数据手册面板移除全局「启用只读资料子智能体」开关（`datasheetAgentEnabled` 固定为 true）、自定义型号/编号输入、本地 PDF、版本、查库、URL 下载和更新入口；列表只留 `#pb-ds-search-query` 输入框与 `#pb-ds-search`「搜索」按钮。列表和阅读小窗都通过 `datasheet.librarySearch` 搜索嘉立创器件库，支持 C 编号（如 C115962）与模糊关键词（如 8Mhz 晶振）。唯一/精确结果自动下载导入，多候选按 `renderLibraryCandidates` 展示；无手册候选或空结果显示「XXX 当前无数据手册」。导入时自动把候选器件加入器件下拉并切换 `state.device`，公共 `downloadLibraryCandidate` 负责下载、20 MiB 限制、正文索引与保存。
+
+## 1.2.1 PDF 阅读模式缩放跟随鼠标与主题背景
+
+`#pb-ds-reader-scroll` 的 Ctrl/Meta+滚轮使用 `readerAnchorAt(clientX,clientY)` 记录页面相对坐标，调整 `--pb-reader-zoom` 后由 `keepReaderAnchor` 校正滚动位置，使鼠标位置下的 PDF 内容保持锚定；普通滚轮仍可翻页。`.pb-ds-reader-page` 背景为 `var(--soft-bg)` 而非纯白，占位器透明；`#pb-ds-reader-search` 图标为 `⌕`。
+
+## 1.2.0 数据手册精简、PDF 阅读模式与工具栏调整
+
+数据手册面板删除手动截取 UI：识别参考电路、自动搜索候选、知识档案、视觉模型配置按钮及正文搜索/读图摘要展示均移除；导入仍保存 Agent 可读的 `pages` 索引与授权。数据手册顶部 `.pb-ds-scope` 的「查看全部手册」右侧放 `#pb-ds-reader-mode`「PDF 阅读模式」（右对齐，`.primary-button` 主题主色；列表页也可直接点击，未打开文档时自动选择当前器件第一份本地手册/当前工程已保存手册，再回退全库第一份）；`.pb-ds-viewer` 单列居中铺满 PDF。文档视图新增「PDF 阅读模式」：宿主 `enterReaderWindow` 将流程窗口设为 600×425 并记住 `reader` 布局；面板 `.pb-ds.is-reading` 下显示 `#pb-ds-reader`，顶栏为当前工程优先且带 `.is-current-project` 绿色 option 的 `#pb-ds-reader-select`、`#pb-ds-reader-search`、`#pb-ds-reader-page-indicator`、`#pb-ds-reader-expand`（`.primary-button` 主题主色）。阅读滚动区 `#pb-ds-reader-scroll` 连续渲染页面并按视口更新页码；Ctrl/Meta+滚轮经 `setReaderZoom` 调整 `--pb-reader-zoom`（0.5–3.0）缩放当前 PDF，普通滚轮保留翻页滚动；展开调用 `restoreWindow`。搜索用 `datasheet.librarySearch`（searchDevices + readLibraryDatasheetLinks）找立创商店手册，匹配后下载、建立正文索引并保存，新手册自动进入下拉并打开。
+
+预算助手底部 `#ai-dashboard` summary 由仪表盘更名为设计审查，移除任务书（`#ai-design-brief`）与数据手册菜单项；#ai-design-datasheets 数据手册按钮移到顶部工具栏 AI 按钮左侧。设计审查菜单仍保留 `#ai-design-review` 与 `#ai-design-range-group`。
+
+## 1.1.18 Ctrl+S 批量保存已编辑流程图
+
+`pbSaveAllDocuments()` 由文件菜单 `#file-save` 和 Ctrl+S 共同调用：先保存 `dirty && filePath` 的全部标签（当前标签若在此列调整到最前），再处理当前没有 `filePath` 的标签——调用无 path 的 `saveFlowFile` 选择位置。未落盘的非当前标签直接跳过，不显示“有文件尚未保存到本地”。`pbSaveAllBusy` 防止并发触发；后台标签保存后会恢复当前标签的视图、图层、选择和撤销/重做历史；`pbSaveDocument(..., { silent: true })` 抑制逐文件成功提示，由 `pbSaveAllDocuments` 汇总提示。
+
 ## 1.1.17 设计写入范围并入仪表盘并持久化
 
 **功率面板输入总功率、可用功率与旁路功率**：`pbPowerInputSpecsHtml` 将输入功率行改名为「输入总功率」，其下显示「可用功率」与「旁路功率」。`pbPowerAvailablePower(model,id)` 取输入节点 1 的有效功率范围；`pbPowerOtherBranchPower(model,id)` 对同一直接上游节点（`pbPowerFirstInput`）的其他输出支路逐个计算 `pbPowerRequiredInputPower`（递归包含其下级负载，口径与「下级功率合计」一致的最大需求并计入变换损耗），排除本节点自己所在的支路。可用功率 = 输入总功率 − 旁路合计，最小/最大两端分别扣除并夹到不小于 0；仅当输入总功率至少一端大于 0 时显示，为 0/未填（`--`）时隐藏。旁路功率始终显示（无旁路为 0.00 W）。本节点自己的下游负载不扣减。

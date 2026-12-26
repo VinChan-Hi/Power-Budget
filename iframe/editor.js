@@ -7217,7 +7217,6 @@
 	}
 
 	let pbDatasheetFocus = null;
-	let pbDatasheetAgentEnabled;
 	function pbOpenDatasheetPanel(focus) {
 		if (!window.pbDatasheetPanel?.open || !pbContext?.projectId)
 			return notify('请先打开 EDA 工程并重新打开编辑器。');
@@ -7225,11 +7224,6 @@
 		void window.pbDatasheetPanel.open({
 			projectId,
 			focus,
-			agentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
-			onAgentChange: (enabled) => {
-				pbDatasheetAgentEnabled = enabled;
-				pbSaveSettings({ datasheetAgent: enabled });
-			},
 			devices: pbDatasheetPanelDevices(),
 			request: (method, params, timeout) => pbRequest(method, params, timeout),
 			notify: message => notify(message),
@@ -10588,7 +10582,7 @@
 			generation.requestStarted = true;
 			const result = await pbRequest('aiChat', {
 				...(autoTask ? { autoTask } : {}),
-				datasheetAgentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
+				datasheetAgentEnabled: true,
 				datasheetFocus: pbDatasheetFocus?.projectId === projectId ? pbDatasheetFocus : undefined,
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,
@@ -10778,10 +10772,6 @@
 			aiDashboard.open = false;
 			aiDashboard.querySelector('summary')?.focus();
 		}
-	});
-	document.querySelector('#ai-design-brief')?.addEventListener('click', () => {
-		pbCloseAiDashboard();
-		void pbShowDesignBrief();
 	});
 	document.querySelectorAll('.ai-design-range-option').forEach(button => button.addEventListener('click', () => {
 		pbSetAiDesignRangeMode(button.dataset.aiDesignRange);
@@ -15027,7 +15017,7 @@
 		return pbOpenFlowPayload(payload, record.path, record.title, true);
 	}
 
-	async function pbSaveDocument(doc = activeDocument, saveAs = false) {
+	async function pbSaveDocument(doc = activeDocument, saveAs = false, options = {}) {
 		if (!doc)
 			return false;
 		const previousPath = doc.filePath;
@@ -15080,9 +15070,72 @@
 		}
 		if (doc !== activeDocument && documents.includes(previous))
 			activateDocument(previous);
-		notify(`已保存：${result.path}`);
+		if (!options.silent)
+			notify(`已保存：${result.path}`);
 		pbLog(`已保存流程图：${result.path}`);
 		return true;
+	}
+
+	let pbSaveAllBusy = false;
+
+	/**
+	 * Ctrl+S / 文件→保存：保存全部已修改且已有本地路径的流程图。
+	 * 当前标签没有本地路径时，先保存其他本地流程图，再只为当前标签弹出保存位置选择。
+	 * 其他没有本地路径的标签保持不动，不弹出“有文件尚未保存到本地”的提示。
+	 */
+	async function pbSaveAllDocuments() {
+		if (pbSaveAllBusy)
+			return false;
+		pbSaveAllBusy = true;
+		const originalActive = activeDocument;
+		const viewportBefore = { ...currentViewBox };
+		const layerBefore = activeLayer;
+		const historyBefore = history.slice();
+		const redoBefore = redoHistory.slice();
+		const selectedNodesBefore = [...selectedNodeIds];
+		const selectedConnectionBefore = selectedConnectionId;
+		const propertiesOpenBefore = inspectorMode === 'properties';
+		const savedDocs = [];
+		try {
+			// 先自动保存所有已编辑、且已经在电脑本地的流程图。
+			const localDirty = documents.filter(item => item.dirty && item.filePath);
+			const activeLocalIndex = localDirty.indexOf(originalActive);
+			if (activeLocalIndex > 0)
+				localDirty.unshift(...localDirty.splice(activeLocalIndex, 1));
+			for (const doc of localDirty) {
+				const saved = await pbSaveDocument(doc, false, { silent: true });
+				if (saved)
+					savedDocs.push(doc);
+			}
+			if (activeDocument !== originalActive && documents.includes(originalActive))
+				activateDocument(originalActive);
+			// 为保存其他标签而临时切换会重建场景；恢复当前标签的视图、选择和撤销历史。
+			if (activeDocument === originalActive) {
+				history.splice(0, history.length, ...historyBefore);
+				redoHistory.splice(0, redoHistory.length, ...redoBefore);
+				activeLayer = layerBefore;
+				applyLayer();
+				setViewBox({ ...viewportBefore });
+				if (selectedNodesBefore.length)
+					pbApplyNodeSelection(selectedNodesBefore.map(pbNode).filter(Boolean), { openProperties: propertiesOpenBefore, dispatch: false });
+				else if (selectedConnectionBefore)
+					updateConnectionSelection(diagram.querySelector(`.wire[data-connection-id="${selectedConnectionBefore}"]`));
+			}
+			// 当前标签尚未保存到电脑时，才为它选择本地保存位置；其他未落盘标签不打扰用户。
+			if (originalActive && !originalActive.filePath) {
+				const saved = await pbSaveDocument(originalActive, false, { silent: true });
+				if (saved)
+					savedDocs.push(originalActive);
+			}
+			if (savedDocs.length === 1)
+				notify(`已保存：${savedDocs[0].filePath}`);
+			else if (savedDocs.length > 1)
+				notify(`已保存 ${savedDocs.length} 张流程图`);
+			return savedDocs.length > 0;
+		}
+		finally {
+			pbSaveAllBusy = false;
+		}
 	}
 
 	/* ---------- 板子级绑定与节点绑定校验 ---------- */
@@ -16414,7 +16467,7 @@
 	document.querySelector('#file-import-input')?.addEventListener('change', event => pbImportFlow(event.target.files?.[0]));
 	document.querySelector('#file-save')?.addEventListener('click', () => {
 		fileMenu.hidden = true;
-		pbSaveDocument(activeDocument, false);
+		void pbSaveAllDocuments();
 	});
 	document.querySelector('#file-save-as')?.addEventListener('click', () => {
 		fileMenu.hidden = true;
@@ -16470,7 +16523,7 @@
 			return;
 		event.preventDefault();
 		event.stopPropagation();
-		pbSaveDocument(activeDocument, false);
+		void pbSaveAllDocuments();
 	}, true);
 	document.querySelector('#pb-collapse')?.addEventListener('click', async () => {
 		try {
