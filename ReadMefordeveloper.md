@@ -13,6 +13,8 @@
 
 **回退**：新增 `candidateBrowserUrls()`（候选 `links` 中的立创预览/手册地址 + 按 `C\d+` 生成的 `https://www.lcsc.com/product-detail/<C号>.html`）、`showLibraryFallback()`、`openCandidateBrowser()`（走宿主既有 `datasheet.openManual`）。`importLibraryCandidate()`/`importReaderCandidate()` 下载失败时分别在 `#pb-ds-candidates` / `#pb-ds-reader-results` 显示失败卡：原因、可点击复制的 URL、「打开浏览器页面」「本地导入 PDF」。隐藏的 `#pb-ds-local-file` 仅由失败卡的本地导入按钮触发；`importLocalDatasheet()` / `importReaderLocalPdf()` 用 `extractPdfIndex()` 解析（20 MiB 限制、正文索引）与 `saveCandidatePdf()` 保存，再复用器件切换/打开或阅读小窗打开流程。`downloadLibraryCandidate()` 也复用 `extractPdfIndex()` 与 `saveCandidatePdf()`。普通界面仍只保留 `#pb-ds-search-query` + `#pb-ds-search`。
 
+**只读加密 PDF**：`iframe/pdf-reader.js` 不再用 `doc.getPermissions() !== null` 一刀切拒绝。仅所有者密码/只读权限位、空用户密码即可打开的 PDF，PDF.js 能正常解密、渲染与提取正文；仅在 `task.promise` 抛出 `PasswordException`（确实需要用户输入密码）时提示「这份 PDF 需要密码才能打开，暂不支持受密码保护的加密 PDF。」。`scripts/pdf-reader-test.py` 的 restricted 样例改为 RC4-40、空用户密码、仅打印权限，断言可打开并渲染；locked 密码样例仍拒绝。
+
 ## 1.2.2：数据手册面板精简为立创器件库搜索
 
 - 移除 `#pb-ds-agent-enabled` 全局资料子智能体开关及 `onAgentChange`/`pbDatasheetAgentEnabled` 状态；`iframe/editor.js` 的 `aiChat` 固定传 `datasheetAgentEnabled: true`，Agent 默认读取已授权数据手册（单份手册的 `allowAi` 与卡片勾选仍保留）。

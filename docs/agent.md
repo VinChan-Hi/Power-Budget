@@ -4,6 +4,8 @@
 
 立创预览页若不再含静态 `iframe#myPdfIframe`，`downloadDatasheet` 会报「未在立创预览页找到可验证的公开 PDF 地址」。现在 `showLibraryFallback` 在列表 `#pb-ds-candidates` 与阅读小窗 `#pb-ds-reader-results` 显示候选的浏览器地址（原手册链接 + `https://www.lcsc.com/product-detail/<C号>.html`）、`打开浏览器页面`（`datasheet.openManual`）和 `本地导入 PDF`。点击本地导入会触发隐藏 `#pb-ds-local-file`，由 `importLocalDatasheet`/`importReaderLocalPdf` 用 `extractPdfIndex` 解析并按候选型号/C 编号保存（默认 Agent 可读），再打开或进入阅读小窗。
 
+只读加密 PDF：`iframe/pdf-reader.js` 允许空用户密码、仅所有者密码/只读权限位（如 `/P -28` 的 RC4-40 只读 PDF）；只有真正需要密码的 `PasswordException` 才提示不支持。这类手册可正常导入、读图/提取正文、查看与阅读模式缩放。
+
 ## 1.2.2 数据手册面板单一立创库搜索与默认 Agent 读取
 
 数据手册面板移除全局「启用只读资料子智能体」开关（`datasheetAgentEnabled` 固定为 true）、自定义型号/编号输入、本地 PDF、版本、查库、URL 下载和更新入口；列表只留 `#pb-ds-search-query` 输入框与 `#pb-ds-search`「搜索」按钮。列表和阅读小窗都通过 `datasheet.librarySearch` 搜索嘉立创器件库，支持 C 编号（如 C115962）与模糊关键词（如 8Mhz 晶振）。唯一/精确结果自动下载导入，多候选按 `renderLibraryCandidates` 展示；无手册候选或空结果显示「XXX 当前无数据手册」。导入时自动把候选器件加入器件下拉并切换 `state.device`，公共 `downloadLibraryCandidate` 负责下载、20 MiB 限制、正文索引与保存。

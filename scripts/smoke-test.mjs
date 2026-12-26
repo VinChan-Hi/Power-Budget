@@ -1489,6 +1489,10 @@ if (!datasheetPanelSource.includes('id="pb-ds-search-query"') || !datasheetPanel
 if (!iframeEditor.includes('datasheetAgentEnabled: true') || iframeEditor.includes('pbDatasheetAgentEnabled')
 	|| iframeEditor.includes('onAgentChange'))
 	failures.push('1.2.2 应默认允许 Agent 读取数据手册并移除开关参数');
+const pdfReaderSource = fs.readFileSync(path.join(root, 'iframe/pdf-reader.js'), 'utf8');
+if (pdfReaderSource.includes('doc.getPermissions()') || !pdfReaderSource.includes('PasswordException')
+	|| !pdfReaderSource.includes('这份 PDF 需要密码才能打开'))
+	failures.push('1.2.3 应允许空密码可打开的只读加密 PDF，仅拒绝需要用户密码的 PDF');
 if (!datasheetPanelSource.includes('function showLibraryFallback') || !datasheetPanelSource.includes('function candidateBrowserUrls')
 	|| !datasheetPanelSource.includes('function openCandidateBrowser') || !datasheetPanelSource.includes('function importLocalDatasheet')
 	|| !datasheetPanelSource.includes('function importReaderLocalPdf') || !datasheetPanelSource.includes('id="pb-ds-local-file"')
