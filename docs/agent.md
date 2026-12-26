@@ -2,7 +2,7 @@
 
 ## 1.2.0 数据手册精简、PDF 阅读模式与工具栏调整
 
-数据手册面板删除手动截取 UI：识别参考电路、自动搜索候选、知识档案、视觉模型配置按钮及正文搜索/读图摘要展示均移除；导入仍保存 Agent 可读的 `pages` 索引与授权。文档视图新增「PDF 阅读模式」：宿主 `enterReaderWindow` 将流程窗口设为 600×425 并记住 `reader` 布局；面板 `.pb-ds.is-reading` 下显示 `#pb-ds-reader`，顶栏为当前工程优先且带 `.is-current-project` 绿色 option 的 `#pb-ds-reader-select`、`#pb-ds-reader-search`、`#pb-ds-reader-page-indicator`、`#pb-ds-reader-expand`。阅读滚动区 `#pb-ds-reader-scroll` 连续渲染页面并按视口更新页码；展开调用 `restoreWindow`。搜索用 `datasheet.librarySearch`（searchDevices + readLibraryDatasheetLinks）找立创商店手册，匹配后下载、建立正文索引并保存，新手册自动进入下拉并打开。
+数据手册面板删除手动截取 UI：识别参考电路、自动搜索候选、知识档案、视觉模型配置按钮及正文搜索/读图摘要展示均移除；导入仍保存 Agent 可读的 `pages` 索引与授权。数据手册顶部 `.pb-ds-scope` 的「查看全部手册」右侧放 `#pb-ds-reader-mode`「PDF 阅读模式」（右对齐，`.primary-button` 主题主色，列表页禁用、打开文档后启用）；`.pb-ds-viewer` 单列居中铺满 PDF。文档视图新增「PDF 阅读模式」：宿主 `enterReaderWindow` 将流程窗口设为 600×425 并记住 `reader` 布局；面板 `.pb-ds.is-reading` 下显示 `#pb-ds-reader`，顶栏为当前工程优先且带 `.is-current-project` 绿色 option 的 `#pb-ds-reader-select`、`#pb-ds-reader-search`、`#pb-ds-reader-page-indicator`、`#pb-ds-reader-expand`（`.primary-button` 主题主色）。阅读滚动区 `#pb-ds-reader-scroll` 连续渲染页面并按视口更新页码；展开调用 `restoreWindow`。搜索用 `datasheet.librarySearch`（searchDevices + readLibraryDatasheetLinks）找立创商店手册，匹配后下载、建立正文索引并保存，新手册自动进入下拉并打开。
 
 预算助手底部 `#ai-dashboard` summary 由仪表盘更名为设计审查，移除任务书（`#ai-design-brief`）与数据手册菜单项；#ai-design-datasheets 数据手册按钮移到顶部工具栏 AI 按钮左侧。设计审查菜单仍保留 `#ai-design-review` 与 `#ai-design-range-group`。
 

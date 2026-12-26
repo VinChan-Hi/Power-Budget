@@ -134,6 +134,7 @@
 				<div class="pb-ds-scope">
 					<button type="button" class="secondary-button" id="pb-ds-all" aria-pressed="false">查看全部手册</button>
 					<span id="pb-ds-scope-note">当前工程 · 当前器件</span>
+					<button type="button" class="primary-button" id="pb-ds-reader-mode" title="缩小为 600×425 的 PDF 阅读窗口，可边看手册边改原理图" disabled>PDF 阅读模式</button>
 				</div>
 				<div class="pb-ds-device" id="pb-ds-device-controls">
 				<label class="pb-ds-device-label">器件 <select id="pb-ds-device" aria-label="选择器件型号"></select></label>
@@ -168,7 +169,6 @@
 						<div class="pb-ds-doc-title-wrap"><b id="pb-ds-doc-title"></b><small id="pb-ds-doc-meta"></small></div>
 						<div class="pb-ds-doc-actions">
 							<button type="button" class="secondary-button" id="pb-ds-allow-current" hidden>授权 Agent 读取</button>
-							<button type="button" class="secondary-button" id="pb-ds-reader-mode" title="缩小为 600×425 的 PDF 阅读窗口，可边看手册边改原理图">PDF 阅读模式</button>
 							<button type="button" class="primary-button" id="pb-ds-ai-ask">AI 分析</button>
 						</div>
 					</div>
@@ -203,7 +203,7 @@
 						<button type="button" class="secondary-button" id="pb-ds-reader-search-cancel">取消</button>
 					</div>
 					<span class="pb-ds-reader-page-indicator" id="pb-ds-reader-page-indicator" role="status">第 1 页 / 共 1 页</span>
-					<button type="button" class="pb-ds-reader-expand" id="pb-ds-reader-expand">展开</button>
+					<button type="button" class="primary-button pb-ds-reader-expand" id="pb-ds-reader-expand">展开</button>
 				</div>
 				<div class="pb-ds-reader-results" id="pb-ds-reader-results" hidden></div>
 				<div class="pb-ds-reader-scroll" id="pb-ds-reader-scroll" tabindex="0" aria-label="PDF 页面滚动区">
@@ -690,6 +690,7 @@
 		setUpdate(null);
 		el('list-view').hidden = false;
 		el('doc-view').hidden = true;
+		el('reader-mode').disabled = true;
 		el('page-img').removeAttribute('src');
 		el('page-img').hidden = true;
 		el('ai-ask').disabled = true;
@@ -713,6 +714,7 @@
 		setUpdate(null);
 		el('list-view').hidden = true;
 		el('doc-view').hidden = false;
+		el('reader-mode').disabled = false;
 		el('doc-title').textContent = meta.title;
 		el('doc-meta').textContent = [
 			`共 ${reader.pageCount} 页`,

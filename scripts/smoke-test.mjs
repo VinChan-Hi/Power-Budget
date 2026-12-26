@@ -1465,6 +1465,12 @@ if (!datasheetPanelSource.includes('window.pbDatasheetPanel')
 	|| datasheetPanelSource.includes('识别参考电路') || datasheetPanelSource.includes('自动搜索候选')
 	|| datasheetPanelSource.includes('知识档案') || datasheetPanelSource.includes('视觉模型配置'))
 	failures.push('1.2.0 数据手册面板应移除手动截取功能并支持 PDF 阅读模式');
+if (!datasheetPanelSource.includes('class="primary-button" id="pb-ds-reader-mode"')
+	|| !datasheetPanelSource.includes('class="primary-button pb-ds-reader-expand"')
+	|| !iframeCss.includes('.pb-ds-scope #pb-ds-reader-mode')
+	|| !iframeCss.includes('.pb-ds-viewer { display: flex; flex-direction: column;')
+	|| !iframeCss.includes('width: min(1120px, calc(100vw - 24px))'))
+	failures.push('1.2.0 阅读模式入口应右对齐并使用主题主色，文档 PDF 应单列居中铺满');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))
