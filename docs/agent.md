@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.1 PDF 阅读模式缩放跟随鼠标与主题背景
+
+`#pb-ds-reader-scroll` 的 Ctrl/Meta+滚轮使用 `readerAnchorAt(clientX,clientY)` 记录页面相对坐标，调整 `--pb-reader-zoom` 后由 `keepReaderAnchor` 校正滚动位置，使鼠标位置下的 PDF 内容保持锚定；普通滚轮仍可翻页。`.pb-ds-reader-page` 背景为 `var(--soft-bg)` 而非纯白，占位器透明；`#pb-ds-reader-search` 图标为 `⌕`。
+
 ## 1.2.0 数据手册精简、PDF 阅读模式与工具栏调整
 
 数据手册面板删除手动截取 UI：识别参考电路、自动搜索候选、知识档案、视觉模型配置按钮及正文搜索/读图摘要展示均移除；导入仍保存 Agent 可读的 `pages` 索引与授权。数据手册顶部 `.pb-ds-scope` 的「查看全部手册」右侧放 `#pb-ds-reader-mode`「PDF 阅读模式」（右对齐，`.primary-button` 主题主色；列表页也可直接点击，未打开文档时自动选择当前器件第一份本地手册/当前工程已保存手册，再回退全库第一份）；`.pb-ds-viewer` 单列居中铺满 PDF。文档视图新增「PDF 阅读模式」：宿主 `enterReaderWindow` 将流程窗口设为 600×425 并记住 `reader` 布局；面板 `.pb-ds.is-reading` 下显示 `#pb-ds-reader`，顶栏为当前工程优先且带 `.is-current-project` 绿色 option 的 `#pb-ds-reader-select`、`#pb-ds-reader-search`、`#pb-ds-reader-page-indicator`、`#pb-ds-reader-expand`（`.primary-button` 主题主色）。阅读滚动区 `#pb-ds-reader-scroll` 连续渲染页面并按视口更新页码；Ctrl/Meta+滚轮经 `setReaderZoom` 调整 `--pb-reader-zoom`（0.5–3.0）缩放当前 PDF，普通滚轮保留翻页滚动；展开调用 `restoreWindow`。搜索用 `datasheet.librarySearch`（searchDevices + readLibraryDatasheetLinks）找立创商店手册，匹配后下载、建立正文索引并保存，新手册自动进入下拉并打开。

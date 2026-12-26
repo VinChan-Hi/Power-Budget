@@ -7,6 +7,10 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.1：PDF 阅读模式鼠标锚点缩放与主题背景
+
+`#pb-ds-reader-scroll` 的 Ctrl/Meta+滚轮缩放现在会先由 `readerAnchorAt(clientX, clientY)` 记录光标命中页面图片（隐藏时退回页面 wrapper）的相对坐标 `ratioX/ratioY`，调用 `setReaderZoom` 调整 `--pb-reader-zoom` 后再用 `keepReaderAnchor` 把 `scrollLeft/scrollTop` 校正到新布局，使光标下的 PDF 坐标保持不动。普通滚轮不拦截，仍作纵向滚动。`.pb-ds-reader-page` 背景由纯白改为 `var(--soft-bg)`（深色蓝 / 奶白色），与 `#pb-ds-reader-scroll` 背景一致；`.pb-ds-reader-page-placeholder` 透明并占满宽度。搜索按钮 `#pb-ds-reader-search` 的图标文字改为 `⌕`。
+
 ## 1.2.0：数据手册面板精简与 PDF 阅读模式
 
 数据手册面板（`iframe/datasheet-panel.js`）移除了手动提取功能：`#pb-ds-analyze`「识别参考电路」、`#pb-ds-auto-search`「自动搜索候选」、`#pb-ds-knowledge`「知识档案」、`#pb-ds-vision-config`「视觉模型配置」以及正文搜索/文本展示/读图摘要/视觉配置弹窗均不再生成；面板标题改为「数据手册」。保留本地 PDF 导入、查库手册、直链下载、原页查看、AI 分析预填、Agent 读取授权和全部已保存手册视图。导入时仍用 `pbPdfReader` 为 Agent 建立正文索引（`pages`），界面不再展示或搜索它。宿主侧 Agent 的 `readDatasheet`、`searchDatasheetContent`、`readDatasheetFigure`、`getDeviceKnowledge` 等只读工具保持可用。

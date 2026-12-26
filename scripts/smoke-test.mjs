@@ -1473,6 +1473,10 @@ if (!datasheetPanelSource.includes('class="primary-button" id="pb-ds-reader-mode
 	|| datasheetPanelSource.includes('id="pb-ds-reader-mode" title="缩小为 600×425 的 PDF 阅读窗口，可边看手册边改原理图" disabled')
 	|| !datasheetPanelSource.includes('function setReaderZoom') || !datasheetPanelSource.includes('--pb-reader-zoom'))
 	failures.push('1.2.0 阅读模式入口应右对齐并使用主题主色，文档 PDF 应单列居中铺满');
+if (!datasheetPanelSource.includes('function readerAnchorAt') || !datasheetPanelSource.includes('function keepReaderAnchor')
+	|| !datasheetPanelSource.includes('>⌕</button>')
+	|| !iframeCss.includes('min-height: 360px; background: var(--soft-bg); }'))
+	failures.push('1.2.1 PDF 阅读模式缩放应跟随鼠标位置，阅读背景应使用主题色且搜索图标为 ⌕');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))

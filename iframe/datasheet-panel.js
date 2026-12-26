@@ -196,7 +196,7 @@
 			<div class="pb-ds-reader" id="pb-ds-reader" hidden>
 				<div class="pb-ds-reader-bar">
 					<select id="pb-ds-reader-select" class="pb-ds-reader-select" aria-label="选择本地数据手册"></select>
-					<button type="button" class="pb-ds-reader-icon" id="pb-ds-reader-search" aria-label="搜索立创商店手册" title="搜索立创商店的芯片手册并自动导入">🔍</button>
+					<button type="button" class="pb-ds-reader-icon" id="pb-ds-reader-search" aria-label="搜索立创商店手册" title="搜索立创商店的芯片手册并自动导入">⌕</button>
 					<div class="pb-ds-reader-searchbox" id="pb-ds-reader-searchbox" hidden>
 						<input id="pb-ds-reader-query" maxlength="256" placeholder="输入芯片型号或 C 编号，回车搜索并导入" aria-label="搜索芯片手册">
 						<button type="button" class="secondary-button" id="pb-ds-reader-search-go">搜索</button>
@@ -270,8 +270,11 @@
 				return;
 			event.preventDefault();
 			const delta = event.deltaY < 0 ? 0.1 : event.deltaY > 0 ? -0.1 : 0;
-			if (delta)
+			if (delta) {
+				const anchor = readerAnchorAt(event.clientX, event.clientY);
 				setReaderZoom((state.reader.zoom || 1) + delta);
+				keepReaderAnchor(anchor, event.clientX, event.clientY);
+			}
 		}, { passive: false });
 		el('reader-query').onkeydown = (event) => {
 			if (event.key === 'Enter' && !event.isComposing) {
@@ -800,6 +803,41 @@
 		readerState.zoom = zoom;
 		el('reader-pages').style.setProperty('--pb-reader-zoom', String(zoom));
 		setReaderStatus(`PDF 缩放：${Math.round(zoom * 100)}%`);
+	}
+
+	function readerAnchorAt(clientX, clientY) {
+		const pages = [...el('reader-pages').children];
+		let target = null;
+		let best = Infinity;
+		for (const wrap of pages) {
+			const img = wrap.querySelector('img');
+			const visible = img && !img.hidden && img.getBoundingClientRect().width > 0;
+			const rect = visible ? img.getBoundingClientRect() : wrap.getBoundingClientRect();
+			const dy = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0;
+			if (dy < best) {
+				best = dy;
+				target = { wrap, img: visible ? img : null, rect };
+			}
+		}
+		if (!target || !target.rect.width || !target.rect.height)
+			return null;
+		return {
+			wrap: target.wrap,
+			img: target.img,
+			ratioX: Math.min(1, Math.max(0, (clientX - target.rect.left) / target.rect.width)),
+			ratioY: Math.min(1, Math.max(0, (clientY - target.rect.top) / target.rect.height)),
+		};
+	}
+
+	function keepReaderAnchor(anchor, clientX, clientY) {
+		if (!anchor)
+			return;
+		const img = anchor.img;
+		const visible = img && !img.hidden && img.getBoundingClientRect().width > 0;
+		const rect = visible ? img.getBoundingClientRect() : anchor.wrap.getBoundingClientRect();
+		const scroll = el('reader-scroll');
+		scroll.scrollLeft += rect.left + anchor.ratioX * rect.width - clientX;
+		scroll.scrollTop += rect.top + anchor.ratioY * rect.height - clientY;
 	}
 
 	function toggleReaderSearch() {
