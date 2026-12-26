@@ -101,6 +101,23 @@ assert.deepEqual(stillScoped!.authorized.map(entry => entry.docId), [docA.id]);
 for (const id of [foreignDoc.id, outsideDoc.id])
 	await assert.rejects(stillScoped!(id, { tool: 'readDatasheet' }), /不在当前工程的已授权目录/);
 
+// ---- 不属于任何节点的独立器件（数据手册面板导入并命名）也进入白名单与 Agent 可读目录 ----
+const standaloneDoc = await saveDatasheet({ projectId, model: 'ME21AM6G' }, {
+	title: 'ME21AM6G 独立手册', allowAi: true, base64: pdf, pages: ['ME21AM6G 独立器件正文'],
+});
+const standaloneWhitelist = buildDatasheetDeviceWhitelist({
+	project: { projectId },
+	flowchart: { nodes: [], edges: [] },
+	datasheetDevices: [{ model: 'ME21AM6G', supplierId: '' }],
+});
+assert.deepEqual(standaloneWhitelist.devices.map(device => device.model), ['ME21AM6G']);
+assert.equal(standaloneWhitelist.devices[0].nodeTitle, '独立器件');
+const standaloneReader = await buildDatasheetScopedReader(projectId, standaloneWhitelist.devices);
+assert.ok(standaloneReader, '独立器件授权手册应进入 Agent reader');
+assert.equal(standaloneReader!.authorized.length, 1);
+const standaloneOverview = await standaloneReader!(standaloneDoc.id, { tool: 'readDatasheet' });
+assert.ok(standaloneOverview.pages.some(page => page.text.includes('独立器件正文')));
+
 // ---- 子智能体：真正执行一次 mock 模型请求并校验证据 ----
 const calls: Array<{ messages: Array<{ role: string; content: string }>; timeoutMs: number }> = [];
 const goodReply = (docId: string) => JSON.stringify({

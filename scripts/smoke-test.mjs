@@ -1499,6 +1499,13 @@ if (!datasheetPanelSource.includes('function showLibraryFallback') || !datasheet
 	|| !datasheetPanelSource.includes('www.lcsc.com/product-detail/') || !datasheetPanelSource.includes('浏览器地址（打开后下载 PDF）')
 	|| !datasheetPanelSource.includes("action: 'openManual'"))
 	failures.push('1.2.3 下载失败后应显示浏览器地址并支持本地 PDF 导入回退');
+if (!datasheetPanelSource.includes('id="pb-ds-import-pdf"') || !datasheetPanelSource.includes('id="pb-ds-import-choice"')
+	|| !datasheetPanelSource.includes('id="pb-ds-import-target-new"') || !datasheetPanelSource.includes('function openImportChoice')
+	|| !datasheetPanelSource.includes('onStandaloneDevice')
+	|| !iframeEditor.includes('PB_STANDALONE_DATASHEET_KEY') || !iframeEditor.includes('function pbRegisterStandaloneDatasheetDevice')
+	|| !iframeEditor.includes('datasheetDevices: pbStandaloneDatasheetDevices()')
+	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-agent.ts'), 'utf8').includes('raw?.datasheetDevices'))
+	failures.push('1.2.3 应支持导入PDF到当前器件或新建独立器件，并让独立器件进入 Agent 白名单');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))
