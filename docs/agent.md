@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.2 数据手册面板单一立创库搜索与默认 Agent 读取
+
+数据手册面板移除全局「启用只读资料子智能体」开关（`datasheetAgentEnabled` 固定为 true）、自定义型号/编号输入、本地 PDF、版本、查库、URL 下载和更新入口；列表只留 `#pb-ds-search-query` 输入框与 `#pb-ds-search`「搜索」按钮。列表和阅读小窗都通过 `datasheet.librarySearch` 搜索嘉立创器件库，支持 C 编号（如 C115962）与模糊关键词（如 8Mhz 晶振）。唯一/精确结果自动下载导入，多候选按 `renderLibraryCandidates` 展示；无手册候选或空结果显示「XXX 当前无数据手册」。导入时自动把候选器件加入器件下拉并切换 `state.device`，公共 `downloadLibraryCandidate` 负责下载、20 MiB 限制、正文索引与保存。
+
 ## 1.2.1 PDF 阅读模式缩放跟随鼠标与主题背景
 
 `#pb-ds-reader-scroll` 的 Ctrl/Meta+滚轮使用 `readerAnchorAt(clientX,clientY)` 记录页面相对坐标，调整 `--pb-reader-zoom` 后由 `keepReaderAnchor` 校正滚动位置，使鼠标位置下的 PDF 内容保持锚定；普通滚轮仍可翻页。`.pb-ds-reader-page` 背景为 `var(--soft-bg)` 而非纯白，占位器透明；`#pb-ds-reader-search` 图标为 `⌕`。

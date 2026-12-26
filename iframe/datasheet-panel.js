@@ -138,26 +138,13 @@
 				</div>
 				<div class="pb-ds-device" id="pb-ds-device-controls">
 				<label class="pb-ds-device-label">器件 <select id="pb-ds-device" aria-label="选择器件型号"></select></label>
-				<span id="pb-ds-device-custom" hidden>
-					<input id="pb-ds-custom-model" maxlength="256" placeholder="器件型号，如 TPS54302" aria-label="自定义器件型号">
-					<input id="pb-ds-custom-supplier" maxlength="256" placeholder="供应商 C 编号（可选）" aria-label="自定义供应商编号">
-				</span>
 				<span class="pb-ds-project" id="pb-ds-project"></span>
-				<label class="pb-ds-allow"><input id="pb-ds-agent-enabled" type="checkbox">启用只读资料子智能体（分析授权资料时会额外请求模型）</label>
 			</div>
 			<div class="pb-ds-body">
 				<fieldset id="pb-ds-list-view">
-					<div id="pb-ds-update" class="pb-ds-card-warning" hidden><span id="pb-ds-update-text"></span> <button type="button" class="secondary-button" id="pb-ds-cancel-update">取消更新</button></div>
-					<div class="pb-ds-toolbar">
-						<input id="pb-ds-revision" maxlength="128" placeholder="版本（可选，如 Rev.B）" aria-label="资料版本">
-						<button type="button" class="secondary-button" id="pb-ds-import-file">导入本地 PDF</button>
-						<input id="pb-ds-file" type="file" accept="application/pdf,.pdf" hidden>
-						<button type="button" class="secondary-button" id="pb-ds-library">查库手册</button>
-						<span class="pb-ds-url-row">
-							<input id="pb-ds-url" maxlength="4096" placeholder="粘贴公网 HTTPS 的 PDF 直链" aria-label="PDF 直链">
-							<button type="button" class="secondary-button" id="pb-ds-download">下载并解析</button>
-							<button type="button" class="secondary-button" id="pb-ds-open-url">打开原页下载</button>
-						</span>
+					<div class="pb-ds-toolbar pb-ds-search-toolbar">
+						<input id="pb-ds-search-query" maxlength="256" placeholder="搜索嘉立创器件库：型号、C 编号或关键词，如 8MHz 晶振" aria-label="搜索嘉立创器件库">
+						<button type="button" class="secondary-button" id="pb-ds-search">搜索</button>
 					</div>
 					<div class="pb-ds-hits" id="pb-ds-candidates"></div>
 					<div class="pb-ds-notice" id="pb-ds-notice" hidden></div>
@@ -235,26 +222,14 @@
 		el('back').onclick = () => showList();
 		el('all').onclick = toggleSaved;
 		el('device').onchange = () => applyDevice();
-		for (const id of ['custom-model', 'custom-supplier']) {
-			el(id).oninput = () => applyDevice(null, true);
-			el(id).onchange = () => applyDevice();
-		}
-		el('agent-enabled').onchange = changeAgent;
-		el('import-file').onclick = () => el('file').click();
-		el('file').onchange = () => {
-			const file = el('file').files[0];
-			el('file').value = '';
-			if (file)
-				void importPdf(file);
+		el('search').onclick = () => void searchDatasheets();
+		el('search-query').onkeydown = (event) => {
+			if (event.key === 'Enter' && !event.isComposing) {
+				event.preventDefault();
+				void searchDatasheets();
+			}
 		};
-		el('download').onclick = () => importPdf();
-		el('open-url').onclick = () => run('正在打开原始地址…', async () => {
-			await host('openManual', { url: el('url').value.trim() });
-			return '请从原页保存 PDF 后导入本地文件。';
-		});
-		el('library').onclick = searchLibraryManuals;
 		el('allow-current').onclick = allowCurrentManual;
-		el('cancel-update').onclick = () => setUpdate(null);
 		el('prev').onclick = () => goPage(state.doc.page - 1);
 		el('next').onclick = () => goPage(state.doc.page + 1);
 		el('page-input').onchange = () => goPage(el('page-input').value);
@@ -284,17 +259,12 @@
 		};
 		el('ai-ask').onclick = () => aiAsk(state.doc.meta);
 		el('cancel-op').onclick = () => finishJob('已取消操作。');
-		for (const [id, action] of [['url', 'download'], ['page-input', 'page-input']]) {
-			el(id).onkeydown = (event) => {
-				if (event.key === 'Enter' && !event.isComposing) {
-					event.preventDefault();
-					if (id === 'page-input')
-						goPage(el(id).value);
-					else
-						el(action).click();
-				}
-			};
-		}
+		el('page-input').onkeydown = (event) => {
+			if (event.key === 'Enter' && !event.isComposing) {
+				event.preventDefault();
+				goPage(el('page-input').value);
+			}
+		};
 		return dialog;
 	}
 
@@ -315,8 +285,8 @@
 		el('reader-results').replaceChildren();
 		el('reader-results').hidden = true;
 		el('reader-searchbox').hidden = true;
-		for (const id of ['custom-model', 'custom-supplier', 'file'])
-			el(id).value = '';
+		el('search-query').value = '';
+		el('candidates').replaceChildren();
 		state.devices.clear();
 		state.device = null;
 		state.docs = [];
@@ -364,8 +334,6 @@
 		reset();
 		state.env = env;
 		el('project').textContent = env.projectId ? `工程：${env.projectId}` : '未绑定工程';
-		el('agent-enabled').checked = env.agentEnabled !== false;
-		el('agent-enabled').disabled = typeof env.onAgentChange !== 'function';
 		const focus = env.focus && normalize(env.focus);
 		const select = el('device');
 		for (const raw of [...(env.devices || []), focus]) {
@@ -379,7 +347,8 @@
 			const label = [device.nodeTitle, device.model, device.supplierId].filter(Boolean).join(' · ');
 			select.add(new Option(label, key));
 		}
-		select.add(new Option('自定义型号（不在电源树中）…', '__custom'));
+		if (!select.options.length)
+			select.add(new Option('请选择器件', ''));
 		if (focus?.model)
 			select.value = deviceKey(focus);
 		if (!state.dialog.open)
@@ -387,37 +356,11 @@
 		await applyDevice(env.focus);
 	}
 
-	async function changeAgent() {
+	function applyDevice(focus) {
 		if (state.allSaved)
 			return;
-		const box = el('agent-enabled');
-		const env = state.env;
-		box.disabled = true;
-		try {
-			await env.onAgentChange(box.checked);
-		}
-		catch (error) {
-			if (state.env === env) {
-				box.checked = !box.checked;
-				status(message(error), true);
-			}
-		}
-		finally {
-			if (state.env === env)
-				box.disabled = false;
-		}
-	}
-
-	function applyDevice(focus, typing = false) {
-		if (state.allSaved)
-			return;
-		const key = el('device').value;
-		const custom = key === '__custom';
-		el('device-custom').hidden = !custom;
-		const device = custom ? normalize({ model: el('custom-model').value, supplierId: el('custom-supplier').value }) : state.devices.get(key);
-		if (custom && state.device?.custom && deviceKey(state.device) === deviceKey(device))
-			return;
-		state.device = device?.model ? { ...device, custom } : null;
+		const device = state.devices.get(el('device').value);
+		state.device = device?.model ? { ...device } : null;
 		state.docs = [];
 		showList();
 		if (!state.device)
@@ -435,9 +378,7 @@
 				await openDoc(meta, job, focus);
 			}
 		}, true);
-		if (!typing)
-			return load();
-		state.timer = setTimeout(load, 200);
+		return load();
 	}
 
 	function renderDocs() {
@@ -446,12 +387,12 @@
 		el('scope-note').textContent = state.allSaved
 			? `全部已保存手册 · ${state.savedLoaded ? `${state.docs.length} 本` : '尚未载入列表'} · 仅本地查看，不改变 Agent 授权`
 			: '当前工程 · 当前器件';
-		el('notice').hidden = Boolean(state.docs.length);
+		el('notice').hidden = Boolean(state.docs.length) || Boolean(el('candidates').children.length);
 		el('notice').textContent = state.allSaved
-			? state.savedLoaded ? '还没有持久化保存的手册。候选链接和仅本次会话的临时资料不在此列；可返回当前器件导入 PDF。' : '尚未读取全部已保存手册列表。'
+			? state.savedLoaded ? '还没有持久化保存的手册。仅本次会话的临时资料不在此列；可返回当前器件搜索嘉立创器件库并导入。' : '尚未读取全部已保存手册列表。'
 			: state.device
-				? '还没有保存的资料。可导入不超过 20 MiB 的 PDF，核对内容后再开启「允许 Agent 读取」。'
-				: '请选择或填写器件型号，也可点击「查看全部手册」浏览已保存的资料。';
+				? '还没有保存的数据手册。请在上方搜索嘉立创器件库，可按型号、C 编号或关键词查找并导入。'
+				: '请选择器件，或在上方搜索嘉立创器件库；也可点击「查看全部手册」浏览已保存的资料。';
 		for (const meta of state.docs) {
 			const card = make('div', 'pb-ds-card', '');
 			const head = make('div', 'pb-ds-card-head', '');
@@ -498,22 +439,10 @@
 			const actions = make('div', 'pb-ds-card-actions', '');
 			const ask = button('AI 分析', () => aiAsk(meta));
 			setAskAccess(ask, meta);
-			actions.append(button('查看', () => run('正在打开 PDF…', job => openDoc(meta, job), true), 'primary-button'), button('更新', () => setUpdate(meta)), ask, button('删除', () => removeDoc(meta), 'danger-button'));
+			actions.append(button('查看', () => run('正在打开 PDF…', job => openDoc(meta, job), true), 'primary-button'), ask, button('删除', () => removeDoc(meta), 'danger-button'));
 			card.append(allow, actions);
 			box.append(card);
 		}
-	}
-
-	function setUpdate(meta) {
-		state.update = meta;
-		el('update').hidden = !meta;
-		el('update-text').textContent = meta ? `替换《${meta.title}》：请填写新版本并导入 PDF。更新会关闭读取授权并替换旧正文索引。` : '';
-		el('revision').value = '';
-		el('url').value = '';
-		el('candidates').replaceChildren();
-		state.dialog.querySelector('.pb-ds-body').scrollTop = 0;
-		if (meta)
-			el('revision').focus();
 	}
 
 	function removeDoc(meta) {
@@ -524,34 +453,72 @@
 			await host('delete', { id: meta.id }, 60000);
 			if (!job.current())
 				return;
-			if (state.update === meta)
-				setUpdate(null);
 			state.docs = state.docs.filter(item => item !== meta);
 			renderDocs();
 			return '已删除资料。';
 		});
 	}
 
-	function searchLibraryManuals() {
-		return run('正在查嘉立创器件库…', async (job) => {
-			const box = el('candidates');
-			box.replaceChildren();
-			const { links, note } = await host('library');
+	function libraryCandidateLabel(candidate) {
+		return [candidate.name, candidate.supplierId, candidate.manufacturer].filter(Boolean).join(' · ');
+	}
+
+	function renderLibraryCandidates(box, results, onPick) {
+		box.replaceChildren();
+		for (const candidate of results.slice(0, 8)) {
+			if (!candidate.links?.length) {
+				box.append(make('div', 'pb-ds-hit-note', `${candidate.name} 当前无数据手册${candidate.supplierId ? ` · ${candidate.supplierId}` : ''}`));
+				continue;
+			}
+			const row = button(libraryCandidateLabel(candidate), () => {
+				box.hidden = true;
+				void onPick(candidate);
+			}, 'pb-ds-hit');
+			row.title = `下载并导入 ${candidate.name} 的数据手册`;
+			box.append(row);
+		}
+		box.hidden = false;
+	}
+
+	async function searchDatasheets() {
+		if (state.allSaved || state.job)
+			return;
+		const query = el('search-query').value.trim();
+		if (!query) {
+			status('请输入器件型号、C 编号或关键词，如 8MHz 晶振。', true);
+			return;
+		}
+		const resultBox = el('candidates');
+		resultBox.replaceChildren();
+		resultBox.hidden = true;
+		let autoImport = null;
+		await run('正在搜索嘉立创器件库…', async (job) => {
+			const response = await state.env.request('datasheet', { projectId: state.env.projectId, action: 'librarySearch', query }, 60000);
 			if (!job.current())
 				return;
-			for (const url of links || []) {
-				const row = make('div', 'pb-ds-hit-note', url);
-				row.append(button('尝试导入 PDF', () => {
-					el('url').value = url;
-					void importPdf(undefined, true);
-				}), button('打开原页下载', () => run('正在打开手册入口…', async () => {
-					await host('openManual', { url });
-					return '若打开的是预览页，请下载 PDF 后选择「导入本地 PDF」。';
-				})));
-				box.append(row);
+			const results = (response.results || []).filter(item => item?.name);
+			if (!results.length) {
+				resultBox.append(make('div', 'pb-ds-hit-note', `${query} 当前无数据手册`));
+				resultBox.hidden = false;
+				return `${query} 当前无数据手册`;
 			}
-			return note;
-		});
+			const exact = results.find(item => item.supplierId?.toUpperCase() === query.toUpperCase() || (!/\s/.test(query) && item.name.toUpperCase() === query.toUpperCase()));
+			const target = exact || (results.length === 1 ? results[0] : null);
+			if (target) {
+				if (!target.links?.length) {
+					const text = `${target.name} 当前无数据手册${target.supplierId ? ` · ${target.supplierId}` : ''}`;
+					resultBox.append(make('div', 'pb-ds-hit-note', text));
+					resultBox.hidden = false;
+					return text;
+				}
+				autoImport = target;
+				return `找到 ${target.name}，正在准备导入…`;
+			}
+			renderLibraryCandidates(resultBox, results, candidate => importLibraryCandidate(candidate));
+			return `找到 ${results.length} 个嘉立创器件，点击带手册的器件下载并导入。`;
+		}, true);
+		if (autoImport)
+			void importLibraryCandidate(autoImport);
 	}
 
 	function allowCurrentManual() {
@@ -594,101 +561,88 @@
 		return window.pbPdfReader.open(bytes);
 	}
 
-	function importPdf(file, fromLibrary = false) {
-		if (state.allSaved)
-			return;
-		return run(file ? '正在读取 PDF…' : '正在下载 PDF…', async (job) => {
-			if (!state.device)
-				throw new Error('请先选择或填写器件型号。');
-			const existing = state.update;
-			const revision = el('revision').value.trim();
-			let bytes, title, url, base64;
-			if (file) {
-				if (file.size > 20 * 1024 * 1024)
-					throw new Error('PDF 不能超过 20 MiB。');
-				title = file.name;
-				bytes = new Uint8Array(await file.arrayBuffer());
-			}
-			else {
-				url = el('url').value.trim();
-				if (!url)
-					throw new Error('请先粘贴 PDF 原始 HTTPS 地址或浏览器 PDF 阅读器链接。');
+	async function downloadLibraryCandidate(candidate, onProgress = () => {}) {
+		const { projectId } = state.env;
+		const url = candidate.links?.[0];
+		if (!url)
+			throw new Error(`${candidate.name} 当前无数据手册`);
+		onProgress('正在下载 PDF…');
+		const downloaded = await state.env.request('datasheet', { projectId, action: 'download', url }, 60000);
+		onProgress('正在解析 PDF…');
+		const pdfBytes = base64ToBytes(downloaded.base64);
+		if (pdfBytes.length > 20 * 1024 * 1024)
+			throw new Error('PDF 不能超过 20 MiB。');
+		const reader = await readerFor(pdfBytes);
+		const pages = [];
+		let total = 0;
+		let clipped = 0;
+		let failed = 0;
+		try {
+			for (let page = 1; page <= reader.pageCount; page++) {
+				onProgress(`正在解析第 ${page}/${reader.pageCount} 页…`);
+				let text = '';
 				try {
-					({ title, url, base64 } = await host('download', { url }, 60000));
+					text = await reader.text(page);
 				}
-				catch (error) {
-					if (fromLibrary)
-						throw new Error(`${message(error)} 可点「打开原页下载」，下载 PDF 后本地导入。`);
-					throw error;
+				catch {
+					failed++;
 				}
-				if (!job.current())
-					return;
-				bytes = base64ToBytes(base64);
+				if (text.length > 65536)
+					clipped++;
+				text = text.slice(0, 65536);
+				total += text.length;
+				if (total > 8 * 1024 * 1024)
+					throw new Error('正文合计超过 8 Mi 字符，无法保存。请拆分手册后再导入。');
+				pages.push(text);
+				if (page % 10 === 0)
+					await new Promise(resolve => setTimeout(resolve, 0));
 			}
+		}
+		finally {
+			await reader.destroy().catch(() => {});
+		}
+		onProgress('正在保存资料…');
+		const saved = await state.env.request('datasheet', {
+			projectId,
+			action: 'save',
+			model: candidate.name,
+			supplierId: candidate.supplierId || '',
+			title: downloaded.title || `${candidate.name}.pdf`,
+			url: downloaded.url || url,
+			base64: downloaded.base64,
+			pages,
+		}, 180000);
+		const warning = failed || clipped ? `正文索引：${failed} 页提取失败，${clipped} 页过长被截断。原始 PDF 不受影响。` : '';
+		return { saved, warning };
+	}
+
+	async function importLibraryCandidate(candidate) {
+		if (state.allSaved || state.job)
+			return;
+		if (!candidate.links?.length) {
+			status(`${candidate.name} 当前无数据手册`, true);
+			return;
+		}
+		return run(`正在下载并导入 ${candidate.name} 的手册…`, async (job) => {
+			const { saved, warning } = await downloadLibraryCandidate(candidate, text => progress(text, true));
 			if (!job.current())
 				return;
-			progress('正在解析 PDF…', true);
-			const reader = await readerFor(bytes);
-			let closing;
-			job.release = () => closing ||= reader.destroy().catch(() => {});
-			const pages = [];
-			let total = 0;
-			let clipped = 0;
-			let failed = 0;
-			try {
-				for (let page = 1; page <= reader.pageCount; page++) {
-					if (!job.current())
-						return;
-					progress(`正在解析第 ${page}/${reader.pageCount} 页…`, true);
-					let text = '';
-					try {
-						text = await reader.text(page);
-					}
-					catch {
-						failed++;
-					}
-					if (text.length > 65536)
-						clipped++;
-					text = text.slice(0, 65536);
-					total += text.length;
-					if (total > 8 * 1024 * 1024)
-						throw new Error('正文合计超过 8 Mi 字符，无法保存。请拆分手册后再导入。');
-					pages.push(text);
-					if (page % 10 === 0)
-						await new Promise(resolve => setTimeout(resolve, 0));
-				}
+			const key = deviceKey(normalize({ model: candidate.name, supplierId: candidate.supplierId || '' }));
+			let device = state.devices.get(key);
+			if (!device) {
+				device = normalize({ model: candidate.name, supplierId: candidate.supplierId || '' });
+				state.devices.set(key, device);
+				el('device').add(new Option([device.model, device.supplierId].filter(Boolean).join(' · '), key));
 			}
-			finally {
-				await job.release();
-				job.release = null;
-			}
+			el('device').value = key;
+			state.device = device;
+			const docs = await host('list');
 			if (!job.current())
 				return;
-			const warnings = [];
-			if (failed || clipped)
-				warnings.push(`正文索引：${failed} 页提取失败，${clipped} 页过长被截断。原始 PDF 不受影响。`);
-		if (existing)
-			warnings.push(`替换《${existing.title}》将替换旧正文索引，新版正文默认可供 Agent 读取。`);
-			if (warnings.length && !await confirmAction(`${warnings.join('\n')}\n是否继续？`, existing ? '确认替换' : '继续导入'))
-				return '已取消导入。';
-			if (!job.current())
-				return;
-			progress('正在保存资料…');
-			const saved = await host('save', {
-				id: existing?.id,
-				revision,
-				url,
-				pages,
-				base64: base64 || bytesToBase64(bytes),
-				title: String(title || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 256) || 'datasheet.pdf',
-			}, 180000);
-			if (!job.current())
-				return;
-			state.docs = [saved, ...state.docs.filter(item => item.id !== saved.id)];
-			setUpdate(null);
+			state.docs = docs;
 			renderDocs();
 			await openDoc(saved, job);
-			return `资料已${existing ? '更新' : '保存'}${saved.temporary ? '（仅本次会话）' : ''}。Agent 可直接读取正文；可在列表中关闭。`;
+			return `资料已保存，Agent 可直接读取正文。${warning || ''}`;
 		}, true);
 	}
 
@@ -698,7 +652,6 @@
 		state.doc = null;
 		if (old)
 			void old.reader.destroy().catch(() => {});
-		setUpdate(null);
 		el('list-view').hidden = false;
 		el('doc-view').hidden = true;
 		el('page-img').removeAttribute('src');
@@ -721,7 +674,6 @@
 			return;
 		}
 		state.doc = { meta, reader, allSaved, page: 0, search: 0, view: 0, rendered: new Map() };
-		setUpdate(null);
 		el('list-view').hidden = true;
 		el('doc-view').hidden = false;
 		el('doc-title').textContent = meta.title;
@@ -1090,46 +1042,13 @@
 		readerState.busy = true;
 		setReaderStatus(`正在下载并导入 ${candidate.name} 的手册…`);
 		try {
-			const projectId = state.env.projectId;
-			const url = candidate.links?.[0];
-			if (!url)
-				throw new Error('该器件没有可用的手册入口');
-			const downloaded = await state.env.request('datasheet', { projectId, action: 'download', url }, 60000);
-			const reader = await readerFor(base64ToBytes(downloaded.base64));
-			const pages = [];
-			let total = 0;
-			try {
-				for (let page = 1; page <= reader.pageCount; page++) {
-					let text = '';
-					try { text = await reader.text(page); }
-					catch { /* Agent 可读取的正文索引仍允许部分页失败 */ }
-					if (text.length > 65536)
-						text = text.slice(0, 65536);
-					total += text.length;
-					if (total > 8 * 1024 * 1024)
-						throw new Error('正文索引过大，无法保存；原 PDF 不受影响。');
-					pages.push(text);
-				}
-			}
-			finally {
-				await reader.destroy().catch(() => {});
-			}
-			const saved = await state.env.request('datasheet', {
-				projectId,
-				action: 'save',
-				model: candidate.name,
-				supplierId: candidate.supplierId || '',
-				title: downloaded.title || `${candidate.name}.pdf`,
-				url: downloaded.url || url,
-				base64: downloaded.base64,
-				pages,
-			}, 180000);
+			const { saved, warning } = await downloadLibraryCandidate(candidate, text => setReaderStatus(text));
 			if (state.reader !== readerState)
 				return;
 			await refreshReaderDocs(saved);
 			await openReaderDoc(saved, 1);
 			closeReaderSearch();
-			setReaderStatus(`已导入并打开：${saved.title}`);
+			setReaderStatus(`已导入并打开：${saved.title}${warning ? `。${warning}` : ''}`);
 		}
 		catch (error) {
 			if (state.reader === readerState)
@@ -1144,37 +1063,45 @@
 	async function searchReaderManuals() {
 		const query = el('reader-query').value.trim();
 		if (!query) {
-			setReaderStatus('请输入芯片型号或 C 编号。', true);
+			setReaderStatus('请输入器件型号、C 编号或关键词，如 8MHz 晶振。', true);
 			return;
 		}
 		const readerState = state.reader;
 		if (!readerState || readerState.busy)
 			return;
 		readerState.busy = true;
-		setReaderStatus('正在搜索立创商店的芯片手册…');
+		setReaderStatus('正在搜索嘉立创器件库…');
 		try {
 			const result = await state.env.request('datasheet', { projectId: state.env.projectId, action: 'librarySearch', query }, 60000);
 			if (state.reader !== readerState)
 				return;
-			const results = (result.results || []).filter(item => item.name && item.links?.length);
-			if (!results.length) {
-				setReaderStatus(result.note || '未找到带手册入口的器件，请填写完整型号或 C 编号。', true);
-				return;
-			}
-			const exact = results.find(item => item.name.toUpperCase() === query.toUpperCase() || item.supplierId?.toUpperCase() === query.toUpperCase());
-			if (exact || results.length === 1) {
-				readerState.busy = false;
-				await importReaderCandidate(exact || results[0]);
-				return;
-			}
+			const results = (result.results || []).filter(item => item?.name);
 			const box = el('reader-results');
-			box.replaceChildren();
-			for (const candidate of results.slice(0, 6)) {
-				const label = [candidate.name, candidate.supplierId, candidate.manufacturer].filter(Boolean).join(' · ');
-				box.append(button(label, () => { box.hidden = true; void importReaderCandidate(candidate); }, 'pb-ds-hit'));
+			if (!results.length) {
+				box.replaceChildren(make('div', 'pb-ds-hit-note', `${query} 当前无数据手册`));
+				box.hidden = false;
+				setReaderStatus(`${query} 当前无数据手册`, true);
+				return;
 			}
-			box.hidden = false;
-			setReaderStatus('找到多份手册，请选择要导入的器件。');
+			const exact = results.find(item => item.supplierId?.toUpperCase() === query.toUpperCase() || (!/\s/.test(query) && item.name.toUpperCase() === query.toUpperCase()));
+			const target = exact || (results.length === 1 ? results[0] : null);
+			if (target) {
+				if (!target.links?.length) {
+					const text = `${target.name} 当前无数据手册${target.supplierId ? ` · ${target.supplierId}` : ''}`;
+					box.replaceChildren(make('div', 'pb-ds-hit-note', text));
+					box.hidden = false;
+					setReaderStatus(text, true);
+					return;
+				}
+				readerState.busy = false;
+				await importReaderCandidate(target);
+				return;
+			}
+			renderLibraryCandidates(box, results, candidate => {
+				box.hidden = true;
+				void importReaderCandidate(candidate);
+			});
+			setReaderStatus('找到多个嘉立创器件：带手册的点击即可下载导入；无手册的显示当前无数据手册。');
 		}
 		catch (error) {
 			if (state.reader === readerState)

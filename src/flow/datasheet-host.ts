@@ -98,8 +98,6 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 				catch {
 					links = [];
 				}
-				if (!links.length)
-					continue;
 				results.push({
 					name: candidate.name,
 					supplierId: candidate.supplierId || '',
@@ -109,7 +107,7 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 				});
 			}
 			await checkProject(projectId);
-			return { results: results.slice(0, 6), note: results.length ? '' : '未找到带手册入口的器件，请填写完整型号或 C 编号。' };
+			return { results: results.slice(0, 8), note: results.length ? '' : '未找到匹配的嘉立创器件。' };
 		}
 	}
 	const key: DatasheetKey = { projectId, ...normalizeDatasheetDevice(params?.model, params?.supplierId) };

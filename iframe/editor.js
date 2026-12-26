@@ -7217,7 +7217,6 @@
 	}
 
 	let pbDatasheetFocus = null;
-	let pbDatasheetAgentEnabled;
 	function pbOpenDatasheetPanel(focus) {
 		if (!window.pbDatasheetPanel?.open || !pbContext?.projectId)
 			return notify('请先打开 EDA 工程并重新打开编辑器。');
@@ -7225,11 +7224,6 @@
 		void window.pbDatasheetPanel.open({
 			projectId,
 			focus,
-			agentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
-			onAgentChange: (enabled) => {
-				pbDatasheetAgentEnabled = enabled;
-				pbSaveSettings({ datasheetAgent: enabled });
-			},
 			devices: pbDatasheetPanelDevices(),
 			request: (method, params, timeout) => pbRequest(method, params, timeout),
 			notify: message => notify(message),
@@ -10588,7 +10582,7 @@
 			generation.requestStarted = true;
 			const result = await pbRequest('aiChat', {
 				...(autoTask ? { autoTask } : {}),
-				datasheetAgentEnabled: pbDatasheetAgentEnabled ?? (pbSettings().datasheetAgent !== false),
+				datasheetAgentEnabled: true,
 				datasheetFocus: pbDatasheetFocus?.projectId === projectId ? pbDatasheetFocus : undefined,
 				messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT),
 				context,

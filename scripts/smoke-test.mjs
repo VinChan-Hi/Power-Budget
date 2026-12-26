@@ -1477,6 +1477,18 @@ if (!datasheetPanelSource.includes('function readerAnchorAt') || !datasheetPanel
 	|| !datasheetPanelSource.includes('>⌕</button>')
 	|| !iframeCss.includes('min-height: 360px; background: var(--soft-bg); }'))
 	failures.push('1.2.1 PDF 阅读模式缩放应跟随鼠标位置，阅读背景应使用主题色且搜索图标为 ⌕');
+if (!datasheetPanelSource.includes('id="pb-ds-search-query"') || !datasheetPanelSource.includes('id="pb-ds-search"')
+	|| !datasheetPanelSource.includes('当前无数据手册') || !datasheetPanelSource.includes('function importLibraryCandidate')
+	|| !datasheetPanelSource.includes('function searchDatasheets') || !datasheetPanelSource.includes('function searchReaderManuals')
+	|| datasheetPanelSource.includes('pb-ds-agent-enabled') || datasheetPanelSource.includes('pb-ds-custom-model')
+	|| datasheetPanelSource.includes('pb-ds-custom-supplier') || datasheetPanelSource.includes('pb-ds-revision')
+	|| datasheetPanelSource.includes('pb-ds-import-file') || datasheetPanelSource.includes('pb-ds-library')
+	|| datasheetPanelSource.includes('pb-ds-url') || datasheetPanelSource.includes('pb-ds-download')
+	|| datasheetPanelSource.includes('pb-ds-open-url') || datasheetPanelSource.includes('启用只读资料子智能体'))
+	failures.push('1.2.2 数据手册应只保留立创库搜索框/搜索按钮，支持 C 编号与模糊搜索、无原理图提示');
+if (!iframeEditor.includes('datasheetAgentEnabled: true') || iframeEditor.includes('pbDatasheetAgentEnabled')
+	|| iframeEditor.includes('onAgentChange'))
+	failures.push('1.2.2 应默认允许 Agent 读取数据手册并移除开关参数');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))

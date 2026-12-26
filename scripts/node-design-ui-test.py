@@ -84,8 +84,12 @@ const dsHost=p=>{dsCalls.push(clone(p));
   const v=dsDocs.get(dsKey(ref));check(v&&!v.temporary,'saved reads resolve persisted owner document');
   return dsReply(p.action,p.action==='savedPdf'?v.base64:dsQuery(ref,p.request));}
  if(p.action==='librarySearch'){
-  if(p.query==='CH340N')return {results:[{name:'CH340N',supplierId:'C999',manufacturer:'WCH',links:['https://example.org/ch340.pdf']}],note:''};
-  return {results:[],note:'未找到带手册入口的器件，请填写完整型号或 C 编号。'};
+  const query=String(p.query||'').trim();
+  if(query==='C115962'||query.toUpperCase()==='LM74700QDBVTQ1')return {results:[{name:'LM74700QDBVTQ1',supplierId:'C115962',manufacturer:'TI',links:['https://example.org/lm74700.pdf']}],note:''};
+  if(query==='CH340N')return {results:[{name:'CH340N',supplierId:'C999',manufacturer:'WCH',links:['https://example.org/ch340.pdf']}],note:''};
+  if(query==='无手册'||query==='NODOC')return {results:[{name:'NO-DOC-CHIP',supplierId:'C7777',manufacturer:'X',links:[]}],note:''};
+  if(query.toLowerCase().replaceAll(' ','')==='8mhz晶振')return {results:[{name:'NO-DOC-8MHz',supplierId:'C7778',manufacturer:'X',links:[]},{name:'8MHz 晶振',supplierId:'C7779',manufacturer:'YXC',links:['https://example.org/crystal.pdf']}],note:''};
+  return {results:[],note:'未找到匹配的嘉立创器件。'};
  }
  if(p.action==='download')return {base64:PDF_B64,title:'tps-download.pdf',url:'https://example.org/tps.pdf'};
  if(p.action==='visionConfig')return dsVision;
@@ -271,30 +275,41 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  set(fresh.querySelectorAll('select')[2],'skip');mode(fresh,'cores').click();await wait(()=>calls.length===3&&src().binding.circuit&&node().binding.circuit,'joint apply after tree-only');
  check(calls[2].modules.length===2&&src().binding.circuit.moduleParts.length===1&&src().binding.circuit.moduleParts[0].supplierId==='C4'&&node().binding.primitiveId==='p0','two distinct nodes bound');
  check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
- // 1.2.0 数据手册面板：移除手动截取功能，保留导入/查看/授权；新增 PDF 阅读模式
+ // 1.2.2 数据手册面板：简化搜索、默认 Agent 可读、无原理图提示与 PDF 阅读模式
+ const dsPageErrors=[];w.addEventListener('error',event=>dsPageErrors.push(String(event.message||event.error)));w.addEventListener('unhandledrejection',event=>dsPageErrors.push(String(event.reason)));
  q('#ai-design-datasheets').click();await sleep(250);
- const dsDlg=q('#pb-datasheet-dialog');check(Boolean(dsDlg)&&dsDlg.open,'datasheet dialog opens from top toolbar');
+ if(dsPageErrors.length)throw Error('datasheet page errors: '+JSON.stringify(dsPageErrors));
+ const dsDlg=q('#pb-datasheet-dialog');if(!(dsDlg&&dsDlg.open))throw Error(`datasheet dialog not open; panel=${typeof w.pbDatasheetPanel} open=${typeof w.pbDatasheetPanel?.open} project=${w.pbContext?.projectId} dialog=${Boolean(dsDlg)} dialogOpen=${dsDlg?.open} toast=${q('#toast')?.textContent} status=${q('#pb-ds-status')?.textContent}`);check(Boolean(dsDlg)&&dsDlg.open,'datasheet dialog opens from top toolbar');
  check(dsDlg.getAttribute('aria-label')==='数据手册'&&dsDlg.querySelector('h2').textContent==='数据手册','datasheet title');
- check(['auto-search','vision-config','vision-dialog','knowledge','analyze','search','search-btn','search-cancel','text','hits','figure'].every(id=>!q('#pb-ds-'+id)),'manual extraction controls removed');
- check(!dsDlg.textContent.includes('识别参考电路')&&!dsDlg.textContent.includes('自动搜索候选')&&!dsDlg.textContent.includes('知识档案')&&!dsDlg.textContent.includes('视觉模型配置')&&!dsDlg.textContent.includes('搜索正文与读图摘要'),'removed feature labels absent');
- const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options');
+ check(['auto-search','vision-config','vision-dialog','knowledge','analyze','search-btn','search-cancel','text','hits','figure'].every(id=>!q('#pb-ds-'+id)),'manual extraction controls removed');
+ check(!dsDlg.textContent.includes('识别参考电路')&&!dsDlg.textContent.includes('自动搜索候选')&&!dsDlg.textContent.includes('知识档案')&&!dsDlg.textContent.includes('视觉模型配置'),'removed feature labels absent');
+ check(!q('#pb-ds-agent-enabled')&&!q('#pb-ds-custom-model')&&!q('#pb-ds-custom-supplier')&&!q('#pb-ds-device-custom')&&!q('#pb-ds-revision')&&!q('#pb-ds-import-file')&&!q('#pb-ds-library')&&!q('#pb-ds-url')&&!q('#pb-ds-download')&&!q('#pb-ds-open-url'),'agent toggle, custom inputs, revision/import/library/url controls removed');
+ check(q('#pb-ds-search-query')&&q('#pb-ds-search').textContent.trim()==='搜索'&&q('.pb-ds-toolbar').contains(q('#pb-ds-search-query'))&&q('.pb-ds-toolbar').contains(q('#pb-ds-search'))&&q('.pb-ds-toolbar').children.length===2,'datasheet list keeps only one search field and button');
+ check(!dsDlg.textContent.includes('启用只读资料子智能体')&&!dsDlg.textContent.includes('器件型号，如 TPS54302')&&!dsDlg.textContent.includes('粘贴公网 HTTPS'),'global agent toggle and removed input labels absent');
+ const dsDevOpts=[...q('#pb-ds-device').options];check(dsDevOpts.some(o=>o.value.includes('STM32G474CBT6'))&&!dsDevOpts.some(o=>o.value==='__custom'),'datasheet device options exclude custom option');
  const dsDev=q('#pb-ds-device');dsDev.value=dsDevOpts.find(o=>o.value.includes('STM32G474CBT6')).value;dsDev.dispatchEvent(new w.Event('change'));await sleep(250);
- check(q('#pb-ds-notice').textContent.includes('还没有保存的资料'),'empty datasheet notice');
+ check(q('#pb-ds-notice').textContent.includes('还没有保存的数据手册'),'empty datasheet notice');
  if(__PACKAGED__){
-  q('#pb-ds-revision').value='Rev.A';
-  q('#pb-ds-library').click();await wait(()=>q('#pb-ds-candidates button')?.textContent==='尝试导入 PDF','library link');
-  check(!dsSaved.length&&!dsAccess.length,'lookup neither imports nor authorizes');q('#pb-ds-candidates button').click();
-  await wait(()=>dsSaved.length===1,'datasheet import saved');
-  check(dsSaved[0].allowAi===true&&dsSaved[0].pageCount===2&&dsSaved[0].url==='https://example.org/tps.pdf','default AI access, parsed 2 pages');
-  await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view');
-  check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('Rev.A')&&!q('#pb-ds-ai-ask').disabled,'doc meta');
+  const dsSavedBase=dsSaved.length,dsSearchCalls=dsCalls.filter(call=>call.action==='librarySearch').length;
+  q('#pb-ds-search-query').value='无手册';q('#pb-ds-search').click();
+  await wait(()=>q('#pb-ds-candidates').textContent.includes('NO-DOC-CHIP 当前无数据手册'),'list search shows no-manual message');
+  check(dsSaved.length===dsSavedBase,'no-manual result does not import or authorize');
+  q('#pb-ds-search-query').value='8Mhz 晶振';q('#pb-ds-search').click();
+  await wait(()=>q('#pb-ds-candidates').children.length===2&&q('#pb-ds-candidates').textContent.includes('NO-DOC-8MHz 当前无数据手册')&&[...q('#pb-ds-candidates').querySelectorAll('button')].some(b=>b.textContent.includes('8MHz 晶振')),'fuzzy list search lists no-manual and importable results');
+  check(dsSaved.length===dsSavedBase,'fuzzy browsing does not auto-import');
+  q('#pb-ds-search-query').value='C115962';q('#pb-ds-search').click();
+  await wait(()=>dsSaved.length===dsSavedBase+1&&dsSaved.at(-1).supplierId==='C115962','C-number search imports LCSC manual');
+  const dsImported=dsSaved.at(-1);check(dsImported.model==='LM74700QDBVTQ1'&&dsImported.allowAi===true&&dsImported.pageCount===2&&dsImported.url==='https://example.org/tps.pdf','C115962 import is Agent-readable and parsed 2 pages');
+  await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view after C-number import');
+  check([...q('#pb-ds-device').options].some(o=>o.selected&&o.textContent.includes('LM74700QDBVTQ1')&&o.textContent.includes('C115962')),'searched device becomes the active device');
+  check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取')&&!q('#pb-ds-ai-ask').disabled,'doc meta shows default Agent-readable state');
   await wait(()=>!q('#pb-ds-page-img').hidden,'page render');
   check(q('#pb-ds-prev').textContent.includes('上一页')&&q('#pb-ds-next').textContent.includes('下一页'),'page navigation controls remain without extraction buttons');
   const readerEntry=q('#pb-ds-reader-mode'),readerScope=q('.pb-ds-scope'),readerScopeRect=readerScope.getBoundingClientRect(),readerEntryRect=readerEntry.getBoundingClientRect(),allManualsRect=q('#pb-ds-all').getBoundingClientRect(),readerButtonColor=w.getComputedStyle(readerEntry).backgroundColor;
   check(readerEntry.closest('.pb-ds-scope')&&readerScope.contains(readerEntry)&&!readerEntry.disabled&&readerEntry.classList.contains('primary-button')&&readerEntryRect.left>allManualsRect.right&&Math.abs(readerScopeRect.right-readerEntryRect.right)<1&&readerButtonColor===w.getComputedStyle(q('#pb-ds-ai-ask')).backgroundColor,`PDF reader mode button sits at right of the manuals row in primary theme color: scope=${JSON.stringify(readerScopeRect)} button=${JSON.stringify(readerEntryRect)} color=${readerButtonColor}`);
   const mainPageRect=q('#pb-ds-page-img').getBoundingClientRect(),mainCanvasRect=q('.pb-ds-page-canvas').getBoundingClientRect(),mainViewerRect=q('.pb-ds-viewer').getBoundingClientRect();
   check(Math.abs(mainPageRect.width-(mainCanvasRect.width-2))<2&&Math.abs((mainPageRect.left+mainPageRect.right)/2-(mainCanvasRect.left+mainCanvasRect.right)/2)<2&&Math.abs(mainViewerRect.width-mainCanvasRect.width)<2,`PDF viewer fills the page width and is centered: page=${JSON.stringify(mainPageRect)} canvas=${JSON.stringify(mainCanvasRect)} viewer=${JSON.stringify(mainViewerRect)}`);
-  const readerImported=dsSaved[0];
+  const readerImported=dsImported;
   const readerLocalDoc=dsStore({projectId:'p',model:'AMS1117',supplierId:'C111',id:'reader-local',title:'AMS1117.pdf',updatedAt:'2099-02-01T00:00:00.000Z',base64:LOCAL_PDF_B64,pages:['AMS1117 Typical','AMS1117 Pin'],allowAi:false});
   const readerForeignDoc=dsStore({projectId:'p-foreign',model:'FOREIGN-CHIP',supplierId:'C888',id:'reader-foreign',title:'Foreign reader.pdf',updatedAt:'2099-03-01T00:00:00.000Z',base64:FOREIGN_PDF_B64,pages:['FOREIGN READER','FOREIGN READER 2'],allowAi:false});
   q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'back to datasheet list before reader mode');
@@ -327,16 +342,23 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const foreignIndex=readerOpts.findIndex(o=>o.textContent.includes('FOREIGN-CHIP'));check(foreignIndex>=currentReaderCount,'foreign manual is after current project manuals');
   readerSelect.value=String(foreignIndex);readerSelect.dispatchEvent(new w.Event('change',{bubbles:true}));
   await wait(()=>q('#pb-ds-reader-select').value===String(foreignIndex)&&q('#pb-ds-reader-page-indicator').textContent.includes('共 2 页'),'reader switches to other project manual');await sleep(120);
-  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='CH340N';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
-  await wait(()=>dsSaved.some(meta=>meta.model==='CH340N'&&meta.supplierId==='C999'),'reader search auto imports LCSC manual');
-  await wait(()=>q('#pb-ds-reader-select').textContent.includes('CH340N')&&q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('CH340N'),'reader shows imported manual selected');
-  check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader import status');
+  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='C115962';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>dsSaved.filter(meta=>meta.supplierId==='C115962').length>=2,'reader C-number search auto imports LCSC manual');
+  await wait(()=>q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'reader shows C-number imported manual selected');
+  check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader C-number import status');
+  q('#pb-ds-reader-search').click();await sleep(30);q('#pb-ds-reader-query').value='8Mhz 晶振';q('#pb-ds-reader-query').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>!q('#pb-ds-reader-results').hidden&&q('#pb-ds-reader-results').textContent.includes('NO-DOC-8MHz 当前无数据手册')&&[...q('#pb-ds-reader-results').querySelectorAll('button')].some(b=>b.textContent.includes('8MHz 晶振')),'reader fuzzy search shows no-manual message and importable option');
+  const fuzzyButton=[...q('#pb-ds-reader-results').querySelectorAll('button')].find(b=>b.textContent.includes('8MHz 晶振'));fuzzyButton.click();
+  await wait(()=>dsSaved.some(meta=>meta.model==='8MHz 晶振'&&meta.supplierId==='C7779'),'reader fuzzy search imports chosen manual');
+  await wait(()=>q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('8MHz 晶振'),'reader shows fuzzy-imported manual selected');
+  check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader fuzzy import status');
+  check(dsCalls.filter(call=>call.action==='librarySearch').length>=dsSearchCalls+4,'both list and reader use LCSC librarySearch');
   const readerRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
   await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand restores editor window');
   check(readerRestoreCount===readerRestoreBefore+1&&q('#pb-ds-reader').hidden&&!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'reader closes and restores the original datasheet list view');
   check(readerRect.width===600&&readerRect.height===425,'reader mode used 600x425 content window');
-  res.datasheet='removed manual web search/vision/knowledge/text extraction; import remains; PDF reading mode 600x425 with current-project-first manual selector, scroll page indicator, store search auto-import, expand restore';
-  res.realPdf='library lookup/import, 2 pages, page navigation, PDF reading mode, selector ordering, scroll indicator, store search auto-import, expand restore';
+  res.datasheet='simplified LCSC search only; no agent toggle/custom inputs/local/url/library controls; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode';
+  res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore';
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}

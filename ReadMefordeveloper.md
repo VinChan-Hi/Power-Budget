@@ -7,6 +7,13 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.2：数据手册面板精简为立创器件库搜索
+
+- 移除 `#pb-ds-agent-enabled` 全局资料子智能体开关及 `onAgentChange`/`pbDatasheetAgentEnabled` 状态；`iframe/editor.js` 的 `aiChat` 固定传 `datasheetAgentEnabled: true`，Agent 默认读取已授权数据手册（单份手册的 `allowAi` 与卡片勾选仍保留）。
+- 移除 `#pb-ds-custom-model`、`#pb-ds-custom-supplier`、`#pb-ds-device-custom` 和 `__custom` 下拉选项；移除 `#pb-ds-revision`、`#pb-ds-import-file`/`#pb-ds-file`、`#pb-ds-library`、`#pb-ds-url`、`#pb-ds-download`、`#pb-ds-open-url`、`#pb-ds-update`/`#pb-ds-cancel-update` 以及卡片「更新」按钮。列表工具栏只剩 `#pb-ds-search-query` + `#pb-ds-search`「搜索」。
+- 新增 `searchDatasheets()`：调用 `datasheet.librarySearch`（`src/flow/datasheet-host.ts` 现在保留无链接候选），列表显示候选。唯一/精确匹配（型号或 C 编号）自动进入 `importLibraryCandidate()`；多候选由 `renderLibraryCandidates()` 展示，有 `links` 的候选可点击导入，无 links 显示「`候选名` 当前无数据手册」，空结果显示「`query` 当前无数据手册」。导入成功后候选器件自动加入 `#pb-ds-device` 并成为 `state.device`，再打开该手册。
+- 公共 `downloadLibraryCandidate()` 统一处理下载、20 MiB 限制、`pbPdfReader` 正文索引、`save`；列表导入 `importLibraryCandidate()` 与阅读小窗导入 `importReaderCandidate()` 共用。`searchReaderManuals()` 同样支持型号/C 编号/模糊关键词及无手册提示；多候选通过 `#pb-ds-reader-results` 展示。
+
 ## 1.2.1：PDF 阅读模式鼠标锚点缩放与主题背景
 
 `#pb-ds-reader-scroll` 的 Ctrl/Meta+滚轮缩放现在会先由 `readerAnchorAt(clientX, clientY)` 记录光标命中页面图片（隐藏时退回页面 wrapper）的相对坐标 `ratioX/ratioY`，调用 `setReaderZoom` 调整 `--pb-reader-zoom` 后再用 `keepReaderAnchor` 把 `scrollLeft/scrollTop` 校正到新布局，使光标下的 PDF 坐标保持不动。普通滚轮不拦截，仍作纵向滚动。`.pb-ds-reader-page` 背景由纯白改为 `var(--soft-bg)`（深色蓝 / 奶白色），与 `#pb-ds-reader-scroll` 背景一致；`.pb-ds-reader-page-placeholder` 透明并占满宽度。搜索按钮 `#pb-ds-reader-search` 的图标文字改为 `⌕`。
