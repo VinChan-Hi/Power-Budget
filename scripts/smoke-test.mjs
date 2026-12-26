@@ -981,6 +981,10 @@ if (!iframeEditor.includes('tab-dirty'))
 	failures.push('缺少未保存修改星标');
 if (!iframeEditor.includes('event.code !== \'KeyS\''))
 	failures.push('缺少 Ctrl+S 保存监听');
+if (!iframeEditor.includes('async function pbSaveAllDocuments') || !iframeEditor.includes('options.silent')
+	|| (iframeEditor.match(/void pbSaveAllDocuments\(\);/g) || []).length < 2
+	|| !iframeHtml.includes('保存全部已编辑流程图'))
+	failures.push('Ctrl+S 与文件菜单保存应共用批量保存全部已编辑流程图逻辑');
 if (!iframeEditor.includes("diagram.addEventListener('dblclick'") || iframeEditor.includes('pbNodeDragMoved'))
 	failures.push('节点跳转应为双击触发，且单击不应带跳转防误触状态');
 if (!iframeEditor.includes("pbRequest('saveImportedFlow'"))

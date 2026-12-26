@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.1.18 Ctrl+S 批量保存已编辑流程图
+
+`pbSaveAllDocuments()` 由文件菜单 `#file-save` 和 Ctrl+S 共同调用：先保存 `dirty && filePath` 的全部标签（当前标签若在此列调整到最前），再处理当前没有 `filePath` 的标签——调用无 path 的 `saveFlowFile` 选择位置。未落盘的非当前标签直接跳过，不显示“有文件尚未保存到本地”。`pbSaveAllBusy` 防止并发触发；后台标签保存后会恢复当前标签的视图、图层、选择和撤销/重做历史；`pbSaveDocument(..., { silent: true })` 抑制逐文件成功提示，由 `pbSaveAllDocuments` 汇总提示。
+
 ## 1.1.17 设计写入范围并入仪表盘并持久化
 
 **功率面板输入总功率、可用功率与旁路功率**：`pbPowerInputSpecsHtml` 将输入功率行改名为「输入总功率」，其下显示「可用功率」与「旁路功率」。`pbPowerAvailablePower(model,id)` 取输入节点 1 的有效功率范围；`pbPowerOtherBranchPower(model,id)` 对同一直接上游节点（`pbPowerFirstInput`）的其他输出支路逐个计算 `pbPowerRequiredInputPower`（递归包含其下级负载，口径与「下级功率合计」一致的最大需求并计入变换损耗），排除本节点自己所在的支路。可用功率 = 输入总功率 − 旁路合计，最小/最大两端分别扣除并夹到不小于 0；仅当输入总功率至少一端大于 0 时显示，为 0/未填（`--`）时隐藏。旁路功率始终显示（无旁路为 0.00 W）。本节点自己的下游负载不扣减。

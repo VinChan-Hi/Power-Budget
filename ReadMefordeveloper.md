@@ -7,6 +7,12 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.1.18：Ctrl+S 批量保存全部已编辑流程图
+
+`pbSaveAllDocuments()` 是 `#file-save` 与捕获阶段 Ctrl+S 的共同入口。它收集 `documents.filter(item => item.dirty && item.filePath)`，把当前标签（若在列表中）排在最前，逐个调用 `pbSaveDocument(doc, false, { silent: true })`，因此所有已编辑且已有本地路径的标签都会落盘。当前标签没有 `filePath` 时，先完成其他本地标签保存，再调用 `pbSaveDocument(activeDocument, false, { silent: true })`，由宿主 `saveFlowFile`（无 path）负责弹出保存位置选择（含目录选择兜底）。其他没有本地路径的非当前标签静默跳过，不弹“有文件尚未保存到本地”的提示。
+
+后台保存为构建各标签载荷会临时 `activateDocument`；完成后恢复当前标签的 `currentViewBox`、`activeLayer`、节点/连线选择和 `inspectorMode`，并用快照恢复 `history`/`redoHistory`。`pbSaveAllBusy` 防止重复触发。`pbSaveDocument` 的第三个参数 `options.silent` 仅用于抑制逐文件的成功提示；单文件保存显示 `已保存：路径`，多文件显示 `已保存 N 张流程图`，失败仍显示错误。文件菜单按钮同步改为「保存全部已编辑流程图」，「另存为」仍只针对当前标签。
+
 ## 1.1.17：设计写入范围并入仪表盘并持久化
 
 删除 `#ai-design-bar`、`#ai-design-range-mode` 与 `#ai-design-range`，不再提供「仅所选节点」模式。状态改由变量 `pbAiDesignRangeMode`（`auto | tree`）维护；`pbNormalizeDesignRangeMode` 把除 `tree` 外的值归一为 `auto`，`pbSetAiDesignRangeMode` 在切换时调用 `pbSaveSettings({ designRangeMode: mode })` 并刷新界面。`pbSettings()` 的默认值新增 `designRangeMode: 'auto'`；启动时先读取并归一该值，再初始化范围提示和菜单状态。`pbDesignFocus()` 在 `tree` 或没有选中节点时返回 `null`（全树），否则返回当前选中节点；原本强制仅所选的 `selected` 分支不再存在。`pbAiUpdateDesignScope()` 只更新范围提示 `#ai-design-scope` 与 `#ai-design-range-group` 的显隐和选项状态，不再查询设计栏。
@@ -513,7 +519,7 @@ return { skills, skill, flow };
   - 已有本地路径的流程图：直接绑定原路径。
   - 从别处导入的流程图：绑定会自动保存一份工程副本到 `文档\PowerBudget\<工程名>-<工程ID前8位>\<流程图名>.powerbudget.json`，不再弹出选择文件夹。
   - 新建、尚未保存的流程图：弹出「另存为」文件对话框，选择文件名和位置并保存后再绑定。
-- **文件 → 保存当前流程图 / 另存为本地文件…**：通过 `SYS_FileSystem` 写入 JSON，并记住文件绝对路径；另存为使用系统保存对话框。**`Ctrl+S`** 可直接保存当前流程图；有未保存修改时，Tab 名称右侧与状态栏名称会显示 `*`，保存成功后消失。
+- **文件 → 保存全部已编辑流程图 / 另存为本地文件…**：通过 `SYS_FileSystem` 写入 JSON，并记住文件绝对路径；另存为只针对当前标签并使用系统保存对话框。**`Ctrl+S`** 与文件菜单保存都会批量保存全部已修改且已有本地路径的流程图；当前标签尚未落盘时先保存其他本地已修改标签，再为当前标签选择位置，其他未落盘的非当前标签静默跳过且不提示“有文件尚未保存到本地”。有未保存修改时，Tab 名称右侧与状态栏名称会显示 `*`，保存成功后消失。
 - **文件 → 导出流程图工程 / 导入流程图工程**：导出或从文件选择器导入 JSON 流程图；导入后在新标签页打开（不覆盖当前画布，原标签的工程联动保持不变），可另存到本地并绑定。
 - 绑定信息与各流程图绝对路径写入扩展用户配置 `powerBudget.startup`（按工程 UUID 存储）。扩展打开时自动打开当前工程绑定的流程图；文件不存在或不是有效 JSON 时会在日志中提示并跳过。
 - 解绑后下次打开本工程不再自动打开这些流程图，也不再自动记录；同时会清除该工程旧的流程图快照缓存，避免旧样例被再次自动载入。再次点击「绑定」恢复。

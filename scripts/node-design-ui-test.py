@@ -99,7 +99,8 @@ const dsHost=p=>{dsCalls.push(clone(p));
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0;
  const clone=x=>JSON.parse(JSON.stringify(x));
-  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[];
+  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[],saveFlowCalls=[];
+  let saveFlowCancel=false,saveFlowPickCount=0;
   let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
   let reasoningPresets=[{id:'max',label:'Max',value:'max'},{id:'high',label:'High',value:'high'},{id:'medium',label:'Medium',value:'medium'}],selectedReasoningPresetId='max';
   let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
@@ -133,6 +134,9 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
   if(locateTest){locateCalls++;check(p.scope.boardName==='A'&&p.scope.projectId==='p','owner scope');if(locateFail)return {opened:false,reason:'定位测试失败'};edaDoc={projectId:'p',documentUuid:'pg',documentType:1};}
   return {opened:true,context:clone(page),target:clone(page)};}
  case 'save':snapshots.push(clone(p.graph));return true;
+  case 'saveFlowFile':{const call={requestedPath:p.path||null,title:p.title||'',content:p.content||''};saveFlowCalls.push(call);
+   if(!call.requestedPath){if(saveFlowCancel)return {ok:false,cancelled:true};return {ok:true,path:`C:\\mock-docs\\picked-${++saveFlowPickCount}-${call.title||'flow'}.powerbudget.json`};}
+   return {ok:true,path:call.requestedPath};}
   case 'exportPdf':pdfExports.push(clone(p));return {ok:true,fileName:p.fileName,flowchartPages:p.flow?1:0,schematicPages:0,totalBoundPages:0,nodeLinks:0,skipped:[],warnings:[]};
  case 'search':{searches.push(p.keyword);const names={C1:'MCU1',C2:'MCU2',C4:'INPUT',C5:'MOS',C6:'NEW-MOS',C474:'STM32G474CBT6'};const id=p.keyword==='STM32G474'?'C474':p.keyword;return names[id]?[{libraryUuid:'lib',symbolUuid:'sym',supplierId:id,name:names[id]}]:[];}
  case 'confirm':return confirmed;
@@ -1129,6 +1133,34 @@ async function wait(test,label){for(let i=0;i<100;i++){if(test())return;await sl
   const scopeText=rq('#ai-design-scope').textContent,afterScopeRect=rq('#ai-design-scope').getBoundingClientRect(),expectedScopeText='滤波电路芯片…';
   check(scopeText===expectedScopeText&&Array.from(scopeText).length<=7&&rq('#ai-design-scope').title.includes('滤波电路芯片组')&&Math.abs(afterScopeRect.left-beforeScopeRect.left)<0.5&&Math.abs(afterScopeRect.width-beforeScopeRect.width)<0.5,`scope should keep a fixed-width left-aligned slot and show max 6 chars plus ellipsis: text=${scopeText} expected=${expectedScopeText} before=${JSON.stringify(beforeScopeRect)} after=${JSON.stringify(afterScopeRect)} title=${rq('#ai-design-scope').title}`);
   res.designRange='follow/tree in dashboard, fixed 6-char scope slot left of compact High, copy/send right-aligned, persisted across reload';}
+ {const rw2=frame.contentWindow,rq2=selector=>rw2.document.querySelector(selector),debug2=rw2.powerBudgetDebug;
+  const localPayload=title=>({format:'power-budget-flow',version:2,document:{title},graph:{nodes:[{id:'local-node',role:'process',title:'本地负载',x:80,y:80,width:135,height:60,description:title+' 原始描述'}],edges:[]}});
+  const alphaPath='C:\\mock-docs\\alpha.powerbudget.json',betaPath='C:\\mock-docs\\beta.powerbudget.json';
+  const findLocalTab=title=>[...rw2.document.querySelectorAll('#tabs .tab')].find(tab=>tab.querySelector('.tab-title')?.textContent===title);
+  let localEditSeq=0;
+  const markLocalDirty=async title=>{const tab=findLocalTab(title);check(Boolean(tab),'local flowchart tab exists: '+title);tab.click();await sleep(60);debug2.power.select('local-node');await sleep(30);const input=rq2('#node-description-input');check(Boolean(input),'local flowchart description input');input.value=title+' 已编辑 '+(++localEditSeq);input.dispatchEvent(new rw2.Event('change',{bubbles:true}));await sleep(60);};
+  debug2.open(localPayload('LocalAlpha'),alphaPath,'LocalAlpha',false);await sleep(60);
+  debug2.open(localPayload('LocalBeta'),betaPath,'LocalBeta',false);await sleep(60);
+  await markLocalDirty('LocalAlpha');await markLocalDirty('LocalBeta');
+  rq2('.new-tab').click();await sleep(60);const unsavedTitle=rq2('.tab.active .tab-title').textContent;
+  const saveStart1=saveFlowCalls.length;
+  rq2('#diagram').dispatchEvent(new rw2.KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true}));
+  await wait(()=>saveFlowCalls.length>=saveStart1+3,'save all local tabs plus active unsaved picker');await sleep(160);
+  const save1=saveFlowCalls.slice(saveStart1);
+  check(save1.length===3&&save1[0].requestedPath===alphaPath&&save1[1].requestedPath===betaPath&&save1[2].requestedPath===null&&save1[2].title===unsavedTitle&&JSON.parse(save1[0].content).document.title==='LocalAlpha'&&JSON.parse(save1[1].content).document.title==='LocalBeta'&&JSON.parse(save1[0].content).graph.nodes[0].description.includes('已编辑')&&JSON.parse(save1[1].content).graph.nodes[0].description.includes('已编辑'),`Ctrl+S on unsaved tab should save dirty local tabs and then ask for the active tab path: ${JSON.stringify(save1.map(call=>({path:call.requestedPath,title:call.title})))}`);
+  await wait(()=>rq2('#tabs .tab-dirty')===null,'all tabs clean after save all');const toast1=rq2('#toast').textContent;
+  check(toast1.includes('已保存 3 张流程图')&&!/尚未保存|未保存到本地/.test(toast1),'save-all summary must not warn about unsaved non-local tabs: '+toast1);
+  rq2('.new-tab').click();await sleep(60);const skippedTitle=rq2('.tab.active .tab-title').textContent;
+  await markLocalDirty('LocalAlpha');await markLocalDirty('LocalBeta');
+  const saveStart2=saveFlowCalls.length;
+  rq2('#diagram').dispatchEvent(new rw2.KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true}));
+  await wait(()=>saveFlowCalls.length>=saveStart2+2,'save local dirty tabs only');await sleep(160);
+  const save2=saveFlowCalls.slice(saveStart2);
+  check(save2.length===2&&save2.map(call=>call.requestedPath).sort().join('|')===[alphaPath,betaPath].sort().join('|')&&!save2.some(call=>call.title===skippedTitle||call.requestedPath===null),`Ctrl+S on a local tab should save only local dirty tabs and skip non-local tabs silently: ${JSON.stringify(save2.map(call=>({path:call.requestedPath,title:call.title})))}`);
+  check(rq2('.tab.active .tab-title').textContent==='LocalBeta'&&Boolean(findLocalTab('LocalBeta'))&&!findLocalTab('LocalAlpha').querySelector('.tab-dirty')&&!findLocalTab('LocalBeta').querySelector('.tab-dirty')&&Boolean(findLocalTab(skippedTitle)?.querySelector('.tab-dirty')),'local tabs clean, non-local skipped tab keeps dirty star, active tab unchanged');
+  const toast2=rq2('#toast').textContent;check(toast2.includes('已保存 2 张流程图')&&!/尚未保存|未保存到本地/.test(toast2),'batch save must not show unsaved-local warning: '+toast2);
+  check(Boolean(rq2('#diagram .flow-node.selected')),'active selection restored after background tab saves');
+  res.saveAll='Ctrl+S saves every dirty local flowchart; an active unsaved flowchart opens the picker after local saves; non-local inactive tabs are skipped without a warning; multiple saves are summarized and active selection remains';}
  res.ok=true;res.steps=['PCB info + power trace width','tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''
