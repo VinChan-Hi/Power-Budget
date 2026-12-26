@@ -297,6 +297,8 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const readerImported=dsSaved[0];
   const readerLocalDoc=dsStore({projectId:'p',model:'AMS1117',supplierId:'C111',id:'reader-local',title:'AMS1117.pdf',updatedAt:'2099-02-01T00:00:00.000Z',base64:LOCAL_PDF_B64,pages:['AMS1117 Typical','AMS1117 Pin'],allowAi:false});
   const readerForeignDoc=dsStore({projectId:'p-foreign',model:'FOREIGN-CHIP',supplierId:'C888',id:'reader-foreign',title:'Foreign reader.pdf',updatedAt:'2099-03-01T00:00:00.000Z',base64:FOREIGN_PDF_B64,pages:['FOREIGN READER','FOREIGN READER 2'],allowAi:false});
+  q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'back to datasheet list before reader mode');
+  check(!q('#pb-ds-reader-mode').disabled&&q('#pb-ds-reader-mode').closest('.pb-ds-scope')&&!q('#pb-ds-list-view').hidden,'reader mode button stays enabled from list view');
   const readerCallsBefore=readerWindowCalls.length;
   q('#pb-ds-reader-mode').click();await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'reader window 600x425');
   check(readerWindowCalls.length===readerCallsBefore+1,'reader mode requests 600x425 window');
@@ -307,6 +309,11 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   check(['reader-select','reader-search','reader-page-indicator','reader-expand'].every(id=>Boolean(q('#pb-ds-'+id)))&&!q('#pb-ds-reader').hidden,'reader top bar controls present');
   check(q('#pb-ds-reader-expand').classList.contains('primary-button')&&w.getComputedStyle(q('#pb-ds-reader-expand')).backgroundColor===readerButtonColor,`reader expand uses the same yellow/coral primary theme color: ${w.getComputedStyle(q('#pb-ds-reader-expand')).backgroundColor} vs ${readerButtonColor}`);
   await wait(()=>q('#pb-ds-reader-pages img[data-page="1"]:not([hidden])'),'reader page rendered');
+  const zoomBefore=q('#pb-ds-reader-pages img[data-page="1"]').getBoundingClientRect().width,zoomWheel=new w.WheelEvent('wheel',{deltaY:-100,ctrlKey:true,bubbles:true,cancelable:true});
+  const zoomNotCanceled=q('#pb-ds-reader-scroll').dispatchEvent(zoomWheel);await sleep(60);
+  const zoomAfter=q('#pb-ds-reader-pages img[data-page="1"]').getBoundingClientRect().width;
+  check(zoomNotCanceled===false&&parseFloat(q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom'))>1&&zoomAfter>zoomBefore+2,`Ctrl+wheel should zoom the PDF page: before=${zoomBefore} after=${zoomAfter} zoom=${q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom')}`);
+  q('#pb-ds-reader-scroll').dispatchEvent(new w.WheelEvent('wheel',{deltaY:100,ctrlKey:true,bubbles:true,cancelable:true}));await sleep(30);
   const readerScroll=q('#pb-ds-reader-scroll');readerScroll.scrollTop=readerScroll.scrollHeight;readerScroll.dispatchEvent(new w.Event('scroll'));
   await wait(()=>q('#pb-ds-reader-page-indicator').textContent.includes('第 2 页'),'reader scroll updates page indicator');
   await wait(()=>q('#pb-ds-reader-pages img[data-page="2"]:not([hidden])'),'reader page2 rendered');
@@ -320,7 +327,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   check(q('#pb-ds-reader-status').textContent.includes('已导入并打开'),'reader import status');
   const readerRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
   await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand restores editor window');
-  check(readerRestoreCount===readerRestoreBefore+1&&q('#pb-ds-reader').hidden&&!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent===readerImported.title&&q('#pb-ds-page-input').value==='1','reader closes and restores the original full datasheet view');
+  check(readerRestoreCount===readerRestoreBefore+1&&q('#pb-ds-reader').hidden&&!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'reader closes and restores the original datasheet list view');
   check(readerRect.width===600&&readerRect.height===425,'reader mode used 600x425 content window');
   res.datasheet='removed manual web search/vision/knowledge/text extraction; import remains; PDF reading mode 600x425 with current-project-first manual selector, scroll page indicator, store search auto-import, expand restore';
   res.realPdf='library lookup/import, 2 pages, page navigation, PDF reading mode, selector ordering, scroll indicator, store search auto-import, expand restore';

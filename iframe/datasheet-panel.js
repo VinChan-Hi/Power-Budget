@@ -134,7 +134,7 @@
 				<div class="pb-ds-scope">
 					<button type="button" class="secondary-button" id="pb-ds-all" aria-pressed="false">查看全部手册</button>
 					<span id="pb-ds-scope-note">当前工程 · 当前器件</span>
-					<button type="button" class="primary-button" id="pb-ds-reader-mode" title="缩小为 600×425 的 PDF 阅读窗口，可边看手册边改原理图" disabled>PDF 阅读模式</button>
+					<button type="button" class="primary-button" id="pb-ds-reader-mode" title="缩小为 600×425 的 PDF 阅读窗口，可边看手册边改原理图">PDF 阅读模式</button>
 				</div>
 				<div class="pb-ds-device" id="pb-ds-device-controls">
 				<label class="pb-ds-device-label">器件 <select id="pb-ds-device" aria-label="选择器件型号"></select></label>
@@ -265,6 +265,14 @@
 		el('reader-search-cancel').onclick = closeReaderSearch;
 		el('reader-select').onchange = () => void selectReaderManual(Number(el('reader-select').value));
 		el('reader-scroll').addEventListener('scroll', syncReaderScroll, { passive: true });
+		el('reader-scroll').addEventListener('wheel', (event) => {
+			if (!state.reader?.doc || !(event.ctrlKey || event.metaKey))
+				return;
+			event.preventDefault();
+			const delta = event.deltaY < 0 ? 0.1 : event.deltaY > 0 ? -0.1 : 0;
+			if (delta)
+				setReaderZoom((state.reader.zoom || 1) + delta);
+		}, { passive: false });
 		el('reader-query').onkeydown = (event) => {
 			if (event.key === 'Enter' && !event.isComposing) {
 				event.preventDefault();
@@ -690,7 +698,6 @@
 		setUpdate(null);
 		el('list-view').hidden = false;
 		el('doc-view').hidden = true;
-		el('reader-mode').disabled = true;
 		el('page-img').removeAttribute('src');
 		el('page-img').hidden = true;
 		el('ai-ask').disabled = true;
@@ -714,7 +721,6 @@
 		setUpdate(null);
 		el('list-view').hidden = true;
 		el('doc-view').hidden = false;
-		el('reader-mode').disabled = false;
 		el('doc-title').textContent = meta.title;
 		el('doc-meta').textContent = [
 			`共 ${reader.pageCount} 页`,
@@ -786,6 +792,16 @@
 		node.classList.toggle('pb-ds-error', Boolean(error));
 	}
 
+	function setReaderZoom(value) {
+		const readerState = state.reader;
+		if (!readerState)
+			return;
+		const zoom = Math.max(0.5, Math.min(3, Math.round(value * 100) / 100));
+		readerState.zoom = zoom;
+		el('reader-pages').style.setProperty('--pb-reader-zoom', String(zoom));
+		setReaderStatus(`PDF 缩放：${Math.round(zoom * 100)}%`);
+	}
+
 	function toggleReaderSearch() {
 		const box = el('reader-searchbox');
 		box.hidden = !box.hidden;
@@ -831,24 +847,38 @@
 	}
 
 	async function enterReaderMode() {
-		if (state.reader || !state.doc)
+		if (state.reader)
 			return;
-		const previousMeta = state.doc.meta;
-		const previousPage = state.doc.page;
+		const previousMeta = state.doc?.meta || state.docs.find(meta => !meta.temporary) || null;
+		const previousPage = state.doc?.page || 1;
 		let resized = false;
 		try {
 			resized = await state.env.request('enterReaderWindow', {}, 15000);
 			if (!resized)
 				throw new Error('无法切换到 PDF 阅读窗口');
-			state.reader = { docs: [], doc: null, page: previousPage, token: 0, busy: false };
+			state.reader = { docs: [], doc: null, page: previousPage, token: 0, busy: false, zoom: 1 };
 			state.dialog.classList.add('is-reading');
 			document.body.classList.add('pb-ds-reading');
 			el('reader').hidden = false;
 			setReaderStatus('正在打开 PDF…');
 			await refreshReaderDocs(previousMeta);
-			const target = state.reader.docs.find(meta => readerDocKey(meta) === readerDocKey(previousMeta)) || state.reader.docs[0];
+			let target = previousMeta ? state.reader.docs.find(meta => readerDocKey(meta) === readerDocKey(previousMeta)) : null;
+			if (!target) {
+				const firstSavedForDevice = state.docs.find(meta => !meta.temporary);
+				if (firstSavedForDevice)
+					target = state.reader.docs.find(meta => readerDocKey(meta) === readerDocKey(firstSavedForDevice)) || null;
+			}
+			if (!target) {
+				for (const device of state.devices.values()) {
+					target = state.reader.docs.find(meta => meta.projectId === state.env.projectId && meta.model === device.model && (!device.supplierId || meta.supplierId === device.supplierId));
+					if (target)
+						break;
+				}
+			}
+			target ||= state.reader.docs[0];
 			if (!target)
 				throw new Error('没有可阅读的本地数据手册。');
+			el('reader-pages').style.setProperty('--pb-reader-zoom', '1');
 			await openReaderDoc(target, previousPage);
 		}
 		catch (error) {
@@ -905,6 +935,7 @@
 			return;
 		const box = el('reader-pages');
 		box.replaceChildren();
+		box.style.setProperty('--pb-reader-zoom', String(readerState.zoom || 1));
 		for (let page = 1; page <= doc.pageCount; page++) {
 			const wrap = make('div', 'pb-ds-reader-page', '');
 			wrap.dataset.page = String(page);
