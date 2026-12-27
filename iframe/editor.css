@@ -2163,3 +2163,18 @@ html[data-theme="light"] .flow-node:not(.ground-node) .status-badge { stroke: va
 
 /* 变换节点标题默认 15px；完整标题放不下时脚本加 title-compact 缩到 11px，颜色仍由主题控制。 */
 html[data-theme] .flow-node.convert-node .node-title.title-compact { font-size: 11px !important; }
+
+/* ================= 1.2.6 负载标记与悬停联动 ================= */
+.load-mark { fill: #e53935; stroke: none; pointer-events: none; }
+.flow-node, .wire { transition: opacity .35s ease; }
+.diagram.is-linkage-active .flow-node:not(.placement-preview),
+.diagram.is-linkage-active .wire:not(.connection-preview) { opacity: .6; }
+.diagram.is-linkage-active .flow-node.is-linkage-path,
+.diagram.is-linkage-active .wire.is-linkage-path { opacity: 1; }
+html[data-theme="light"] .flow-node.is-linkage-path:not(.selected):not(.ground-node) .node-shape { fill: #fff7e3 !important; stroke: #d6a64f !important; stroke-width: 2px !important; }
+html[data-theme="dark"] .flow-node.is-linkage-path:not(.selected):not(.ground-node) .node-shape { fill: #493b28 !important; stroke: #e3b55f !important; stroke-width: 2px !important; }
+html[data-theme="light"] .flow-node.ground-node.is-linkage-path:not(.selected) .network-box { fill: #fbe9b7 !important; stroke: #d6a64f !important; stroke-width: 2px !important; }
+html[data-theme="dark"] .flow-node.ground-node.is-linkage-path:not(.selected) .network-box { fill: #3e3322 !important; stroke: #e3b55f !important; stroke-width: 2px !important; }
+.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; stroke-dasharray: 10 8; animation: pb-linkage-flow .85s linear infinite; }
+html[data-theme="dark"] .diagram.is-linkage-active .wire.is-linkage-path { stroke: #e3b55f; }
+@keyframes pb-linkage-flow { to { stroke-dashoffset: -36; } }

@@ -1075,6 +1075,15 @@ if (!iframeEditor.includes('PB_PCB_DEFAULT_MIN_TRACE_MIL = 6') || !iframeEditor.
 	|| !iframeEditor.includes('pbPcbInfoClick') || !iframeEditor.includes('外层最低线宽') || !iframeEditor.includes('内层最低线宽')
 	|| !iframeEditor.includes('minTraceMil') || iframeEditor.includes('外层建议'))
 	failures.push('1.2.5 缺少最低线宽设置、单位切换或最低线宽文案');
+if (!iframeEditor.includes('function pbNodeIsLoad') || !iframeEditor.includes('function pbSyncLoadMarker')
+	|| !iframeEditor.includes('function pbLinkagePathFor') || !iframeEditor.includes('function pbApplyLinkageHover')
+	|| !iframeEditor.includes('function pbUpdateLoadHoverFromPointer') || !iframeEditor.includes('pbLinkageHoverId')
+	|| !iframeEditor.includes('pointermove\', pbUpdateLoadHoverFromPointer')
+	|| !iframeEditor.includes('load-mark') || !iframeEditor.includes('is-linkage-path'))
+	failures.push('1.2.6 缺少负载节点标记或悬停联动路径/状态实现');
+if (!iframeCss.includes('.load-mark {') || !iframeCss.includes('.diagram.is-linkage-active')
+	|| !iframeCss.includes('opacity: .6') || !iframeCss.includes('pb-linkage-flow') || !iframeCss.includes('transition: opacity .35s ease'))
+	failures.push('1.2.6 缺少负载角标、60% 渐隐或导线流动样式');
 const traceWidthSource = fs.readFileSync(path.join(root, 'src/flow/trace-width.ts'), 'utf8');
 if (!traceWidthSource.includes('DEFAULT_MIN_TRACE_WIDTH_MIL = 6') || !traceWidthSource.includes('minTraceMil')
 	|| !traceWidthSource.includes('Math.max(pcbInfo.minTraceMil, width)'))
