@@ -17,7 +17,7 @@
 
 **导入PDF与独立器件**：列表工具栏 `#pb-ds-search-query` + `#pb-ds-search` 右侧新增 `#pb-ds-import-pdf`「导入PDF」。点击触发隐藏 `#pb-ds-local-file`，选文件后由 `openImportChoice()` 显示 `#pb-ds-import-choice`：默认 `#pb-ds-import-target-current`（当前 `state.device`），也可选 `#pb-ds-import-target-new` 并在 `#pb-ds-import-new-name` 命名；`#pb-ds-import-confirm` 复用 `importLocalDatasheet()`（解析正文索引、20 MiB 限制、保存后打开并默认 Agent 可读）。`adoptSavedCandidate()` 在新增器件时调用 `env.onStandaloneDevice`，编辑器 `pbRegisterStandaloneDatasheetDevice()` 按 `projectId` 存入 localStorage `powerBudget.standaloneDatasheetDevices`；`pbDatasheetPanelDevices()` 将其以 `nodeTitle:'独立器件'` 追加到面板下拉，`pbAiContextBase` 与 `pbAiSchematicContextBundle` 都添加 `datasheetDevices: pbStandaloneDatasheetDevices()`。`buildDatasheetDeviceWhitelist` 读取 `context.datasheetDevices` 追加独立器件（不依赖节点），白名单及 reader 上限由 8 提为 12；仍只读取当前工程且 `allowAi===true` 的资料。独立器件不会写入流程图节点或 EDA 器件。
 
-**卡片快捷手势**：`renderDocs()` 为每个 `.pb-ds-card` 调用 `bindManualCard(card, meta)`。单击（`detail===1`）延迟 280 ms 后执行 `run(..., openDoc(meta,...))`；第二次单击或 `dblclick` 会 `clearManualCardClick()` 并调用 `enterReaderMode(meta)`，以该手册为 `previousMeta` 直接进入 600×425 阅读模式（`enterReaderMode(targetMeta = null)` 支持显式目标）。点击卡片内按钮/链接/输入/标签时直接忽略手势。
+**卡片快捷手势**：`renderDocs()` 为每个 `.pb-ds-card` 调用 `bindManualCard(card, meta)`。单击记录 `state.cardClickMeta` 并延迟 500 ms 后执行 `run(..., openDoc(meta,...))`，给双击留出足够判定窗口；窗口内同一卡片的第二次单击直接清除计时并调用 `enterReaderMode(meta)`（不再只依赖 `dblclick`，`dblclick` 仅作兜底），以该手册为 `previousMeta` 直接进入 600×425 阅读模式（`enterReaderMode(targetMeta = null)` 支持显式目标）。点击卡片内按钮/链接/输入/标签时直接忽略手势。500 ms 的延迟是必要的：若第一次单击立即打开查看页，列表会被禁用/隐藏，第二次点击无法再触发双击。
 
 ## 1.2.2：数据手册面板精简为立创器件库搜索
 

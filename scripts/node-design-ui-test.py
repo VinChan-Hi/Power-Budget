@@ -325,6 +325,8 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden,'back after single click card');
   const dblCard=q('#pb-ds-docs .pb-ds-card'),dblTitle=dblCard.querySelector('b');
   dblTitle.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail:1}));
+  await sleep(350);
+  check(!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'double-click first press still waits inside the 500ms window');
   dblTitle.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail:2}));
   dblTitle.dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true}));
   await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'double click on manual card enters PDF reading mode');
