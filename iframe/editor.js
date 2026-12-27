@@ -11682,28 +11682,48 @@
 				}
 			}
 		}
-		// 回流路径：负载所在的地网络容器（几何包含关系，可多个）到负极节点（含负极之间的串联）。
+		// 回流路径：负载所在的地网络容器（几何包含关系，可多个），以及直接接在负载节点上的
+		// 地线/负极线；继续沿负极链追踪（不进入其他 ground 容器，避免误亮旁路地网络）。
 		const loadRect = pbNodeRect(loadNode);
 		const grounds = loadRect
 			? model.nodes.filter(node => node.dataset.node === 'ground' && pbRectsOverlap(loadRect, pbNodeRect(node)))
 			: [];
 		const returnQueue = [];
 		const returnVisited = new Set();
+		const pushReturn = (id) => {
+			if (!id || returnVisited.has(id))
+				return;
+			returnVisited.add(id);
+			returnQueue.push(id);
+		};
 		for (const ground of grounds) {
 			const groundId = ground.dataset.nodeId;
 			if (!groundId)
 				continue;
 			nodeIds.add(groundId);
-			returnQueue.push(groundId);
-			returnVisited.add(groundId);
+			pushReturn(groundId);
+		}
+		// 有些连线直接从负载节点接到地网络或负极回流节点（而不是从地网络容器引出）。
+		for (const next of [...(model.outputs.get(loadId) || []), ...(model.inputs.get(loadId) || [])]) {
+			const role = model.roles.get(next);
+			if (role !== 'negative' && role !== 'ground')
+				continue;
+			nodeIds.add(next);
+			addWires(loadId, next);
+			pushReturn(next);
 		}
 		while (returnQueue.length) {
 			const current = returnQueue.shift();
+			const currentRole = model.roles.get(current);
 			const neighbors = [...(model.outputs.get(current) || []), ...(model.inputs.get(current) || [])];
 			for (const next of neighbors) {
-				if (model.roles.get(next) !== 'negative')
+				const nextRole = model.roles.get(next);
+				// 从地网络/负极出发只继续追踪负极链；从负载直接引出的地网络也只走负极。
+				if (currentRole === 'ground' || currentRole === 'negative' ? nextRole !== 'negative' : (nextRole !== 'negative' && nextRole !== 'ground'))
 					continue;
 				addWires(current, next);
+				if (nextRole === 'ground')
+					nodeIds.add(next);
 				if (!returnVisited.has(next)) {
 					returnVisited.add(next);
 					nodeIds.add(next);

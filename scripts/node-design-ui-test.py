@@ -1215,23 +1215,29 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
    {id:'hl_load',role:'process',title:'主控单片机',x:640,y:220,width:135,height:60,power:{processLoad:true}},
    {id:'hl_sibling',role:'process',title:'外设',x:470,y:220,width:135,height:60,power:{processLoad:true}},
    {id:'hl_other',role:'process',title:'旁路负载',x:900,y:220,width:135,height:60,power:{processLoad:true}},
+   {id:'hl_direct',role:'process',title:'直接负载',x:920,y:400,width:135,height:60,power:{processLoad:true}},
    {id:'hl_ground',role:'ground',title:'GND · 3.3V 参考地',x:430,y:170,width:420,height:160},
    {id:'hl_pgnd',role:'ground',title:'PGND · 功率地',x:880,y:170,width:190,height:160},
    {id:'hl_neg',role:'negative',title:'负极回流',x:700,y:380,width:105,height:30},
   ],edges:[
    {from:'hl_src',to:'hl_protect'},{from:'hl_protect',to:'hl_filter'},{from:'hl_filter',to:'hl_buck'},{from:'hl_buck',to:'hl_load'},
    {from:'hl_filter',to:'hl_sibling'},{from:'hl_filter',to:'hl_other'},{from:'hl_ground',to:'hl_neg'},
+   {from:'hl_buck',to:'hl_direct'},{from:'hl_direct',to:'hl_neg'},
   ]},null,'load hover linkage');
   await sleep(220);debug.connection.select(null);await sleep(60);
   const hnode=id=>q(`.flow-node[data-node-id="${id}"]`);
   const hwire=(from,to)=>[...doc.querySelectorAll('.wire[data-connection-id]')].find(wire=>wire.dataset.from===from&&wire.dataset.to===to);
   check(hnode('hl_load').querySelectorAll(':scope > .load-mark').length===1&&hnode('hl_sibling').querySelectorAll(':scope > .load-mark').length===1&&hnode('hl_other').querySelectorAll(':scope > .load-mark').length===1&&!hnode('hl_filter').querySelector('.load-mark')&&!hnode('hl_protect').querySelector('.load-mark'),'only load process nodes show the left-top red triangle');
+  const loadMarkColor=w.getComputedStyle(hnode('hl_load').querySelector('.load-mark')).fill;check(loadMarkColor==='rgb(229, 169, 60)',`load marker uses amber yellow fill: ${loadMarkColor}`);
   const hoverPathNodes=['hl_src','hl_protect','hl_filter','hl_buck','hl_load','hl_ground','hl_neg'],hoverOffNodes=['hl_sibling','hl_other','hl_pgnd'];
   const hoverPathWires=[['hl_src','hl_protect'],['hl_protect','hl_filter'],['hl_filter','hl_buck'],['hl_buck','hl_load'],['hl_ground','hl_neg']],hoverOffWires=[['hl_filter','hl_sibling'],['hl_filter','hl_other']];
   hnode('hl_load').querySelector('.node-shape').dispatchEvent(new w.PointerEvent('pointermove',{bubbles:true}));
   await wait(()=>q('#diagram').classList.contains('is-linkage-active')&&q('#diagram').dataset.linkageLoad==='hl_load','hovering a load activates linkage display');
   check(hoverPathNodes.every(id=>hnode(id).classList.contains('is-linkage-path'))&&hoverOffNodes.every(id=>!hnode(id).classList.contains('is-linkage-path')),'load hover highlights the positive supply chain, its ground container and the negative return path only');
   check(hoverPathWires.every(([a,b])=>hwire(a,b)?.classList.contains('is-linkage-path'))&&hoverOffWires.every(([a,b])=>!hwire(a,b)?.classList.contains('is-linkage-path')),'only wires on the highlighted path receive the flow class');
+  const priorTheme=doc.documentElement.dataset.theme||'light';doc.documentElement.dataset.theme='dark';await sleep(80);
+  check(w.getComputedStyle(hnode('hl_src').querySelector('.node-shape')).fill===w.getComputedStyle(hnode('hl_sibling').querySelector('.node-shape')).fill&&w.getComputedStyle(hnode('hl_ground').querySelector('.network-box')).fill===w.getComputedStyle(hnode('hl_pgnd').querySelector('.network-box')).fill,'dark-mode path highlight keeps dark fills and only adds highlight outline');
+  doc.documentElement.dataset.theme=priorTheme;await sleep(80);
   await sleep(500);
   check(w.getComputedStyle(hnode('hl_src')).transitionDuration.split(',')[0].trim()!=='0s'&&w.getComputedStyle(hwire('hl_src','hl_protect')).transitionDuration.split(',')[0].trim()!=='0s','node and wire opacity changes are transitioned');
   const linkageTransitionOff=doc.createElement('style');linkageTransitionOff.textContent='.flow-node,.wire{transition:none!important}';doc.head.append(linkageTransitionOff);await sleep(40);
@@ -1239,17 +1245,24 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   check(hoverOpacity(hnode('hl_src'))>0.98&&hoverOpacity(hnode('hl_load'))>0.98&&hoverOpacity(hnode('hl_ground'))>0.98&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.6)<0.02&&Math.abs(hoverOpacity(hnode('hl_pgnd'))-0.6)<0.02,`path nodes stay full while other nodes fade to 60%: src=${hoverOpacity(hnode('hl_src'))} load=${hoverOpacity(hnode('hl_load'))} ground=${hoverOpacity(hnode('hl_ground'))} sibling=${hoverOpacity(hnode('hl_sibling'))} pgnd=${hoverOpacity(hnode('hl_pgnd'))}`);
   check(Math.abs(hoverOpacity(hwire('hl_filter','hl_sibling'))-0.6)<0.02&&Math.abs(hoverOpacity(hwire('hl_src','hl_protect'))-1)<0.02,'non-path wires fade to 60% while path wires stay full');
   check(w.getComputedStyle(hwire('hl_src','hl_protect')).animationName.includes('pb-linkage-flow')&&w.getComputedStyle(hwire('hl_src','hl_protect')).strokeDasharray!=='none'&&w.getComputedStyle(hwire('hl_filter','hl_sibling')).animationName==='none','highlighted wires use the animated flow dash effect');
+  doc.documentElement.dataset.theme='light';await sleep(80);
   hnode('hl_load').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(80);
   check(hnode('hl_load').classList.contains('selected')&&hnode('hl_load').classList.contains('is-linkage-path')&&hnode('hl_buck').classList.contains('is-linkage-path'),'selecting the hovered load keeps its cyan selected state and path highlight');
   const hoverSelectedFill=w.getComputedStyle(hnode('hl_load').querySelector('.node-shape')).fill,hoverOtherFill=w.getComputedStyle(hnode('hl_buck').querySelector('.node-shape')).fill;
-  check(hoverSelectedFill!==hoverOtherFill,'selected load keeps its distinct cyan selection fill instead of the light path fill');
+  check(hoverSelectedFill==='rgb(230, 249, 250)'&&hoverSelectedFill!==hoverOtherFill,'selected load keeps its cyan selection fill instead of the light path fill');
   hnode('hl_load').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));await sleep(80);
   check(!hnode('hl_load').classList.contains('selected')&&q('#diagram').classList.contains('is-linkage-active')&&hnode('hl_src').classList.contains('is-linkage-path')&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.6)<0.02,'clearing selection without moving the mouse keeps the hover highlight and 60% dimming');
+  doc.documentElement.dataset.theme=priorTheme;await sleep(80);
   q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));
   await wait(()=>!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path')&&!q('#diagram').dataset.linkageLoad,'mouse leaving the canvas restores normal display');
   await sleep(500);
   check(hoverOpacity(hnode('hl_sibling'))>0.98&&hoverOpacity(hwire('hl_filter','hl_sibling'))>0.98&&w.getComputedStyle(hwire('hl_src','hl_protect')).animationName==='none','after leaving, nodes/wires return to full opacity and path flow animation stops');
   linkageTransitionOff.remove();
+  hnode('hl_direct').querySelector('.node-shape').dispatchEvent(new w.PointerEvent('pointermove',{bubbles:true}));
+  await wait(()=>q('#diagram').dataset.linkageLoad==='hl_direct','hovering a directly grounded load activates linkage');
+  check(['hl_src','hl_protect','hl_filter','hl_buck','hl_direct','hl_neg'].every(id=>hnode(id).classList.contains('is-linkage-path'))&&!hnode('hl_ground').classList.contains('is-linkage-path')&&hwire('hl_direct','hl_neg')?.classList.contains('is-linkage-path'),'direct wire from a load node to negative is recognized as return path and animates');
+  q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));
+  await wait(()=>!q('#diagram').classList.contains('is-linkage-active'),'direct-load hover clears on leave');
   res.linkage='load nodes show red corner triangle; hover load highlights positive supply chain plus its ground and negative return, fades others to 60% with transitions, animates path wires, keeps selected cyan; deselect keeps hover; leave restores';
  }
  {const persisted=JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}');check(persisted.designRangeMode==='tree','persisted tree range stored');
