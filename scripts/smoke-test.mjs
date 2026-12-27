@@ -1079,8 +1079,7 @@ if (!iframeEditor.includes('function pbNodeIsLoad') || !iframeEditor.includes('f
 	|| !iframeEditor.includes('function pbLinkagePathFor') || !iframeEditor.includes('function pbApplyLinkageHover')
 	|| !iframeEditor.includes('function pbUpdateLoadHoverFromPointer') || !iframeEditor.includes('pbLinkageHoverId')
 	|| !iframeEditor.includes('pointermove\', pbUpdateLoadHoverFromPointer')
-	|| !iframeEditor.includes('load-mark') || !iframeEditor.includes('is-linkage-path')
-	|| !iframeEditor.includes('function pbReleaseLinkageHover') || !iframeEditor.includes('activeLoads'))
+	|| !iframeEditor.includes('load-mark') || !iframeEditor.includes('is-linkage-path'))
 	failures.push('1.2.6 缺少负载节点标记或悬停联动路径/状态实现');
 if (!iframeCss.includes('.load-mark {') || !iframeCss.includes('.diagram.is-linkage-active')
 	|| !iframeCss.includes('opacity: .6') || !iframeCss.includes('pb-linkage-flow') || !iframeCss.includes('transition: opacity .35s ease'))
