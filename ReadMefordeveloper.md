@@ -7,6 +7,28 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.5：最低线宽设置与结果下限
+
+PCB 信息 `FlowPcbInfo` 新增 `minTraceMil`（默认 `DEFAULT_MIN_TRACE_WIDTH_MIL = 6`），`normalizePcbInfo` 对缺失/非正值回退 6 并保留合法自定义值。`calculateTraceWidths` 仍先按 IPC-2221 / IPC-2152 计算原始宽度，再用 `Math.max(pcbInfo.minTraceMil, width)` 同时约束外层 `outerMil` 与内层 `innerMil`，因此低于最低线宽的结果直接抬高到下限；`calculateIpc*WidthMil` 的纯公式测试保持不变，`scripts/trace-width-selftest.ts` 增加 0.061A/10°C 默认 6mil、自定义 1mil/8.5mil 与回退 6mil 用例。
+
+前端 `pbNormalizePcbInfo` 同步增加 `minTraceMil`，默认 6；导出 `document.pcbInfo` / `graph.meta.pcbInfo` 和重新导入都保留该字段。右侧 PCB 信息新增 `#pcb-min-trace-width` 与 mil/mm 切换按钮 `#pcb-min-trace-mil`、`#pcb-min-trace-mm`（共用 `traceWidthUnit` 全局设置）；`pbRenderPcbInfo` 按当前单位显示（6mil ↔ 0.1524mm），`pbPcbInfoChange` 将输入按当前单位换算回 mil 并调用 `pbRenderPowerWirePanel` 重新计算，`pbPcbInfoClick` 通过 `pbSetTraceUnit` 切换单位并同步重绘线宽面板与 PCB 信息。`pbRefreshTraceWidths` 再以前端 `Math.max(minTraceMil, result.*Mil)` 兜底显示。
+
+线宽估算文案改为最低线宽口径：`外层最低线宽`、`内层最低线宽（参考）`、计算提示与页脚都使用“最低线宽”；`#pb-wire-meta` 显示当前最低线宽，提示明确写出“结果不低于最低线宽 X”。旧 `minTraceMil` 缺失的历史流程图加载时自动回退 6mil。
+
+## 1.2.4：立创规格书页面解析与规格书优先下载
+
+立创 `item.szlcsc.com/datasheet/<型号>/<目录>.html` 已改为 Next.js 页面：原始 HTML 包含 `__NEXT_DATA__` JSON，规格书在 `props.pageProps.webData.datasheetData.fileTypeVOList`（或 `webData.fileTypeVOList`）的 `fileType: 'pdf_property'` 分组内，`detailVOList[].fileUrl` 是相对路径 `/upload/public/pdf/source/<日期>/<文件>.pdf`；认证资料为 `certification_data_property`，行业资料为 `industry_information`。页面预览 iframe 也可能不再带 `id="myPdfIframe"`，文件名也不一定是 32 位 hex。
+
+`src/flow/datasheet-network.ts` 的 `lcscNextDataPdfFromHtml()` / `lcscNextDataPdf()` 现在优先选择 `pdf_property` 分组中的第一份有效 PDF（多份规格书取第一份）；认证/行业等其他分组不参与自动下载。没有规格书分组时依次回退到 `datasheetData.pdfFileDetailVO`（或顶层 `pdfFileDetailVO`）、`fileList[].annexType === 'productpdf'` 的遗留规格书，以及不依赖 id 的静态预览 iframe（仅接受 `https://atta.szlcsc.com/upload/public/pdf/source/...pdf`，校验 host/路径/无查询参数/无越级）。`lcscAttachmentPdf()` 统一校验这些 PDF 地址；无规格书且无有效 iframe 时仍报原错误并显示本地导入回退。
+
+链接优先：`readLibraryDatasheetLinks()` 返回前把 `item.szlcsc.com/datasheet/...` 排到最前；面板新增 `preferredLibraryDatasheetUrl()`，`downloadLibraryCandidate()` 和本地导入保存元数据时优先使用该入口；`www.lcsc.com/product-detail/...` 只保留在失败卡片的人工浏览器地址中，不作为自动下载地址。PDF 实际仍从 `atta.szlcsc.com` 附件地址下载，20 MiB 限制与 PDF 签名校验不变。
+
+**查看全部手册卡片**：`listSaved` 宿主动作除返回 `listSavedDatasheets()` 外，还按 `meta.projectId` 读取 EDA `getCurrentProjectInfo()` / `getProjectInfo(uuid)` 的 `friendlyName`，为每份资料附加 `projectName`。面板 `ownerLabel(meta)` 使用 `meta.model · meta.supplierId · projectName`，找不到时回退当前 `env.projectName` 或「未知工程」，不再展示 UUID。`state.allSaved` 下的 `.pb-ds-card-head b` 显示 ownerLabel；原标题移到小字行 `.pb-ds-card-file`（`meta.title`）。卡片操作新增 `.danger-button`「删除」，调用 `removeDoc(meta)`；全库视图走宿主 `deleteSaved`（附带完整 `document: { projectId, model, supplierId, id }`，由 `deleteSavedDatasheet()` 经 `savedDocument()` 校验后删除），删除成功后重绘 `state.docs`、数量提示与卡片。宿主仍拒绝把归属字段用于其他动作。
+
+**文档查看页连续滚动与缩放**：`#pb-ds-doc-view` 的旧单页 `#pb-ds-page-img`/`.pb-ds-page-canvas` 已替换为 `#pb-ds-doc-scroll > #pb-ds-doc-pages`：`renderDocPages(targetPage)` 为每页建立带占位符的 `.pb-ds-doc-page`；`syncDocScroll()` 根据滚动中线更新 `#pb-ds-page-input`、页码、上一页/下一页禁用状态并调用 `loadDocPage` 加载当前页±1（带 `state.doc.rendered` 缓存）。`goPage()` 改为滚动到目标页；Ctrl/Meta+滚轮在 `doc-scroll` 上阻止默认滚动，通过 `docAnchorAt()`/`keepDocAnchor()` 与 `setDocZoom()` 调整 `--pb-doc-zoom`（50%–300%）并保持鼠标锚点。打开文档时 dialog 加 `.is-doc-view`，CSS 让弹窗高度为 `calc(100vh - 24px)`、`.pb-ds-body`/`#pb-ds-doc-view`/`.pb-ds-viewer`/`.pb-ds-page` 逐层 flex，PDF 滚动区占满剩余高度；`showList()`/`reset()` 移除该状态并清空 doc pages。
+
+**放大后右键拖动平移**：`bindRightDragPan(scroll, enabled)` 同时绑定 `doc-scroll` 与 `reader-scroll`。`pointerdown` 只有鼠标右键且在缩放大于 1 时启用；记录 `pointerId/clientX/clientY/scrollLeft/scrollTop`，`setPointerCapture` 捕获指针并添加 `.is-panning`；`pointermove` 根据位移改写 `scrollLeft/scrollTop` 实现抓手拖动；`pointerup`/`pointercancel`/`lostpointercapture`/`blur` 结束平移。缩放>1 时滚动区加 `.is-pan-ready` 并显示 `grab` 光标，`contextmenu` 被阻止；缩放回到 ≤1 时移除类并恢复默认右键菜单。
+
 ## 1.2.3：立创预览页解析失败后的浏览器地址与本地导入回退
 
 **原因**：`downloadDatasheet()` 对 `item.szlcsc.com/datasheet/...html` 先获取预览页 HTML，再由 `lcscIframePdf()` 严格查找静态 `<iframe id="myPdfIframe" src="https://atta.szlcsc.com/upload/public/pdf/source/YYYYMMDD/<32位hex>.pdf">`。C115962 等页面的原始 HTML 已是动态/新版结构，找不到该 iframe 时抛出「未在立创预览页找到可验证的公开 PDF 地址」。请求已到达页面（非 CORS/无手册），只是解析规则不再匹配；1.2.2 又移除了本地导入，因此旧提示无法操作。
@@ -17,7 +39,11 @@
 
 **导入PDF与独立器件**：列表工具栏 `#pb-ds-search-query` + `#pb-ds-search` 右侧新增 `#pb-ds-import-pdf`「导入PDF」。点击触发隐藏 `#pb-ds-local-file`，选文件后由 `openImportChoice()` 显示 `#pb-ds-import-choice`：默认 `#pb-ds-import-target-current`（当前 `state.device`），也可选 `#pb-ds-import-target-new` 并在 `#pb-ds-import-new-name` 命名；`#pb-ds-import-confirm` 复用 `importLocalDatasheet()`（解析正文索引、20 MiB 限制、保存后打开并默认 Agent 可读）。`adoptSavedCandidate()` 在新增器件时调用 `env.onStandaloneDevice`，编辑器 `pbRegisterStandaloneDatasheetDevice()` 按 `projectId` 存入 localStorage `powerBudget.standaloneDatasheetDevices`；`pbDatasheetPanelDevices()` 将其以 `nodeTitle:'独立器件'` 追加到面板下拉，`pbAiContextBase` 与 `pbAiSchematicContextBundle` 都添加 `datasheetDevices: pbStandaloneDatasheetDevices()`。`buildDatasheetDeviceWhitelist` 读取 `context.datasheetDevices` 追加独立器件（不依赖节点），白名单及 reader 上限由 8 提为 12；仍只读取当前工程且 `allowAi===true` 的资料。独立器件不会写入流程图节点或 EDA 器件。
 
-**卡片快捷手势**：`renderDocs()` 为每个 `.pb-ds-card` 调用 `bindManualCard(card, meta)`。单击记录 `state.cardClickMeta` 并延迟 500 ms 后执行 `run(..., openDoc(meta,...))`，给双击留出足够判定窗口；窗口内同一卡片的第二次单击直接清除计时并调用 `enterReaderMode(meta)`（不再只依赖 `dblclick`，`dblclick` 仅作兜底），以该手册为 `previousMeta` 直接进入 600×425 阅读模式（`enterReaderMode(targetMeta = null)` 支持显式目标）。点击卡片内按钮/链接/输入/标签时直接忽略手势。500 ms 的延迟是必要的：若第一次单击立即打开查看页，列表会被禁用/隐藏，第二次点击无法再触发双击。
+**卡片快捷手势**：`renderDocs()` 为每个 `.pb-ds-card` 调用 `bindManualCard(card, meta)`。单击记录 `state.lastCardPress = { meta, at, x, y }` 并延迟 `MANUAL_CARD_CLICK_DELAY = 500` ms 后执行 `run(..., openDoc(meta,...))`；第二次单击若与首次相差不超过 `MANUAL_CARD_DOUBLE_CLICK_WINDOW = 900` ms 且位置不超过 `24px`，直接清除计时并调用 `enterReaderMode(meta)`（`dblclick` 仅作兜底），以该手册为 `previousMeta` 直接进入 600×425 阅读模式。第一次单击的 500ms 定时器可能先打开查看页，此时第二次点击的 target 已是查看页而不是卡片；弹窗的 `click` 监听会在 `state.doc` 或 `state.job` 存在时补判这段窗口内的同位置点击，取消尚未完成的单次打开任务（`finishJob()`）后进入阅读模式。点击卡片内按钮/链接/输入/标签等控件不会触发手势；`clearManualCardClick()` 同时清除计时器与 `lastCardPress`。
+
+**顶部数据手册按钮快捷手势**：`#ai-design-datasheets` 的点击同样区分单击/双击：第一次单击记录位置并延迟 `DATASHEET_BUTTON_CLICK_DELAY = 300` ms 后调用 `pbOpenDatasheetPanel()`；300ms 内第二次单击会取消定时器并调用 `pbOpenDatasheetPanel(undefined, { enterReader: true })`。`pbDatasheetPanel.open(env)` 在 `await applyDevice(env.focus)` 后若 `env.enterReader` 为真，直接 `await enterReaderMode(null, { closeOnExpand: true })`。若首次单击的定时器已先打开弹窗，第二次点击会落在弹窗上：文档级 `click` 监听在 `DATASHEET_BUTTON_DOUBLE_CLICK_WINDOW = 900` ms 内、距首次点击不超过 24px、目标不是按钮/链接/输入/标签/选择/文本域时调用 `pbDatasheetPanel.enterReader()`。导出 API 新增 `enterReader: () => enterReaderMode(null, { closeOnExpand: true })`。
+
+**双击阅读后的展开行为**：`enterReaderMode(targetMeta = null, options = {})` 在 `state.reader` 上记录 `closeOnExpand: options.closeOnExpand === true`。卡片双击/`dblclick` 兜底、弹窗补判、顶部按钮双击和 `pbDatasheetPanel.enterReader()` 都以 `{ closeOnExpand: true }` 调用；普通 `#pb-ds-reader-mode` 按钮不传此标记。`exitReaderMode()` 在 `restoreWindow` 成功并清理阅读状态后，若 `readerState.closeOnExpand && state.dialog?.open` 则调用 `state.dialog.close()`，由 `onclose` 的 `reset()` 清空数据手册面板，直接回到流程图主窗口。普通「PDF 阅读模式」按钮进入时仍保留原数据手册视图。
 
 ## 1.2.2：数据手册面板精简为立创器件库搜索
 

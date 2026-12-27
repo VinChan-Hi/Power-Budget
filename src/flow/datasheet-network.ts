@@ -263,12 +263,87 @@ async function readPdf(response: Response): Promise<Uint8Array> {
 	return bytes;
 }
 
+function lcscAttachmentPdf(value: unknown): string | undefined {
+	if (typeof value !== 'string')
+		return;
+	let input = value.trim();
+	if (!input)
+		return;
+	const hash = input.indexOf('#');
+	if (hash >= 0)
+		input = input.slice(0, hash);
+	if (input.includes('?'))
+		return;
+	if (input.startsWith('/upload/public/pdf/source/'))
+		input = `https://atta.szlcsc.com${input}`;
+	if (!input.startsWith(LCSC_PDF))
+		return;
+	let target: ReturnType<typeof publicHttps>;
+	try {
+		target = publicHttps(input);
+	}
+	catch {
+		return;
+	}
+	if (!target.href.startsWith(LCSC_PDF))
+		return;
+	const rest = target.href.slice(LCSC_PDF.length);
+	return /^(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.pdf$/i.test(rest) ? target.href : undefined;
+}
+
+/** 立创 item 页面现在是 Next.js 数据：优先 fileType=pdf_property（规格书），
+ * 同组取第一份；其他分组（认证资料、行业资料等）不是规格书。 */
+function lcscNextDataPdf(data: any): string | undefined {
+	const web = data?.props?.pageProps?.webData;
+	if (!web || typeof web !== 'object')
+		return;
+	for (const list of [web.datasheetData?.fileTypeVOList, web.fileTypeVOList, web.productRecord?.fileTypeVOList]) {
+		if (!Array.isArray(list))
+			continue;
+		const spec = list.find(group => group && group.fileType === 'pdf_property');
+		if (!spec || !Array.isArray(spec.detailVOList))
+			continue;
+		for (const detail of spec.detailVOList) {
+			const url = lcscAttachmentPdf(detail?.fileUrl);
+			if (url)
+				return url;
+		}
+	}
+	for (const value of [web.datasheetData?.pdfFileDetailVO?.fileUrl, web.pdfFileDetailVO?.fileUrl]) {
+		const url = lcscAttachmentPdf(value);
+		if (url)
+			return url;
+	}
+	for (const list of [web.datasheetData?.fileList, web.fileList]) {
+		if (!Array.isArray(list))
+			continue;
+		for (const item of list) {
+			if (item?.annexType !== 'productpdf')
+				continue;
+			const url = lcscAttachmentPdf(item.annexUrl);
+			if (url)
+				return url;
+		}
+	}
+}
+
+function lcscNextDataPdfFromHtml(html: string): string | undefined {
+	const match = /<script\b[^>]*\bid\s*=\s*(?:"__NEXT_DATA__"|'__NEXT_DATA__'|__NEXT_DATA__)[^>]*>([\s\S]*?)<\/script\s*>/i.exec(html);
+	if (!match)
+		return;
+	try {
+		return lcscNextDataPdf(JSON.parse(match[1]));
+	}
+	catch {
+		return;
+	}
+}
+
 function lcscIframePdf(html: string): string | undefined {
 	// EDA 不一定有 DOMParser。仅识别静态标签；忽略注释、脚本、模板及文本元素，
 	// 不执行脚本、不读取跳转、JSON 签名、链接、或其他 iframe。
 	const tags = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<(\/?)([a-z][\w:-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
 	let templates = 0;
-	let result: string | undefined;
 	for (let tag = tags.exec(html); tag; tag = tags.exec(html)) {
 		const name = tag[2]?.toLowerCase();
 		if (!name)
@@ -279,20 +354,16 @@ function lcscIframePdf(html: string): string | undefined {
 			continue;
 		if (name === 'iframe' && !templates) {
 			const attrs = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+)))?/g;
-			const ids: string[] = [];
 			const sources: string[] = [];
 			for (const attr of tag[3].matchAll(attrs)) {
 				const key = attr[1].toLowerCase();
-				if (key === 'id' || key === 'src')
-					(key === 'id' ? ids : sources).push(attr[2] ?? attr[3] ?? attr[4] ?? '');
+				if (key === 'src')
+					sources.push(attr[2] ?? attr[3] ?? attr[4] ?? '');
 			}
-			if (ids.includes('myPdfIframe')) {
-				if (result || ids.length !== 1 || sources.length !== 1 || tag[3].trimEnd().endsWith('/') || !sources[0].startsWith(LCSC_PDF))
-					return undefined;
-				const candidate = /^(\d{8}\/[A-Fa-f0-9]{32}\.pdf)(?:#page=\d{1,10}&amp;view=fitH)?$/.exec(sources[0].slice(LCSC_PDF.length));
-				if (!candidate)
-					return undefined;
-				result = LCSC_PDF + candidate[1];
+			if (sources.length === 1 && !tag[3].trimEnd().endsWith('/')) {
+				const candidate = lcscAttachmentPdf(sources[0]);
+				if (candidate)
+					return candidate;
 			}
 		}
 		if (name === 'plaintext')
@@ -305,7 +376,7 @@ function lcscIframePdf(html: string): string | undefined {
 			tags.lastIndex = close.lastIndex;
 		}
 	}
-	return result;
+	return undefined;
 }
 
 async function readLcscLanding(response: Response): Promise<string | Uint8Array> {
@@ -321,7 +392,8 @@ async function readLcscLanding(response: Response): Promise<string | Uint8Array>
 	const parts = [];
 	for (let start = 0; start < bytes.length; start += 8192)
 		parts.push(String.fromCharCode(...bytes.subarray(start, start + 8192)));
-	const resolved = lcscIframePdf(parts.join(''));
+	const html = parts.join('');
+	const resolved = lcscNextDataPdfFromHtml(html) || lcscIframePdf(html);
 	if (!resolved)
 		throw new RequestError('未在立创预览页找到可验证的公开 PDF 地址。');
 	return resolved;

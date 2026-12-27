@@ -691,6 +691,13 @@ if (!iframeHtml.includes('<button class="ai-button" id="ai-design-datasheets" ty
 	|| !dashboardHtml.includes('>设计审查</summary>') || dashboardHtml.includes('id="ai-design-brief"')
 	|| dashboardHtml.includes('任务书') || dashboardHtml.includes('id="ai-design-datasheets"'))
 	failures.push('数据手册应移到顶部 AI 按钮左侧，底部菜单改为设计审查并移除任务书/数据手册项');
+if (!iframeEditor.includes('DATASHEET_BUTTON_CLICK_DELAY = 300')
+	|| !iframeEditor.includes('DATASHEET_BUTTON_DOUBLE_CLICK_WINDOW = 900')
+	|| !iframeEditor.includes('pbDatasheetButtonIsSecondPress')
+	|| !iframeEditor.includes('enterReader: Boolean(options.enterReader)')
+	|| !datasheetPanelSource.includes('if (env.enterReader)')
+	|| !datasheetPanelSource.includes('enterReader: () => enterReaderMode(null, { closeOnExpand: true })'))
+	failures.push('1.2.3 顶部数据手册按钮应支持下单击打开、双击直接进入 PDF 阅读模式');
 if (!iframeEditor.includes("pbPowerAutoRow('输入总功率'") || !iframeEditor.includes("pbPowerAutoRow('可用功率'")
 	|| !iframeEditor.includes("pbPowerAutoRow('旁路功率'") || !iframeEditor.includes('hasInputPower')
 	|| !iframeEditor.includes('function pbPowerAvailablePower') || !iframeEditor.includes('function pbPowerOtherBranchPower')
@@ -1055,7 +1062,8 @@ if (!iframeHtml.includes('id="pb-signal-section"') || !iframeHtml.includes('id="
 	failures.push('连线属性缺少信号属性或方向字段');
 if (iframeHtml.includes('id="connection-direction-hint"'))
 	failures.push('电源层方向提示应移除');
-if (!iframeHtml.includes('id="pcb-info"') || !iframeHtml.includes('id="pcb-layer-count"') || !iframeHtml.includes('id="pcb-inner-copper-field"') || !iframeHtml.includes('id="pcb-outer-copper"') || !iframeHtml.includes('id="pcb-material"'))
+if (!iframeHtml.includes('id="pcb-info"') || !iframeHtml.includes('id="pcb-layer-count"') || !iframeHtml.includes('id="pcb-inner-copper-field"') || !iframeHtml.includes('id="pcb-outer-copper"') || !iframeHtml.includes('id="pcb-material"')
+	|| !iframeHtml.includes('id="pcb-min-trace-width"') || !iframeHtml.includes('id="pcb-min-trace-mil"') || !iframeHtml.includes('id="pcb-min-trace-mm"'))
 	failures.push('缺少未选中时的 PCB 信息字段');
 if (!iframeHtml.includes('id="pb-power-wire-section"') || !iframeHtml.includes('id="pb-power-wire-panel"'))
 	failures.push('缺少电源层连线载流估算区域');
@@ -1063,6 +1071,14 @@ if (iframeHtml.includes('data-eda-view="agent"') || iframeHtml.includes('data-ed
 	failures.push('EDA 编辑器菜单仍包含已移除入口');
 if (!iframeEditor.includes('pbRenderPcbInfo') || !iframeEditor.includes('pbWireAutoCurrent') || !iframeEditor.includes('traceWidth') || !iframeEditor.includes('pbNormalizePcbInfo'))
 	failures.push('缺少 PCB 信息或电源线估算前端实现');
+if (!iframeEditor.includes('PB_PCB_DEFAULT_MIN_TRACE_MIL = 6') || !iframeEditor.includes('pbMinTraceInputText')
+	|| !iframeEditor.includes('pbPcbInfoClick') || !iframeEditor.includes('外层最低线宽') || !iframeEditor.includes('内层最低线宽')
+	|| !iframeEditor.includes('minTraceMil') || iframeEditor.includes('外层建议'))
+	failures.push('1.2.5 缺少最低线宽设置、单位切换或最低线宽文案');
+const traceWidthSource = fs.readFileSync(path.join(root, 'src/flow/trace-width.ts'), 'utf8');
+if (!traceWidthSource.includes('DEFAULT_MIN_TRACE_WIDTH_MIL = 6') || !traceWidthSource.includes('minTraceMil')
+	|| !traceWidthSource.includes('Math.max(pcbInfo.minTraceMil, width)'))
+	failures.push('1.2.5 线宽计算未应用默认 6mil 最低线宽下限');
 if (!iframeEditor.includes('connection-direction-field') || !iframeEditor.includes('wireLayer === \'power\''))
 	failures.push('缺少电源层方向字段隐藏逻辑');
 if (!iframeEditor.includes('function pbRenderSignalPanel') || !iframeEditor.includes('function pbSignalAutoInfo')
@@ -1477,6 +1493,24 @@ if (!datasheetPanelSource.includes('function readerAnchorAt') || !datasheetPanel
 	|| !datasheetPanelSource.includes('>⌕</button>')
 	|| !iframeCss.includes('min-height: 360px; background: var(--soft-bg); }'))
 	failures.push('1.2.1 PDF 阅读模式缩放应跟随鼠标位置，阅读背景应使用主题色且搜索图标为 ⌕');
+if (!datasheetPanelSource.includes('id="pb-ds-doc-scroll"') || !datasheetPanelSource.includes('id="pb-ds-doc-pages"')
+	|| !datasheetPanelSource.includes('function renderDocPages') || !datasheetPanelSource.includes('function syncDocScroll')
+	|| !datasheetPanelSource.includes('function loadDocPage') || !datasheetPanelSource.includes('function setDocZoom')
+	|| !datasheetPanelSource.includes('function docAnchorAt') || !datasheetPanelSource.includes('is-doc-view')
+	|| datasheetPanelSource.includes('id="pb-ds-page-img"')
+	|| !iframeCss.includes('.pb-ds.is-doc-view { height: calc(100vh - 24px); overflow: hidden; }')
+	|| !iframeCss.includes('--pb-doc-zoom')
+	|| !datasheetPanelSource.includes('function bindRightDragPan')
+	|| !datasheetPanelSource.includes(".classList.toggle('is-pan-ready'")
+	|| !iframeCss.includes('.pb-ds-reader-scroll.is-panning'))
+	failures.push('1.2.4 PDF 文档查看页应使用连续滚动、相邻页加载、Ctrl+滚轮鼠标锚点缩放与右键拖动平移，并增大查看面积');
+if (!datasheetPanelSource.includes('preferredLibraryDatasheetUrl')
+	|| !datasheetPanelSource.includes("action: 'deleteSaved'")
+	|| !datasheetPanelSource.includes('pb-ds-card-file')
+	|| !datasheetPanelSource.includes('全部已保存手册 · ${state.savedLoaded')
+	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'deleteSaved'")
+	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes('projectName: names.get(meta.projectId)'))
+	failures.push('1.2.4 查看全部手册应显示器件/编号/工程名，支持删除并保留手册文件名行');
 if (!datasheetPanelSource.includes('id="pb-ds-search-query"') || !datasheetPanelSource.includes('id="pb-ds-search"')
 	|| !datasheetPanelSource.includes('当前无数据手册') || !datasheetPanelSource.includes('function importLibraryCandidate')
 	|| !datasheetPanelSource.includes('function searchDatasheets') || !datasheetPanelSource.includes('function searchReaderManuals')
@@ -1508,9 +1542,16 @@ if (!datasheetPanelSource.includes('id="pb-ds-import-pdf"') || !datasheetPanelSo
 	failures.push('1.2.3 应支持导入PDF到当前器件或新建独立器件，并让独立器件进入 Agent 白名单');
 if (!datasheetPanelSource.includes('function bindManualCard') || !datasheetPanelSource.includes('dblclick')
 	|| !datasheetPanelSource.includes('单击查看数据手册；双击直接进入 PDF 阅读模式')
-	|| !datasheetPanelSource.includes('async function enterReaderMode(targetMeta = null)')
-	|| !datasheetPanelSource.includes('cardClickMeta') || !datasheetPanelSource.includes('}, 500);'))
+	|| !datasheetPanelSource.includes('async function enterReaderMode(targetMeta = null, options = {})')
+	|| !datasheetPanelSource.includes('MANUAL_CARD_CLICK_DELAY = 500')
+	|| !datasheetPanelSource.includes('MANUAL_CARD_DOUBLE_CLICK_WINDOW = 900')
+	|| !datasheetPanelSource.includes('isManualCardSecondPress')
+	|| !datasheetPanelSource.includes("dialog.addEventListener('click'"))
 	failures.push('1.2.3 数据手册卡片应支持单击查看、双击直接进入 PDF 阅读模式');
+if (!datasheetPanelSource.includes('closeOnExpand: options.closeOnExpand === true')
+	|| !datasheetPanelSource.includes('readerState.closeOnExpand && state.dialog?.open')
+	|| !datasheetPanelSource.includes('state.dialog.close();'))
+	failures.push('1.2.3 双击手势进入的 PDF 阅读模式点击展开后应关闭数据手册并直接返回流程图主窗口');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))

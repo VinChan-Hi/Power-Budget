@@ -186,8 +186,18 @@
 											<option value="铜基板">铜基板</option>
 										</select>
 									</label>
+									<div class="form-field pcb-min-trace-field">
+										<span>最低线宽</span>
+										<div class="pcb-min-trace-row">
+											<input id="pcb-min-trace-width" type="number" min="0.001" step="any" inputmode="decimal" aria-label="最低线宽（mil）">
+											<div class="pb-unit-toggle pcb-min-trace-toggle" role="group" aria-label="最低线宽单位">
+												<button type="button" id="pcb-min-trace-mil" data-pcb-trace-unit="mil" aria-pressed="true">mil</button>
+												<button type="button" id="pcb-min-trace-mm" data-pcb-trace-unit="mm" aria-pressed="false">mm</button>
+											</div>
+										</div>
+									</div>
 								</div>
-								<div class="pb-power-hint pcb-info-hint">层数只允许 1、2 或偶数层；内层铜厚仅 4 层及以上使用。</div>
+								<div class="pb-power-hint pcb-info-hint">层数只允许 1、2 或偶数层；内层铜厚仅 4 层及以上使用。最低线宽默认 6 mil，线宽结果不会低于此值。</div>
 							</section>
 							<section class="tree-group tree-group-eda" id="eda-tree">
 								<div class="tree-group-heading"><span>EDA 编辑器</span><span>1</span></div>
@@ -279,7 +289,7 @@
 							<button class="schematic-button connection-delete" id="delete-connection" type="button">删除连线</button>
 						</div>
 					</div>
-					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.2.3</span></div>
+					<div class="panel-footer"><span class="saved-indicator"></span>已接入 EDA · 流程图快照自动保存 <span class="footer-shortcut">1.2.5</span></div>
 				</aside>
 
 				<aside class="ai-panel" id="ai-panel" hidden>

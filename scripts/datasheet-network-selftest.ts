@@ -181,6 +181,62 @@ reply = () => calls.at(-1)?.url === otherLanding
 assert.equal((await downloadDatasheet(otherLanding, client)).resolvedUrl, embedded1);
 assert.deepEqual(recentCalls(from), [otherLanding, embedded1]);
 
+// 新版 item 页面：没有 myPdfIframe id 的静态 iframe 仍是预览；多个预览 iframe 取第一份。
+for (const [body, expected] of [
+	[`<iframe src="${embedded1}#page=1&amp;view=fitH" title="PDF"></iframe>`, embedded1],
+	[`<iframe id="other" src="${embedded1}"></iframe>`, embedded1],
+	[`<iframe data-id="myPdfIframe" src="${embedded1}"></iframe>`, embedded1],
+	[iframe(embedded1) + iframe(embedded2), embedded1],
+] as Array<[string, string]>) {
+	const from = calls.length;
+	reply = () => calls.at(-1)?.url === otherLanding ? html(body) : new Response(pdf);
+	assert.equal((await downloadDatasheet(otherLanding, client)).resolvedUrl, expected);
+	assert.deepEqual(recentCalls(from), [otherLanding, expected]);
+}
+
+const nextData = (webData: any, body = '') => html(`${body}<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { webData } } })}</script>`);
+const certPdf = `${attachment}20260509/5411F3E4F9AA6BF72B2F7B74FB06A492.pdf`;
+const firstSpec = `${attachment}20150811/1457707344439.pdf`;
+const secondSpec = `${attachment}20250928/4AA512EBCD0C7EB8C4707099713CC8DA.pdf`;
+const relativeSpec = (url: string) => url.slice('https://atta.szlcsc.com'.length);
+// 认证资料排在规格书前、规格书有多份、iframe 指向别的手册时：必须从 Next 数据选择 pdf_property 第一份。
+from = calls.length;
+reply = () => calls.at(-1)?.url === otherLanding
+	? nextData({
+		datasheetData: {
+			fileTypeVOList: [
+				{ fileType: 'certification_data_property', detailVOList: [{ fileUrl: relativeSpec(certPdf) }] },
+				{ fileType: 'industry_information', detailVOList: [{ fileUrl: relativeSpec(secondSpec) }] },
+				{ fileType: 'pdf_property', detailVOList: [{ fileUrl: relativeSpec(firstSpec) }, { fileUrl: relativeSpec(secondSpec) }] },
+			],
+		},
+	}, `<iframe src="${embedded2}#page=1&amp;view=fitH"></iframe>`)
+	: new Response(pdf);
+assert.equal((await downloadDatasheet(otherLanding, client)).resolvedUrl, firstSpec);
+assert.deepEqual(recentCalls(from), [otherLanding, firstSpec]);
+
+// 只有认证资料/行业资料、没有 pdf_property 时不下载其他 PDF。
+from = calls.length;
+reply = () => calls.at(-1)?.url === otherLanding
+	? nextData({ datasheetData: { fileTypeVOList: [
+		{ fileType: 'certification_data_property', detailVOList: [{ fileUrl: relativeSpec(certPdf) }] },
+		{ fileType: 'industry_information', detailVOList: [{ fileUrl: relativeSpec(secondSpec) }] },
+	] } })
+	: new Response(pdf);
+await assert.rejects(downloadDatasheet(otherLanding, client), /公开 PDF 地址.*本地导入/);
+assert.deepEqual(recentCalls(from), [otherLanding]);
+
+// 没有规格书分组时，遗留 productpdf/fileList 仍作为规格书兜底（不取认证资料）。
+from = calls.length;
+reply = () => calls.at(-1)?.url === otherLanding
+	? nextData({ datasheetData: {
+		fileTypeVOList: [{ fileType: 'certification_data_property', detailVOList: [{ fileUrl: relativeSpec(certPdf) }] }],
+		fileList: [{ annexType: 'productpdf', annexUrl: relativeSpec(firstSpec) }, { annexType: 'certification', annexUrl: relativeSpec(certPdf) }],
+	} })
+	: new Response(pdf);
+assert.equal((await downloadDatasheet(otherLanding, client)).resolvedUrl, firstSpec);
+assert.deepEqual(recentCalls(from), [otherLanding, firstSpec]);
+
 // Browser CORS may hide the HTML. Only the exact reviewed full model and ID may use the unsigned known PDF.
 for (const [landing, embedded] of [[landing1, embedded1], [landing2, embedded2], ...['%2f', '%252F', '%252f'].map(slash => [landing2.replace('%2F', slash), embedded2])]) {
 	const from = calls.length;
@@ -208,8 +264,6 @@ assert.deepEqual(recentCalls(from), [otherLanding]);
 for (const body of [
 	`<a href="${embedded1}">PDF</a>`,
 	`<pre>&lt;iframe id="myPdfIframe" src="${embedded1}"&gt;</pre>`,
-	`<iframe id="other" src="${embedded1}"></iframe>`,
-	`<iframe data-id="myPdfIframe" src="${embedded1}"></iframe>`,
 	`<iframe id="myPdfIframe" src="${embedded1}" src="${embedded1}"></iframe>`,
 	`<iframe id="myPdfIframe" src="${embedded1}"/><iframe id="myPdfIframe" src="${embedded2}"></iframe>`,
 	iframe('https://evil.example.com/a.pdf'),
@@ -218,7 +272,6 @@ for (const body of [
 	iframe(embedded1.replace('/source/', '/source/x%2F')),
 	iframe(`${embedded1}?Signature=private`),
 	iframe(`${embedded1}?tracking=1`),
-	iframe(embedded1) + iframe(embedded2),
 ]) {
 	const from = calls.length;
 	reply = () => html(body);
@@ -329,10 +382,14 @@ assert.ok(!JSON.stringify(Array.from(storage.values())).includes(apiKey));
 // 走面板实际宿主分派，并模拟 EDA 入口不可用的浏览器全局。存储既支持字符串块也支持配置对象。
 const projectId = 'project-a';
 let current = projectId;
+const projectNames = new Map([[projectId, '主工程'], ['project-b', '外工程']]);
 const device = { model: ' ABC-123 ', supplierId: 'c123' };
 const mockStorage = new Map<string, any>();
 (globalThis as any).eda = {
-	dmt_Project: { getCurrentProjectInfo: async () => ({ uuid: current }) },
+	dmt_Project: {
+		getCurrentProjectInfo: async () => ({ uuid: current, friendlyName: projectNames.get(current) || '' }),
+		getProjectInfo: async (uuid: string) => ({ uuid, friendlyName: projectNames.get(uuid) || '' }),
+	},
 	sys_ClientUrl: client,
 	sys_Storage: {
 		getExtensionUserConfig: (key: string) => mockStorage.get(key),
@@ -412,7 +469,10 @@ try {
 	current = projectId;
 	const document = { projectId: 'project-b', ...foreignDevice, id: foreign.id };
 	const request = { tool: 'readDatasheetPages', pages: [1] };
-	assert.deepEqual(new Set((await invoke('listSaved')).map((meta: any) => meta.id)), new Set([saved.id, foreign.id]));
+	const savedList = await invoke('listSaved');
+	assert.deepEqual(new Set(savedList.map((meta: any) => meta.id)), new Set([saved.id, foreign.id]));
+	assert.equal(savedList.find((meta: any) => meta.id === saved.id).projectName, '主工程');
+	assert.equal(savedList.find((meta: any) => meta.id === foreign.id).projectName, '外工程');
 	assert.equal(await invoke('savedPdf', { document }), downloaded.base64);
 	assert.equal((await invoke('savedQuery', { document, request, forAi: true })).pages[0].text, '另一个工程的全文');
 	for (const invalid of [
@@ -450,8 +510,10 @@ try {
 	assert.equal(calls.length, 0, '本地浏览不能触发网络或模型');
 	current = 'project-b';
 	await invoke('delete', { ...foreignDevice, projectId: current, id: temporary.id });
-	await invoke('delete', { ...foreignDevice, projectId: current, id: foreign.id });
 	current = projectId;
+	await invoke('deleteSaved', { projectId, document });
+	assert.equal((await invoke('listSaved')).some((meta: any) => meta.id === foreign.id), false);
+	await assert.rejects(invoke('deleteSaved', { projectId, document: { ...document, projectId: projectId } }));
 
 	const confirmed = { ...doc, page: 2, image: figure.image, updatedAt: saved.updatedAt, baseUrl: config.baseUrl, visionModel: config.model };
 	calls.length = 0;
