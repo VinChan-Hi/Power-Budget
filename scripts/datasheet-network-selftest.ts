@@ -382,10 +382,14 @@ assert.ok(!JSON.stringify(Array.from(storage.values())).includes(apiKey));
 // 走面板实际宿主分派，并模拟 EDA 入口不可用的浏览器全局。存储既支持字符串块也支持配置对象。
 const projectId = 'project-a';
 let current = projectId;
+const projectNames = new Map([[projectId, '主工程'], ['project-b', '外工程']]);
 const device = { model: ' ABC-123 ', supplierId: 'c123' };
 const mockStorage = new Map<string, any>();
 (globalThis as any).eda = {
-	dmt_Project: { getCurrentProjectInfo: async () => ({ uuid: current }) },
+	dmt_Project: {
+		getCurrentProjectInfo: async () => ({ uuid: current, friendlyName: projectNames.get(current) || '' }),
+		getProjectInfo: async (uuid: string) => ({ uuid, friendlyName: projectNames.get(uuid) || '' }),
+	},
 	sys_ClientUrl: client,
 	sys_Storage: {
 		getExtensionUserConfig: (key: string) => mockStorage.get(key),
@@ -465,7 +469,10 @@ try {
 	current = projectId;
 	const document = { projectId: 'project-b', ...foreignDevice, id: foreign.id };
 	const request = { tool: 'readDatasheetPages', pages: [1] };
-	assert.deepEqual(new Set((await invoke('listSaved')).map((meta: any) => meta.id)), new Set([saved.id, foreign.id]));
+	const savedList = await invoke('listSaved');
+	assert.deepEqual(new Set(savedList.map((meta: any) => meta.id)), new Set([saved.id, foreign.id]));
+	assert.equal(savedList.find((meta: any) => meta.id === saved.id).projectName, '主工程');
+	assert.equal(savedList.find((meta: any) => meta.id === foreign.id).projectName, '外工程');
 	assert.equal(await invoke('savedPdf', { document }), downloaded.base64);
 	assert.equal((await invoke('savedQuery', { document, request, forAi: true })).pages[0].text, '另一个工程的全文');
 	for (const invalid of [
@@ -503,8 +510,10 @@ try {
 	assert.equal(calls.length, 0, '本地浏览不能触发网络或模型');
 	current = 'project-b';
 	await invoke('delete', { ...foreignDevice, projectId: current, id: temporary.id });
-	await invoke('delete', { ...foreignDevice, projectId: current, id: foreign.id });
 	current = projectId;
+	await invoke('deleteSaved', { projectId, document });
+	assert.equal((await invoke('listSaved')).some((meta: any) => meta.id === foreign.id), false);
+	await assert.rejects(invoke('deleteSaved', { projectId, document: { ...document, projectId: projectId } }));
 
 	const confirmed = { ...doc, page: 2, image: figure.image, updatedAt: saved.updatedAt, baseUrl: config.baseUrl, visionModel: config.model };
 	calls.length = 0;

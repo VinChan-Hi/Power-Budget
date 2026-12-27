@@ -1484,6 +1484,21 @@ if (!datasheetPanelSource.includes('function readerAnchorAt') || !datasheetPanel
 	|| !datasheetPanelSource.includes('>⌕</button>')
 	|| !iframeCss.includes('min-height: 360px; background: var(--soft-bg); }'))
 	failures.push('1.2.1 PDF 阅读模式缩放应跟随鼠标位置，阅读背景应使用主题色且搜索图标为 ⌕');
+if (!datasheetPanelSource.includes('id="pb-ds-doc-scroll"') || !datasheetPanelSource.includes('id="pb-ds-doc-pages"')
+	|| !datasheetPanelSource.includes('function renderDocPages') || !datasheetPanelSource.includes('function syncDocScroll')
+	|| !datasheetPanelSource.includes('function loadDocPage') || !datasheetPanelSource.includes('function setDocZoom')
+	|| !datasheetPanelSource.includes('function docAnchorAt') || !datasheetPanelSource.includes('is-doc-view')
+	|| datasheetPanelSource.includes('id="pb-ds-page-img"')
+	|| !iframeCss.includes('.pb-ds.is-doc-view { height: calc(100vh - 24px); overflow: hidden; }')
+	|| !iframeCss.includes('--pb-doc-zoom'))
+	failures.push('1.2.4 PDF 文档查看页应使用连续滚动、相邻页加载和 Ctrl+滚轮鼠标锚点缩放，并增大查看面积');
+if (!datasheetPanelSource.includes('preferredLibraryDatasheetUrl')
+	|| !datasheetPanelSource.includes("action: 'deleteSaved'")
+	|| !datasheetPanelSource.includes('pb-ds-card-file')
+	|| !datasheetPanelSource.includes('全部已保存手册 · ${state.savedLoaded')
+	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'deleteSaved'")
+	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes('projectName: names.get(meta.projectId)'))
+	failures.push('1.2.4 查看全部手册应显示器件/编号/工程名，支持删除并保留手册文件名行');
 if (!datasheetPanelSource.includes('id="pb-ds-search-query"') || !datasheetPanelSource.includes('id="pb-ds-search"')
 	|| !datasheetPanelSource.includes('当前无数据手册') || !datasheetPanelSource.includes('function importLibraryCandidate')
 	|| !datasheetPanelSource.includes('function searchDatasheets') || !datasheetPanelSource.includes('function searchReaderManuals')

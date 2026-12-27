@@ -8,6 +8,10 @@
 
 测试：`scripts/datasheet-network-selftest.ts` 覆盖规格书分组优先、多份规格书取第一、认证/行业资料排在前面仍选规格书、只有认证资料拒绝自动下载、无 id iframe、遗留 `productpdf` 兜底与恶意外部/带签名路径拒绝；另用真实 STM32F103CBT6 / X50328MSB2GI 页面 HTML 验证解析结果。
 
+查看全部手册：`listSaved` 为每份资料附加 `projectName`（EDA 工程 friendlyName），卡片头部显示 `器件名 · 编号 · 工程名`，手册标题移到 `.pb-ds-card-file` 小字行。全库卡片提供删除按钮，调用 `deleteSaved` 并带 `document:{projectId,model,supplierId,id}`；`deleteSavedDatasheet()` 验证归属后删除，列表与数量即时更新。
+
+文档查看页：`#pb-ds-doc-scroll` 内连续渲染 `.pb-ds-doc-page`，滚轮直接滚动浏览；`syncDocScroll()` 更新页码并懒加载当前±1 页；Ctrl/Meta+滚轮经 `setDocZoom()`、`docAnchorAt()`、`keepDocAnchor()` 以鼠标为锚点缩放 50%–300%。旧 `#pb-ds-page-img` 单页查看区已移除，上一页/下一页/页码输入保留为快速跳转。`.pb-ds.is-doc-view` 让弹窗按 `100vh - 24px` 固定高度，PDF 滚动区占满剩余区域。
+
 ## 1.2.3 立创预览页解析失败后的浏览器地址与本地导入
 
 立创预览页若不再含静态 `iframe#myPdfIframe`，`downloadDatasheet` 会报「未在立创预览页找到可验证的公开 PDF 地址」。现在 `showLibraryFallback` 在列表 `#pb-ds-candidates` 与阅读小窗 `#pb-ds-reader-results` 显示候选的浏览器地址（原手册链接 + `https://www.lcsc.com/product-detail/<C号>.html`）、`打开浏览器页面`（`datasheet.openManual`）和 `本地导入 PDF`。点击本地导入会触发隐藏 `#pb-ds-local-file`，由 `importLocalDatasheet`/`importReaderLocalPdf` 用 `extractPdfIndex` 解析并按候选型号/C 编号保存（默认 Agent 可读），再打开或进入阅读小窗。

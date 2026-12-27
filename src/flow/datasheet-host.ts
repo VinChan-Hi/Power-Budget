@@ -11,6 +11,7 @@ import { analyzeDatasheetFigure, datasheetSource, downloadDatasheet, getVisionCo
 import {
 	checkDatasheetFigureSource,
 	deleteDatasheet,
+	deleteSavedDatasheet,
 	getDatasheetPdf,
 	getSavedDatasheetPdf,
 	listDatasheets,
@@ -44,13 +45,30 @@ export async function invokeDatasheetHost(params: any, options: DatasheetHostOpt
 	const action = String(params?.action || '').trim();
 	const projectId = await checkProject(params?.projectId);
 	// 只有两个显式只读入口接受其他工程的归属；旧操作不能忽略 selector 后误写当前工程。
-	if (Object.prototype.hasOwnProperty.call(params, 'document') && action !== 'savedPdf' && action !== 'savedQuery')
-		throw new Error('资料归属标识仅可用于打开已保存手册，不支持此操作');
+	if (Object.prototype.hasOwnProperty.call(params, 'document') && !['savedPdf', 'savedQuery', 'deleteSaved'].includes(action))
+		throw new Error('资料归属标识仅可用于打开或删除已保存手册，不支持此操作');
 	switch (action) {
 		case 'listSaved': {
 			const result = await listSavedDatasheets();
 			await checkProject(projectId);
-			return result;
+			const names = new Map<string, string>();
+			const remember = (id: string, info: any) => {
+				const name = String(info?.friendlyName || info?.name || '').trim();
+				if (name)
+					names.set(id, name);
+			};
+			try { remember(projectId, await eda.dmt_Project.getCurrentProjectInfo()); } catch { /* 名称仅用于显示 */ }
+			for (const id of new Set(result.map(meta => meta.projectId))) {
+				if (names.has(id))
+					continue;
+				try { remember(id, await (eda.dmt_Project as any).getProjectInfo?.(id)); } catch { /* 其他工程可能已不可读 */ }
+			}
+			return result.map(meta => ({ ...meta, projectName: names.get(meta.projectId) || '' }));
+		}
+		case 'deleteSaved': {
+			await deleteSavedDatasheet(params?.document);
+			await checkProject(projectId);
+			return true;
 		}
 		case 'savedPdf': {
 			const result = await getSavedDatasheetPdf(params?.document);

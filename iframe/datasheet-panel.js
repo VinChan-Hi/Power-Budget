@@ -77,7 +77,8 @@
 	}
 
 	function ownerLabel(meta) {
-		return [meta.model, meta.supplierId, `工程：${meta.projectId}`].filter(Boolean).join(' · ');
+		const projectName = String(meta.projectName || (meta.projectId === state.env.projectId ? state.env.projectName : '') || '未知工程').trim();
+		return [meta.model, meta.supplierId, projectName].filter(Boolean).join(' · ');
 	}
 
 	function confirmAction(text, confirmText) {
@@ -186,10 +187,10 @@
 								<input id="pb-ds-page-input" type="number" min="1" aria-label="跳转到页码">
 								<span class="pb-ds-page-total" id="pb-ds-page-total"></span>
 								<button type="button" class="secondary-button" id="pb-ds-next">下一页 ›</button>
+								<span class="pb-ds-page-total" id="pb-ds-doc-zoom"></span>
 							</div>
-							<div class="pb-ds-page-canvas">
-								<img id="pb-ds-page-img" alt="PDF 页面预览" hidden>
-								<div class="pb-ds-page-placeholder" id="pb-ds-page-placeholder">页面渲染中…</div>
+							<div class="pb-ds-doc-scroll" id="pb-ds-doc-scroll" tabindex="0" aria-label="PDF 页面滚动区">
+								<div class="pb-ds-doc-pages" id="pb-ds-doc-pages"></div>
 							</div>
 						</div>
 					</div>
@@ -305,6 +306,18 @@
 		el('reader-search-go').onclick = () => void searchReaderManuals();
 		el('reader-search-cancel').onclick = closeReaderSearch;
 		el('reader-select').onchange = () => void selectReaderManual(Number(el('reader-select').value));
+		el('doc-scroll').addEventListener('scroll', syncDocScroll, { passive: true });
+		el('doc-scroll').addEventListener('wheel', (event) => {
+			if (!state.doc || !(event.ctrlKey || event.metaKey))
+				return;
+			event.preventDefault();
+			const delta = event.deltaY < 0 ? 0.1 : event.deltaY > 0 ? -0.1 : 0;
+			if (delta) {
+				const anchor = docAnchorAt(event.clientX, event.clientY);
+				setDocZoom((state.doc.zoom || 1) + delta);
+				keepDocAnchor(anchor, event.clientX, event.clientY);
+			}
+		}, { passive: false });
 		el('reader-scroll').addEventListener('scroll', syncReaderScroll, { passive: true });
 		el('reader-scroll').addEventListener('wheel', (event) => {
 			if (!state.reader?.doc || !(event.ctrlKey || event.metaKey))
@@ -461,7 +474,7 @@
 		const box = el('docs');
 		box.replaceChildren();
 		el('scope-note').textContent = state.allSaved
-			? `全部已保存手册 · ${state.savedLoaded ? `${state.docs.length} 本` : '尚未载入列表'} · 仅本地查看，不改变 Agent 授权`
+			? `全部已保存手册 · ${state.savedLoaded ? `${state.docs.length} 本` : '尚未载入列表'} · 可查看或删除`
 			: '当前工程 · 当前器件';
 		el('notice').hidden = Boolean(state.docs.length) || Boolean(el('candidates').children.length);
 		el('notice').textContent = state.allSaved
@@ -473,7 +486,7 @@
 			const card = make('div', 'pb-ds-card', '');
 			bindManualCard(card, meta);
 			const head = make('div', 'pb-ds-card-head', '');
-			head.append(make('b', '', meta.title), make('span', 'pb-ds-badge', meta.source === 'url' ? '链接' : '本地'));
+			head.append(make('b', '', state.allSaved ? ownerLabel(meta) : meta.title), make('span', 'pb-ds-badge', meta.source === 'url' ? '链接' : '本地'));
 			if (meta.revision)
 				head.append(make('span', 'pb-ds-badge', `版本 ${meta.revision}`));
 			if (meta.temporary)
@@ -492,7 +505,8 @@
 			if (state.allSaved) {
 				const actions = make('div', 'pb-ds-card-actions', '');
 				actions.append(button('查看', () => run('正在打开 PDF…', job => openDoc(meta, job), true), 'primary-button'));
-				card.append(make('small', 'pb-ds-card-meta', ownerLabel(meta)), actions);
+				actions.append(button('删除', () => removeDoc(meta), 'danger-button'));
+				card.append(make('small', 'pb-ds-card-meta pb-ds-card-file', meta.title), actions);
 				box.append(card);
 				continue;
 			}
@@ -593,7 +607,16 @@
 			if (!await confirmAction(`删除《${meta.title}》？资料、正文索引和授权将同时删除，无法恢复。`, '删除') || !job.current())
 				return;
 			progress('正在删除资料…');
-			await host('delete', { id: meta.id }, 60000);
+			if (state.allSaved) {
+				await state.env.request('datasheet', {
+					projectId: state.env.projectId,
+					action: 'deleteSaved',
+					document: { projectId: meta.projectId, model: meta.model, supplierId: meta.supplierId || '', id: meta.id },
+				}, 60000);
+			}
+			else {
+				await host('delete', { id: meta.id }, 60000);
+			}
 			if (!job.current())
 				return;
 			state.docs = state.docs.filter(item => item !== meta);
@@ -995,8 +1018,11 @@
 		state.importFile = null;
 		el('list-view').hidden = false;
 		el('doc-view').hidden = true;
-		el('page-img').removeAttribute('src');
-		el('page-img').hidden = true;
+		state.dialog.classList.remove('is-doc-view');
+		el('doc-pages').replaceChildren();
+		el('doc-scroll').scrollTop = 0;
+		el('doc-scroll').scrollLeft = 0;
+		el('doc-zoom').textContent = '';
 		el('ai-ask').disabled = true;
 		for (const id of ['doc-title', 'doc-meta', 'version-warning'])
 			el(id).replaceChildren();
@@ -1014,7 +1040,8 @@
 			await reader.destroy().catch(() => {});
 			return;
 		}
-		state.doc = { meta, reader, allSaved, page: 0, search: 0, view: 0, rendered: new Map() };
+		state.doc = { meta, reader, allSaved, page: 0, search: 0, view: 0, zoom: 1, rendered: new Map() };
+		state.dialog.classList.add('is-doc-view');
 		el('list-view').hidden = true;
 		el('doc-view').hidden = false;
 		el('doc-title').textContent = meta.title;
@@ -1033,49 +1060,172 @@
 		el('allow-current').hidden = allSaved || Boolean(meta.allowAi);
 		el('page-total').textContent = `/ ${reader.pageCount}`;
 		el('page-input').max = String(reader.pageCount);
-		goPage(focus.page || 1);
+		setDocZoom(1);
+		renderDocPages(focus.page || 1);
 	}
 
-	// 页渲染、索引检索、写操作分别校验身份；来回翻到相同页也不能复用旧确认。
+	function renderDocPages(targetPage) {
+		const doc = state.doc;
+		if (!doc)
+			return;
+		const box = el('doc-pages');
+		box.replaceChildren();
+		box.style.setProperty('--pb-doc-zoom', String(doc.zoom || 1));
+		for (let page = 1; page <= doc.reader.pageCount; page++) {
+			const wrap = make('div', 'pb-ds-doc-page', '');
+			wrap.dataset.page = String(page);
+			const img = document.createElement('img');
+			img.alt = `第 ${page} 页`;
+			img.hidden = true;
+			img.dataset.page = String(page);
+			img.onload = () => { if (state.doc === doc) syncDocScroll(); };
+			const placeholder = make('div', 'pb-ds-doc-page-placeholder', `第 ${page} 页`);
+			wrap.append(img, placeholder);
+			box.append(wrap);
+		}
+		doc.page = 0;
+		const page = Math.max(1, Math.min(doc.reader.pageCount, Math.round(Number(targetPage)) || 1));
+		el('page-total').textContent = `/ ${doc.reader.pageCount}`;
+		el('page-input').max = String(doc.reader.pageCount);
+		el('page-input').value = String(page);
+		el('prev').disabled = page === 1;
+		el('next').disabled = page === doc.reader.pageCount;
+		el('doc-scroll').scrollTop = 0;
+		el('doc-scroll').scrollLeft = 0;
+		window.setTimeout(() => {
+			if (state.doc !== doc)
+				return;
+			const wrap = box.children[page - 1];
+			el('doc-scroll').scrollTop = Math.max(0, (wrap?.offsetTop || 0) - 4);
+			syncDocScroll();
+		}, 0);
+	}
+
+	// 与阅读小窗一致：滚动到哪页就加载相邻页，页码输入/上一页/下一页仅作为跳转快捷键。
 	function goPage(value) {
 		const doc = state.doc;
 		if (!doc)
 			return;
 		const page = Math.max(1, Math.min(doc.reader.pageCount, Math.round(Number(value)) || doc.page || 1));
-		el('page-input').value = String(page);
-		if (doc.page === page)
+		const wrap = el('doc-pages').children[page - 1];
+		if (!wrap)
 			return;
+		el('doc-scroll').scrollTop = Math.max(0, (wrap.offsetTop || 0) - 4);
+		syncDocScroll();
+	}
+
+	function syncDocScroll() {
+		const doc = state.doc;
+		if (!doc || el('doc-view').hidden)
+			return;
+		const scroll = el('doc-scroll');
+		const pages = [...el('doc-pages').children];
+		if (!pages.length)
+			return;
+		const rect = scroll.getBoundingClientRect();
+		const middle = rect.top + rect.height / 2;
+		let page = 1;
+		let best = Infinity;
+		for (const wrap of pages) {
+			const bounds = wrap.getBoundingClientRect();
+			if (bounds.top <= middle && bounds.bottom >= middle) {
+				page = Number(wrap.dataset.page);
+				break;
+			}
+			const distance = Math.min(Math.abs(bounds.top - middle), Math.abs(bounds.bottom - middle));
+			if (distance < best) {
+				best = distance;
+				page = Number(wrap.dataset.page);
+			}
+		}
 		doc.page = page;
-		const view = ++doc.view;
-		const current = () => state.doc === doc && view === doc.view;
+		el('page-input').value = String(page);
+		el('page-total').textContent = `/ ${doc.reader.pageCount}`;
 		el('prev').disabled = page === 1;
 		el('next').disabled = page === doc.reader.pageCount;
-		const img = el('page-img');
-		const placeholder = el('page-placeholder');
-		img.hidden = true;
-		img.removeAttribute('src');
-		placeholder.hidden = false;
-		placeholder.textContent = `正在渲染第 ${page} 页…`;
-		const cached = doc.rendered?.get(page);
-		if (cached) {
-			img.src = cached;
+		for (let number = Math.max(1, page - 1); number <= Math.min(doc.reader.pageCount, page + 1); number++)
+			loadDocPage(number);
+	}
+
+	function loadDocPage(number) {
+		const doc = state.doc;
+		const wrap = el('doc-pages').children[number - 1];
+		if (!doc || !wrap || wrap.dataset.state === 'loading' || wrap.dataset.state === 'loaded')
+			return;
+		const img = wrap.querySelector('img');
+		const placeholder = wrap.querySelector('.pb-ds-doc-page-placeholder');
+		const apply = (url) => {
+			if (state.doc !== doc)
+				return;
+			img.src = url;
 			img.hidden = false;
-			placeholder.hidden = true;
+			if (placeholder)
+				placeholder.hidden = true;
+			wrap.dataset.state = 'loaded';
+		};
+		const cached = doc.rendered?.get(number);
+		if (cached) {
+			apply(cached);
 			return;
 		}
-		doc.preview = doc.reader.render(page, 1600);
-		doc.preview.then((url) => {
-			if (doc.rendered)
-				doc.rendered.set(page, url);
-			if (current()) {
-				img.src = url;
-				img.hidden = false;
-				placeholder.hidden = true;
-			}
+		wrap.dataset.state = 'loading';
+		doc.reader.render(number, 1600).then((url) => {
+			if (state.doc !== doc)
+				return;
+			doc.rendered?.set(number, url);
+			apply(url);
 		}).catch((error) => {
-			if (current())
-				placeholder.textContent = `第 ${page} 页渲染失败：${message(error)}`;
+			if (state.doc !== doc)
+				return;
+			wrap.dataset.state = 'error';
+			if (placeholder)
+				placeholder.textContent = `第 ${number} 页渲染失败：${message(error)}`;
 		});
+	}
+
+	function setDocZoom(value) {
+		const doc = state.doc;
+		if (!doc)
+			return;
+		const zoom = Math.max(0.5, Math.min(3, Math.round(value * 100) / 100));
+		doc.zoom = zoom;
+		el('doc-pages').style.setProperty('--pb-doc-zoom', String(zoom));
+		el('doc-zoom').textContent = `缩放 ${Math.round(zoom * 100)}%`;
+	}
+
+	function docAnchorAt(clientX, clientY) {
+		const pages = [...el('doc-pages').children];
+		let target = null;
+		let best = Infinity;
+		for (const wrap of pages) {
+			const img = wrap.querySelector('img');
+			const visible = img && !img.hidden && img.getBoundingClientRect().width > 0;
+			const rect = visible ? img.getBoundingClientRect() : wrap.getBoundingClientRect();
+			const dy = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0;
+			if (dy < best) {
+				best = dy;
+				target = { wrap, img: visible ? img : null, rect };
+			}
+		}
+		if (!target || !target.rect.width || !target.rect.height)
+			return null;
+		return {
+			wrap: target.wrap,
+			img: target.img,
+			ratioX: Math.min(1, Math.max(0, (clientX - target.rect.left) / target.rect.width)),
+			ratioY: Math.min(1, Math.max(0, (clientY - target.rect.top) / target.rect.height)),
+		};
+	}
+
+	function keepDocAnchor(anchor, clientX, clientY) {
+		if (!anchor)
+			return;
+		const img = anchor.img;
+		const visible = img && !img.hidden && img.getBoundingClientRect().width > 0;
+		const rect = visible ? img.getBoundingClientRect() : anchor.wrap.getBoundingClientRect();
+		const scroll = el('doc-scroll');
+		scroll.scrollLeft += rect.left + anchor.ratioX * rect.width - clientX;
+		scroll.scrollTop += rect.top + anchor.ratioY * rect.height - clientY;
 	}
 
 	function readerDocKey(meta) {

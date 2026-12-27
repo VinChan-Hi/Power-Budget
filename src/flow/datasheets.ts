@@ -620,6 +620,12 @@ export async function deleteDatasheet(key: DatasheetKey, id: string): Promise<vo
 	});
 }
 
+/** 用户在全库手册视图显式删除；document 必须完整描述原归属，不能按当前器件猜测。 */
+export async function deleteSavedDatasheet(document: SavedDatasheetDocument): Promise<void> {
+	const ref = savedDocument(document);
+	return deleteDatasheet(ref, ref.id);
+}
+
 export async function setDatasheetAccess(key: DatasheetKey, id: string, allowAi: boolean): Promise<DatasheetMeta> {
 	return transaction(key, (lib) => {
 		const old = find(lib, id);

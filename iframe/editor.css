@@ -1100,6 +1100,15 @@ html[data-theme="dark"] .ai-mcp-command-label { color: #aebbc9; }
 .pb-ds-page-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
 .pb-ds-page-nav input { width: 64px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--card-bg); color: var(--panel-text); text-align: center; }
 .pb-ds-page-total { color: var(--panel-muted); }
+.pb-ds.is-doc-view { height: calc(100vh - 24px); overflow: hidden; }
+.pb-ds.is-doc-view .pb-ds-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.pb-ds.is-doc-view #pb-ds-doc-view { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.pb-ds.is-doc-view .pb-ds-viewer, .pb-ds.is-doc-view .pb-ds-page { flex: 1 1 auto; min-height: 0; }
+.pb-ds-doc-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--soft-bg); scrollbar-gutter: stable; }
+.pb-ds-doc-pages { --pb-doc-zoom: 1; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.pb-ds-doc-page { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 360px; background: var(--soft-bg); }
+.pb-ds-doc-page img { display: block; width: calc(100% * var(--pb-doc-zoom)); max-width: none; height: auto; margin: 0 auto; }
+.pb-ds-doc-page-placeholder { display: grid; place-items: center; width: 100%; min-height: 360px; color: #8b96a6; font-size: 11px; }
 .pb-ds-figure { margin-top: 4px; padding: 8px 10px; border: 1px solid #bbd7de; border-radius: 7px; background: #f3fafc; }
 .pb-ds-figure b { display: block; margin-bottom: 4px; color: #27657d; }
 .pb-ds-figure-text { white-space: pre-wrap; line-height: 1.6; max-height: 220px; overflow-y: auto; overflow-wrap: anywhere; }
@@ -1802,7 +1811,7 @@ html[data-theme="dark"] .pb-ds-badge-figure { background: #1c3128; color: #8bd4a
 html[data-theme="dark"] .pb-ds-badge-warn, html[data-theme="dark"] .pb-ds-card-warning { background: #322b1e; color: #e8bf74; }
 html[data-theme="dark"] .pb-ds-card-actions .danger-button { border-color: #653a40; background: #332225; color: #f0a0a9; }
 html[data-theme="dark"] .pb-ds .secondary-button { color: #c7d3e1; }
-html[data-theme="dark"] .pb-ds-page-placeholder, html[data-theme="dark"] .pb-ds-search-status { color: #8f9caf; }
+html[data-theme="dark"] .pb-ds-page-placeholder, html[data-theme="dark"] .pb-ds-doc-page-placeholder, html[data-theme="dark"] .pb-ds-search-status { color: #8f9caf; }
 html[data-theme="dark"] .pb-ds-hit:hover { background: #263b47; border-color: #3c6270; }
 html[data-theme="dark"] .pb-ds-hit-note { color: #8f9caf; }
 html[data-theme="dark"] .flow-manager-summary { color: #a7b4c5; }

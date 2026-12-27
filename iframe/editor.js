@@ -7279,6 +7279,7 @@
 		const projectId = pbContext.projectId;
 		void window.pbDatasheetPanel.open({
 			projectId,
+			projectName: pbContext.projectName || '',
 			focus,
 			enterReader: Boolean(options.enterReader),
 			devices: pbDatasheetPanelDevices(),

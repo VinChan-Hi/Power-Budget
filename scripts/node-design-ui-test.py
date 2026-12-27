@@ -77,12 +77,17 @@ const dsQuery=(document,request={})=>{const v=dsDocs.get(dsKey(document)),id=doc
  return {...base,pages:[],note:'no match'};};
 const dsHost=p=>{dsCalls.push(clone(p));
  if(p.projectId!==page.projectId)throw Error('missing active project scope');
- if(p.action==='listSaved'){check(Object.keys(p).sort().join(',')==='action,projectId','listSaved takes only active projectId');return dsReply(p.action,dsList());}
+ if(p.action==='listSaved'){check(Object.keys(p).sort().join(',')==='action,projectId','listSaved takes only active projectId');return dsReply(p.action,dsList().map(meta=>({...meta,projectName:meta.projectId==='p'?'Power-Budget-Management':'Foreign Project'})));}
  if(p.action==='savedPdf'||p.action==='savedQuery'){
   check(Object.keys(p).sort().join(',')===(p.action==='savedPdf'?'action,document,projectId':'action,document,projectId,request'),'saved reads use document reference, not current device');
   const ref=p.document;check(ref&&Object.keys(ref).sort().join(',')==='id,model,projectId,supplierId'&&ref.projectId&&ref.model&&ref.id,'saved document has full owner/device/id identity');
   const v=dsDocs.get(dsKey(ref));check(v&&!v.temporary,'saved reads resolve persisted owner document');
   return dsReply(p.action,p.action==='savedPdf'?v.base64:dsQuery(ref,p.request));}
+ if(p.action==='deleteSaved'){
+  check(Object.keys(p).sort().join(',')==='action,document,projectId','saved delete uses owner document and projectId');
+  const ref=p.document;check(ref&&Object.keys(ref).sort().join(',')==='id,model,projectId,supplierId'&&ref.projectId&&ref.model&&ref.id,'saved delete document has full owner/device/id identity');
+  const v=dsDocs.get(dsKey(ref));check(v&&!v.temporary,'saved delete resolves persisted owner document');
+  dsDocs.delete(dsKey(ref));dsFigures.delete(dsKey(ref));return true;}
  if(p.action==='librarySearch'){
   const query=String(p.query||'').trim();
   if(query==='C115962'||query.toUpperCase()==='LM74700QDBVTQ1')return {results:[{name:'LM74700QDBVTQ1',supplierId:'C115962',manufacturer:'TI',links:['https://example.org/lm74700.pdf']}],note:''};
@@ -308,12 +313,19 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view after C-number import');
   check([...q('#pb-ds-device').options].some(o=>o.selected&&o.textContent.includes('LM74700QDBVTQ1')&&o.textContent.includes('C115962')),'searched device becomes the active device');
   check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取')&&!q('#pb-ds-ai-ask').disabled,'doc meta shows default Agent-readable state');
-  await wait(()=>!q('#pb-ds-page-img').hidden,'page render');
+  await wait(()=>!q('#pb-ds-doc-pages img[data-page="1"]').hidden,'page render');
+  check(q('#pb-ds-doc-pages').querySelectorAll('.pb-ds-doc-page').length===2&&q('.pb-ds').classList.contains('is-doc-view'),`doc viewer builds continuous pages and fills dialog height: pages=${q('#pb-ds-doc-pages').children.length} class=${q('.pb-ds').className} docPages=${q('#pb-ds-page-total').textContent}`);
   check(q('#pb-ds-prev').textContent.includes('上一页')&&q('#pb-ds-next').textContent.includes('下一页'),'page navigation controls remain without extraction buttons');
   const readerEntry=q('#pb-ds-reader-mode'),readerScope=q('.pb-ds-scope'),readerScopeRect=readerScope.getBoundingClientRect(),readerEntryRect=readerEntry.getBoundingClientRect(),allManualsRect=q('#pb-ds-all').getBoundingClientRect(),readerButtonColor=w.getComputedStyle(readerEntry).backgroundColor;
   check(readerEntry.closest('.pb-ds-scope')&&readerScope.contains(readerEntry)&&!readerEntry.disabled&&readerEntry.classList.contains('primary-button')&&readerEntryRect.left>allManualsRect.right&&Math.abs(readerScopeRect.right-readerEntryRect.right)<1&&readerButtonColor===w.getComputedStyle(q('#pb-ds-ai-ask')).backgroundColor,`PDF reader mode button sits at right of the manuals row in primary theme color: scope=${JSON.stringify(readerScopeRect)} button=${JSON.stringify(readerEntryRect)} color=${readerButtonColor}`);
-  const mainPageRect=q('#pb-ds-page-img').getBoundingClientRect(),mainCanvasRect=q('.pb-ds-page-canvas').getBoundingClientRect(),mainViewerRect=q('.pb-ds-viewer').getBoundingClientRect();
-  check(Math.abs(mainPageRect.width-(mainCanvasRect.width-2))<2&&Math.abs((mainPageRect.left+mainPageRect.right)/2-(mainCanvasRect.left+mainCanvasRect.right)/2)<2&&Math.abs(mainViewerRect.width-mainCanvasRect.width)<2,`PDF viewer fills the page width and is centered: page=${JSON.stringify(mainPageRect)} canvas=${JSON.stringify(mainCanvasRect)} viewer=${JSON.stringify(mainViewerRect)}`);
+  const mainPageRect=q('#pb-ds-doc-pages img[data-page="1"]').getBoundingClientRect(),mainPagesRect=q('#pb-ds-doc-pages').getBoundingClientRect(),mainViewerRect=q('.pb-ds-viewer').getBoundingClientRect(),docScroll=q('#pb-ds-doc-scroll');
+  check(Math.abs(mainPageRect.width-mainPagesRect.width)<2&&Math.abs((mainPageRect.left+mainPageRect.right)/2-(mainPagesRect.left+mainPagesRect.right)/2)<2&&mainPagesRect.width<=docScroll.clientWidth+1&&docScroll.clientHeight>300,`PDF viewer fills the scroll content width, is centered and gives the PDF a large scrolling area: page=${JSON.stringify(mainPageRect)} pages=${JSON.stringify(mainPagesRect)} viewer=${JSON.stringify(mainViewerRect)} scrollHeight=${docScroll.clientHeight}`);
+  docScroll.scrollTop=docScroll.scrollHeight;docScroll.dispatchEvent(new w.Event('scroll'));await wait(()=>q('#pb-ds-page-input').value==='2'&&!q('#pb-ds-doc-pages img[data-page="2"]').hidden,'scrolling doc viewer reaches and renders page 2 without clicking next');
+  const docZoomImg=q('#pb-ds-doc-pages img[data-page="2"]'),docZoomBeforeRect=docZoomImg.getBoundingClientRect(),docScrollRect=docScroll.getBoundingClientRect(),docZoomX=Math.min(docScrollRect.right-12,Math.max(docScrollRect.left+12,docZoomBeforeRect.left+docZoomBeforeRect.width*0.72)),docZoomY=Math.min(docScrollRect.bottom-12,Math.max(docScrollRect.top+12,docZoomBeforeRect.top+60)),docZoomBefore=docZoomBeforeRect.width,docRatioX=(docZoomX-docZoomBeforeRect.left)/docZoomBefore,docRatioY=(docZoomY-docZoomBeforeRect.top)/docZoomBeforeRect.height;
+  const docWheelCanceled=!docScroll.dispatchEvent(new w.WheelEvent('wheel',{deltaY:-100,ctrlKey:true,clientX:docZoomX,clientY:docZoomY,bubbles:true,cancelable:true}));await sleep(80);
+  const docZoomAfterRect=docZoomImg.getBoundingClientRect(),docZoomAfter=docZoomAfterRect.width,docAfterRatioX=(docZoomX-docZoomAfterRect.left)/docZoomAfter,docAfterRatioY=(docZoomY-docZoomAfterRect.top)/docZoomAfterRect.height;
+  check(docWheelCanceled&&parseFloat(q('#pb-ds-doc-pages').style.getPropertyValue('--pb-doc-zoom'))>1&&docZoomAfter>docZoomBefore+2&&Math.abs(docAfterRatioX-docRatioX)<0.02&&Math.abs(docAfterRatioY-docRatioY)<0.02,`Ctrl+wheel zooms doc viewer around the mouse pointer: width ${docZoomBefore}->${docZoomAfter}, x ${docRatioX}->${docAfterRatioX}, y ${docRatioY}->${docAfterRatioY}, zoom=${q('#pb-ds-doc-pages').style.getPropertyValue('--pb-doc-zoom')}`);
+  check(q('#pb-ds-doc-zoom').textContent.includes('缩放'),'doc viewer shows zoom feedback');docScroll.dispatchEvent(new w.WheelEvent('wheel',{deltaY:100,ctrlKey:true,clientX:docZoomX,clientY:docZoomY,bubbles:true,cancelable:true}));await sleep(60);q('#pb-ds-page-input').value='1';q('#pb-ds-page-input').dispatchEvent(new w.Event('change'));await wait(()=>q('#pb-ds-page-input').value==='1'&&!q('#pb-ds-doc-pages img[data-page="1"]').hidden,'doc viewer resets to first page');
   const readerImported=dsImported;
   const readerLocalDoc=dsStore({projectId:'p',model:'AMS1117',supplierId:'C111',id:'reader-local',title:'AMS1117.pdf',updatedAt:'2099-02-01T00:00:00.000Z',base64:LOCAL_PDF_B64,pages:['AMS1117 Typical','AMS1117 Pin'],allowAi:false});
   const readerForeignDoc=dsStore({projectId:'p-foreign',model:'FOREIGN-CHIP',supplierId:'C888',id:'reader-foreign',title:'Foreign reader.pdf',updatedAt:'2099-03-01T00:00:00.000Z',base64:FOREIGN_PDF_B64,pages:['FOREIGN READER','FOREIGN READER 2'],allowAi:false});
@@ -403,7 +415,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>dsSaved.length===dsFallbackSaved+1&&dsSaved.at(-1).supplierId==='C115963','local PDF import after download failure');
   const localSaved=dsSaved.at(-1);check(localSaved.title==='X50328MSB2GI-local.pdf'&&localSaved.allowAi===true&&localSaved.pageCount===2&&localSaved.url==='https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html','local PDF saved as Agent-readable manual');
   await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='X50328MSB2GI-local.pdf','local import opens imported manual');
-  await wait(()=>!q('#pb-ds-page-img').hidden,'local PDF page render');
+  await wait(()=>!q('#pb-ds-doc-pages img[data-page="1"]').hidden,'local PDF page render');
   check(q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取'),'local import keeps default Agent access');
   q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden,'back for import PDF');
   const importSavedBase=dsSaved.length;
@@ -447,6 +459,20 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
    await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'slow top datasheet double click loads a reader manual');
    q('#pb-ds-reader-expand').click();await wait(()=>!w.pbDatasheetPanel.isOpen()&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow top datasheet double click closes datasheet');
    res.topDatasheetDoubleClick='top toolbar datasheet button: first click opens list after delay; quick double click enters PDF reading mode directly; a second click landing on the opened viewer within 900ms also enters it';}
+  q('#ai-design-datasheets').click();await wait(()=>w.pbDatasheetPanel.isOpen(),'reopen datasheet for all-saved view');
+  q('#pb-ds-all').click();await wait(()=>q('#pb-ds-all').textContent.trim()==='返回当前器件'&&q('#pb-ds-scope-note').textContent.includes('可查看或删除')&&q('#pb-ds-docs .pb-ds-card'),'all saved view shows cards');
+  {const allCards=[...q('#pb-ds-docs').querySelectorAll('.pb-ds-card')],savedCard=allCards.find(card=>card.querySelector('.pb-ds-card-head b')?.textContent.includes('LM74700QDBVTQ1'));
+   check(Boolean(savedCard),'saved LM74700 card present in all-saved view');
+   const savedHead=savedCard.querySelector('.pb-ds-card-head').textContent,expectedFile=dsSaved.find(meta=>meta.model==='LM74700QDBVTQ1'&&meta.supplierId==='C115962')?.title;
+   check(savedHead.includes('LM74700QDBVTQ1')&&savedHead.includes('C115962')&&savedHead.includes('Power-Budget-Management')&&!savedHead.includes(expectedFile)&&!savedHead.includes('5207232bdeba4f1bb6067a1dc25ccb95')&&savedCard.querySelector('.pb-ds-card-file')?.textContent===expectedFile,`all-saved card header shows device id and human project name; filename moves to the small file line: ${savedHead} / ${savedCard.querySelector('.pb-ds-card-file')?.textContent}`);
+   const savedButtons=[...savedCard.querySelectorAll('.pb-ds-card-actions button')].map(button=>button.textContent);
+   check(savedButtons.includes('查看')&&savedButtons.includes('删除'),'all-saved cards expose view and delete buttons');
+   const docsBeforeDelete=dsDocs.size;savedCard.querySelector('.danger-button').click();
+   await wait(()=>dsDocs.size===docsBeforeDelete-1&&!q('#pb-ds-docs').contains(savedCard),'delete saved manual from all-saved view');
+   check(q('#pb-ds-scope-note').textContent.includes(`${allCards.length-1} 本`)&&q('#pb-ds-docs').querySelectorAll('.pb-ds-card').length===allCards.length-1,'all-saved count and cards update after delete');
+   res.allSaved='all-saved cards show device · ID · human project name in the header, move the manual filename to the third small line, and support delete with exact-owner identity';}
+  q('#pb-ds-all').click();await wait(()=>q('#pb-ds-all').textContent.trim()==='查看全部手册','return to current device from all-saved view');
+  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog after all-saved view test');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}
  debug.apply({nodes:[{id:'bat2s',title:'电池正极',role:'positive',x:20,y:50},
