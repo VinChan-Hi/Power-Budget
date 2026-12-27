@@ -2168,7 +2168,7 @@ html[data-theme] .flow-node.convert-node .node-title.title-compact { font-size: 
 .load-mark { fill: #e5a93c; stroke: none; pointer-events: none; }
 .flow-node, .wire { transition: opacity .35s ease; }
 .diagram.is-linkage-active .flow-node:not(.placement-preview),
-.diagram.is-linkage-active .wire:not(.connection-preview) { opacity: .6; }
+.diagram.is-linkage-active .wire:not(.connection-preview) { opacity: .85; }
 .diagram.is-linkage-active .flow-node.is-linkage-path,
 .diagram.is-linkage-active .wire.is-linkage-path { opacity: 1; }
 html[data-theme="light"] .flow-node.is-linkage-path:not(.selected):not(.ground-node) .node-shape { fill: #fff7e3 !important; stroke: #d6a64f !important; stroke-width: 2px !important; }

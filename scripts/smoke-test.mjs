@@ -1082,8 +1082,8 @@ if (!iframeEditor.includes('function pbNodeIsLoad') || !iframeEditor.includes('f
 	|| !iframeEditor.includes('load-mark') || !iframeEditor.includes('is-linkage-path'))
 	failures.push('1.2.6 缺少负载节点标记或悬停联动路径/状态实现');
 if (!iframeCss.includes('.load-mark {') || !iframeCss.includes('.diagram.is-linkage-active')
-	|| !iframeCss.includes('opacity: .6') || !iframeCss.includes('pb-linkage-flow') || !iframeCss.includes('transition: opacity .35s ease'))
-	failures.push('1.2.6 缺少负载角标、60% 渐隐或导线流动样式');
+	|| !iframeCss.includes('opacity: .85') || !iframeCss.includes('pb-linkage-flow') || !iframeCss.includes('transition: opacity .35s ease'))
+	failures.push('1.2.6 缺少负载角标、85% 渐隐或导线流动样式');
 if (!iframeCss.includes('.load-mark { fill: #e5a93c;') || iframeCss.includes('fill: #493b28 !important') || iframeCss.includes('fill: #3e3322 !important')
 	|| !iframeEditor.includes('直接接在负载节点') || !iframeEditor.includes('有些连线直接从负载节点接到地网络或负极回流节点'))
 	failures.push('1.2.6 负载角标应为琥珀黄，深色高亮不得覆盖深色填充，并应识别负载直接接地线');
