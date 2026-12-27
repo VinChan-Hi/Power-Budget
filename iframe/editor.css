@@ -1109,6 +1109,8 @@ html[data-theme="dark"] .ai-mcp-command-label { color: #aebbc9; }
 .pb-ds-doc-page { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 360px; background: var(--soft-bg); }
 .pb-ds-doc-page img { display: block; width: calc(100% * var(--pb-doc-zoom)); max-width: none; height: auto; margin: 0 auto; }
 .pb-ds-doc-page-placeholder { display: grid; place-items: center; width: 100%; min-height: 360px; color: #8b96a6; font-size: 11px; }
+.pb-ds-doc-scroll.is-pan-ready, .pb-ds-reader-scroll.is-pan-ready { cursor: grab; }
+.pb-ds-doc-scroll.is-panning, .pb-ds-reader-scroll.is-panning { cursor: grabbing; user-select: none; }
 .pb-ds-figure { margin-top: 4px; padding: 8px 10px; border: 1px solid #bbd7de; border-radius: 7px; background: #f3fafc; }
 .pb-ds-figure b { display: block; margin-bottom: 4px; color: #27657d; }
 .pb-ds-figure-text { white-space: pre-wrap; line-height: 1.6; max-height: 220px; overflow-y: auto; overflow-wrap: anywhere; }

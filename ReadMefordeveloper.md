@@ -19,6 +19,8 @@
 
 **文档查看页连续滚动与缩放**：`#pb-ds-doc-view` 的旧单页 `#pb-ds-page-img`/`.pb-ds-page-canvas` 已替换为 `#pb-ds-doc-scroll > #pb-ds-doc-pages`：`renderDocPages(targetPage)` 为每页建立带占位符的 `.pb-ds-doc-page`；`syncDocScroll()` 根据滚动中线更新 `#pb-ds-page-input`、页码、上一页/下一页禁用状态并调用 `loadDocPage` 加载当前页±1（带 `state.doc.rendered` 缓存）。`goPage()` 改为滚动到目标页；Ctrl/Meta+滚轮在 `doc-scroll` 上阻止默认滚动，通过 `docAnchorAt()`/`keepDocAnchor()` 与 `setDocZoom()` 调整 `--pb-doc-zoom`（50%–300%）并保持鼠标锚点。打开文档时 dialog 加 `.is-doc-view`，CSS 让弹窗高度为 `calc(100vh - 24px)`、`.pb-ds-body`/`#pb-ds-doc-view`/`.pb-ds-viewer`/`.pb-ds-page` 逐层 flex，PDF 滚动区占满剩余高度；`showList()`/`reset()` 移除该状态并清空 doc pages。
 
+**放大后右键拖动平移**：`bindRightDragPan(scroll, enabled)` 同时绑定 `doc-scroll` 与 `reader-scroll`。`pointerdown` 只有鼠标右键且在缩放大于 1 时启用；记录 `pointerId/clientX/clientY/scrollLeft/scrollTop`，`setPointerCapture` 捕获指针并添加 `.is-panning`；`pointermove` 根据位移改写 `scrollLeft/scrollTop` 实现抓手拖动；`pointerup`/`pointercancel`/`lostpointercapture`/`blur` 结束平移。缩放>1 时滚动区加 `.is-pan-ready` 并显示 `grab` 光标，`contextmenu` 被阻止；缩放回到 ≤1 时移除类并恢复默认右键菜单。
+
 ## 1.2.3：立创预览页解析失败后的浏览器地址与本地导入回退
 
 **原因**：`downloadDatasheet()` 对 `item.szlcsc.com/datasheet/...html` 先获取预览页 HTML，再由 `lcscIframePdf()` 严格查找静态 `<iframe id="myPdfIframe" src="https://atta.szlcsc.com/upload/public/pdf/source/YYYYMMDD/<32位hex>.pdf">`。C115962 等页面的原始 HTML 已是动态/新版结构，找不到该 iframe 时抛出「未在立创预览页找到可验证的公开 PDF 地址」。请求已到达页面（非 CORS/无手册），只是解析规则不再匹配；1.2.2 又移除了本地导入，因此旧提示无法操作。

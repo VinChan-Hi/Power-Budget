@@ -12,6 +12,8 @@
 
 文档查看页：`#pb-ds-doc-scroll` 内连续渲染 `.pb-ds-doc-page`，滚轮直接滚动浏览；`syncDocScroll()` 更新页码并懒加载当前±1 页；Ctrl/Meta+滚轮经 `setDocZoom()`、`docAnchorAt()`、`keepDocAnchor()` 以鼠标为锚点缩放 50%–300%。旧 `#pb-ds-page-img` 单页查看区已移除，上一页/下一页/页码输入保留为快速跳转。`.pb-ds.is-doc-view` 让弹窗按 `100vh - 24px` 固定高度，PDF 滚动区占满剩余区域。
 
+放大后的 PDF 阅读小窗与文档查看页都绑定 `bindRightDragPan()`：缩放 >100% 时鼠标右键按住拖动会按位移平移滚动区（`scrollLeft/scrollTop`），显示抓手光标并阻止右键菜单；≤100% 不启用，保留浏览器默认右键菜单。
+
 ## 1.2.3 立创预览页解析失败后的浏览器地址与本地导入
 
 立创预览页若不再含静态 `iframe#myPdfIframe`，`downloadDatasheet` 会报「未在立创预览页找到可验证的公开 PDF 地址」。现在 `showLibraryFallback` 在列表 `#pb-ds-candidates` 与阅读小窗 `#pb-ds-reader-results` 显示候选的浏览器地址（原手册链接 + `https://www.lcsc.com/product-detail/<C号>.html`）、`打开浏览器页面`（`datasheet.openManual`）和 `本地导入 PDF`。点击本地导入会触发隐藏 `#pb-ds-local-file`，由 `importLocalDatasheet`/`importReaderLocalPdf` 用 `extractPdfIndex` 解析并按候选型号/C 编号保存（默认 Agent 可读），再打开或进入阅读小窗。

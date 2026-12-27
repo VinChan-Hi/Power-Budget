@@ -1490,8 +1490,11 @@ if (!datasheetPanelSource.includes('id="pb-ds-doc-scroll"') || !datasheetPanelSo
 	|| !datasheetPanelSource.includes('function docAnchorAt') || !datasheetPanelSource.includes('is-doc-view')
 	|| datasheetPanelSource.includes('id="pb-ds-page-img"')
 	|| !iframeCss.includes('.pb-ds.is-doc-view { height: calc(100vh - 24px); overflow: hidden; }')
-	|| !iframeCss.includes('--pb-doc-zoom'))
-	failures.push('1.2.4 PDF 文档查看页应使用连续滚动、相邻页加载和 Ctrl+滚轮鼠标锚点缩放，并增大查看面积');
+	|| !iframeCss.includes('--pb-doc-zoom')
+	|| !datasheetPanelSource.includes('function bindRightDragPan')
+	|| !datasheetPanelSource.includes(".classList.toggle('is-pan-ready'")
+	|| !iframeCss.includes('.pb-ds-reader-scroll.is-panning'))
+	failures.push('1.2.4 PDF 文档查看页应使用连续滚动、相邻页加载、Ctrl+滚轮鼠标锚点缩放与右键拖动平移，并增大查看面积');
 if (!datasheetPanelSource.includes('preferredLibraryDatasheetUrl')
 	|| !datasheetPanelSource.includes("action: 'deleteSaved'")
 	|| !datasheetPanelSource.includes('pb-ds-card-file')

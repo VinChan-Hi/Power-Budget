@@ -81,6 +81,45 @@
 		return [meta.model, meta.supplierId, projectName].filter(Boolean).join(' · ');
 	}
 
+	/** 放大后的 PDF 滚动区支持按住右键拖动平移；100% 及以下保留默认右键菜单。 */
+	function bindRightDragPan(scroll, enabled) {
+		let pan = null;
+		const stop = (event) => {
+			if (!pan || (event?.pointerId !== undefined && event.pointerId !== pan.pointerId))
+				return;
+			try { scroll.releasePointerCapture?.(pan.pointerId); } catch { /* 指针已释放 */ }
+			scroll.classList.remove('is-panning');
+			pan = null;
+		};
+		scroll.addEventListener('pointerdown', (event) => {
+			if (event.button !== 2 || (event.pointerType && event.pointerType !== 'mouse') || !enabled())
+				return;
+			event.preventDefault();
+			pan = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, left: scroll.scrollLeft, top: scroll.scrollTop };
+			try { scroll.setPointerCapture?.(event.pointerId); } catch { /* 不支持 capture 时仍可继续移动 */ }
+			scroll.classList.add('is-panning');
+		});
+		scroll.addEventListener('pointermove', (event) => {
+			if (!pan || event.pointerId !== pan.pointerId)
+				return;
+			if ((event.buttons & 2) === 0) {
+				stop(event);
+				return;
+			}
+			event.preventDefault();
+			scroll.scrollLeft = pan.left - (event.clientX - pan.startX);
+			scroll.scrollTop = pan.top - (event.clientY - pan.startY);
+		});
+		scroll.addEventListener('pointerup', (event) => {
+			if (event.button === 2 || event.pointerId === pan?.pointerId)
+				stop(event);
+		});
+		scroll.addEventListener('pointercancel', stop);
+		scroll.addEventListener('lostpointercapture', stop);
+		scroll.addEventListener('contextmenu', (event) => { if (enabled()) event.preventDefault(); });
+		window.addEventListener('blur', stop);
+	}
+
 	function confirmAction(text, confirmText) {
 		if (typeof state.env.confirm !== 'function')
 			throw new Error('宿主确认接口不可用，操作未执行。请从嘉立创 EDA 菜单重新打开编辑器。');
@@ -297,6 +336,8 @@
 		el('import-confirm').onclick = () => confirmImportChoice();
 		el('import-cancel').onclick = () => closeImportChoice();
 		el('allow-current').onclick = allowCurrentManual;
+		bindRightDragPan(el('doc-scroll'), () => Boolean(state.doc && (state.doc.zoom || 1) > 1.001));
+		bindRightDragPan(el('reader-scroll'), () => Boolean(state.reader && (state.reader.zoom || 1) > 1.001));
 		el('prev').onclick = () => goPage(state.doc.page - 1);
 		el('next').onclick = () => goPage(state.doc.page + 1);
 		el('page-input').onchange = () => goPage(el('page-input').value);
@@ -1022,6 +1063,7 @@
 		el('doc-pages').replaceChildren();
 		el('doc-scroll').scrollTop = 0;
 		el('doc-scroll').scrollLeft = 0;
+		el('doc-scroll').classList.remove('is-pan-ready', 'is-panning');
 		el('doc-zoom').textContent = '';
 		el('ai-ask').disabled = true;
 		for (const id of ['doc-title', 'doc-meta', 'version-warning'])
@@ -1191,6 +1233,7 @@
 		doc.zoom = zoom;
 		el('doc-pages').style.setProperty('--pb-doc-zoom', String(zoom));
 		el('doc-zoom').textContent = `缩放 ${Math.round(zoom * 100)}%`;
+		el('doc-scroll').classList.toggle('is-pan-ready', zoom > 1.001);
 	}
 
 	function docAnchorAt(clientX, clientY) {
@@ -1245,6 +1288,7 @@
 		const zoom = Math.max(0.5, Math.min(3, Math.round(value * 100) / 100));
 		readerState.zoom = zoom;
 		el('reader-pages').style.setProperty('--pb-reader-zoom', String(zoom));
+		el('reader-scroll').classList.toggle('is-pan-ready', zoom > 1.001);
 		setReaderStatus(`PDF 缩放：${Math.round(zoom * 100)}%`);
 	}
 
@@ -1338,6 +1382,7 @@
 			if (!resized)
 				throw new Error('无法切换到 PDF 阅读窗口');
 			state.reader = { docs: [], doc: null, page: previousPage, token: 0, busy: false, zoom: 1, closeOnExpand: options.closeOnExpand === true };
+			el('reader-scroll').classList.remove('is-pan-ready', 'is-panning');
 			state.dialog.classList.add('is-reading');
 			document.body.classList.add('pb-ds-reading');
 			el('reader').hidden = false;
