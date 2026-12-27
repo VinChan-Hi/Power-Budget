@@ -1070,7 +1070,8 @@ html[data-theme="dark"] .ai-mcp-command-label { color: #aebbc9; }
 #pb-ds-candidates:not(:empty) { margin-bottom: 10px; }
 .pb-ds-notice { margin: 8px 0; padding: 8px 10px; border: 1px solid #bbd7de; border-radius: 6px; background: #f3fafc; color: #27657d; line-height: 1.6; }
 .pb-ds-docs { display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; }
-.pb-ds-card { padding: 9px 11px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--card-bg); }
+.pb-ds-card { padding: 9px 11px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--card-bg); cursor: pointer; }
+.pb-ds-card:hover { border-color: var(--accent); }
 .pb-ds-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .pb-ds-card-head b { font-size: 13px; }
 .pb-ds-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
