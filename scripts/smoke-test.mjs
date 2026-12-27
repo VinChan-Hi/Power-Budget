@@ -1506,6 +1506,10 @@ if (!datasheetPanelSource.includes('id="pb-ds-import-pdf"') || !datasheetPanelSo
 	|| !iframeEditor.includes('datasheetDevices: pbStandaloneDatasheetDevices()')
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-agent.ts'), 'utf8').includes('raw?.datasheetDevices'))
 	failures.push('1.2.3 应支持导入PDF到当前器件或新建独立器件，并让独立器件进入 Agent 白名单');
+if (!datasheetPanelSource.includes('function bindManualCard') || !datasheetPanelSource.includes('dblclick')
+	|| !datasheetPanelSource.includes('单击查看数据手册；双击直接进入 PDF 阅读模式')
+	|| !datasheetPanelSource.includes('async function enterReaderMode(targetMeta = null)'))
+	failures.push('1.2.3 数据手册卡片应支持单击查看、双击直接进入 PDF 阅读模式');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))
