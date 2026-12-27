@@ -17,13 +17,16 @@
 		localImport: null,
 		importFile: null,
 		cardClickTimer: null,
-		cardClickMeta: null,
+		lastCardPress: null,
 		timer: null,
 		allSaved: false,
 		savedLoaded: false,
 	};
 	const el = id => document.getElementById(`pb-ds-${id}`);
 	const message = error => String(error?.message || error);
+	const MANUAL_CARD_CLICK_DELAY = 500;
+	const MANUAL_CARD_DOUBLE_CLICK_WINDOW = 900;
+	const MANUAL_CARD_SECOND_CLICK_DISTANCE = 24;
 
 	function make(tag, className, text) {
 		const node = document.createElement(tag);
@@ -235,6 +238,27 @@
 			}
 			event.stopPropagation();
 		};
+		// 第一次单击的 500ms 定时器若先打开了查看页，第二次点击会落在查看页而不是卡片上。
+		// 仍在 900ms 双击窗口内且没有点到控件时，把这次点击补判为双击并直接进入阅读模式。
+		dialog.addEventListener('click', (event) => {
+			if (!state.lastCardPress || state.reader)
+				return;
+			if (event.target?.closest?.('button, a, input, label, select, textarea')) {
+				clearManualCardClick();
+				return;
+			}
+			if (event.target?.closest?.('.pb-ds-card') || (!state.doc && !state.job))
+				return;
+			if (!isManualCardSecondPress(state.lastCardPress, event))
+				return;
+			const meta = state.lastCardPress.meta;
+			clearManualCardClick();
+			if (state.job)
+				finishJob();
+			event.preventDefault();
+			event.stopPropagation();
+			void enterReaderMode(meta);
+		});
 		el('close').onclick = () => dialog.close();
 		el('back').onclick = () => showList();
 		el('all').onclick = toggleSaved;
@@ -501,7 +525,16 @@
 			window.clearTimeout(state.cardClickTimer);
 			state.cardClickTimer = null;
 		}
-		state.cardClickMeta = null;
+		state.cardClickTimer = null;
+		state.lastCardPress = null;
+	}
+
+	function isManualCardSecondPress(press, event) {
+		if (!press || performance.now() - press.at > MANUAL_CARD_DOUBLE_CLICK_WINDOW)
+			return false;
+		const x = Number(event.clientX) || 0;
+		const y = Number(event.clientY) || 0;
+		return Math.hypot(x - press.x, y - press.y) <= MANUAL_CARD_SECOND_CLICK_DISTANCE;
 	}
 
 	function bindManualCard(card, meta) {
@@ -511,33 +544,43 @@
 				clearManualCardClick();
 				return;
 			}
-			// 第二次单击（无论浏览器是否派发 dblclick）直接进入阅读模式。
-			if (state.cardClickTimer && state.cardClickMeta === meta) {
+			// 第二次单击（无论浏览器是否派发 dblclick、是否已经打开查看页）都直接进入阅读模式。
+			if (state.lastCardPress?.meta === meta && isManualCardSecondPress(state.lastCardPress, event)) {
+				const targetMeta = state.lastCardPress.meta;
+				const hadPendingTimer = Boolean(state.cardClickTimer);
 				clearManualCardClick();
-				if (state.doc || state.job || state.reader || !state.dialog?.open)
+				if (state.reader || !state.dialog?.open)
 					return;
-				void enterReaderMode(meta);
+				if (hadPendingTimer) {
+					if (state.doc || state.job)
+						return;
+				}
+				else if (state.job) {
+					finishJob();
+				}
+				void enterReaderMode(targetMeta);
 				return;
 			}
 			clearManualCardClick();
-			state.cardClickMeta = meta;
+			state.lastCardPress = { meta, at: performance.now(), x: Number(event.clientX) || 0, y: Number(event.clientY) || 0 };
 			state.cardClickTimer = window.setTimeout(() => {
 				state.cardClickTimer = null;
-				state.cardClickMeta = null;
 				if (state.doc || state.job || state.reader || !state.dialog?.open)
 					return;
 				void run('正在打开 PDF…', job => openDoc(meta, job), true);
-			}, 500);
+			}, MANUAL_CARD_CLICK_DELAY);
 		});
 		card.addEventListener('dblclick', (event) => {
 			if (event.target?.closest?.('button, a, input, label, select, textarea'))
 				return;
 			event.preventDefault();
 			// 客户端未派发第二次 click 时的兜底；正常路径已由 click 中 pending 拦截。
-			if (!state.cardClickTimer || state.cardClickMeta !== meta)
+			if (!state.lastCardPress || state.lastCardPress.meta !== meta)
 				return;
 			clearManualCardClick();
-			if (state.doc || state.job || state.reader)
+			if (state.job)
+				finishJob();
+			if (state.reader || !state.dialog?.open)
 				return;
 			void enterReaderMode(meta);
 		});

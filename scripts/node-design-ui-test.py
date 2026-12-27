@@ -334,6 +334,14 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const dblRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
   await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920&&readerRestoreCount===dblRestoreBefore+1,'expand after double-click reader');
   check(!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'double-click reader returns to datasheet list');
+  {const slowCard=q('#pb-ds-docs .pb-ds-card'),slowTitle=slowCard.querySelector('b'),slowRect=slowTitle.getBoundingClientRect(),slowX=slowRect.left+Math.min(12,slowRect.width/2),slowY=slowRect.top+slowRect.height/2;
+   const slowClick=(target,detail)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail,clientX:slowX,clientY:slowY}));
+   slowClick(slowTitle,1);await wait(()=>!q('#pb-ds-doc-view').hidden,'slow double-click first click opens viewer');
+   slowClick(q('#pb-ds-doc-view'),2);await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'slow second click on viewer enters PDF reading mode');
+   await wait(()=>q('#pb-ds-reader-select').options.length===3&&q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'slow double-click reader opens the clicked manual');
+   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920&&(!q('#pb-ds-doc-view').hidden||!q('#pb-ds-list-view').hidden),'expand after slow double-click restores editor');
+   if(!q('#pb-ds-doc-view').hidden){q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'back to list after slow double-click reader');}
+   res.slowDoubleClick='second click landing on the opened viewer within the 900ms double-click window still enters PDF reading mode';}
   const readerCallsBefore=readerWindowCalls.length;
   q('#pb-ds-reader-mode').click();await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'reader window 600x425');
   check(readerWindowCalls.length===readerCallsBefore+1,'reader mode requests 600x425 window');
