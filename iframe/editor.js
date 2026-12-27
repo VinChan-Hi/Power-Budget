@@ -3309,7 +3309,7 @@
 		hideConnectionAnchor();
 		if (placementPreview)
 			placementPreview.style.visibility = 'hidden';
-		pbClearLinkageHover();
+		pbReleaseLinkageHover();
 	});
 	diagram.addEventListener('pointerup', (event) => {
 		if (marqueeOrigin) {
@@ -11735,40 +11735,53 @@
 	}
 
 	function pbApplyLinkageHover() {
-		if (!pbLinkageHoverId) {
+		// 选中的负载持续联动；悬停负载作为临时预览叠加（多选时取各负载路径的并集）。
+		const activeLoads = [];
+		if (pbLinkageHoverId && pbNodeIsLoad(pbNode(pbLinkageHoverId)) && !activeLoads.includes(pbLinkageHoverId))
+			activeLoads.push(pbLinkageHoverId);
+		for (const id of selectedNodeIds) {
+			const node = pbNode(id);
+			if (node && pbNodeIsLoad(node) && !activeLoads.includes(id))
+				activeLoads.push(id);
+		}
+		if (!activeLoads.length) {
 			diagram.classList.remove('is-linkage-active');
 			diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
 			delete diagram.dataset.linkageLoad;
 			return false;
 		}
-		const loadNode = pbNode(pbLinkageHoverId);
-		const path = loadNode && pbNodeIsLoad(loadNode) ? pbLinkagePathFor(pbLinkageHoverId) : null;
-		if (!path) {
-			diagram.classList.remove('is-linkage-active');
-			diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
-			delete diagram.dataset.linkageLoad;
-			return false;
+		const nodeIds = new Set();
+		const edgeIds = new Set();
+		for (const loadId of activeLoads) {
+			const path = pbLinkagePathFor(loadId);
+			if (!path)
+				continue;
+			for (const id of path.nodeIds)
+				nodeIds.add(id);
+			for (const id of path.edgeIds)
+				edgeIds.add(id);
 		}
 		diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
+		if (!nodeIds.size) {
+			diagram.classList.remove('is-linkage-active');
+			delete diagram.dataset.linkageLoad;
+			return false;
+		}
 		diagram.classList.add('is-linkage-active');
-		diagram.dataset.linkageLoad = pbLinkageHoverId;
-		for (const id of path.nodeIds) {
+		diagram.dataset.linkageLoad = activeLoads.join(',');
+		for (const id of nodeIds) {
 			const node = pbNode(id);
 			if (node)
 				node.classList.add('is-linkage-path');
 		}
 		for (const wire of diagram.querySelectorAll('.wire[data-connection-id]')) {
-			if (path.edgeIds.has(wire.dataset.connectionId))
+			if (edgeIds.has(wire.dataset.connectionId))
 				wire.classList.add('is-linkage-path');
 		}
 		return true;
 	}
 
 	function pbRefreshLinkageHover() {
-		if (!pbLinkageHoverId) {
-			pbClearLinkageHover();
-			return;
-		}
 		pbApplyLinkageHover();
 	}
 
@@ -11785,6 +11798,11 @@
 		diagram.classList.remove('is-linkage-active');
 		diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
 		delete diagram.dataset.linkageLoad;
+	}
+
+	function pbReleaseLinkageHover() {
+		pbLinkageHoverId = null;
+		pbApplyLinkageHover();
 	}
 
 	function pbUpdateLoadHoverFromPointer(event) {
