@@ -11,7 +11,7 @@
 
 PCB 信息 `FlowPcbInfo` 新增 `minTraceMil`（默认 `DEFAULT_MIN_TRACE_WIDTH_MIL = 6`），`normalizePcbInfo` 对缺失/非正值回退 6 并保留合法自定义值。`calculateTraceWidths` 仍先按 IPC-2221 / IPC-2152 计算原始宽度，再用 `Math.max(pcbInfo.minTraceMil, width)` 同时约束外层 `outerMil` 与内层 `innerMil`，因此低于最低线宽的结果直接抬高到下限；`calculateIpc*WidthMil` 的纯公式测试保持不变，`scripts/trace-width-selftest.ts` 增加 0.061A/10°C 默认 6mil、自定义 1mil/8.5mil 与回退 6mil 用例。
 
-前端 `pbNormalizePcbInfo` 同步增加 `minTraceMil`，默认 6；导出 `document.pcbInfo` / `graph.meta.pcbInfo` 和重新导入都保留该字段。右侧 PCB 信息新增 `#pcb-min-trace-width` 与 mil/mm 切换按钮 `#pcb-min-trace-mil`、`#pcb-min-trace-mm`（共用 `traceWidthUnit` 全局设置）；`pbRenderPcbInfo` 按当前单位显示（6mil ↔ 0.1524mm），`pbPcbInfoChange` 将输入按当前单位换算回 mil 并调用 `pbRenderPowerWirePanel` 重新计算，`pbPcbInfoClick` 通过 `pbSetTraceUnit` 切换单位并同步重绘线宽面板与 PCB 信息。`pbRefreshTraceWidths` 再以前端 `Math.max(minTraceMil, result.*Mil)` 兜底显示。
+前端 `pbNormalizePcbInfo` 同步增加 `minTraceMil`，默认 6；导出 `document.pcbInfo` / `graph.meta.pcbInfo` 和重新导入都保留该字段。右侧 PCB 信息新增 `#pcb-min-trace-width` 与 mil/mm 切换按钮 `#pcb-min-trace-mil`、`#pcb-min-trace-mm`（共用 `traceWidthUnit` 全局设置）；输入框固定 80px（`flex:0 0 80px`），`.pb-min-trace-row .pb-unit-toggle` 设为 `flex:0 0 auto` 防止单位按钮被 flex 压缩裁切；`pbRenderPcbInfo` 按当前单位显示（6mil ↔ 0.1524mm），`pbPcbInfoChange` 将输入按当前单位换算回 mil 并调用 `pbRenderPowerWirePanel` 重新计算，`pbPcbInfoClick` 通过 `pbSetTraceUnit` 切换单位并同步重绘线宽面板与 PCB 信息。`pbRefreshTraceWidths` 再以前端 `Math.max(minTraceMil, result.*Mil)` 兜底显示。
 
 线宽估算文案改为最低线宽口径：`外层最低线宽`、`内层最低线宽（参考）`、计算提示与页脚都使用“最低线宽”；`#pb-wire-meta` 显示当前最低线宽，提示明确写出“结果不低于最低线宽 X”。旧 `minTraceMil` 缺失的历史流程图加载时自动回退 6mil。
 
