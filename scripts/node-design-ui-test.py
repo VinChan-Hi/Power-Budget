@@ -1204,6 +1204,54 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const noInputRows=[...q('#pb-power-panel').querySelectorAll('.pb-power-auto-row')].map(row=>row.textContent.replace(/\s+/g,' ').trim());
   check(noInputRows.includes('输入总功率 --')&&!noInputRows.some(text=>text.startsWith('可用功率'))&&noInputRows.includes('旁路功率 12.00 W'),`empty battery hides available power but still shows bypass power: ${noInputRows.join(' | ')}`);
   res.powerAvailable='输入总功率更名；有输入功率时显示可用功率（输入总功率 − 同上游其他输出支路最大需求）；新增旁路功率；无电池参数（输入功率为 --/0）时隐藏可用功率但仍显示旁路功率';}
+ // 1.2.6：负载红色三角标记与悬停联动（供电路径 + 所属地回流路径、60% 渐隐、流动导线）
+ {
+  q('[data-tool="select"]').click();await sleep(60);
+  debug.apply({nodes:[
+   {id:'hl_src',role:'positive',title:'动力电池',x:80,y:70,width:105,height:30},
+   {id:'hl_protect',role:'convert',title:'防反接保护',x:250,y:70,width:135,height:45},
+   {id:'hl_filter',role:'process',title:'输入滤波',x:430,y:70,width:135,height:60,power:{processLoad:false}},
+   {id:'hl_buck',role:'convert',title:'降压至3.3V',x:620,y:70,width:135,height:45},
+   {id:'hl_load',role:'process',title:'主控单片机',x:640,y:220,width:135,height:60,power:{processLoad:true}},
+   {id:'hl_sibling',role:'process',title:'外设',x:470,y:220,width:135,height:60,power:{processLoad:true}},
+   {id:'hl_other',role:'process',title:'旁路负载',x:900,y:220,width:135,height:60,power:{processLoad:true}},
+   {id:'hl_ground',role:'ground',title:'GND · 3.3V 参考地',x:430,y:170,width:420,height:160},
+   {id:'hl_pgnd',role:'ground',title:'PGND · 功率地',x:880,y:170,width:190,height:160},
+   {id:'hl_neg',role:'negative',title:'负极回流',x:700,y:380,width:105,height:30},
+  ],edges:[
+   {from:'hl_src',to:'hl_protect'},{from:'hl_protect',to:'hl_filter'},{from:'hl_filter',to:'hl_buck'},{from:'hl_buck',to:'hl_load'},
+   {from:'hl_filter',to:'hl_sibling'},{from:'hl_filter',to:'hl_other'},{from:'hl_ground',to:'hl_neg'},
+  ]},null,'load hover linkage');
+  await sleep(220);debug.connection.select(null);await sleep(60);
+  const hnode=id=>q(`.flow-node[data-node-id="${id}"]`);
+  const hwire=(from,to)=>[...doc.querySelectorAll('.wire[data-connection-id]')].find(wire=>wire.dataset.from===from&&wire.dataset.to===to);
+  check(hnode('hl_load').querySelectorAll(':scope > .load-mark').length===1&&hnode('hl_sibling').querySelectorAll(':scope > .load-mark').length===1&&hnode('hl_other').querySelectorAll(':scope > .load-mark').length===1&&!hnode('hl_filter').querySelector('.load-mark')&&!hnode('hl_protect').querySelector('.load-mark'),'only load process nodes show the left-top red triangle');
+  const hoverPathNodes=['hl_src','hl_protect','hl_filter','hl_buck','hl_load','hl_ground','hl_neg'],hoverOffNodes=['hl_sibling','hl_other','hl_pgnd'];
+  const hoverPathWires=[['hl_src','hl_protect'],['hl_protect','hl_filter'],['hl_filter','hl_buck'],['hl_buck','hl_load'],['hl_ground','hl_neg']],hoverOffWires=[['hl_filter','hl_sibling'],['hl_filter','hl_other']];
+  hnode('hl_load').querySelector('.node-shape').dispatchEvent(new w.PointerEvent('pointermove',{bubbles:true}));
+  await wait(()=>q('#diagram').classList.contains('is-linkage-active')&&q('#diagram').dataset.linkageLoad==='hl_load','hovering a load activates linkage display');
+  check(hoverPathNodes.every(id=>hnode(id).classList.contains('is-linkage-path'))&&hoverOffNodes.every(id=>!hnode(id).classList.contains('is-linkage-path')),'load hover highlights the positive supply chain, its ground container and the negative return path only');
+  check(hoverPathWires.every(([a,b])=>hwire(a,b)?.classList.contains('is-linkage-path'))&&hoverOffWires.every(([a,b])=>!hwire(a,b)?.classList.contains('is-linkage-path')),'only wires on the highlighted path receive the flow class');
+  await sleep(500);
+  check(w.getComputedStyle(hnode('hl_src')).transitionDuration.split(',')[0].trim()!=='0s'&&w.getComputedStyle(hwire('hl_src','hl_protect')).transitionDuration.split(',')[0].trim()!=='0s','node and wire opacity changes are transitioned');
+  const linkageTransitionOff=doc.createElement('style');linkageTransitionOff.textContent='.flow-node,.wire{transition:none!important}';doc.head.append(linkageTransitionOff);await sleep(40);
+  const hoverOpacity=el=>Number(w.getComputedStyle(el).opacity);
+  check(hoverOpacity(hnode('hl_src'))>0.98&&hoverOpacity(hnode('hl_load'))>0.98&&hoverOpacity(hnode('hl_ground'))>0.98&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.6)<0.02&&Math.abs(hoverOpacity(hnode('hl_pgnd'))-0.6)<0.02,`path nodes stay full while other nodes fade to 60%: src=${hoverOpacity(hnode('hl_src'))} load=${hoverOpacity(hnode('hl_load'))} ground=${hoverOpacity(hnode('hl_ground'))} sibling=${hoverOpacity(hnode('hl_sibling'))} pgnd=${hoverOpacity(hnode('hl_pgnd'))}`);
+  check(Math.abs(hoverOpacity(hwire('hl_filter','hl_sibling'))-0.6)<0.02&&Math.abs(hoverOpacity(hwire('hl_src','hl_protect'))-1)<0.02,'non-path wires fade to 60% while path wires stay full');
+  check(w.getComputedStyle(hwire('hl_src','hl_protect')).animationName.includes('pb-linkage-flow')&&w.getComputedStyle(hwire('hl_src','hl_protect')).strokeDasharray!=='none'&&w.getComputedStyle(hwire('hl_filter','hl_sibling')).animationName==='none','highlighted wires use the animated flow dash effect');
+  hnode('hl_load').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(80);
+  check(hnode('hl_load').classList.contains('selected')&&hnode('hl_load').classList.contains('is-linkage-path')&&hnode('hl_buck').classList.contains('is-linkage-path'),'selecting the hovered load keeps its cyan selected state and path highlight');
+  const hoverSelectedFill=w.getComputedStyle(hnode('hl_load').querySelector('.node-shape')).fill,hoverOtherFill=w.getComputedStyle(hnode('hl_buck').querySelector('.node-shape')).fill;
+  check(hoverSelectedFill!==hoverOtherFill,'selected load keeps its distinct cyan selection fill instead of the light path fill');
+  hnode('hl_load').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));await sleep(80);
+  check(!hnode('hl_load').classList.contains('selected')&&q('#diagram').classList.contains('is-linkage-active')&&hnode('hl_src').classList.contains('is-linkage-path')&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.6)<0.02,'clearing selection without moving the mouse keeps the hover highlight and 60% dimming');
+  q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));
+  await wait(()=>!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path')&&!q('#diagram').dataset.linkageLoad,'mouse leaving the canvas restores normal display');
+  await sleep(500);
+  check(hoverOpacity(hnode('hl_sibling'))>0.98&&hoverOpacity(hwire('hl_filter','hl_sibling'))>0.98&&w.getComputedStyle(hwire('hl_src','hl_protect')).animationName==='none','after leaving, nodes/wires return to full opacity and path flow animation stops');
+  linkageTransitionOff.remove();
+  res.linkage='load nodes show red corner triangle; hover load highlights positive supply chain plus its ground and negative return, fades others to 60% with transitions, animates path wires, keeps selected cyan; deselect keeps hover; leave restores';
+ }
  {const persisted=JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}');check(persisted.designRangeMode==='tree','persisted tree range stored');
   frame.contentWindow.location.reload();await wait(()=>frame.contentWindow.powerBudgetDebug&&frame.contentWindow.document!==doc&&frame.contentWindow.document.querySelector('#ai-dashboard'),'reload app for settings');await sleep(800);
   const rw=frame.contentWindow,rq=selector=>rw.document.querySelector(selector);
