@@ -17,6 +17,7 @@
 		localImport: null,
 		importFile: null,
 		cardClickTimer: null,
+		cardClickMeta: null,
 		timer: null,
 		allSaved: false,
 		savedLoaded: false,
@@ -500,6 +501,7 @@
 			window.clearTimeout(state.cardClickTimer);
 			state.cardClickTimer = null;
 		}
+		state.cardClickMeta = null;
 	}
 
 	function bindManualCard(card, meta) {
@@ -509,22 +511,31 @@
 				clearManualCardClick();
 				return;
 			}
-			if (event.detail > 1) {
+			// 第二次单击（无论浏览器是否派发 dblclick）直接进入阅读模式。
+			if (state.cardClickTimer && state.cardClickMeta === meta) {
 				clearManualCardClick();
+				if (state.doc || state.job || state.reader || !state.dialog?.open)
+					return;
+				void enterReaderMode(meta);
 				return;
 			}
 			clearManualCardClick();
+			state.cardClickMeta = meta;
 			state.cardClickTimer = window.setTimeout(() => {
 				state.cardClickTimer = null;
+				state.cardClickMeta = null;
 				if (state.doc || state.job || state.reader || !state.dialog?.open)
 					return;
 				void run('正在打开 PDF…', job => openDoc(meta, job), true);
-			}, 280);
+			}, 500);
 		});
 		card.addEventListener('dblclick', (event) => {
 			if (event.target?.closest?.('button, a, input, label, select, textarea'))
 				return;
 			event.preventDefault();
+			// 客户端未派发第二次 click 时的兜底；正常路径已由 click 中 pending 拦截。
+			if (!state.cardClickTimer || state.cardClickMeta !== meta)
+				return;
 			clearManualCardClick();
 			if (state.doc || state.job || state.reader)
 				return;

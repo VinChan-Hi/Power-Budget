@@ -6,7 +6,7 @@
 
 导入PDF与独立器件：工具栏 `#pb-ds-import-pdf` 选本地 PDF 后显示 `#pb-ds-import-choice`，可导入当前器件或新建命名器件（`#pb-ds-import-target-new` + `#pb-ds-import-new-name`）；新器件持久化于 `powerBudget.standaloneDatasheetDevices`（按工程），不加入流程图，重开面板仍可选。编辑器在 AI 上下文加入 `datasheetDevices`（`pbAiContextBase` 与 `pbAiSchematicContextBundle`），`buildDatasheetDeviceWhitelist` 把它们加入白名单（上限12），默认 `allowAi=true` 的导入 PDF 因此可被当前 Agent 读取。
 
-卡片快捷手势：`.pb-ds-card` 单击（延迟 280ms）打开查看页；双击取消单击延迟并调用 `enterReaderMode(meta)` 直接进入 600×425 阅读模式并选中该手册。卡片内按钮/授权勾选不触发手势。
+卡片快捷手势：`.pb-ds-card` 单击后等待 500ms（`state.cardClickMeta` + `cardClickTimer`）打开查看页；窗口内第二次单击立即清除计时并调用 `enterReaderMode(meta)` 直接进入 600×425 阅读模式并选中该手册，`dblclick` 仅作兜底。卡片内按钮/授权勾选不触发手势。
 
 只读加密 PDF：`iframe/pdf-reader.js` 允许空用户密码、仅所有者密码/只读权限位（如 `/P -28` 的 RC4-40 只读 PDF）；只有真正需要密码的 `PasswordException` 才提示不支持。这类手册可正常导入、读图/提取正文、查看与阅读模式缩放。
 
