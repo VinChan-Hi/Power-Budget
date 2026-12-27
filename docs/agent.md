@@ -8,6 +8,8 @@
 
 卡片快捷手势：`.pb-ds-card` 单击后等待 500ms（`state.lastCardPress` + `cardClickTimer`）打开查看页；900ms 内、同位置（≤24px）的第二次单击立即清除计时并调用 `enterReaderMode(meta)` 直接进入 600×425 阅读模式并选中该手册，即使第一次的定时器已经先打开查看页、第二次点击落在查看页上，也由弹窗 `click` 监听补判；`dblclick` 仅作兜底。卡片内按钮/授权勾选不触发手势。
 
+顶部数据手册按钮快捷手势：`#ai-design-datasheets` 第一次单击记录位置并延迟 300ms 打开数据手册弹窗；第二次单击在 900ms 内且距首次不超过 24px 时直接进入 600×425 PDF 阅读模式（若第一次的定时器已先打开弹窗，则由文档级 `click` 监听补判）。`pbDatasheetPanel.open({ enterReader: true })` 会在文档列表载入后直接调用 `enterReaderMode()`。
+
 只读加密 PDF：`iframe/pdf-reader.js` 允许空用户密码、仅所有者密码/只读权限位（如 `/P -28` 的 RC4-40 只读 PDF）；只有真正需要密码的 `PasswordException` 才提示不支持。这类手册可正常导入、读图/提取正文、查看与阅读模式缩放。
 
 ## 1.2.2 数据手册面板单一立创库搜索与默认 Agent 读取

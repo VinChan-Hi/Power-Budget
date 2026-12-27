@@ -428,6 +428,8 @@
 		if (!state.dialog.open)
 			state.dialog.showModal();
 		await applyDevice(env.focus);
+		if (env.enterReader)
+			await enterReaderMode();
 	}
 
 	function applyDevice(focus) {
@@ -1511,5 +1513,6 @@
 		open,
 		openSource: focus => open({ ...state.env, focus }),
 		isOpen: () => Boolean(state.dialog?.open),
+		enterReader: () => enterReaderMode(),
 	};
 })();

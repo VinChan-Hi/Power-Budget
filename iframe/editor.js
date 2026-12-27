@@ -7273,13 +7273,14 @@
 	}
 
 	let pbDatasheetFocus = null;
-	function pbOpenDatasheetPanel(focus) {
+	function pbOpenDatasheetPanel(focus, options = {}) {
 		if (!window.pbDatasheetPanel?.open || !pbContext?.projectId)
 			return notify('请先打开 EDA 工程并重新打开编辑器。');
 		const projectId = pbContext.projectId;
 		void window.pbDatasheetPanel.open({
 			projectId,
 			focus,
+			enterReader: Boolean(options.enterReader),
 			devices: pbDatasheetPanelDevices(),
 			onStandaloneDevice: (device) => pbRegisterStandaloneDatasheetDevice(device),
 			request: (method, params, timeout) => pbRequest(method, params, timeout),
@@ -10834,9 +10835,49 @@
 		pbSetAiDesignRangeMode(button.dataset.aiDesignRange);
 		pbCloseAiDashboard();
 	}));
-	document.querySelector('#ai-design-datasheets')?.addEventListener('click', () => {
+	const DATASHEET_BUTTON_CLICK_DELAY = 300;
+	const DATASHEET_BUTTON_DOUBLE_CLICK_WINDOW = 900;
+	const DATASHEET_BUTTON_SECOND_CLICK_DISTANCE = 24;
+	let pbDatasheetButtonTimer = 0;
+	let pbDatasheetButtonPress = null;
+	const pbDatasheetButtonIsSecondPress = (event) => {
+		if (!pbDatasheetButtonPress || performance.now() - pbDatasheetButtonPress.at > DATASHEET_BUTTON_DOUBLE_CLICK_WINDOW)
+			return false;
+		return Math.hypot((Number(event.clientX) || 0) - pbDatasheetButtonPress.x, (Number(event.clientY) || 0) - pbDatasheetButtonPress.y) <= DATASHEET_BUTTON_SECOND_CLICK_DISTANCE;
+	};
+	document.querySelector('#ai-design-datasheets')?.addEventListener('click', (event) => {
 		pbCloseAiDashboard();
-		pbOpenDatasheetPanel();
+		if (pbDatasheetButtonIsSecondPress(event)) {
+			window.clearTimeout(pbDatasheetButtonTimer);
+			pbDatasheetButtonTimer = 0;
+			pbDatasheetButtonPress = null;
+			pbOpenDatasheetPanel(undefined, { enterReader: true });
+			return;
+		}
+		window.clearTimeout(pbDatasheetButtonTimer);
+		pbDatasheetButtonPress = { at: performance.now(), x: Number(event.clientX) || 0, y: Number(event.clientY) || 0 };
+		pbDatasheetButtonTimer = window.setTimeout(() => {
+			pbDatasheetButtonTimer = 0;
+			pbOpenDatasheetPanel();
+		}, DATASHEET_BUTTON_CLICK_DELAY);
+	});
+	// 首次点击的 300ms 延时若先打开数据手册弹窗，第二次点击会落在弹窗上；
+	// 在 900ms 窗口内、同位置且未点到控件时，同样补判为双击并直接进入 PDF 阅读模式。
+	document.addEventListener('click', (event) => {
+		if (!pbDatasheetButtonPress || !window.pbDatasheetPanel?.isOpen?.())
+			return;
+		if (event.target?.closest?.('#ai-design-datasheets'))
+			return;
+		if (event.target?.closest?.('button, a, input, label, select, textarea')) {
+			pbDatasheetButtonPress = null;
+			return;
+		}
+		if (!pbDatasheetButtonIsSecondPress(event))
+			return;
+		pbDatasheetButtonPress = null;
+		event.preventDefault();
+		event.stopPropagation();
+		void window.pbDatasheetPanel.enterReader?.();
 	});
 	document.querySelector('#ai-design-review').addEventListener('click', async () => {
 		pbCloseAiDashboard();

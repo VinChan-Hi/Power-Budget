@@ -19,6 +19,8 @@
 
 **卡片快捷手势**：`renderDocs()` 为每个 `.pb-ds-card` 调用 `bindManualCard(card, meta)`。单击记录 `state.lastCardPress = { meta, at, x, y }` 并延迟 `MANUAL_CARD_CLICK_DELAY = 500` ms 后执行 `run(..., openDoc(meta,...))`；第二次单击若与首次相差不超过 `MANUAL_CARD_DOUBLE_CLICK_WINDOW = 900` ms 且位置不超过 `24px`，直接清除计时并调用 `enterReaderMode(meta)`（`dblclick` 仅作兜底），以该手册为 `previousMeta` 直接进入 600×425 阅读模式。第一次单击的 500ms 定时器可能先打开查看页，此时第二次点击的 target 已是查看页而不是卡片；弹窗的 `click` 监听会在 `state.doc` 或 `state.job` 存在时补判这段窗口内的同位置点击，取消尚未完成的单次打开任务（`finishJob()`）后进入阅读模式。点击卡片内按钮/链接/输入/标签等控件不会触发手势；`clearManualCardClick()` 同时清除计时器与 `lastCardPress`。
 
+**顶部数据手册按钮快捷手势**：`#ai-design-datasheets` 的点击同样区分单击/双击：第一次单击记录位置并延迟 `DATASHEET_BUTTON_CLICK_DELAY = 300` ms 后调用 `pbOpenDatasheetPanel()`；300ms 内第二次单击会取消定时器并调用 `pbOpenDatasheetPanel(undefined, { enterReader: true })`。`pbDatasheetPanel.open(env)` 在 `await applyDevice(env.focus)` 后若 `env.enterReader` 为真，直接 `await enterReaderMode()`。若首次单击的定时器已先打开弹窗，第二次点击会落在弹窗上：文档级 `click` 监听在 `DATASHEET_BUTTON_DOUBLE_CLICK_WINDOW = 900` ms 内、距首次点击不超过 24px、目标不是按钮/链接/输入/标签/选择/文本域时调用 `pbDatasheetPanel.enterReader()`。导出 API 新增 `enterReader: () => enterReaderMode()`。
+
 ## 1.2.2：数据手册面板精简为立创器件库搜索
 
 - 移除 `#pb-ds-agent-enabled` 全局资料子智能体开关及 `onAgentChange`/`pbDatasheetAgentEnabled` 状态；`iframe/editor.js` 的 `aiChat` 固定传 `datasheetAgentEnabled: true`，Agent 默认读取已授权数据手册（单份手册的 `allowAi` 与卡片勾选仍保留）。

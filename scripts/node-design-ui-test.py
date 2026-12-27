@@ -282,7 +282,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
  // 1.2.2 数据手册面板：简化搜索、默认 Agent 可读、无原理图提示与 PDF 阅读模式
  const dsPageErrors=[];w.addEventListener('error',event=>dsPageErrors.push(String(event.message||event.error)));w.addEventListener('unhandledrejection',event=>dsPageErrors.push(String(event.reason)));
- q('#ai-design-datasheets').click();await sleep(250);
+ q('#ai-design-datasheets').click();await wait(()=>q('#pb-datasheet-dialog')?.open,'datasheet dialog opens from top toolbar');
  if(dsPageErrors.length)throw Error('datasheet page errors: '+JSON.stringify(dsPageErrors));
  const dsDlg=q('#pb-datasheet-dialog');if(!(dsDlg&&dsDlg.open))throw Error(`datasheet dialog not open; panel=${typeof w.pbDatasheetPanel} open=${typeof w.pbDatasheetPanel?.open} project=${w.pbContext?.projectId} dialog=${Boolean(dsDlg)} dialogOpen=${dsDlg?.open} toast=${q('#toast')?.textContent} status=${q('#pb-ds-status')?.textContent}`);check(Boolean(dsDlg)&&dsDlg.open,'datasheet dialog opens from top toolbar');
  check(dsDlg.getAttribute('aria-label')==='数据手册'&&dsDlg.querySelector('h2').textContent==='数据手册','datasheet title');
@@ -431,11 +431,23 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const storedStandalone=JSON.parse(w.localStorage.getItem('powerBudget.standaloneDatasheetDevices')||'{}');
   check(Object.values(storedStandalone).some(list=>Array.isArray(list)&&list.some(device=>device.model==='MY-INDEPENDENT')),'standalone device persisted for Agent context');
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet after standalone import');
-  q('#ai-design-datasheets').click();await sleep(250);
+  q('#ai-design-datasheets').click();await wait(()=>q('#pb-datasheet-dialog')?.open&&[...q('#pb-ds-device').options].some(o=>o.textContent.includes('独立器件')&&o.textContent.includes('MY-INDEPENDENT')),'standalone device is restored after reopening datasheet panel');
   check([...q('#pb-ds-device').options].some(o=>o.textContent.includes('独立器件')&&o.textContent.includes('MY-INDEPENDENT')),'standalone device is restored after reopening datasheet panel');
   res.datasheet='simplified LCSC search plus importPDF; import into current device or named standalone device; standalone persisted for Agent context; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode; download failure exposes browser URLs and local PDF import fallback';
   res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore, download-failure browser URL and local import, import PDF current vs new standalone device';
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog');
+  {const topButton=q('#ai-design-datasheets'),topRect=topButton.getBoundingClientRect(),topX=topRect.left+topRect.width/2,topY=topRect.top+topRect.height/2;
+   const topClick=(target,detail)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail,clientX:topX,clientY:topY}));
+   topClick(topButton,1);await sleep(80);check(!w.pbDatasheetPanel.isOpen(),'top datasheet first click waits inside the double-click window');
+   topClick(topButton,2);await wait(()=>w.pbDatasheetPanel.isOpen()&&dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'top datasheet double click opens PDF reading mode directly');await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'top datasheet double click loads a reader manual');
+   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand after top datasheet double click');
+   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close after top datasheet fast double click');
+   topClick(topButton,1);await wait(()=>w.pbDatasheetPanel.isOpen(),'top datasheet first click opens viewer');
+   topClick(dsDlg,2);await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'slow second click on opened datasheet view enters PDF reading mode');
+   await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'slow top datasheet double click loads a reader manual');
+   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow top datasheet double click');
+   res.topDatasheetDoubleClick='top toolbar datasheet button: first click opens list after delay; quick double click enters PDF reading mode directly; a second click landing on the opened viewer within 900ms also enters it';}
+  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog after top double click tests');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}
  debug.apply({nodes:[{id:'bat2s',title:'电池正极',role:'positive',x:20,y:50},

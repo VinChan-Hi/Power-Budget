@@ -691,6 +691,13 @@ if (!iframeHtml.includes('<button class="ai-button" id="ai-design-datasheets" ty
 	|| !dashboardHtml.includes('>设计审查</summary>') || dashboardHtml.includes('id="ai-design-brief"')
 	|| dashboardHtml.includes('任务书') || dashboardHtml.includes('id="ai-design-datasheets"'))
 	failures.push('数据手册应移到顶部 AI 按钮左侧，底部菜单改为设计审查并移除任务书/数据手册项');
+if (!iframeEditor.includes('DATASHEET_BUTTON_CLICK_DELAY = 300')
+	|| !iframeEditor.includes('DATASHEET_BUTTON_DOUBLE_CLICK_WINDOW = 900')
+	|| !iframeEditor.includes('pbDatasheetButtonIsSecondPress')
+	|| !iframeEditor.includes('enterReader: Boolean(options.enterReader)')
+	|| !datasheetPanelSource.includes('if (env.enterReader)')
+	|| !datasheetPanelSource.includes('enterReader: () => enterReaderMode()'))
+	failures.push('1.2.3 顶部数据手册按钮应支持下单击打开、双击直接进入 PDF 阅读模式');
 if (!iframeEditor.includes("pbPowerAutoRow('输入总功率'") || !iframeEditor.includes("pbPowerAutoRow('可用功率'")
 	|| !iframeEditor.includes("pbPowerAutoRow('旁路功率'") || !iframeEditor.includes('hasInputPower')
 	|| !iframeEditor.includes('function pbPowerAvailablePower') || !iframeEditor.includes('function pbPowerOtherBranchPower')
