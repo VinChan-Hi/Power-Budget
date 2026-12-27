@@ -1860,6 +1860,10 @@ html[data-theme="dark"] .pb-pick-hint, html[data-theme="dark"] .pb-collapsed-bar
 .pcb-info-fields .form-field { gap: 3px; margin-bottom: 2px; }
 .pcb-info-fields .form-field > span { font-size: 9px; }
 .pcb-info-fields .form-field select { width: 100%; min-height: 26px; padding: 3px 6px; font-size: 11px; }
+.pcb-info-fields .pcb-min-trace-row { display: flex; align-items: center; gap: 6px; }
+.pcb-min-trace-row input { flex: 1 1 auto; min-width: 0; width: 100%; min-height: 26px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--card-bg); color: var(--panel-text); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.pcb-min-trace-row input:focus { outline: none; border-color: #d6a64f; box-shadow: 0 0 0 2px #d6a64f2b; }
+.pcb-min-trace-row .pb-unit-toggle button { min-width: 34px; height: 26px; padding: 0 6px; font-size: 10px; }
 .pcb-info-fields .form-field[hidden] { display: none !important; }
 .pcb-info-hint { padding: 0 7px 4px; font-size: 9px; line-height: 1.45; }
 .pb-power-wire-panel { display: flex; flex-direction: column; gap: 4px; }

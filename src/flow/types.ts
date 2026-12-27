@@ -303,6 +303,8 @@ export interface FlowPcbInfo {
 	innerCopperOz: number;
 	/** 板材类别。 */
 	material: FlowPcbMaterial;
+	/** 最低线宽（mil）；默认 6，线宽估算结果不会低于该值。 */
+	minTraceMil: number;
 }
 
 export type FlowPcbMaterial = 'FPC软板' | 'FR-4' | '铝基板' | '铜基板';

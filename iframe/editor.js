@@ -63,6 +63,7 @@
 	const PB_PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
 	const PB_PCB_COPPER_OPTIONS = [0.5, 1, 2, 3];
 	const PB_PCB_MATERIALS = ['FR-4', 'FPC软板', '铝基板', '铜基板'];
+	const PB_PCB_DEFAULT_MIN_TRACE_MIL = 6;
 	const PB_TRACE_STANDARDS = ['ipc2221', 'ipc2152'];
 	const PB_TEMP_RISE_HINT = '≤5A→10°C · 5–30A→20°C · 30–40A→30°C · 40–50A→40°C · 50–100A→50°C · >100A→60°C';
 	let pbTraceCalcSeq = 0;
@@ -12965,11 +12966,13 @@
 		const layers = Number(source.layers);
 		const outer = Number(source.outerCopperOz);
 		const inner = Number(source.innerCopperOz);
+		const rawMin = Number(source.minTraceMil);
 		return {
 			layers: PB_PCB_LAYER_OPTIONS.includes(layers) ? layers : 2,
 			outerCopperOz: PB_PCB_COPPER_OPTIONS.includes(outer) ? outer : 1,
 			innerCopperOz: PB_PCB_COPPER_OPTIONS.includes(inner) ? inner : 0.5,
 			material: PB_PCB_MATERIALS.includes(source.material) ? source.material : 'FR-4',
+			minTraceMil: Number.isFinite(rawMin) && rawMin > 0 ? Math.round(rawMin * 10000) / 10000 : PB_PCB_DEFAULT_MIN_TRACE_MIL,
 		};
 	}
 
@@ -13061,8 +13064,20 @@
 		return pbTraceMilText(n);
 	}
 
+	function pbMinTraceInputText(minMil, unit = pbTraceWidthUnit()) {
+		const n = Number(minMil);
+		if (!Number.isFinite(n))
+			return '';
+		if (unit === 'mm')
+			return String(Math.round(n * PB_MM_PER_MIL * 10000) / 10000);
+		return String(Math.round(n * 1000) / 1000);
+	}
+
 	function pbSetTraceUnit(unit) {
-		pbSaveSettings({ traceWidthUnit: unit === 'mm' ? 'mm' : 'mil' });
+		const next = unit === 'mm' ? 'mm' : 'mil';
+		if (pbTraceWidthUnit() !== next)
+			pbSaveSettings({ traceWidthUnit: next });
+		pbRenderPcbInfo();
 		pbRenderPowerWirePanel();
 	}
 
@@ -13076,6 +13091,7 @@
 		const innerSelect = document.querySelector('#pcb-inner-copper');
 		const materialSelect = document.querySelector('#pcb-material');
 		const innerField = document.querySelector('#pcb-inner-copper-field');
+		const minInput = document.querySelector('#pcb-min-trace-width');
 		const summary = document.querySelector('#pcb-info-summary');
 		if (!layerSelect || !outerSelect || !innerSelect || !materialSelect)
 			return;
@@ -13085,6 +13101,17 @@
 		materialSelect.value = info.material;
 		if (innerField)
 			innerField.hidden = info.layers < 4;
+		const unit = pbTraceWidthUnit();
+		if (minInput) {
+			minInput.value = pbMinTraceInputText(info.minTraceMil, unit);
+			minInput.setAttribute('aria-label', `最低线宽（${unit}）`);
+		}
+		const unitMil = document.querySelector('#pcb-min-trace-mil');
+		const unitMm = document.querySelector('#pcb-min-trace-mm');
+		if (unitMil)
+			unitMil.setAttribute('aria-pressed', String(unit === 'mil'));
+		if (unitMm)
+			unitMm.setAttribute('aria-pressed', String(unit === 'mm'));
 		if (summary)
 			summary.textContent = `${info.layers} 层 · ${info.material}`;
 	}
@@ -13103,11 +13130,30 @@
 			next.innerCopperOz = Number(target.value);
 		else if (target.id === 'pcb-material')
 			next.material = target.value;
+		else if (target.id === 'pcb-min-trace-width') {
+			const raw = Number(target.value);
+			const mil = pbTraceWidthUnit() === 'mm' ? raw / PB_MM_PER_MIL : raw;
+			if (!Number.isFinite(raw) || !Number.isFinite(mil) || mil <= 0) {
+				notify('最低线宽需为大于 0 的数字');
+				pbRenderPcbInfo();
+				return;
+			}
+			next.minTraceMil = Math.round(mil * 10000) / 10000;
+		}
 		else
 			return;
 		activeDocument.pcbInfo = pbNormalizePcbInfo(next);
 		pbRenderPcbInfo();
+		pbRenderPowerWirePanel();
 		pbMarkDirty();
+	}
+
+	function pbPcbInfoClick(event) {
+		if (!(event.target instanceof Element))
+			return;
+		const button = event.target.closest('[data-pcb-trace-unit]');
+		if (button)
+			pbSetTraceUnit(button.dataset.pcbTraceUnit);
 	}
 
 	/** 按电源树最大需求估算流经当前电源线的电流（A）。 */
@@ -13178,13 +13224,13 @@
 			<div class="pb-power-row"><label>温升</label><div class="pb-power-inputs"><input id="pb-wire-temp" type="number" min="0.1" step="1" inputmode="decimal" value="${pbEscape(tempValue)}" placeholder="自动"><span class="pb-power-unit">°C</span></div></div>
 			${tempManual ? '<div class="pb-wire-actions"><button type="button" class="pb-wire-reset" id="pb-wire-temp-reset" title="按电流默认档重新填入温升">恢复默认温升</button></div>' : ''}
 			<div class="pb-power-row"><label>计算标准</label><div class="pb-power-inputs"><select id="pb-wire-standard">${standardOptions}</select></div></div>
-			<div class="pb-trace-unit-row" title="1 mil = 0.0254 mm"><span>线宽单位</span><div class="pb-unit-toggle" role="group" aria-label="建议线宽单位"><button type="button" id="pb-wire-unit-mil" data-trace-unit="mil" aria-pressed="${unit === 'mil'}">mil</button><button type="button" id="pb-wire-unit-mm" data-trace-unit="mm" aria-pressed="${unit === 'mm'}">mm</button></div></div>
+			<div class="pb-trace-unit-row" title="1 mil = 0.0254 mm"><span>线宽单位</span><div class="pb-unit-toggle" role="group" aria-label="线宽单位"><button type="button" id="pb-wire-unit-mil" data-trace-unit="mil" aria-pressed="${unit === 'mil'}">mil</button><button type="button" id="pb-wire-unit-mm" data-trace-unit="mm" aria-pressed="${unit === 'mm'}">mm</button></div></div>
 			<div class="pb-trace-widths" aria-live="polite">
-				<div class="pb-trace-width-card"><span>外层建议</span><strong id="pb-wire-outer-width">…</strong><em id="pb-wire-outer-unit">${unit}</em></div>
-				<div class="pb-trace-width-card${innerReference ? ' is-reference' : ''}"><span>内层建议${innerReference ? '（参考）' : ''}</span><strong id="pb-wire-inner-width">…</strong><em id="pb-wire-inner-unit">${unit}</em></div>
+				<div class="pb-trace-width-card"><span>外层最低线宽</span><strong id="pb-wire-outer-width">…</strong><em id="pb-wire-outer-unit">${unit}</em></div>
+				<div class="pb-trace-width-card${innerReference ? ' is-reference' : ''}"><span>内层最低线宽${innerReference ? '（参考）' : ''}</span><strong id="pb-wire-inner-width">…</strong><em id="pb-wire-inner-unit">${unit}</em></div>
 			</div>
-			<div class="pb-trace-meta" id="pb-wire-meta">${pbEscape(`PCB：${pcbInfo.layers} 层 · 外层 ${pcbInfo.outerCopperOz} oz${pcbInfo.layers >= 4 ? ` · 内层 ${pcbInfo.innerCopperOz} oz` : ''} · ${pcbInfo.material} · 电流：${currentNote}`)}</div>
-			<div class="pb-power-hint" id="pb-wire-hint">正在按所选标准计算建议线宽…</div>`;
+			<div class="pb-trace-meta" id="pb-wire-meta">${pbEscape(`PCB：${pcbInfo.layers} 层 · 外层 ${pcbInfo.outerCopperOz} oz${pcbInfo.layers >= 4 ? ` · 内层 ${pcbInfo.innerCopperOz} oz` : ''} · ${pcbInfo.material} · 最低线宽 ${pbTraceWidthText(pcbInfo.minTraceMil, unit)} ${unit} · 电流：${currentNote}`)}</div>
+			<div class="pb-power-hint" id="pb-wire-hint">正在按所选标准计算最低线宽…</div>`;
 		const seq = ++pbTraceCalcSeq;
 		pbRefreshTraceWidths(wire, seq, { currentA, tempRiseC: tempManual ? stored.tempRiseC : undefined, standard });
 	}
@@ -13218,8 +13264,9 @@
 				return;
 			}
 			const unit = pbTraceWidthUnit();
-			outer.textContent = pbTraceWidthText(result.outerMil, unit);
-			inner.textContent = pbTraceWidthText(result.innerMil, unit);
+			const minTraceMil = Number(pcbInfo.minTraceMil) > 0 ? Number(pcbInfo.minTraceMil) : PB_PCB_DEFAULT_MIN_TRACE_MIL;
+			outer.textContent = pbTraceWidthText(Math.max(minTraceMil, Number(result.outerMil)), unit);
+			inner.textContent = pbTraceWidthText(Math.max(minTraceMil, Number(result.innerMil)), unit);
 			const outerUnit = document.querySelector('#pb-wire-outer-unit');
 			const innerUnit = document.querySelector('#pb-wire-inner-unit');
 			if (outerUnit)
@@ -13234,11 +13281,12 @@
 				const standardLabel = result.standard === 'ipc2152' ? 'IPC-2152（Brooks & Adam 拟合）' : 'IPC-2221（外层 k=0.048 / 内层 k=0.024）';
 				const parts = [];
 				if (pcbInfo.layers < 4)
-					parts.push(`当前 ${pcbInfo.layers} 层板无内层，内层建议按 ${pcbInfo.innerCopperOz} oz 参考值展示`);
+					parts.push(`当前 ${pcbInfo.layers} 层板无内层，内层最低线宽按 ${pcbInfo.innerCopperOz} oz 参考值展示`);
 				parts.push(result.tempRiseAuto ? `温升按电流默认档自动取 ${pbTraceNumberText(result.tempRiseC)}°C` : `温升手动设为 ${pbTraceNumberText(result.tempRiseC)}°C`);
+				parts.push(`结果不低于最低线宽 ${pbTraceWidthText(minTraceMil, unit)} ${unit}`);
 				parts.push(`默认档：${PB_TEMP_RISE_HINT}`);
 				parts.push(`依据：${standardLabel}`);
-				hint.textContent = `${parts.join('；')}。*建议值仅作估算，实际走线请结合过孔、散热与工艺规则。`;
+				hint.textContent = `${parts.join('；')}。*最低线宽仅作估算，实际走线请结合过孔、散热与工艺规则。`;
 			}
 		}
 		catch (error) {
@@ -16388,6 +16436,7 @@
 	});
 
 	document.querySelector('#pcb-info')?.addEventListener('change', pbPcbInfoChange);
+	document.querySelector('#pcb-info')?.addEventListener('click', pbPcbInfoClick);
 	const powerWirePanel = document.querySelector('#pb-power-wire-panel');
 	powerWirePanel?.addEventListener('change', pbWirePanelChange);
 	powerWirePanel?.addEventListener('keydown', pbWirePanelKeydown);

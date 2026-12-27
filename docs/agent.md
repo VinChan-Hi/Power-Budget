@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.5 最低线宽与 PCB 信息
+
+`FlowPcbInfo.minTraceMil` 默认 6（`DEFAULT_MIN_TRACE_WIDTH_MIL`）；右侧 PCB 信息新增 `#pcb-min-trace-width` 输入与 `#pcb-min-trace-mil` / `#pcb-min-trace-mm` 单位切换（同步全局 `traceWidthUnit`，6mil=0.1524mm）。`calculateTraceWidths` 在公式结果后以 `Math.max(pcbInfo.minTraceMil, width)` 约束 `outerMil`/`innerMil`，前端 `pbRefreshTraceWidths` 再加同口径兜底；故 0.061A/10°C 算出的约 0.25mil 外层与 1.30mil 内层均显示 6.00mil，自定义最低线宽/毫米单位同步生效。线宽卡片文案改为「外层最低线宽 / 内层最低线宽（参考）」。
+
 ## 1.2.4 立创规格书页面解析与规格书优先下载
 
 `item.szlcsc.com/datasheet/...` 新页面改为 Next.js。`downloadDatasheet()` 现在从 `__NEXT_DATA__.props.pageProps.webData.datasheetData.fileTypeVOList`（兼容 `webData.fileTypeVOList` / `productRecord.fileTypeVOList`）中选择 `fileType === 'pdf_property'` 的规格书组并取 `detailVOList` 第一份有效 PDF；`certification_data_property`、`industry_information` 等其他 PDF 不自动下载。规格书多份时取第一份；无 `pdf_property` 时依次回退 `pdfFileDetailVO.fileUrl`、`fileList` 中 `annexType === 'productpdf'`、静态 `atta.szlcsc.com/upload/public/pdf/source/...pdf` iframe（不再要求 `id=myPdfIframe`，文件名也不再限定 32 位 hex）。认证资料不会被当作规格书下载。

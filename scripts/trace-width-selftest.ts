@@ -24,6 +24,9 @@ function close(actual: number | undefined, expected: number, message: string, to
 // PCB 信息：默认值、允许层数、非法层数回退与铜重/板材校验。
 assert(JSON.stringify(normalizePcbInfo(undefined)) === JSON.stringify(defaultPcbInfo()), 'PCB 默认值应为 2 层 / 外层 1oz / 内层 0.5oz / FR-4');
 assert(defaultPcbInfo().layers === 2 && defaultPcbInfo().outerCopperOz === 1 && defaultPcbInfo().innerCopperOz === 0.5 && defaultPcbInfo().material === 'FR-4', '默认 PCB 信息错误');
+assert(defaultPcbInfo().minTraceMil === 6, 'PCB 默认最低线宽应为 6 mil');
+assert(normalizePcbInfo({ minTraceMil: 0 }).minTraceMil === 6 && normalizePcbInfo({ minTraceMil: -2 }).minTraceMil === 6 && normalizePcbInfo({ minTraceMil: 'x' }).minTraceMil === 6, '非法最低线宽应回退 6 mil');
+assert(normalizePcbInfo({ minTraceMil: 8.5 }).minTraceMil === 8.5, '合法最低线宽应保留');
 assert(PCB_LAYER_OPTIONS.includes(1) && !PCB_LAYER_OPTIONS.includes(3) && !PCB_LAYER_OPTIONS.includes(5), '层数只允许 1、2 或偶数层');
 assert(normalizePcbInfo({ layers: 1 }).layers === 1, '1 层板应允许');
 assert(normalizePcbInfo({ layers: 6 }).layers === 6, '6 层板应允许');
@@ -75,6 +78,17 @@ close(manual.outerMil, 8.9911, '统一入口 IPC-2152 2oz/2A/25°C 外层');
 assert(manual.innerMil !== undefined && manual.innerMil > 0, '4 层板内层建议应有值');
 const autoAfterCurrent = calculateTraceWidths({ currentA: 31, pcbInfo: defaultPcbInfo() });
 assert(autoAfterCurrent.tempRiseC === 30 && autoAfterCurrent.tempRiseAuto, '默认温升应随电流分档');
+
+// 最低线宽下限：小于 PCB 最低线宽的计算结果直接抬到最低线宽（默认 6 mil）。
+const lowDefault = calculateTraceWidths({ currentA: 0.061, tempRiseC: 10, pcbInfo: defaultPcbInfo() });
+close(lowDefault.outerMil, 6, '默认最低线宽应把外层 0.25mil 抬到 6mil');
+close(lowDefault.innerMil, 6, '默认最低线宽应把内层 1.3mil 抬到 6mil');
+const lowOneMil = calculateTraceWidths({ currentA: 0.061, tempRiseC: 10, pcbInfo: { ...defaultPcbInfo(), minTraceMil: 1 } });
+close(lowOneMil.outerMil, 1, '最低线宽设为 1mil 时外层应显示 1mil');
+assert(lowOneMil.innerMil !== undefined && lowOneMil.innerMil > 1, '高于最低线宽的内层结果不应被压低');
+const lowCustom = calculateTraceWidths({ currentA: 0.061, tempRiseC: 10, pcbInfo: { ...defaultPcbInfo(), minTraceMil: 8.5 } });
+close(lowCustom.outerMil, 8.5, '自定义最低线宽应覆盖默认值');
+close(lowCustom.innerMil, 8.5, '自定义最低线宽应同样作用于内层');
 
 // 连线 power 字段规范化。
 const edgePower = normalizeEdgePower({ currentA: 2.5, tempRiseC: 15, standard: 'ipc2152', junk: 1 });

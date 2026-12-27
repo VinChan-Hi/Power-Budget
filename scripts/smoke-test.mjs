@@ -1062,7 +1062,8 @@ if (!iframeHtml.includes('id="pb-signal-section"') || !iframeHtml.includes('id="
 	failures.push('连线属性缺少信号属性或方向字段');
 if (iframeHtml.includes('id="connection-direction-hint"'))
 	failures.push('电源层方向提示应移除');
-if (!iframeHtml.includes('id="pcb-info"') || !iframeHtml.includes('id="pcb-layer-count"') || !iframeHtml.includes('id="pcb-inner-copper-field"') || !iframeHtml.includes('id="pcb-outer-copper"') || !iframeHtml.includes('id="pcb-material"'))
+if (!iframeHtml.includes('id="pcb-info"') || !iframeHtml.includes('id="pcb-layer-count"') || !iframeHtml.includes('id="pcb-inner-copper-field"') || !iframeHtml.includes('id="pcb-outer-copper"') || !iframeHtml.includes('id="pcb-material"')
+	|| !iframeHtml.includes('id="pcb-min-trace-width"') || !iframeHtml.includes('id="pcb-min-trace-mil"') || !iframeHtml.includes('id="pcb-min-trace-mm"'))
 	failures.push('缺少未选中时的 PCB 信息字段');
 if (!iframeHtml.includes('id="pb-power-wire-section"') || !iframeHtml.includes('id="pb-power-wire-panel"'))
 	failures.push('缺少电源层连线载流估算区域');
@@ -1070,6 +1071,14 @@ if (iframeHtml.includes('data-eda-view="agent"') || iframeHtml.includes('data-ed
 	failures.push('EDA 编辑器菜单仍包含已移除入口');
 if (!iframeEditor.includes('pbRenderPcbInfo') || !iframeEditor.includes('pbWireAutoCurrent') || !iframeEditor.includes('traceWidth') || !iframeEditor.includes('pbNormalizePcbInfo'))
 	failures.push('缺少 PCB 信息或电源线估算前端实现');
+if (!iframeEditor.includes('PB_PCB_DEFAULT_MIN_TRACE_MIL = 6') || !iframeEditor.includes('pbMinTraceInputText')
+	|| !iframeEditor.includes('pbPcbInfoClick') || !iframeEditor.includes('外层最低线宽') || !iframeEditor.includes('内层最低线宽')
+	|| !iframeEditor.includes('minTraceMil') || iframeEditor.includes('外层建议'))
+	failures.push('1.2.5 缺少最低线宽设置、单位切换或最低线宽文案');
+const traceWidthSource = fs.readFileSync(path.join(root, 'src/flow/trace-width.ts'), 'utf8');
+if (!traceWidthSource.includes('DEFAULT_MIN_TRACE_WIDTH_MIL = 6') || !traceWidthSource.includes('minTraceMil')
+	|| !traceWidthSource.includes('Math.max(pcbInfo.minTraceMil, width)'))
+	failures.push('1.2.5 线宽计算未应用默认 6mil 最低线宽下限');
 if (!iframeEditor.includes('connection-direction-field') || !iframeEditor.includes('wireLayer === \'power\''))
 	failures.push('缺少电源层方向字段隐藏逻辑');
 if (!iframeEditor.includes('function pbRenderSignalPanel') || !iframeEditor.includes('function pbSignalAutoInfo')

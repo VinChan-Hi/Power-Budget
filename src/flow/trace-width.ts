@@ -19,6 +19,8 @@ import type {
 
 export const COPPER_MIL_PER_OZ = 1.378;
 export const MIN_TRACE_WIDTH_MIL = 0;
+/** PCB 信息中的默认最低线宽（mil）；计算出的线宽低于此值时按此值显示。 */
+export const DEFAULT_MIN_TRACE_WIDTH_MIL = 6;
 
 export const PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20] as const;
 export const PCB_COPPER_OPTIONS = [0.5, 1, 2, 3] as const;
@@ -56,7 +58,7 @@ export function isAllowedLayerCount(value: number): boolean {
 }
 
 export function defaultPcbInfo(): FlowPcbInfo {
-	return { layers: 2, outerCopperOz: 1, innerCopperOz: 0.5, material: 'FR-4' };
+	return { layers: 2, outerCopperOz: 1, innerCopperOz: 0.5, material: 'FR-4', minTraceMil: DEFAULT_MIN_TRACE_WIDTH_MIL };
 }
 
 /** 规范化 PCB 信息；非法层数（例如 3、5 这类大于 1 的奇数）会回退到默认 2 层。 */
@@ -69,7 +71,9 @@ export function normalizePcbInfo(raw: unknown): FlowPcbInfo {
 	const outerCopperOz = isCopperWeight(rawOuter) ? rawOuter : 1;
 	const innerCopperOz = isCopperWeight(rawInner) ? rawInner : 0.5;
 	const material = PCB_MATERIALS.includes(source.material) ? source.material as FlowPcbMaterial : 'FR-4';
-	return { layers, outerCopperOz, innerCopperOz, material };
+	const rawMin = Number(source.minTraceMil);
+	const minTraceMil = Number.isFinite(rawMin) && rawMin > 0 ? Math.round(rawMin * 10000) / 10000 : DEFAULT_MIN_TRACE_WIDTH_MIL;
+	return { layers, outerCopperOz, innerCopperOz, material, minTraceMil };
 }
 
 /** 规范化电源线参数；只保留合法有限值，空对象视为未设置。 */
@@ -210,7 +214,9 @@ export interface TraceWidthResult {
 	tempRiseC: number;
 	tempRiseAuto: boolean;
 	defaultTempRiseC: number;
+	/** 外层最低线宽（已应用 PCB 最低线宽下限） */
 	outerMil?: number;
+	/** 内层最低线宽（已应用 PCB 最低线宽下限） */
 	innerMil?: number;
 	/** 当前层数是否有内层（≥4 层） */
 	innerApplicable: boolean;
@@ -227,26 +233,27 @@ export function calculateTraceWidths(raw: TraceWidthParams = {}): TraceWidthResu
 	const requestedRise = Number(raw.tempRiseC);
 	const hasManualRise = Number.isFinite(requestedRise) && requestedRise > 0;
 	const tempRiseC = hasManualRise ? requestedRise : defaultTempRiseC;
-	const outerMil = calculateTraceWidthMil({
+	const rawOuterMil = calculateTraceWidthMil({
 		currentA,
 		tempRiseC,
 		copperOz: pcbInfo.outerCopperOz,
 		layer: 'outer',
 	}, standard);
-	const innerMil = calculateTraceWidthMil({
+	const rawInnerMil = calculateTraceWidthMil({
 		currentA,
 		tempRiseC,
 		copperOz: pcbInfo.innerCopperOz,
 		layer: 'inner',
 	}, standard);
+	const withMinimum = (width: number | undefined) => width === undefined ? undefined : Math.max(pcbInfo.minTraceMil, width);
 	return {
 		standard,
 		currentA,
 		tempRiseC,
 		tempRiseAuto: !hasManualRise,
 		defaultTempRiseC,
-		outerMil,
-		innerMil,
+		outerMil: withMinimum(rawOuterMil),
+		innerMil: withMinimum(rawInnerMil),
 		innerApplicable: pcbInfo.layers >= 4,
 		pcbInfo,
 	};
