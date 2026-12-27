@@ -11,7 +11,7 @@
 
 **负载判定与角标**：`pbNodeIsLoad(node)` 仅对 `role === 'process'` 且 `pbPowerOf(node).processLoad === true` 的节点返回 true（`processLoad` 默认 true）。`pbSyncLoadMarker(node)` 在负载节点内追加 `path.load-mark`（`M 0 0 H 14 L 0 14 Z`，琥珀黄 `#e5a93c`，`pointer-events:none`），非负载时移除；在 `pbApplyNodeTitle()` 末尾统一调用，覆盖新建、导入、撤销/重做与场景恢复；`pbSetPower()` 修改 `processLoad` 后同步更新。
 
-**悬停联动与选中持续联动**：`pbLinkageHoverId` 记录当前悬停负载，`selectedNodeIds` 中的负载节点持续参与联动。`diagram` 上的 `pointermove` 调用 `pbUpdateLoadHoverFromPointer()`：仅 `select` 工具、非拖拽/连线/放置时，命中负载则 `pbSetLinkageHover(id)`，否则清除悬停；`pointerleave` 调用 `pbReleaseLinkageHover()`（只清悬停，不清选中负载）。`pbApplyLinkageHover()` 的 active 集合 = 悬停负载（若有）+ 所有选中的负载节点；对每个 active 负载分别运行 `pbLinkagePathFor(loadId)`，把 `nodeIds`/`edgeIds` 取**并集**后统一加 `is-linkage-path`，`data-linkage-load` 记录 active ids（逗号分隔）。因此点击负载后鼠标移开仍保持动画；Shift 多选多个负载时多路支路和共享回流线同时流动；`renderInspector()` 在每次选择变化后调用 `pbRefreshLinkageHover()` 重算并集。`pbLinkagePathFor(loadId)` 用 `pbBuildPowerModel()`：
+**悬停联动**：`pbLinkageHoverId` 记录当前悬停负载。`diagram` 上的 `pointermove` 调用 `pbUpdateLoadHoverFromPointer()`：仅 `select` 工具、非拖拽/连线/放置时，命中负载则 `pbSetLinkageHover(id)`，否则清除；`pointerleave` 调用 `pbClearLinkageHover()`。`pbLinkagePathFor(loadId)` 用 `pbBuildPowerModel()`：
 - 供电路径：从负载沿 `model.inputs` 一直向上回溯 `positive/convert/process`，收集所有祖先；
 - 回流路径：用 `pbNodeRect`/`pbRectsOverlap` 找出包含负载的地网络容器（即“所属地”），同时检查**直接接在负载节点上的电源线**是否通向 ground/negative；从这些地网络/负极种子出发沿负极链继续（不进入其他 ground 容器）；
 - 对应导线按连接对收集；`pbApplyLinkageHover()` 给路径节点与导线加 `is-linkage-path`，在 `#diagram` 加 `is-linkage-active` 并写 `data-linkage-load`。

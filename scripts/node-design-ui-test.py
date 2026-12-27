@@ -552,7 +552,6 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  const descInput=q('#node-description-input');descInput.value=fullDesc;descInput.dispatchEvent(new w.Event('input',{bubbles:true}));await sleep(100);
  check(q('[data-node-id="infilt"]').dataset.description===fullDesc&&descInput.value===fullDesc,'full description stored');
  check(q('[data-node-id="infilt"] .node-meta').textContent==='第一行题目'&&q('#node-description').textContent==='第一行题目','node and panel summary show only first line');
- debug.power.select(null);await sleep(80);
  // 画布主题：首次进入默认浅色；切到暗色后写入本地设置并保持，已有暗色偏好不被默认值覆盖。
  check(doc.documentElement.dataset.theme==='light','first-run default light theme');
  const lightWire=q('.wire:not(.connection-preview)');
@@ -1258,27 +1257,22 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path')&&!q('#diagram').dataset.linkageLoad,'mouse leaving the canvas restores normal display');
   await sleep(500);
   check(hoverOpacity(hnode('hl_sibling'))>0.98&&hoverOpacity(hwire('hl_filter','hl_sibling'))>0.98&&w.getComputedStyle(hwire('hl_src','hl_protect')).animationName==='none','after leaving, nodes/wires return to full opacity and path flow animation stops');
+  linkageTransitionOff.remove();
   hnode('hl_direct').querySelector('.node-shape').dispatchEvent(new w.PointerEvent('pointermove',{bubbles:true}));
   await wait(()=>q('#diagram').dataset.linkageLoad==='hl_direct','hovering a directly grounded load activates linkage');
   check(['hl_src','hl_protect','hl_filter','hl_buck','hl_direct','hl_neg'].every(id=>hnode(id).classList.contains('is-linkage-path'))&&!hnode('hl_ground').classList.contains('is-linkage-path')&&hwire('hl_direct','hl_neg')?.classList.contains('is-linkage-path'),'direct wire from a load node to negative is recognized as return path and animates');
   q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));
   await wait(()=>!q('#diagram').classList.contains('is-linkage-active'),'direct-load hover clears on leave');
-  // 已选负载持续联动；Shift 多选多个负载时多路路径同时流动
+  // 点击选中后鼠标移开：节点仍保持选中，但联动与流动动画必须停止（仅悬停触发）
+  hnode('hl_load').querySelector('.node-shape').dispatchEvent(new w.PointerEvent('pointermove',{bubbles:true}));
+  await wait(()=>q('#diagram').dataset.linkageLoad==='hl_load','hover selected load preview');
   hnode('hl_load').querySelector('.node-shape').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(80);
-  check(hnode('hl_load').classList.contains('selected')&&q('#diagram').dataset.linkageLoad==='hl_load','clicking a load selects it and starts persistent linkage');
-  q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));await sleep(450);
-  check(q('#diagram').classList.contains('is-linkage-active')&&q('#diagram').dataset.linkageLoad==='hl_load'&&hnode('hl_src').classList.contains('is-linkage-path')&&hwire('hl_ground','hl_neg')?.classList.contains('is-linkage-path')&&w.getComputedStyle(hwire('hl_ground','hl_neg')).animationName.includes('pb-linkage-flow')&&Math.abs(hoverOpacity(hnode('hl_other'))-0.6)<0.02,'selected load keeps linkage and return-wire flow animation after the mouse leaves');
-  hnode('hl_sibling').querySelector('.node-shape').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));await sleep(500);
-  check(hnode('hl_load').classList.contains('selected')&&hnode('hl_sibling').classList.contains('selected'),'Shift click selects a second load node');
-  const multiLoads=q('#diagram').dataset.linkageLoad.split(',');check(q('#diagram').classList.contains('is-linkage-active')&&multiLoads.includes('hl_load')&&multiLoads.includes('hl_sibling'),'all selected loads participate in linkage');
-  check(hnode('hl_sibling').classList.contains('is-linkage-path')&&hwire('hl_filter','hl_sibling')?.classList.contains('is-linkage-path')&&hwire('hl_buck','hl_load')?.classList.contains('is-linkage-path')&&hwire('hl_ground','hl_neg')?.classList.contains('is-linkage-path'),'multi-load union highlights both supply branches and the shared ground return');
-  check(w.getComputedStyle(hwire('hl_filter','hl_sibling')).animationName.includes('pb-linkage-flow')&&w.getComputedStyle(hwire('hl_buck','hl_load')).animationName.includes('pb-linkage-flow')&&w.getComputedStyle(hwire('hl_ground','hl_neg')).animationName.includes('pb-linkage-flow'),'multiple selected loads show simultaneous flowing wires');
-  check(Math.abs(hoverOpacity(hnode('hl_other'))-0.6)<0.02&&hoverOpacity(hnode('hl_src'))>0.98,'multi-select keeps unrelated nodes dimmed and path nodes highlighted');
-  hnode('hl_buck').querySelector('.node-shape').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(120);
-  check(!hnode('hl_load').classList.contains('selected')&&!hnode('hl_sibling').classList.contains('selected')&&hnode('hl_buck').classList.contains('selected')&&!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path'),'selecting a non-load replaces load selection and clears linkage');
+  check(hnode('hl_load').classList.contains('selected')&&q('#diagram').classList.contains('is-linkage-active'),'clicking a load keeps hover preview while the pointer stays');
+  q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));
+  await wait(()=>!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path')&&!q('#diagram').dataset.linkageLoad,'mouse leave clears linkage even when the load remains selected');
+  check(hnode('hl_load').classList.contains('selected')&&w.getComputedStyle(hwire('hl_ground','hl_neg')).animationName==='none','selected load stays selected but its return flow stops after pointer leave');
   debug.power.select(null);await sleep(60);
-  linkageTransitionOff.remove();
-  res.linkage='load nodes show amber corner triangle; hover load highlights positive supply chain plus its ground/direct ground wire and negative return, fades others to 60% with transitions, animates path wires, keeps selected cyan; selected load persists after mouse leave; Shift-selected multiple loads show union of paths with simultaneous wire flows; deselect without moving keeps hover; leave restores; dark mode preserves dark fills';
+  res.linkage='load nodes show amber corner triangle; hover load highlights positive supply chain plus its ground/direct return wire, fades others to 60% with transitions, animates path wires, keeps selected cyan; selected load does not keep flowing after pointer leave; deselect keeps hover; dark mode preserves dark fills';
  }
  {const persisted=JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}');check(persisted.designRangeMode==='tree','persisted tree range stored');
   frame.contentWindow.location.reload();await wait(()=>frame.contentWindow.powerBudgetDebug&&frame.contentWindow.document!==doc&&frame.contentWindow.document.querySelector('#ai-dashboard'),'reload app for settings');await sleep(800);
