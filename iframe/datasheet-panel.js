@@ -257,7 +257,7 @@
 				finishJob();
 			event.preventDefault();
 			event.stopPropagation();
-			void enterReaderMode(meta);
+			void enterReaderMode(meta, { closeOnExpand: true });
 		});
 		el('close').onclick = () => dialog.close();
 		el('back').onclick = () => showList();
@@ -429,7 +429,7 @@
 			state.dialog.showModal();
 		await applyDevice(env.focus);
 		if (env.enterReader)
-			await enterReaderMode();
+			await enterReaderMode(null, { closeOnExpand: true });
 	}
 
 	function applyDevice(focus) {
@@ -560,7 +560,7 @@
 				else if (state.job) {
 					finishJob();
 				}
-				void enterReaderMode(targetMeta);
+				void enterReaderMode(targetMeta, { closeOnExpand: true });
 				return;
 			}
 			clearManualCardClick();
@@ -584,7 +584,7 @@
 				finishJob();
 			if (state.reader || !state.dialog?.open)
 				return;
-			void enterReaderMode(meta);
+			void enterReaderMode(meta, { closeOnExpand: true });
 		});
 	}
 
@@ -1171,7 +1171,7 @@
 		await renderReaderSelect();
 	}
 
-	async function enterReaderMode(targetMeta = null) {
+	async function enterReaderMode(targetMeta = null, options = {}) {
 		if (state.reader)
 			return;
 		const previousMeta = targetMeta || state.doc?.meta || state.docs.find(meta => !meta.temporary) || null;
@@ -1181,7 +1181,7 @@
 			resized = await state.env.request('enterReaderWindow', {}, 15000);
 			if (!resized)
 				throw new Error('无法切换到 PDF 阅读窗口');
-			state.reader = { docs: [], doc: null, page: previousPage, token: 0, busy: false, zoom: 1 };
+			state.reader = { docs: [], doc: null, page: previousPage, token: 0, busy: false, zoom: 1, closeOnExpand: options.closeOnExpand === true };
 			state.dialog.classList.add('is-reading');
 			document.body.classList.add('pb-ds-reading');
 			el('reader').hidden = false;
@@ -1368,6 +1368,8 @@
 		el('reader-pages').replaceChildren();
 		closeReaderSearch();
 		setReaderStatus('');
+		if (readerState.closeOnExpand && state.dialog?.open)
+			state.dialog.close();
 	}
 
 	async function importReaderCandidate(candidate) {
@@ -1513,6 +1515,6 @@
 		open,
 		openSource: focus => open({ ...state.env, focus }),
 		isOpen: () => Boolean(state.dialog?.open),
-		enterReader: () => enterReaderMode(),
+		enterReader: () => enterReaderMode(null, { closeOnExpand: true }),
 	};
 })();

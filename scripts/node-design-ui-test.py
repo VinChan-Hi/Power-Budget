@@ -332,16 +332,17 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'double click on manual card enters PDF reading mode');
   await wait(()=>q('#pb-ds-reader-select').options.length===3&&q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'double click reader opens the clicked manual');
   const dblRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
-  await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920&&readerRestoreCount===dblRestoreBefore+1,'expand after double-click reader');
-  check(!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'double-click reader returns to datasheet list');
+  await wait(()=>!dsDlg.open&&w.innerWidth===1420&&w.innerHeight===920&&readerRestoreCount===dblRestoreBefore+1,'expand after double-click reader closes datasheet and restores editor');
+  check(!dsDlg.open,'double-click reader expand returns directly to flowchart editor');
+  w.pbDatasheetPanel.openSource({model:'LM74700QDBVTQ1',supplierId:'C115962'});await wait(()=>w.pbDatasheetPanel.isOpen()&&q('#pb-ds-docs .pb-ds-card'),'reopen datasheet for slow double click');
   {const slowCard=q('#pb-ds-docs .pb-ds-card'),slowTitle=slowCard.querySelector('b'),slowRect=slowTitle.getBoundingClientRect(),slowX=slowRect.left+Math.min(12,slowRect.width/2),slowY=slowRect.top+slowRect.height/2;
    const slowClick=(target,detail)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail,clientX:slowX,clientY:slowY}));
    slowClick(slowTitle,1);await wait(()=>!q('#pb-ds-doc-view').hidden,'slow double-click first click opens viewer');
    slowClick(q('#pb-ds-doc-view'),2);await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'slow second click on viewer enters PDF reading mode');
    await wait(()=>q('#pb-ds-reader-select').options.length===3&&q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'slow double-click reader opens the clicked manual');
-   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920&&(!q('#pb-ds-doc-view').hidden||!q('#pb-ds-list-view').hidden),'expand after slow double-click restores editor');
-   if(!q('#pb-ds-doc-view').hidden){q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'back to list after slow double-click reader');}
-   res.slowDoubleClick='second click landing on the opened viewer within the 900ms double-click window still enters PDF reading mode';}
+   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.open&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow double-click closes datasheet and restores editor');
+   res.slowDoubleClick='second click landing on the opened viewer within the 900ms double-click window still enters PDF reading mode; expand returns directly to flowchart editor';}
+  w.pbDatasheetPanel.openSource({model:'LM74700QDBVTQ1',supplierId:'C115962'});await wait(()=>w.pbDatasheetPanel.isOpen()&&!q('#pb-ds-list-view').hidden&&q('#pb-ds-docs .pb-ds-card'),'reopen datasheet list after slow double-click reader');
   const readerCallsBefore=readerWindowCalls.length;
   q('#pb-ds-reader-mode').click();await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'reader window 600x425');
   check(readerWindowCalls.length===readerCallsBefore+1,'reader mode requests 600x425 window');
@@ -440,14 +441,12 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
    const topClick=(target,detail)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail,clientX:topX,clientY:topY}));
    topClick(topButton,1);await sleep(80);check(!w.pbDatasheetPanel.isOpen(),'top datasheet first click waits inside the double-click window');
    topClick(topButton,2);await wait(()=>w.pbDatasheetPanel.isOpen()&&dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'top datasheet double click opens PDF reading mode directly');await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'top datasheet double click loads a reader manual');
-   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand after top datasheet double click');
-   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close after top datasheet fast double click');
+   q('#pb-ds-reader-expand').click();await wait(()=>!w.pbDatasheetPanel.isOpen()&&w.innerWidth===1420&&w.innerHeight===920,'expand after top datasheet double click closes datasheet');
    topClick(topButton,1);await wait(()=>w.pbDatasheetPanel.isOpen(),'top datasheet first click opens viewer');
    topClick(dsDlg,2);await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'slow second click on opened datasheet view enters PDF reading mode');
    await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'slow top datasheet double click loads a reader manual');
-   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow top datasheet double click');
+   q('#pb-ds-reader-expand').click();await wait(()=>!w.pbDatasheetPanel.isOpen()&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow top datasheet double click closes datasheet');
    res.topDatasheetDoubleClick='top toolbar datasheet button: first click opens list after delay; quick double click enters PDF reading mode directly; a second click landing on the opened viewer within 900ms also enters it';}
-  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog after top double click tests');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}
  debug.apply({nodes:[{id:'bat2s',title:'电池正极',role:'positive',x:20,y:50},

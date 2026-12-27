@@ -696,7 +696,7 @@ if (!iframeEditor.includes('DATASHEET_BUTTON_CLICK_DELAY = 300')
 	|| !iframeEditor.includes('pbDatasheetButtonIsSecondPress')
 	|| !iframeEditor.includes('enterReader: Boolean(options.enterReader)')
 	|| !datasheetPanelSource.includes('if (env.enterReader)')
-	|| !datasheetPanelSource.includes('enterReader: () => enterReaderMode()'))
+	|| !datasheetPanelSource.includes('enterReader: () => enterReaderMode(null, { closeOnExpand: true })'))
 	failures.push('1.2.3 顶部数据手册按钮应支持下单击打开、双击直接进入 PDF 阅读模式');
 if (!iframeEditor.includes("pbPowerAutoRow('输入总功率'") || !iframeEditor.includes("pbPowerAutoRow('可用功率'")
 	|| !iframeEditor.includes("pbPowerAutoRow('旁路功率'") || !iframeEditor.includes('hasInputPower')
@@ -1515,12 +1515,16 @@ if (!datasheetPanelSource.includes('id="pb-ds-import-pdf"') || !datasheetPanelSo
 	failures.push('1.2.3 应支持导入PDF到当前器件或新建独立器件，并让独立器件进入 Agent 白名单');
 if (!datasheetPanelSource.includes('function bindManualCard') || !datasheetPanelSource.includes('dblclick')
 	|| !datasheetPanelSource.includes('单击查看数据手册；双击直接进入 PDF 阅读模式')
-	|| !datasheetPanelSource.includes('async function enterReaderMode(targetMeta = null)')
+	|| !datasheetPanelSource.includes('async function enterReaderMode(targetMeta = null, options = {})')
 	|| !datasheetPanelSource.includes('MANUAL_CARD_CLICK_DELAY = 500')
 	|| !datasheetPanelSource.includes('MANUAL_CARD_DOUBLE_CLICK_WINDOW = 900')
 	|| !datasheetPanelSource.includes('isManualCardSecondPress')
 	|| !datasheetPanelSource.includes("dialog.addEventListener('click'"))
 	failures.push('1.2.3 数据手册卡片应支持单击查看、双击直接进入 PDF 阅读模式');
+if (!datasheetPanelSource.includes('closeOnExpand: options.closeOnExpand === true')
+	|| !datasheetPanelSource.includes('readerState.closeOnExpand && state.dialog?.open')
+	|| !datasheetPanelSource.includes('state.dialog.close();'))
+	failures.push('1.2.3 双击手势进入的 PDF 阅读模式点击展开后应关闭数据手册并直接返回流程图主窗口');
 if (!hostSource.includes("case 'enterReaderWindow'") || !hostSource.includes("width: 600, height: 425")
 	|| !fs.readFileSync(path.join(root, 'src/flow/datasheet-host.ts'), 'utf8').includes("case 'librarySearch'")
 	|| !hostSource.includes("'reader'"))
