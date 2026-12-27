@@ -2,7 +2,7 @@
 
 ## 1.2.6 负载节点标记与悬停联动高亮
 
-`pbNodeIsLoad(node)` 判定 process 且 `processLoad` 为 true 的负载；`pbSyncLoadMarker` 给负载节点加左上角琥珀黄 `.load-mark` 三角（其他节点无）。悬停负载（`#diagram` `pointermove` + 仅 select 工具）时 `pbLinkageHoverId` 生效：`pbLinkagePathFor` 沿输入边向上回溯正极得到供电路径，用几何包含定位负载所属 ground 容器，并识别直接接在负载节点上通往 ground/negative 的连线，沿电源边找到 negative 回流路径；给路径节点/导线加 `is-linkage-path`、给 diagram 加 `is-linkage-active`。非路径节点/导线过渡到 `opacity:.6`，路径保持高亮，路径导线使用 `pb-linkage-flow` 流动虚线动画；深色主题仅加琥珀描边、不覆盖深色填充，浅色主题使用浅色填充高亮；选中的负载保留既有选中样式；Shift 取消选择但鼠标不移开时悬停高亮仍在；`pointerleave` 清除并恢复。`renderInspector` 会刷新联动，`replaceScene`/`pbApplyGraph` 清理临时联动类。
+`pbNodeIsLoad(node)` 判定 process 且 `processLoad` 为 true 的负载；`pbSyncLoadMarker` 给负载节点加左上角琥珀黄 `.load-mark` 三角（其他节点无）。悬停负载（`#diagram` `pointermove` + 仅 select 工具）时 `pbLinkageHoverId` 生效：`pbLinkagePathFor` 沿输入边向上回溯正极得到供电路径，用几何包含定位负载所属 ground 容器，并识别直接接在负载节点上通往 ground/negative 的连线，沿电源边找到 negative 回流路径；给路径节点/导线加 `is-linkage-path`、给 diagram 加 `is-linkage-active`。非路径节点/导线过渡到 `opacity:.85`，路径保持高亮，路径导线使用 `pb-linkage-flow` 流动虚线动画；深色主题仅加琥珀描边、不覆盖深色填充，浅色主题使用浅色填充高亮；选中的负载保留既有选中样式；Shift 取消选择但鼠标不移开时悬停高亮仍在；`pointerleave` 清除并恢复。`renderInspector` 会刷新联动，`replaceScene`/`pbApplyGraph` 清理临时联动类。
 
 ## 1.2.5 最低线宽与 PCB 信息
 

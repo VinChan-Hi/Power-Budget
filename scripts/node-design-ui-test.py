@@ -1204,7 +1204,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const noInputRows=[...q('#pb-power-panel').querySelectorAll('.pb-power-auto-row')].map(row=>row.textContent.replace(/\s+/g,' ').trim());
   check(noInputRows.includes('输入总功率 --')&&!noInputRows.some(text=>text.startsWith('可用功率'))&&noInputRows.includes('旁路功率 12.00 W'),`empty battery hides available power but still shows bypass power: ${noInputRows.join(' | ')}`);
   res.powerAvailable='输入总功率更名；有输入功率时显示可用功率（输入总功率 − 同上游其他输出支路最大需求）；新增旁路功率；无电池参数（输入功率为 --/0）时隐藏可用功率但仍显示旁路功率';}
- // 1.2.6：负载红色三角标记与悬停联动（供电路径 + 所属地回流路径、60% 渐隐、流动导线）
+ // 1.2.6：负载红色三角标记与悬停联动（供电路径 + 所属地回流路径、85% 渐隐、流动导线）
  {
   q('[data-tool="select"]').click();await sleep(60);
   debug.apply({nodes:[
@@ -1242,8 +1242,8 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   check(w.getComputedStyle(hnode('hl_src')).transitionDuration.split(',')[0].trim()!=='0s'&&w.getComputedStyle(hwire('hl_src','hl_protect')).transitionDuration.split(',')[0].trim()!=='0s','node and wire opacity changes are transitioned');
   const linkageTransitionOff=doc.createElement('style');linkageTransitionOff.textContent='.flow-node,.wire{transition:none!important}';doc.head.append(linkageTransitionOff);await sleep(40);
   const hoverOpacity=el=>Number(w.getComputedStyle(el).opacity);
-  check(hoverOpacity(hnode('hl_src'))>0.98&&hoverOpacity(hnode('hl_load'))>0.98&&hoverOpacity(hnode('hl_ground'))>0.98&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.6)<0.02&&Math.abs(hoverOpacity(hnode('hl_pgnd'))-0.6)<0.02,`path nodes stay full while other nodes fade to 60%: src=${hoverOpacity(hnode('hl_src'))} load=${hoverOpacity(hnode('hl_load'))} ground=${hoverOpacity(hnode('hl_ground'))} sibling=${hoverOpacity(hnode('hl_sibling'))} pgnd=${hoverOpacity(hnode('hl_pgnd'))}`);
-  check(Math.abs(hoverOpacity(hwire('hl_filter','hl_sibling'))-0.6)<0.02&&Math.abs(hoverOpacity(hwire('hl_src','hl_protect'))-1)<0.02,'non-path wires fade to 60% while path wires stay full');
+  check(hoverOpacity(hnode('hl_src'))>0.98&&hoverOpacity(hnode('hl_load'))>0.98&&hoverOpacity(hnode('hl_ground'))>0.98&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.85)<0.02&&Math.abs(hoverOpacity(hnode('hl_pgnd'))-0.85)<0.02,`path nodes stay full while other nodes fade to 85%: src=${hoverOpacity(hnode('hl_src'))} load=${hoverOpacity(hnode('hl_load'))} ground=${hoverOpacity(hnode('hl_ground'))} sibling=${hoverOpacity(hnode('hl_sibling'))} pgnd=${hoverOpacity(hnode('hl_pgnd'))}`);
+  check(Math.abs(hoverOpacity(hwire('hl_filter','hl_sibling'))-0.85)<0.02&&Math.abs(hoverOpacity(hwire('hl_src','hl_protect'))-1)<0.02,'non-path wires fade to 85% while path wires stay full');
   check(w.getComputedStyle(hwire('hl_src','hl_protect')).animationName.includes('pb-linkage-flow')&&w.getComputedStyle(hwire('hl_src','hl_protect')).strokeDasharray!=='none'&&w.getComputedStyle(hwire('hl_filter','hl_sibling')).animationName==='none','highlighted wires use the animated flow dash effect');
   doc.documentElement.dataset.theme='light';await sleep(80);
   hnode('hl_load').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(80);
@@ -1251,7 +1251,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const hoverSelectedFill=w.getComputedStyle(hnode('hl_load').querySelector('.node-shape')).fill,hoverOtherFill=w.getComputedStyle(hnode('hl_buck').querySelector('.node-shape')).fill;
   check(hoverSelectedFill==='rgb(230, 249, 250)'&&hoverSelectedFill!==hoverOtherFill,'selected load keeps its cyan selection fill instead of the light path fill');
   hnode('hl_load').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));await sleep(80);
-  check(!hnode('hl_load').classList.contains('selected')&&q('#diagram').classList.contains('is-linkage-active')&&hnode('hl_src').classList.contains('is-linkage-path')&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.6)<0.02,'clearing selection without moving the mouse keeps the hover highlight and 60% dimming');
+  check(!hnode('hl_load').classList.contains('selected')&&q('#diagram').classList.contains('is-linkage-active')&&hnode('hl_src').classList.contains('is-linkage-path')&&Math.abs(hoverOpacity(hnode('hl_sibling'))-0.85)<0.02,'clearing selection without moving the mouse keeps the hover highlight and 85% dimming');
   doc.documentElement.dataset.theme=priorTheme;await sleep(80);
   q('#diagram').dispatchEvent(new w.PointerEvent('pointerleave',{bubbles:false}));
   await wait(()=>!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path')&&!q('#diagram').dataset.linkageLoad,'mouse leaving the canvas restores normal display');
@@ -1272,7 +1272,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>!q('#diagram').classList.contains('is-linkage-active')&&!q('#diagram .is-linkage-path')&&!q('#diagram').dataset.linkageLoad,'mouse leave clears linkage even when the load remains selected');
   check(hnode('hl_load').classList.contains('selected')&&w.getComputedStyle(hwire('hl_ground','hl_neg')).animationName==='none','selected load stays selected but its return flow stops after pointer leave');
   debug.power.select(null);await sleep(60);
-  res.linkage='load nodes show amber corner triangle; hover load highlights positive supply chain plus its ground/direct return wire, fades others to 60% with transitions, animates path wires, keeps selected cyan; selected load does not keep flowing after pointer leave; deselect keeps hover; dark mode preserves dark fills';
+  res.linkage='load nodes show amber corner triangle; hover load highlights positive supply chain plus its ground/direct return wire, fades others to 85% with transitions, animates path wires, keeps selected cyan; selected load does not keep flowing after pointer leave; deselect keeps hover; dark mode preserves dark fills';
  }
  {const persisted=JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}');check(persisted.designRangeMode==='tree','persisted tree range stored');
   frame.contentWindow.location.reload();await wait(()=>frame.contentWindow.powerBudgetDebug&&frame.contentWindow.document!==doc&&frame.contentWindow.document.querySelector('#ai-dashboard'),'reload app for settings');await sleep(800);
