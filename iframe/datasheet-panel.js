@@ -16,6 +16,7 @@
 		reader: null,
 		localImport: null,
 		importFile: null,
+		cardClickTimer: null,
 		timer: null,
 		allSaved: false,
 		savedLoaded: false,
@@ -317,6 +318,7 @@
 	}
 
 	function reset() {
+		clearManualCardClick();
 		state.reader = null;
 		state.dialog.classList.remove('is-reading');
 		document.body.classList.remove('pb-ds-reading');
@@ -442,6 +444,7 @@
 				: '请选择器件，或在上方搜索嘉立创器件库；也可点击「查看全部手册」浏览已保存的资料。';
 		for (const meta of state.docs) {
 			const card = make('div', 'pb-ds-card', '');
+			bindManualCard(card, meta);
 			const head = make('div', 'pb-ds-card-head', '');
 			head.append(make('b', '', meta.title), make('span', 'pb-ds-badge', meta.source === 'url' ? '链接' : '本地'));
 			if (meta.revision)
@@ -490,6 +493,43 @@
 			card.append(allow, actions);
 			box.append(card);
 		}
+	}
+
+	function clearManualCardClick() {
+		if (state.cardClickTimer) {
+			window.clearTimeout(state.cardClickTimer);
+			state.cardClickTimer = null;
+		}
+	}
+
+	function bindManualCard(card, meta) {
+		card.title = '单击查看数据手册；双击直接进入 PDF 阅读模式';
+		card.addEventListener('click', (event) => {
+			if (event.target?.closest?.('button, a, input, label, select, textarea')) {
+				clearManualCardClick();
+				return;
+			}
+			if (event.detail > 1) {
+				clearManualCardClick();
+				return;
+			}
+			clearManualCardClick();
+			state.cardClickTimer = window.setTimeout(() => {
+				state.cardClickTimer = null;
+				if (state.doc || state.job || state.reader || !state.dialog?.open)
+					return;
+				void run('正在打开 PDF…', job => openDoc(meta, job), true);
+			}, 280);
+		});
+		card.addEventListener('dblclick', (event) => {
+			if (event.target?.closest?.('button, a, input, label, select, textarea'))
+				return;
+			event.preventDefault();
+			clearManualCardClick();
+			if (state.doc || state.job || state.reader)
+				return;
+			void enterReaderMode(meta);
+		});
 	}
 
 	function removeDoc(meta) {
@@ -884,6 +924,7 @@
 
 	function showList() {
 		finishJob();
+		clearManualCardClick();
 		const old = state.doc;
 		state.doc = null;
 		if (old)
@@ -1074,11 +1115,11 @@
 		await renderReaderSelect();
 	}
 
-	async function enterReaderMode() {
+	async function enterReaderMode(targetMeta = null) {
 		if (state.reader)
 			return;
-		const previousMeta = state.doc?.meta || state.docs.find(meta => !meta.temporary) || null;
-		const previousPage = state.doc?.page || 1;
+		const previousMeta = targetMeta || state.doc?.meta || state.docs.find(meta => !meta.temporary) || null;
+		const previousPage = targetMeta ? 1 : state.doc?.page || 1;
 		let resized = false;
 		try {
 			resized = await state.env.request('enterReaderWindow', {}, 15000);
