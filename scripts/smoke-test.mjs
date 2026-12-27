@@ -1085,7 +1085,8 @@ if (!iframeCss.includes('.load-mark {') || !iframeCss.includes('.diagram.is-link
 	|| !iframeCss.includes('opacity: .85') || !iframeCss.includes('pb-linkage-flow') || !iframeCss.includes('transition: opacity .35s ease'))
 	failures.push('1.2.6 缺少负载角标、85% 渐隐或导线流动样式');
 if (!iframeCss.includes('.load-mark { fill: #e5a93c;') || iframeCss.includes('fill: #493b28 !important') || iframeCss.includes('fill: #3e3322 !important')
-	|| !iframeEditor.includes('直接接在负载节点') || !iframeEditor.includes('有些连线直接从负载节点接到地网络或负极回流节点'))
+	|| !iframeEditor.includes('直接接在负载节点') || !iframeEditor.includes('有些连线直接从负载节点接到地网络或负极回流节点')
+	|| !iframeCss.includes('animation: pb-linkage-flow 2.4s linear infinite'))
 	failures.push('1.2.6 负载角标应为琥珀黄，深色高亮不得覆盖深色填充，并应识别负载直接接地线');
 const traceWidthSource = fs.readFileSync(path.join(root, 'src/flow/trace-width.ts'), 'utf8');
 if (!traceWidthSource.includes('DEFAULT_MIN_TRACE_WIDTH_MIL = 6') || !traceWidthSource.includes('minTraceMil')
