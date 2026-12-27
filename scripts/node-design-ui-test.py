@@ -77,12 +77,17 @@ const dsQuery=(document,request={})=>{const v=dsDocs.get(dsKey(document)),id=doc
  return {...base,pages:[],note:'no match'};};
 const dsHost=p=>{dsCalls.push(clone(p));
  if(p.projectId!==page.projectId)throw Error('missing active project scope');
- if(p.action==='listSaved'){check(Object.keys(p).sort().join(',')==='action,projectId','listSaved takes only active projectId');return dsReply(p.action,dsList());}
+ if(p.action==='listSaved'){check(Object.keys(p).sort().join(',')==='action,projectId','listSaved takes only active projectId');return dsReply(p.action,dsList().map(meta=>({...meta,projectName:meta.projectId==='p'?'Power-Budget-Management':'Foreign Project'})));}
  if(p.action==='savedPdf'||p.action==='savedQuery'){
   check(Object.keys(p).sort().join(',')===(p.action==='savedPdf'?'action,document,projectId':'action,document,projectId,request'),'saved reads use document reference, not current device');
   const ref=p.document;check(ref&&Object.keys(ref).sort().join(',')==='id,model,projectId,supplierId'&&ref.projectId&&ref.model&&ref.id,'saved document has full owner/device/id identity');
   const v=dsDocs.get(dsKey(ref));check(v&&!v.temporary,'saved reads resolve persisted owner document');
   return dsReply(p.action,p.action==='savedPdf'?v.base64:dsQuery(ref,p.request));}
+ if(p.action==='deleteSaved'){
+  check(Object.keys(p).sort().join(',')==='action,document,projectId','saved delete uses owner document and projectId');
+  const ref=p.document;check(ref&&Object.keys(ref).sort().join(',')==='id,model,projectId,supplierId'&&ref.projectId&&ref.model&&ref.id,'saved delete document has full owner/device/id identity');
+  const v=dsDocs.get(dsKey(ref));check(v&&!v.temporary,'saved delete resolves persisted owner document');
+  dsDocs.delete(dsKey(ref));dsFigures.delete(dsKey(ref));return true;}
  if(p.action==='librarySearch'){
   const query=String(p.query||'').trim();
   if(query==='C115962'||query.toUpperCase()==='LM74700QDBVTQ1')return {results:[{name:'LM74700QDBVTQ1',supplierId:'C115962',manufacturer:'TI',links:['https://example.org/lm74700.pdf']}],note:''};
@@ -282,7 +287,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  check(src().supplierId==='C4;C6'&&src().binding.coreSelections.length===2&&src().binding.coreSelections.some(p=>p.id==='mos'&&p.name==='NEW-MOS'),'skipped MOS stays on tree');
  // 1.2.2 数据手册面板：简化搜索、默认 Agent 可读、无原理图提示与 PDF 阅读模式
  const dsPageErrors=[];w.addEventListener('error',event=>dsPageErrors.push(String(event.message||event.error)));w.addEventListener('unhandledrejection',event=>dsPageErrors.push(String(event.reason)));
- q('#ai-design-datasheets').click();await sleep(250);
+ q('#ai-design-datasheets').click();await wait(()=>q('#pb-datasheet-dialog')?.open,'datasheet dialog opens from top toolbar');
  if(dsPageErrors.length)throw Error('datasheet page errors: '+JSON.stringify(dsPageErrors));
  const dsDlg=q('#pb-datasheet-dialog');if(!(dsDlg&&dsDlg.open))throw Error(`datasheet dialog not open; panel=${typeof w.pbDatasheetPanel} open=${typeof w.pbDatasheetPanel?.open} project=${w.pbContext?.projectId} dialog=${Boolean(dsDlg)} dialogOpen=${dsDlg?.open} toast=${q('#toast')?.textContent} status=${q('#pb-ds-status')?.textContent}`);check(Boolean(dsDlg)&&dsDlg.open,'datasheet dialog opens from top toolbar');
  check(dsDlg.getAttribute('aria-label')==='数据手册'&&dsDlg.querySelector('h2').textContent==='数据手册','datasheet title');
@@ -308,12 +313,25 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>!q('#pb-ds-doc-view').hidden,'auto doc view after C-number import');
   check([...q('#pb-ds-device').options].some(o=>o.selected&&o.textContent.includes('LM74700QDBVTQ1')&&o.textContent.includes('C115962')),'searched device becomes the active device');
   check(q('#pb-ds-doc-meta').textContent.includes('共 2 页')&&q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取')&&!q('#pb-ds-ai-ask').disabled,'doc meta shows default Agent-readable state');
-  await wait(()=>!q('#pb-ds-page-img').hidden,'page render');
+  await wait(()=>!q('#pb-ds-doc-pages img[data-page="1"]').hidden,'page render');
+  check(q('#pb-ds-doc-pages').querySelectorAll('.pb-ds-doc-page').length===2&&q('.pb-ds').classList.contains('is-doc-view'),`doc viewer builds continuous pages and fills dialog height: pages=${q('#pb-ds-doc-pages').children.length} class=${q('.pb-ds').className} docPages=${q('#pb-ds-page-total').textContent}`);
   check(q('#pb-ds-prev').textContent.includes('上一页')&&q('#pb-ds-next').textContent.includes('下一页'),'page navigation controls remain without extraction buttons');
   const readerEntry=q('#pb-ds-reader-mode'),readerScope=q('.pb-ds-scope'),readerScopeRect=readerScope.getBoundingClientRect(),readerEntryRect=readerEntry.getBoundingClientRect(),allManualsRect=q('#pb-ds-all').getBoundingClientRect(),readerButtonColor=w.getComputedStyle(readerEntry).backgroundColor;
   check(readerEntry.closest('.pb-ds-scope')&&readerScope.contains(readerEntry)&&!readerEntry.disabled&&readerEntry.classList.contains('primary-button')&&readerEntryRect.left>allManualsRect.right&&Math.abs(readerScopeRect.right-readerEntryRect.right)<1&&readerButtonColor===w.getComputedStyle(q('#pb-ds-ai-ask')).backgroundColor,`PDF reader mode button sits at right of the manuals row in primary theme color: scope=${JSON.stringify(readerScopeRect)} button=${JSON.stringify(readerEntryRect)} color=${readerButtonColor}`);
-  const mainPageRect=q('#pb-ds-page-img').getBoundingClientRect(),mainCanvasRect=q('.pb-ds-page-canvas').getBoundingClientRect(),mainViewerRect=q('.pb-ds-viewer').getBoundingClientRect();
-  check(Math.abs(mainPageRect.width-(mainCanvasRect.width-2))<2&&Math.abs((mainPageRect.left+mainPageRect.right)/2-(mainCanvasRect.left+mainCanvasRect.right)/2)<2&&Math.abs(mainViewerRect.width-mainCanvasRect.width)<2,`PDF viewer fills the page width and is centered: page=${JSON.stringify(mainPageRect)} canvas=${JSON.stringify(mainCanvasRect)} viewer=${JSON.stringify(mainViewerRect)}`);
+  const mainPageRect=q('#pb-ds-doc-pages img[data-page="1"]').getBoundingClientRect(),mainPagesRect=q('#pb-ds-doc-pages').getBoundingClientRect(),mainViewerRect=q('.pb-ds-viewer').getBoundingClientRect(),docScroll=q('#pb-ds-doc-scroll');
+  check(Math.abs(mainPageRect.width-mainPagesRect.width)<2&&Math.abs((mainPageRect.left+mainPageRect.right)/2-(mainPagesRect.left+mainPagesRect.right)/2)<2&&mainPagesRect.width<=docScroll.clientWidth+1&&docScroll.clientHeight>300,`PDF viewer fills the scroll content width, is centered and gives the PDF a large scrolling area: page=${JSON.stringify(mainPageRect)} pages=${JSON.stringify(mainPagesRect)} viewer=${JSON.stringify(mainViewerRect)} scrollHeight=${docScroll.clientHeight}`);
+  docScroll.scrollTop=docScroll.scrollHeight;docScroll.dispatchEvent(new w.Event('scroll'));await wait(()=>q('#pb-ds-page-input').value==='2'&&!q('#pb-ds-doc-pages img[data-page="2"]').hidden,'scrolling doc viewer reaches and renders page 2 without clicking next');
+  const docZoomImg=q('#pb-ds-doc-pages img[data-page="2"]'),docZoomBeforeRect=docZoomImg.getBoundingClientRect(),docScrollRect=docScroll.getBoundingClientRect(),docZoomX=Math.min(docScrollRect.right-12,Math.max(docScrollRect.left+12,docZoomBeforeRect.left+docZoomBeforeRect.width*0.72)),docZoomY=Math.min(docScrollRect.bottom-12,Math.max(docScrollRect.top+12,docZoomBeforeRect.top+60)),docZoomBefore=docZoomBeforeRect.width,docRatioX=(docZoomX-docZoomBeforeRect.left)/docZoomBefore,docRatioY=(docZoomY-docZoomBeforeRect.top)/docZoomBeforeRect.height;
+  const docWheelCanceled=!docScroll.dispatchEvent(new w.WheelEvent('wheel',{deltaY:-100,ctrlKey:true,clientX:docZoomX,clientY:docZoomY,bubbles:true,cancelable:true}));await sleep(80);
+  const docZoomAfterRect=docZoomImg.getBoundingClientRect(),docZoomAfter=docZoomAfterRect.width,docAfterRatioX=(docZoomX-docZoomAfterRect.left)/docZoomAfter,docAfterRatioY=(docZoomY-docZoomAfterRect.top)/docZoomAfterRect.height;
+  check(docWheelCanceled&&parseFloat(q('#pb-ds-doc-pages').style.getPropertyValue('--pb-doc-zoom'))>1&&docZoomAfter>docZoomBefore+2&&Math.abs(docAfterRatioX-docRatioX)<0.02&&Math.abs(docAfterRatioY-docRatioY)<0.02,`Ctrl+wheel zooms doc viewer around the mouse pointer: width ${docZoomBefore}->${docZoomAfter}, x ${docRatioX}->${docAfterRatioX}, y ${docRatioY}->${docAfterRatioY}, zoom=${q('#pb-ds-doc-pages').style.getPropertyValue('--pb-doc-zoom')}`);
+  check(q('#pb-ds-doc-zoom').textContent.includes('缩放'),'doc viewer shows zoom feedback');
+  {docScroll.scrollLeft=0;docScroll.scrollTop=0;docScroll.dispatchEvent(new w.Event('scroll'));
+   const docPan=(type,x,y,buttons)=>docScroll.dispatchEvent(new w.PointerEvent(type,{bubbles:true,cancelable:true,pointerId:41,pointerType:'mouse',button:type==='pointerdown'?2:0,buttons,clientX:x,clientY:y}));
+   const docPanDown=docPan('pointerdown',docZoomX,docZoomY,2);docPan('pointermove',docZoomX-70,docZoomY-55,2);docPan('pointerup',docZoomX-70,docZoomY-55,0);await sleep(40);
+   check(docPanDown===false&&docScroll.scrollLeft>=60&&docScroll.scrollTop>=45&&docScroll.classList.contains('is-pan-ready')&&!docScroll.classList.contains('is-panning'),`right-drag pans zoomed doc view: ${docScroll.scrollLeft}/${docScroll.scrollTop}`);
+   const docContext=new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true});check(docScroll.dispatchEvent(docContext)===false,'zoomed doc view suppresses context menu during right-drag');}
+  docScroll.dispatchEvent(new w.WheelEvent('wheel',{deltaY:100,ctrlKey:true,clientX:docZoomX,clientY:docZoomY,bubbles:true,cancelable:true}));await sleep(60);q('#pb-ds-page-input').value='1';q('#pb-ds-page-input').dispatchEvent(new w.Event('change'));await wait(()=>q('#pb-ds-page-input').value==='1'&&!q('#pb-ds-doc-pages img[data-page="1"]').hidden,'doc viewer resets to first page');
   const readerImported=dsImported;
   const readerLocalDoc=dsStore({projectId:'p',model:'AMS1117',supplierId:'C111',id:'reader-local',title:'AMS1117.pdf',updatedAt:'2099-02-01T00:00:00.000Z',base64:LOCAL_PDF_B64,pages:['AMS1117 Typical','AMS1117 Pin'],allowAi:false});
   const readerForeignDoc=dsStore({projectId:'p-foreign',model:'FOREIGN-CHIP',supplierId:'C888',id:'reader-foreign',title:'Foreign reader.pdf',updatedAt:'2099-03-01T00:00:00.000Z',base64:FOREIGN_PDF_B64,pages:['FOREIGN READER','FOREIGN READER 2'],allowAi:false});
@@ -332,8 +350,17 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'double click on manual card enters PDF reading mode');
   await wait(()=>q('#pb-ds-reader-select').options.length===3&&q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'double click reader opens the clicked manual');
   const dblRestoreBefore=readerRestoreCount;q('#pb-ds-reader-expand').click();
-  await wait(()=>!dsDlg.classList.contains('is-reading')&&w.innerWidth===1420&&w.innerHeight===920&&readerRestoreCount===dblRestoreBefore+1,'expand after double-click reader');
-  check(!q('#pb-ds-list-view').hidden&&q('#pb-ds-doc-view').hidden,'double-click reader returns to datasheet list');
+  await wait(()=>!dsDlg.open&&w.innerWidth===1420&&w.innerHeight===920&&readerRestoreCount===dblRestoreBefore+1,'expand after double-click reader closes datasheet and restores editor');
+  check(!dsDlg.open,'double-click reader expand returns directly to flowchart editor');
+  w.pbDatasheetPanel.openSource({model:'LM74700QDBVTQ1',supplierId:'C115962'});await wait(()=>w.pbDatasheetPanel.isOpen()&&q('#pb-ds-docs .pb-ds-card'),'reopen datasheet for slow double click');
+  {const slowCard=q('#pb-ds-docs .pb-ds-card'),slowTitle=slowCard.querySelector('b'),slowRect=slowTitle.getBoundingClientRect(),slowX=slowRect.left+Math.min(12,slowRect.width/2),slowY=slowRect.top+slowRect.height/2;
+   const slowClick=(target,detail)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail,clientX:slowX,clientY:slowY}));
+   slowClick(slowTitle,1);await wait(()=>!q('#pb-ds-doc-view').hidden,'slow double-click first click opens viewer');
+   slowClick(q('#pb-ds-doc-view'),2);await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'slow second click on viewer enters PDF reading mode');
+   await wait(()=>q('#pb-ds-reader-select').options.length===3&&q('#pb-ds-reader-select').options[q('#pb-ds-reader-select').selectedIndex]?.textContent.includes('LM74700QDBVTQ1'),'slow double-click reader opens the clicked manual');
+   q('#pb-ds-reader-expand').click();await wait(()=>!dsDlg.open&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow double-click closes datasheet and restores editor');
+   res.slowDoubleClick='second click landing on the opened viewer within the 900ms double-click window still enters PDF reading mode; expand returns directly to flowchart editor';}
+  w.pbDatasheetPanel.openSource({model:'LM74700QDBVTQ1',supplierId:'C115962'});await wait(()=>w.pbDatasheetPanel.isOpen()&&!q('#pb-ds-list-view').hidden&&q('#pb-ds-docs .pb-ds-card'),'reopen datasheet list after slow double-click reader');
   const readerCallsBefore=readerWindowCalls.length;
   q('#pb-ds-reader-mode').click();await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'reader window 600x425');
   check(readerWindowCalls.length===readerCallsBefore+1,'reader mode requests 600x425 window');
@@ -353,6 +380,11 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const zoomNotCanceled=q('#pb-ds-reader-scroll').dispatchEvent(new w.WheelEvent('wheel',{deltaY:-100,ctrlKey:true,clientX:zoomX,clientY:zoomY,bubbles:true,cancelable:true}));await sleep(80);
   const zoomAfterRect=zoomImg.getBoundingClientRect(),zoomAfter=zoomAfterRect.width,afterRatioX=(zoomX-zoomAfterRect.left)/zoomAfterRect.width,afterRatioY=(zoomY-zoomAfterRect.top)/zoomAfterRect.height;
   check(zoomNotCanceled===false&&parseFloat(q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom'))>1&&zoomAfter>zoomBefore+2&&Math.abs(afterRatioX-zoomRatioX)<0.02&&Math.abs(afterRatioY-zoomRatioY)<0.02,`Ctrl+wheel should zoom around the mouse point: width ${zoomBefore}->${zoomAfter}, x ${zoomRatioX}->${afterRatioX}, y ${zoomRatioY}->${afterRatioY}, zoom=${q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom')}`);
+  {const panScroll=q('#pb-ds-reader-scroll');panScroll.scrollLeft=0;panScroll.scrollTop=0;panScroll.dispatchEvent(new w.Event('scroll'));
+   const panEvent=(type,x,y,buttons)=>panScroll.dispatchEvent(new w.PointerEvent(type,{bubbles:true,cancelable:true,pointerId:42,pointerType:'mouse',button:type==='pointerdown'?2:0,buttons,clientX:x,clientY:y}));
+   const panDown=panEvent('pointerdown',zoomX,zoomY,2);panEvent('pointermove',zoomX-70,zoomY-55,2);panEvent('pointerup',zoomX-70,zoomY-55,0);await sleep(40);
+   check(panDown===false&&panScroll.scrollLeft>=50&&panScroll.scrollTop>=45&&panScroll.classList.contains('is-pan-ready')&&!panScroll.classList.contains('is-panning'),`right-drag pans zoomed reader window: ${panScroll.scrollLeft}/${panScroll.scrollTop}`);
+   const panContext=new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true});check(panScroll.dispatchEvent(panContext)===false,'zoomed reader suppresses context menu during right-drag');}
   q('#pb-ds-reader-scroll').dispatchEvent(new w.WheelEvent('wheel',{deltaY:100,ctrlKey:true,clientX:zoomX,clientY:zoomY,bubbles:true,cancelable:true}));await sleep(40);
   check(Math.abs(parseFloat(q('#pb-ds-reader-pages').style.getPropertyValue('--pb-reader-zoom'))-1)<0.01,'Ctrl+wheel zoom out returns to fit width');
   const readerScroll=q('#pb-ds-reader-scroll');readerScroll.scrollTop=readerScroll.scrollHeight;readerScroll.dispatchEvent(new w.Event('scroll'));
@@ -394,7 +426,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   await wait(()=>dsSaved.length===dsFallbackSaved+1&&dsSaved.at(-1).supplierId==='C115963','local PDF import after download failure');
   const localSaved=dsSaved.at(-1);check(localSaved.title==='X50328MSB2GI-local.pdf'&&localSaved.allowAi===true&&localSaved.pageCount===2&&localSaved.url==='https://item.szlcsc.com/datasheet/X50328MSB2GI/117214.html','local PDF saved as Agent-readable manual');
   await wait(()=>!q('#pb-ds-doc-view').hidden&&q('#pb-ds-doc-title').textContent==='X50328MSB2GI-local.pdf','local import opens imported manual');
-  await wait(()=>!q('#pb-ds-page-img').hidden,'local PDF page render');
+  await wait(()=>!q('#pb-ds-doc-pages img[data-page="1"]').hidden,'local PDF page render');
   check(q('#pb-ds-doc-meta').textContent.includes('已允许 Agent 读取'),'local import keeps default Agent access');
   q('#pb-ds-back').click();await wait(()=>!q('#pb-ds-list-view').hidden,'back for import PDF');
   const importSavedBase=dsSaved.length;
@@ -423,11 +455,35 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const storedStandalone=JSON.parse(w.localStorage.getItem('powerBudget.standaloneDatasheetDevices')||'{}');
   check(Object.values(storedStandalone).some(list=>Array.isArray(list)&&list.some(device=>device.model==='MY-INDEPENDENT')),'standalone device persisted for Agent context');
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet after standalone import');
-  q('#ai-design-datasheets').click();await sleep(250);
+  q('#ai-design-datasheets').click();await wait(()=>q('#pb-datasheet-dialog')?.open&&[...q('#pb-ds-device').options].some(o=>o.textContent.includes('独立器件')&&o.textContent.includes('MY-INDEPENDENT')),'standalone device is restored after reopening datasheet panel');
   check([...q('#pb-ds-device').options].some(o=>o.textContent.includes('独立器件')&&o.textContent.includes('MY-INDEPENDENT')),'standalone device is restored after reopening datasheet panel');
   res.datasheet='simplified LCSC search plus importPDF; import into current device or named standalone device; standalone persisted for Agent context; default Agent-readable imports; C-number exact and fuzzy search; no-manual message in list and reader; PDF reading mode; download failure exposes browser URLs and local PDF import fallback';
   res.realPdf='LCSC search C115962 + fuzzy 8MHz crystal, no-manual messages, mapped import, PDF reading mode 600x425, selector ordering, anchored zoom, theme backdrop, store search auto-import, expand restore, download-failure browser URL and local import, import PDF current vs new standalone device';
   q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog');
+  {const topButton=q('#ai-design-datasheets'),topRect=topButton.getBoundingClientRect(),topX=topRect.left+topRect.width/2,topY=topRect.top+topRect.height/2;
+   const topClick=(target,detail)=>target.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail,clientX:topX,clientY:topY}));
+   topClick(topButton,1);await sleep(80);check(!w.pbDatasheetPanel.isOpen(),'top datasheet first click waits inside the double-click window');
+   topClick(topButton,2);await wait(()=>w.pbDatasheetPanel.isOpen()&&dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'top datasheet double click opens PDF reading mode directly');await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'top datasheet double click loads a reader manual');
+   q('#pb-ds-reader-expand').click();await wait(()=>!w.pbDatasheetPanel.isOpen()&&w.innerWidth===1420&&w.innerHeight===920,'expand after top datasheet double click closes datasheet');
+   topClick(topButton,1);await wait(()=>w.pbDatasheetPanel.isOpen(),'top datasheet first click opens viewer');
+   topClick(dsDlg,2);await wait(()=>dsDlg.classList.contains('is-reading')&&w.innerWidth===600&&w.innerHeight===425,'slow second click on opened datasheet view enters PDF reading mode');
+   await wait(()=>q('#pb-ds-reader-select').options.length>0&&!q('#pb-ds-reader').hidden,'slow top datasheet double click loads a reader manual');
+   q('#pb-ds-reader-expand').click();await wait(()=>!w.pbDatasheetPanel.isOpen()&&w.innerWidth===1420&&w.innerHeight===920,'expand after slow top datasheet double click closes datasheet');
+   res.topDatasheetDoubleClick='top toolbar datasheet button: first click opens list after delay; quick double click enters PDF reading mode directly; a second click landing on the opened viewer within 900ms also enters it';}
+  q('#ai-design-datasheets').click();await wait(()=>w.pbDatasheetPanel.isOpen(),'reopen datasheet for all-saved view');
+  q('#pb-ds-all').click();await wait(()=>q('#pb-ds-all').textContent.trim()==='返回当前器件'&&q('#pb-ds-scope-note').textContent.includes('可查看或删除')&&q('#pb-ds-docs .pb-ds-card'),'all saved view shows cards');
+  {const allCards=[...q('#pb-ds-docs').querySelectorAll('.pb-ds-card')],savedCard=allCards.find(card=>card.querySelector('.pb-ds-card-head b')?.textContent.includes('LM74700QDBVTQ1'));
+   check(Boolean(savedCard),'saved LM74700 card present in all-saved view');
+   const savedHead=savedCard.querySelector('.pb-ds-card-head').textContent,expectedFile=dsSaved.find(meta=>meta.model==='LM74700QDBVTQ1'&&meta.supplierId==='C115962')?.title;
+   check(savedHead.includes('LM74700QDBVTQ1')&&savedHead.includes('C115962')&&savedHead.includes('Power-Budget-Management')&&!savedHead.includes(expectedFile)&&!savedHead.includes('5207232bdeba4f1bb6067a1dc25ccb95')&&savedCard.querySelector('.pb-ds-card-file')?.textContent===expectedFile,`all-saved card header shows device id and human project name; filename moves to the small file line: ${savedHead} / ${savedCard.querySelector('.pb-ds-card-file')?.textContent}`);
+   const savedButtons=[...savedCard.querySelectorAll('.pb-ds-card-actions button')].map(button=>button.textContent);
+   check(savedButtons.includes('查看')&&savedButtons.includes('删除'),'all-saved cards expose view and delete buttons');
+   const docsBeforeDelete=dsDocs.size;savedCard.querySelector('.danger-button').click();
+   await wait(()=>dsDocs.size===docsBeforeDelete-1&&!q('#pb-ds-docs').contains(savedCard),'delete saved manual from all-saved view');
+   check(q('#pb-ds-scope-note').textContent.includes(`${allCards.length-1} 本`)&&q('#pb-ds-docs').querySelectorAll('.pb-ds-card').length===allCards.length-1,'all-saved count and cards update after delete');
+   res.allSaved='all-saved cards show device · ID · human project name in the header, move the manual filename to the third small line, and support delete with exact-owner identity';}
+  q('#pb-ds-all').click();await wait(()=>q('#pb-ds-all').textContent.trim()==='查看全部手册','return to current device from all-saved view');
+  q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close datasheet dialog after all-saved view test');
  }
  else{q('#pb-ds-close').click();await wait(()=>!dsDlg.open,'close source datasheet dialog');}
  debug.apply({nodes:[{id:'bat2s',title:'电池正极',role:'positive',x:20,y:50},
@@ -673,19 +729,20 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  await sleep(150);debug.connection.select(null);await sleep(100);
  check(Boolean(q('#pcb-info'))&&!q('#node-tree').hidden,'PCB info visible in tree');
  check(q('#eda-tree').querySelectorAll('[data-eda-view]').length===1&&Boolean(q('#eda-tree [data-eda-view="log"]'))&&!q('#eda-tree [data-eda-view="agent"]')&&!q('#eda-tree [data-eda-view="schematic"]'),'EDA menu only keeps system log');
- check(q('#pcb-layer-count').value==='2'&&q('#pcb-outer-copper').value==='1'&&q('#pcb-inner-copper').value==='0.5'&&q('#pcb-material').value==='FR-4'&&q('#pcb-inner-copper-field').hidden,'PCB info defaults');
+ check(q('#pcb-layer-count').value==='2'&&q('#pcb-outer-copper').value==='1'&&q('#pcb-inner-copper').value==='0.5'&&q('#pcb-material').value==='FR-4'&&q('#pcb-inner-copper-field').hidden&&q('#pcb-min-trace-width').value==='6'&&q('#pcb-min-trace-mil').getAttribute('aria-pressed')==='true'&&q('#pcb-min-trace-mm').getAttribute('aria-pressed')==='false','PCB info defaults including 6mil minimum trace width');
  const changePcb=(id,value)=>{const el=q(id);el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
  changePcb('#pcb-layer-count','6');await sleep(40);check(!q('#pcb-inner-copper-field').hidden,'inner copper shown for 6 layers');
  changePcb('#pcb-outer-copper','2');changePcb('#pcb-inner-copper','1');changePcb('#pcb-material','铝基板');await sleep(60);
- const pcbMeta=debug.graph().meta.pcbInfo;check(pcbMeta.layers===6&&pcbMeta.outerCopperOz===2&&pcbMeta.innerCopperOz===1&&pcbMeta.material==='铝基板','PCB info stored in graph meta');
- const pcbPayload=debug.payload();check(pcbPayload.document.pcbInfo.layers===6&&pcbPayload.document.pcbInfo.material==='铝基板'&&pcbPayload.graph.meta.pcbInfo.layers===6,'PCB info in export payload');
+ const pcbMeta=debug.graph().meta.pcbInfo;check(pcbMeta.layers===6&&pcbMeta.outerCopperOz===2&&pcbMeta.innerCopperOz===1&&pcbMeta.material==='铝基板'&&pcbMeta.minTraceMil===6,'PCB info stored in graph meta');
+ const pcbPayload=debug.payload();check(pcbPayload.document.pcbInfo.layers===6&&pcbPayload.document.pcbInfo.material==='铝基板'&&pcbPayload.document.pcbInfo.minTraceMil===6&&pcbPayload.graph.meta.pcbInfo.layers===6&&pcbPayload.graph.meta.pcbInfo.minTraceMil===6,'PCB info in export payload');
  const pwrEdges=debug.graph().edges.filter(e=>e.layer==='power');check(pwrEdges.length===2&&Boolean(pwrEdges[0].id),'power wires ready');
  const beforeTraceCalls=traceWidthCalls.length;
  debug.connection.select(pwrEdges[0].id);
  await wait(()=>!q('#pb-power-wire-section').hidden&&q('#pb-wire-outer-width').textContent!=='…'&&q('#pb-wire-outer-width').textContent!=='—','power wire panel');
  const firstCall=traceWidthCalls.at(-1);
- check(traceWidthCalls.length>beforeTraceCalls&&Math.abs(firstCall.currentA-1)<1e-9&&firstCall.tempRiseC===undefined&&firstCall.standard==='ipc2221'&&firstCall.pcbInfo.layers===6&&firstCall.pcbInfo.outerCopperOz===2&&firstCall.pcbInfo.innerCopperOz===1,'traceWidth request values '+JSON.stringify(firstCall));
+ check(traceWidthCalls.length>beforeTraceCalls&&Math.abs(firstCall.currentA-1)<1e-9&&firstCall.tempRiseC===undefined&&firstCall.standard==='ipc2221'&&firstCall.pcbInfo.layers===6&&firstCall.pcbInfo.outerCopperOz===2&&firstCall.pcbInfo.innerCopperOz===1&&firstCall.pcbInfo.minTraceMil===6,'traceWidth request values '+JSON.stringify(firstCall));
  check(q('#pb-wire-outer-width').textContent==='10.0'&&q('#pb-wire-inner-width').textContent==='20.0'&&q('#pb-wire-temp').value==='10','default current/time rise/widths');
+ check(q('#pb-power-wire-section').textContent.includes('外层最低线宽')&&q('#pb-power-wire-section').textContent.includes('内层最低线宽')&&!q('#pb-power-wire-section').textContent.includes('外层建议'),'width cards display minimum trace width wording');
  check(q('#pb-wire-meta').textContent.includes('6 层')&&q('#pb-wire-meta').textContent.includes('铝基板'),'PCB context in wire panel');
  check(q('#connection-direction-field').hidden&&!q('#connection-direction-hint')&&q('#connection-signal-direction-hint').hidden,'power wire hides direction field and both direction hints');
  check(Math.abs(q('#pb-wire-current').getBoundingClientRect().width-q('#pb-wire-temp').getBoundingClientRect().width)<0.5,'current and temp inputs same width (auto temp)');
@@ -717,10 +774,28 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  debug.connection.select(pwrEdges[0].id);
  await wait(()=>q('#pb-wire-outer-width').textContent!=='…'&&q('#pb-wire-outer-width').textContent!=='—','2 layer wire');
  check(q('#pb-wire-meta').textContent.includes('2 层')&&q('#pb-wire-hint').textContent.includes('无内层')&&Boolean(q('.pb-trace-width-card.is-reference')),'2 layer inner reference hint');
+ // 最低线宽限制：0.061A 时原计算约 0.25mil / 1.3mil，应显示 6mil；自定义最低线宽与 mm 单位同步
+ q('#pb-wire-current').value='0.061';q('#pb-wire-current').dispatchEvent(new w.Event('change',{bubbles:true}));
+ await wait(()=>traceWidthCalls.at(-1).currentA===0.061&&q('#pb-wire-outer-width').textContent==='6.00'&&q('#pb-wire-inner-width').textContent==='6.00','default minimum trace width clamps low current widths to 6mil');
+ check(traceWidthCalls.at(-1).pcbInfo.minTraceMil===6&&q('#pb-wire-hint').textContent.includes('结果不低于最低线宽 6.00 mil'),'default 6mil minimum is applied to calculation and hint');
+ debug.connection.select(null);await sleep(80);
+ changePcb('#pcb-min-trace-width','8');await sleep(80);
+ check(debug.graph().meta.pcbInfo.minTraceMil===8&&debug.payload().document.pcbInfo.minTraceMil===8,'edited minimum trace width stored and exported');
+ debug.connection.select(pwrEdges[0].id);
+ await wait(()=>traceWidthCalls.at(-1).currentA===0.061&&q('#pb-wire-outer-width').textContent==='8.00'&&q('#pb-wire-inner-width').textContent==='8.00','custom minimum trace width raises 0.061A widths to 8mil');
+ debug.connection.select(null);await sleep(80);
+ q('#pcb-min-trace-mm').click();await sleep(80);
+ check(q('#pcb-min-trace-width').value==='0.2032'&&q('#pcb-min-trace-mm').getAttribute('aria-pressed')==='true'&&JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').traceWidthUnit==='mm','PCB info minimum trace width switches to mm');
+ debug.connection.select(pwrEdges[0].id);
+ await wait(()=>q('#pb-wire-outer-width').textContent==='0.2032'&&q('#pb-wire-outer-unit').textContent==='mm'&&q('#pb-wire-inner-width').textContent==='0.2032','minimum trace width displays converted mm in wire estimate');
+ check(q('#pb-wire-hint').textContent.includes('结果不低于最低线宽 0.2032 mm'),'mm minimum is shown in hint');
+ debug.connection.select(null);await sleep(80);
+ q('#pcb-min-trace-mil').click();await sleep(80);
+ check(q('#pcb-min-trace-width').value==='8'&&q('#pcb-min-trace-mil').getAttribute('aria-pressed')==='true','PCB info minimum trace width switches back to mil');
  // 导出的工程重新打开：PCB 信息与连线电流/温升/标准/手动温升标志都应保留
  debug.open(savedPayload,null,'roundtrip');
  await sleep(200);debug.connection.select(null);await sleep(80);
- check(q('#pcb-layer-count').value==='6'&&q('#pcb-outer-copper').value==='2'&&q('#pcb-inner-copper').value==='1'&&q('#pcb-material').value==='铝基板'&&!q('#pcb-inner-copper-field').hidden,'reopen restores PCB info');
+ check(q('#pcb-layer-count').value==='6'&&q('#pcb-outer-copper').value==='2'&&q('#pcb-inner-copper').value==='1'&&q('#pcb-material').value==='铝基板'&&!q('#pcb-inner-copper-field').hidden&&q('#pcb-min-trace-width').value==='6','reopen restores PCB info including minimum trace width');
  const reopened=debug.graph().edges.find(e=>e.id===pwrEdges[0].id);
  check(Boolean(reopened)&&reopened.power.currentA===10&&reopened.power.tempRiseC===35&&reopened.power.tempRiseManual===true&&reopened.power.standard==='ipc2152','reopen restores edge power settings '+JSON.stringify(reopened&&reopened.power));
  debug.connection.select(pwrEdges[0].id);await wait(()=>!q('#pb-power-wire-section').hidden,'reopen wire panel');

@@ -1,12 +1,34 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.5 最低线宽与 PCB 信息
+
+`FlowPcbInfo.minTraceMil` 默认 6（`DEFAULT_MIN_TRACE_WIDTH_MIL`）；右侧 PCB 信息新增 `#pcb-min-trace-width` 输入与 `#pcb-min-trace-mil` / `#pcb-min-trace-mm` 单位切换（同步全局 `traceWidthUnit`，6mil=0.1524mm）。`calculateTraceWidths` 在公式结果后以 `Math.max(pcbInfo.minTraceMil, width)` 约束 `outerMil`/`innerMil`，前端 `pbRefreshTraceWidths` 再加同口径兜底；故 0.061A/10°C 算出的约 0.25mil 外层与 1.30mil 内层均显示 6.00mil，自定义最低线宽/毫米单位同步生效。线宽卡片文案改为「外层最低线宽 / 内层最低线宽（参考）」。
+
+## 1.2.4 立创规格书页面解析与规格书优先下载
+
+`item.szlcsc.com/datasheet/...` 新页面改为 Next.js。`downloadDatasheet()` 现在从 `__NEXT_DATA__.props.pageProps.webData.datasheetData.fileTypeVOList`（兼容 `webData.fileTypeVOList` / `productRecord.fileTypeVOList`）中选择 `fileType === 'pdf_property'` 的规格书组并取 `detailVOList` 第一份有效 PDF；`certification_data_property`、`industry_information` 等其他 PDF 不自动下载。规格书多份时取第一份；无 `pdf_property` 时依次回退 `pdfFileDetailVO.fileUrl`、`fileList` 中 `annexType === 'productpdf'`、静态 `atta.szlcsc.com/upload/public/pdf/source/...pdf` iframe（不再要求 `id=myPdfIframe`，文件名也不再限定 32 位 hex）。认证资料不会被当作规格书下载。
+
+`readLibraryDatasheetLinks()` 与面板 `preferredLibraryDatasheetUrl()` 优先把 `item.szlcsc.com/datasheet/...` 作为自动下载入口；`www.lcsc.com/product-detail/...` 只作为下载失败时的人工打开地址。
+
+测试：`scripts/datasheet-network-selftest.ts` 覆盖规格书分组优先、多份规格书取第一、认证/行业资料排在前面仍选规格书、只有认证资料拒绝自动下载、无 id iframe、遗留 `productpdf` 兜底与恶意外部/带签名路径拒绝；另用真实 STM32F103CBT6 / X50328MSB2GI 页面 HTML 验证解析结果。
+
+查看全部手册：`listSaved` 为每份资料附加 `projectName`（EDA 工程 friendlyName），卡片头部显示 `器件名 · 编号 · 工程名`，手册标题移到 `.pb-ds-card-file` 小字行。全库卡片提供删除按钮，调用 `deleteSaved` 并带 `document:{projectId,model,supplierId,id}`；`deleteSavedDatasheet()` 验证归属后删除，列表与数量即时更新。
+
+文档查看页：`#pb-ds-doc-scroll` 内连续渲染 `.pb-ds-doc-page`，滚轮直接滚动浏览；`syncDocScroll()` 更新页码并懒加载当前±1 页；Ctrl/Meta+滚轮经 `setDocZoom()`、`docAnchorAt()`、`keepDocAnchor()` 以鼠标为锚点缩放 50%–300%。旧 `#pb-ds-page-img` 单页查看区已移除，上一页/下一页/页码输入保留为快速跳转。`.pb-ds.is-doc-view` 让弹窗按 `100vh - 24px` 固定高度，PDF 滚动区占满剩余区域。
+
+放大后的 PDF 阅读小窗与文档查看页都绑定 `bindRightDragPan()`：缩放 >100% 时鼠标右键按住拖动会按位移平移滚动区（`scrollLeft/scrollTop`），显示抓手光标并阻止右键菜单；≤100% 不启用，保留浏览器默认右键菜单。
+
 ## 1.2.3 立创预览页解析失败后的浏览器地址与本地导入
 
 立创预览页若不再含静态 `iframe#myPdfIframe`，`downloadDatasheet` 会报「未在立创预览页找到可验证的公开 PDF 地址」。现在 `showLibraryFallback` 在列表 `#pb-ds-candidates` 与阅读小窗 `#pb-ds-reader-results` 显示候选的浏览器地址（原手册链接 + `https://www.lcsc.com/product-detail/<C号>.html`）、`打开浏览器页面`（`datasheet.openManual`）和 `本地导入 PDF`。点击本地导入会触发隐藏 `#pb-ds-local-file`，由 `importLocalDatasheet`/`importReaderLocalPdf` 用 `extractPdfIndex` 解析并按候选型号/C 编号保存（默认 Agent 可读），再打开或进入阅读小窗。
 
 导入PDF与独立器件：工具栏 `#pb-ds-import-pdf` 选本地 PDF 后显示 `#pb-ds-import-choice`，可导入当前器件或新建命名器件（`#pb-ds-import-target-new` + `#pb-ds-import-new-name`）；新器件持久化于 `powerBudget.standaloneDatasheetDevices`（按工程），不加入流程图，重开面板仍可选。编辑器在 AI 上下文加入 `datasheetDevices`（`pbAiContextBase` 与 `pbAiSchematicContextBundle`），`buildDatasheetDeviceWhitelist` 把它们加入白名单（上限12），默认 `allowAi=true` 的导入 PDF 因此可被当前 Agent 读取。
 
-卡片快捷手势：`.pb-ds-card` 单击后等待 500ms（`state.cardClickMeta` + `cardClickTimer`）打开查看页；窗口内第二次单击立即清除计时并调用 `enterReaderMode(meta)` 直接进入 600×425 阅读模式并选中该手册，`dblclick` 仅作兜底。卡片内按钮/授权勾选不触发手势。
+卡片快捷手势：`.pb-ds-card` 单击后等待 500ms（`state.lastCardPress` + `cardClickTimer`）打开查看页；900ms 内、同位置（≤24px）的第二次单击立即清除计时并调用 `enterReaderMode(meta)` 直接进入 600×425 阅读模式并选中该手册，即使第一次的定时器已经先打开查看页、第二次点击落在查看页上，也由弹窗 `click` 监听补判；`dblclick` 仅作兜底。卡片内按钮/授权勾选不触发手势。
+
+顶部数据手册按钮快捷手势：`#ai-design-datasheets` 第一次单击记录位置并延迟 300ms 打开数据手册弹窗；第二次单击在 900ms 内且距首次不超过 24px 时直接进入 600×425 PDF 阅读模式（若第一次的定时器已先打开弹窗，则由文档级 `click` 监听补判）。`pbDatasheetPanel.open({ enterReader: true })` 会在文档列表载入后直接调用 `enterReaderMode(null, { closeOnExpand: true })`。
+
+双击手势进入 PDF 阅读模式时 `state.reader.closeOnExpand=true`；点击「展开」恢复 1420×920 编辑器窗口后会关闭数据手册弹窗并 `reset()`，直接回到流程图主页面。普通「PDF 阅读模式」按钮进入时不设此标记，展开仍回到原来的数据手册视图。
 
 只读加密 PDF：`iframe/pdf-reader.js` 允许空用户密码、仅所有者密码/只读权限位（如 `/P -28` 的 RC4-40 只读 PDF）；只有真正需要密码的 `PasswordException` 才提示不支持。这类手册可正常导入、读图/提取正文、查看与阅读模式缩放。
 
