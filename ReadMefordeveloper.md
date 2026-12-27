@@ -7,6 +7,17 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.6：负载节点标记与悬停联动高亮
+
+**负载判定与角标**：`pbNodeIsLoad(node)` 仅对 `role === 'process'` 且 `pbPowerOf(node).processLoad === true` 的节点返回 true（`processLoad` 默认 true）。`pbSyncLoadMarker(node)` 在负载节点内追加 `path.load-mark`（`M 0 0 H 14 L 0 14 Z`，红 `#e53935`，`pointer-events:none`），非负载时移除；在 `pbApplyNodeTitle()` 末尾统一调用，覆盖新建、导入、撤销/重做与场景恢复；`pbSetPower()` 修改 `processLoad` 后同步更新。
+
+**悬停联动**：`pbLinkageHoverId` 记录当前悬停负载。`diagram` 上的 `pointermove` 调用 `pbUpdateLoadHoverFromPointer()`：仅 `select` 工具、非拖拽/连线/放置时，命中负载则 `pbSetLinkageHover(id)`，否则清除；`pointerleave` 调用 `pbClearLinkageHover()`。`pbLinkagePathFor(loadId)` 用 `pbBuildPowerModel()`：
+- 供电路径：从负载沿 `model.inputs` 一直向上回溯 `positive/convert/process`，收集所有祖先；
+- 回流路径：用 `pbNodeRect`/`pbRectsOverlap` 找出包含负载的地网络容器（即“所属地”），从这些地网络沿电源边走到 `negative` 节点并沿负极间路径继续（不进入其他 ground 容器）；
+- 对应导线按连接对收集；`pbApplyLinkageHover()` 给路径节点与导线加 `is-linkage-path`，在 `#diagram` 加 `is-linkage-active` 并写 `data-linkage-load`。
+
+**样式**：`.flow-node/.wire` 增加 `transition: opacity .35s ease`；`.diagram.is-linkage-active` 下所有非路径节点/连线 `opacity:.6`，路径元素 `opacity:1`。路径普通节点在浅色主题 `#fff7e3` 填充/`#d6a64f` 2px 描边，暗色主题 `#493b28`/`#e3b55f`；路径地网络容器 `#fbe9b7`/`#d6a64f`（暗色 `#3e3322`/`#e3b55f`）。规则均带 `:not(.selected)`，选中负载继续使用既有青色/珊瑚色选中样式。路径导线 `stroke-dasharray:10 8` + `@keyframes pb-linkage-flow { to { stroke-dashoffset:-36 } }` 呈现流动效果。`renderInspector()` 末尾 `pbRefreshLinkageHover()` 让选择变化/取消、删除与电源模式变化后仍保持正确联动；`replaceScene()`/`pbApplyGraph()` 清理临时 linkage 类。
+
 ## 1.2.5：最低线宽设置与结果下限
 
 PCB 信息 `FlowPcbInfo` 新增 `minTraceMil`（默认 `DEFAULT_MIN_TRACE_WIDTH_MIL = 6`），`normalizePcbInfo` 对缺失/非正值回退 6 并保留合法自定义值。`calculateTraceWidths` 仍先按 IPC-2221 / IPC-2152 计算原始宽度，再用 `Math.max(pcbInfo.minTraceMil, width)` 同时约束外层 `outerMil` 与内层 `innerMil`，因此低于最低线宽的结果直接抬高到下限；`calculateIpc*WidthMil` 的纯公式测试保持不变，`scripts/trace-width-selftest.ts` 增加 0.061A/10°C 默认 6mil、自定义 1mil/8.5mil 与回退 6mil 用例。

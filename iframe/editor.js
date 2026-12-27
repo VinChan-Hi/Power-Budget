@@ -60,6 +60,7 @@
 	let pbAiContextType = 'agentFlow';
 	let pbAiDesignRangeMode = 'auto';
 	let selectedConnectionId = null;
+	let pbLinkageHoverId = null;
 	const PB_PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
 	const PB_PCB_COPPER_OPTIONS = [0.5, 1, 2, 3];
 	const PB_PCB_MATERIALS = ['FR-4', 'FPC软板', '铝基板', '铜基板'];
@@ -506,7 +507,9 @@
 	}
 
 	function replaceScene(scene) {
+		pbClearLinkageHover();
 		diagram.innerHTML = scene;
+		pbClearLinkageHover();
 		diagram.querySelectorAll('.flow-node').forEach(pbApplyNodeTitle);
 		raiseConnectionLayers();
 		if (placementPreview && placementType)
@@ -889,6 +892,7 @@
 		pbRenderPowerPanel();
 		pbRenderSignalPanel();
 		pbRenderPowerWirePanel();
+		pbRefreshLinkageHover();
 	}
 
 	function setTool(tool, placement) {
@@ -1545,6 +1549,7 @@
 		}
 		tooltip.textContent = fullTitle;
 		node.setAttribute('aria-label', fullTitle);
+		pbSyncLoadMarker(node);
 	}
 
 	// titleBox 是节点本地坐标下的标题文字区域 [左, 右]，避开端口图标、状态灯和外形斜边；显示范围按实测宽度决定。
@@ -3299,10 +3304,12 @@
 		pbRenderNodeLocation();
 		pbRenderWireHandles();
 	});
+	diagram.addEventListener('pointermove', pbUpdateLoadHoverFromPointer);
 	diagram.addEventListener('pointerleave', () => {
 		hideConnectionAnchor();
 		if (placementPreview)
 			placementPreview.style.visibility = 'hidden';
+		pbClearLinkageHover();
 	});
 	diagram.addEventListener('pointerup', (event) => {
 		if (marqueeOrigin) {
@@ -11542,6 +11549,9 @@
 			node.dataset.power = after;
 		else
 			delete node.dataset.power;
+		pbSyncLoadMarker(node);
+		if (pbLinkageHoverId)
+			pbRefreshLinkageHover();
 		saveScene();
 		pbMarkDirty();
 		pbRenderPowerPanel();
@@ -11606,6 +11616,165 @@
 		for (const list of outputs.values())
 			list.sort(pbPowerCompareIds);
 		return { nodes, byId, roles, specs, inputs, outputs };
+	}
+
+	function pbNodeIsLoad(node) {
+		if (!node || node.dataset?.node !== 'process' || node.classList.contains('placement-preview'))
+			return false;
+		return pbPowerOf(node).processLoad === true;
+	}
+
+	function pbSyncLoadMarker(node) {
+		if (!node)
+			return;
+		const existing = node.querySelector(':scope > .load-mark');
+		if (node.dataset?.node !== 'process' || !pbNodeIsLoad(node)) {
+			existing?.remove();
+			return;
+		}
+		if (existing)
+			return;
+		const mark = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		mark.setAttribute('class', 'load-mark');
+		mark.setAttribute('d', 'M 0 0 H 14 L 0 14 Z');
+		mark.setAttribute('aria-hidden', 'true');
+		mark.setAttribute('pointer-events', 'none');
+		node.append(mark);
+	}
+
+	/** 悬停负载时的高亮范围：负载向上回溯到正极的供电路径，以及所属地网络到负极的回流路径。 */
+	function pbLinkagePathFor(loadId) {
+		const model = pbBuildPowerModel();
+		const loadNode = model.byId.get(loadId);
+		if (!loadNode)
+			return null;
+		const nodeIds = new Set([loadId]);
+		const edgeIds = new Set();
+		const wireMap = new Map();
+		for (const wire of diagram.querySelectorAll('.wire[data-connection-id]')) {
+			if (pbWireLayer(wire) !== 'power')
+				continue;
+			const key = `${wire.dataset.from}\u0000${wire.dataset.to}`;
+			if (!wireMap.has(key))
+				wireMap.set(key, []);
+			wireMap.get(key).push(wire);
+		}
+		const addWires = (a, b) => {
+			for (const key of [`${a}\u0000${b}`, `${b}\u0000${a}`]) {
+				for (const wire of wireMap.get(key) || [])
+					edgeIds.add(wire.dataset.connectionId);
+			}
+		};
+		// 供电路径：从负载沿输入边回溯到正极节点，包含中间的变换/处理/滤波节点。
+		const pending = [loadId];
+		const visited = new Set([loadId]);
+		while (pending.length) {
+			const current = pending.shift();
+			for (const upstream of model.inputs.get(current) || []) {
+				const role = model.roles.get(upstream);
+				if (role !== 'positive' && role !== 'convert' && role !== 'process')
+					continue;
+				addWires(upstream, current);
+				if (!visited.has(upstream)) {
+					visited.add(upstream);
+					nodeIds.add(upstream);
+					pending.push(upstream);
+				}
+			}
+		}
+		// 回流路径：负载所在的地网络容器（几何包含关系，可多个）到负极节点（含负极之间的串联）。
+		const loadRect = pbNodeRect(loadNode);
+		const grounds = loadRect
+			? model.nodes.filter(node => node.dataset.node === 'ground' && pbRectsOverlap(loadRect, pbNodeRect(node)))
+			: [];
+		const returnQueue = [];
+		const returnVisited = new Set();
+		for (const ground of grounds) {
+			const groundId = ground.dataset.nodeId;
+			if (!groundId)
+				continue;
+			nodeIds.add(groundId);
+			returnQueue.push(groundId);
+			returnVisited.add(groundId);
+		}
+		while (returnQueue.length) {
+			const current = returnQueue.shift();
+			const neighbors = [...(model.outputs.get(current) || []), ...(model.inputs.get(current) || [])];
+			for (const next of neighbors) {
+				if (model.roles.get(next) !== 'negative')
+					continue;
+				addWires(current, next);
+				if (!returnVisited.has(next)) {
+					returnVisited.add(next);
+					nodeIds.add(next);
+					returnQueue.push(next);
+				}
+			}
+		}
+		return { nodeIds, edgeIds };
+	}
+
+	function pbApplyLinkageHover() {
+		if (!pbLinkageHoverId) {
+			diagram.classList.remove('is-linkage-active');
+			diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
+			delete diagram.dataset.linkageLoad;
+			return false;
+		}
+		const loadNode = pbNode(pbLinkageHoverId);
+		const path = loadNode && pbNodeIsLoad(loadNode) ? pbLinkagePathFor(pbLinkageHoverId) : null;
+		if (!path) {
+			diagram.classList.remove('is-linkage-active');
+			diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
+			delete diagram.dataset.linkageLoad;
+			return false;
+		}
+		diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
+		diagram.classList.add('is-linkage-active');
+		diagram.dataset.linkageLoad = pbLinkageHoverId;
+		for (const id of path.nodeIds) {
+			const node = pbNode(id);
+			if (node)
+				node.classList.add('is-linkage-path');
+		}
+		for (const wire of diagram.querySelectorAll('.wire[data-connection-id]')) {
+			if (path.edgeIds.has(wire.dataset.connectionId))
+				wire.classList.add('is-linkage-path');
+		}
+		return true;
+	}
+
+	function pbRefreshLinkageHover() {
+		if (!pbLinkageHoverId) {
+			pbClearLinkageHover();
+			return;
+		}
+		pbApplyLinkageHover();
+	}
+
+	function pbSetLinkageHover(id) {
+		const next = id || null;
+		if (next === pbLinkageHoverId)
+			return;
+		pbLinkageHoverId = next;
+		pbApplyLinkageHover();
+	}
+
+	function pbClearLinkageHover() {
+		pbLinkageHoverId = null;
+		diagram.classList.remove('is-linkage-active');
+		diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
+		delete diagram.dataset.linkageLoad;
+	}
+
+	function pbUpdateLoadHoverFromPointer(event) {
+		if (!diagram || placementType || connectionDraft || activeTool !== 'select' || dragTarget || resizeTarget || marqueeOrigin || wireWaypointDrag) {
+			pbSetLinkageHover(null);
+			return;
+		}
+		const target = event.target instanceof Element ? event.target : null;
+		const node = target?.closest?.('.flow-node:not(.placement-preview)');
+		pbSetLinkageHover(node && pbNodeIsLoad(node) ? node.dataset.nodeId : null);
 	}
 
 	function pbPowerNodeDisplay(model, id) {
@@ -13817,6 +13986,7 @@
 	function pbApplyGraph(graph, documentInfo, options = {}) {
 		if (!graph || !Array.isArray(graph.nodes))
 			return;
+		pbClearLinkageHover();
 		snapshot();
 		diagram.querySelectorAll('.flow-node:not(.placement-preview)').forEach(node => node.remove());
 		diagram.querySelectorAll('.wire').forEach(wire => wire.remove());

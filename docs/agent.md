@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.6 负载节点标记与悬停联动高亮
+
+`pbNodeIsLoad(node)` 判定 process 且 `processLoad` 为 true 的负载；`pbSyncLoadMarker` 给负载节点加左上角红色 `.load-mark` 三角（其他节点无）。悬停负载（`#diagram` `pointermove` + 仅 select 工具）时 `pbLinkageHoverId` 生效：`pbLinkagePathFor` 沿输入边向上回溯正极得到供电路径，并用几何包含定位负载所属 ground 容器，沿电源边找到 negative 回流路径；给路径节点/导线加 `is-linkage-path`、给 diagram 加 `is-linkage-active`。非路径节点/导线过渡到 `opacity:.6`，路径保持高亮，路径导线使用 `pb-linkage-flow` 流动虚线动画；选中的负载保留既有选中样式；Shift 取消选择但鼠标不移开时悬停高亮仍在；`pointerleave` 清除并恢复。`renderInspector` 会刷新联动，`replaceScene`/`pbApplyGraph` 清理临时联动类。
+
 ## 1.2.5 最低线宽与 PCB 信息
 
 `FlowPcbInfo.minTraceMil` 默认 6（`DEFAULT_MIN_TRACE_WIDTH_MIL`）；右侧 PCB 信息新增 `#pcb-min-trace-width` 输入与 `#pcb-min-trace-mil` / `#pcb-min-trace-mm` 单位切换（同步全局 `traceWidthUnit`，6mil=0.1524mm）。`calculateTraceWidths` 在公式结果后以 `Math.max(pcbInfo.minTraceMil, width)` 约束 `outerMil`/`innerMil`，前端 `pbRefreshTraceWidths` 再加同口径兜底；故 0.061A/10°C 算出的约 0.25mil 外层与 1.30mil 内层均显示 6.00mil，自定义最低线宽/毫米单位同步生效。线宽卡片文案改为「外层最低线宽 / 内层最低线宽（参考）」。
