@@ -2175,6 +2175,6 @@ html[data-theme="light"] .flow-node.is-linkage-path:not(.selected):not(.ground-n
 html[data-theme="dark"] .flow-node.is-linkage-path:not(.selected):not(.ground-node) .node-shape { stroke: #e3b55f !important; stroke-width: 2px !important; }
 html[data-theme="light"] .flow-node.ground-node.is-linkage-path:not(.selected) .network-box { fill: #fbe9b7 !important; stroke: #d6a64f !important; stroke-width: 2px !important; }
 html[data-theme="dark"] .flow-node.ground-node.is-linkage-path:not(.selected) .network-box { stroke: #e3b55f !important; stroke-width: 2px !important; }
-.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; stroke-dasharray: 10 8; animation: pb-linkage-flow .85s linear infinite; }
+.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; stroke-dasharray: 10 8; animation: pb-linkage-flow 2.4s linear infinite; }
 html[data-theme="dark"] .diagram.is-linkage-active .wire.is-linkage-path { stroke: #e3b55f; }
 @keyframes pb-linkage-flow { to { stroke-dashoffset: -36; } }

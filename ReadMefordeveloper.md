@@ -16,7 +16,7 @@
 - 回流路径：用 `pbNodeRect`/`pbRectsOverlap` 找出包含负载的地网络容器（即“所属地”），同时检查**直接接在负载节点上的电源线**是否通向 ground/negative；从这些地网络/负极种子出发沿负极链继续（不进入其他 ground 容器）；
 - 对应导线按连接对收集；`pbApplyLinkageHover()` 给路径节点与导线加 `is-linkage-path`，在 `#diagram` 加 `is-linkage-active` 并写 `data-linkage-load`。
 
-**样式**：`.flow-node/.wire` 增加 `transition: opacity .35s ease`；`.diagram.is-linkage-active` 下所有非路径节点/连线 `opacity:.85`，路径元素 `opacity:1`。路径普通节点在浅色主题 `#fff7e3` 填充/`#d6a64f` 2px 描边；暗色主题**不覆盖填充**（保留现有深色填充），仅 `#e3b55f` 2px 描边；路径地网络容器浅色 `#fbe9b7`/`#d6a64f`，暗色同样只加 `#e3b55f` 描边而不覆盖深色填充。规则均带 `:not(.selected)`，选中负载继续使用既有青色/珊瑚色选中样式。路径导线 `stroke-dasharray:10 8` + `@keyframes pb-linkage-flow { to { stroke-dashoffset:-36 } }` 呈现流动效果。`renderInspector()` 末尾 `pbRefreshLinkageHover()` 让选择变化/取消、删除与电源模式变化后仍保持正确联动；`replaceScene()`/`pbApplyGraph()` 清理临时 linkage 类。
+**样式**：`.flow-node/.wire` 增加 `transition: opacity .35s ease`；`.diagram.is-linkage-active` 下所有非路径节点/连线 `opacity:.85`，路径元素 `opacity:1`。路径普通节点在浅色主题 `#fff7e3` 填充/`#d6a64f` 2px 描边；暗色主题**不覆盖填充**（保留现有深色填充），仅 `#e3b55f` 2px 描边；路径地网络容器浅色 `#fbe9b7`/`#d6a64f`，暗色同样只加 `#e3b55f` 描边而不覆盖深色填充。规则均带 `:not(.selected)`，选中负载继续使用既有青色/珊瑚色选中样式。路径导线 `stroke-dasharray:10 8` + `animation: pb-linkage-flow 2.4s linear infinite`（由 `.85s` 调慢到 `2.4s`，约慢 3 倍）+ `@keyframes pb-linkage-flow { to { stroke-dashoffset:-36 } }` 呈现流动效果。`renderInspector()` 末尾 `pbRefreshLinkageHover()` 让选择变化/取消、删除与电源模式变化后仍保持正确联动；`replaceScene()`/`pbApplyGraph()` 清理临时 linkage 类。
 
 ## 1.2.5：最低线宽设置与结果下限
 
