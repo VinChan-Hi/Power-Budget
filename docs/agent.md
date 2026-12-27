@@ -1,5 +1,13 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.4 立创规格书页面解析与规格书优先下载
+
+`item.szlcsc.com/datasheet/...` 新页面改为 Next.js。`downloadDatasheet()` 现在从 `__NEXT_DATA__.props.pageProps.webData.datasheetData.fileTypeVOList`（兼容 `webData.fileTypeVOList` / `productRecord.fileTypeVOList`）中选择 `fileType === 'pdf_property'` 的规格书组并取 `detailVOList` 第一份有效 PDF；`certification_data_property`、`industry_information` 等其他 PDF 不自动下载。规格书多份时取第一份；无 `pdf_property` 时依次回退 `pdfFileDetailVO.fileUrl`、`fileList` 中 `annexType === 'productpdf'`、静态 `atta.szlcsc.com/upload/public/pdf/source/...pdf` iframe（不再要求 `id=myPdfIframe`，文件名也不再限定 32 位 hex）。认证资料不会被当作规格书下载。
+
+`readLibraryDatasheetLinks()` 与面板 `preferredLibraryDatasheetUrl()` 优先把 `item.szlcsc.com/datasheet/...` 作为自动下载入口；`www.lcsc.com/product-detail/...` 只作为下载失败时的人工打开地址。
+
+测试：`scripts/datasheet-network-selftest.ts` 覆盖规格书分组优先、多份规格书取第一、认证/行业资料排在前面仍选规格书、只有认证资料拒绝自动下载、无 id iframe、遗留 `productpdf` 兜底与恶意外部/带签名路径拒绝；另用真实 STM32F103CBT6 / X50328MSB2GI 页面 HTML 验证解析结果。
+
 ## 1.2.3 立创预览页解析失败后的浏览器地址与本地导入
 
 立创预览页若不再含静态 `iframe#myPdfIframe`，`downloadDatasheet` 会报「未在立创预览页找到可验证的公开 PDF 地址」。现在 `showLibraryFallback` 在列表 `#pb-ds-candidates` 与阅读小窗 `#pb-ds-reader-results` 显示候选的浏览器地址（原手册链接 + `https://www.lcsc.com/product-detail/<C号>.html`）、`打开浏览器页面`（`datasheet.openManual`）和 `本地导入 PDF`。点击本地导入会触发隐藏 `#pb-ds-local-file`，由 `importLocalDatasheet`/`importReaderLocalPdf` 用 `extractPdfIndex` 解析并按候选型号/C 编号保存（默认 Agent 可读），再打开或进入阅读小窗。

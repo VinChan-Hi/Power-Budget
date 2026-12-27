@@ -345,28 +345,34 @@ function libraryDatasheetFields(...fields: unknown[]): { datasheetLinks?: string
 	return urls.size ? { datasheetLinks: [...urls] } : {};
 }
 
+/** 自动下载优先走立创 item 的规格书预览页；商品详情页只保留为人工打开线索。 */
+function prioritizeLibraryDatasheetLinks(links: string[]): string[] {
+	return [...new Set(links)].sort((a, b) =>
+		Number(/^https:\/\/item\.szlcsc\.com\/datasheet\//i.test(b)) - Number(/^https:\/\/item\.szlcsc\.com\/datasheet\//i.test(a)));
+}
+
 /** 详情链接只是线索，不下载、不自动授权、也不是手册正文。 */
 export async function readLibraryDatasheetLinks(device: DeviceSummary): Promise<{ links: string[]; detailStatus: string; subPartNames?: string[]; symbol?: { uuid: string; libraryUuid: string } }> {
 	const lib = E().lib_Device;
 	if (typeof lib.get !== 'function' || !device.uuid)
-		return { links: device.datasheetLinks || [], detailStatus: 'unavailable' };
+		return { links: prioritizeLibraryDatasheetLinks(device.datasheetLinks || []), detailStatus: 'unavailable' };
 	try {
 		const detail = unwrap<any>(device.libraryUuid ? await lib.get(device.uuid, device.libraryUuid) : await lib.get(device.uuid));
 		if (detail?.uuid !== device.uuid || (device.libraryUuid && detail?.libraryUuid !== device.libraryUuid))
-			return { links: device.datasheetLinks || [], detailStatus: 'identity-unverified' };
+			return { links: prioritizeLibraryDatasheetLinks(device.datasheetLinks || []), detailStatus: 'identity-unverified' };
 		const id = detail.property?.otherProperty?.['Supplier Part'] || detail.property?.supplierId;
 		if (id && String(id).trim().toUpperCase() !== device.supplierId?.toUpperCase())
-			return { links: device.datasheetLinks || [], detailStatus: 'identity-unverified' };
+			return { links: prioritizeLibraryDatasheetLinks(device.datasheetLinks || []), detailStatus: 'identity-unverified' };
 		const extra = libraryDatasheetFields(detail.property?.otherProperty, detail.property);
 		const symbol = detail.association?.symbol;
 		const subPartNames = Array.isArray(detail.subPartNames) && detail.subPartNames.length <= 16
 			&& detail.subPartNames.every((n: unknown) => typeof n === 'string' && n.trim() && n.length <= 64)
 			? [...new Set<string>(detail.subPartNames)]
 			: undefined;
-		return { links: [...new Set([...(device.datasheetLinks || []), ...(extra.datasheetLinks || [])])].slice(0, 4), detailStatus: 'checked', subPartNames, ...(typeof symbol?.uuid === 'string' && typeof symbol?.libraryUuid === 'string' ? { symbol: { uuid: symbol.uuid, libraryUuid: symbol.libraryUuid } } : {}) };
+		return { links: prioritizeLibraryDatasheetLinks([...(device.datasheetLinks || []), ...(extra.datasheetLinks || [])]).slice(0, 4), detailStatus: 'checked', subPartNames, ...(typeof symbol?.uuid === 'string' && typeof symbol?.libraryUuid === 'string' ? { symbol: { uuid: symbol.uuid, libraryUuid: symbol.libraryUuid } } : {}) };
 	}
 	catch {
-		return { links: device.datasheetLinks || [], detailStatus: 'unavailable' };
+		return { links: prioritizeLibraryDatasheetLinks(device.datasheetLinks || []), detailStatus: 'unavailable' };
 	}
 }
 

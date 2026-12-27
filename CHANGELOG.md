@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.2.4
+
+- **修复立创规格书自动下载**：新版 `item.szlcsc.com/datasheet/...` 页面已改为 Next.js 数据，旧解析器只认固定 `iframe#myPdfIframe` 和 32 位 hex 文件名，导致所有自动下载失败。现在优先读取页面 `__NEXT_DATA__` 的 `fileTypeVOList`，选择 `fileType: "pdf_property"` 的**规格书**分组并取第一份；认证资料、行业资料等其他 PDF 不会被自动下载。若没有规格书分组，再取遗留 `productpdf` 规格书或页面中唯一有效的 `atta.szlcsc.com` 预览 iframe；规格书有多份时取第一份。
+- **下载入口优先 item.szlcsc.com**：器件库搜索返回的链接及面板下载优先使用 `item.szlcsc.com/datasheet/...` 规格书入口；`www.lcsc.com/product-detail/...` 只作为失败时的人工打开线索。页面内 PDF 地址仍需为 `atta.szlcsc.com/upload/public/pdf/source/...pdf`，并保留 HTTPS/路径/大小/签名校验。
+- 测试：数据手册网络自测补充无 `myPdfIframe` id 的新版 iframe、多个规格书取第一份、认证/行业资料排在规格书前、只有认证资料不下载、旧 `productpdf` 兜底；并用真实 STM32F103CBT6 与 X50328MSB2GI 页面验证解析结果为各自第一份规格书 PDF。
+
 ## 1.2.3
 
 - **下载失败后的可操作回退**：当立创数据手册预览页无法抽出可验证的公开 PDF 地址（或下载/解析失败）时，不再只显示无法执行的提示。列表搜索结果和 600×425 阅读小窗都会显示失败原因、**可复制的浏览器地址**（候选的立创手册预览链接，以及按 C 编号生成的 LCSC 商品详情地址）、「打开浏览器页面」与「本地导入 PDF」按钮。

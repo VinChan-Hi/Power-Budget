@@ -705,12 +705,18 @@
 		return window.pbPdfReader.open(bytes);
 	}
 
+	function preferredLibraryDatasheetUrl(candidate) {
+		const links = (candidate?.links || []).filter(link => /^https:\/\//i.test(link));
+		return links.find(link => /^https:\/\/item\.szlcsc\.com\/datasheet\//i.test(link)) || links[0] || '';
+	}
+
 	function candidateBrowserUrls(candidate) {
 		const urls = [];
 		for (const link of candidate?.links || []) {
 			if (/^https:\/\//i.test(link))
 				urls.push(link);
 		}
+		urls.sort((a, b) => Number(/^https:\/\/item\.szlcsc\.com\/datasheet\//i.test(b)) - Number(/^https:\/\/item\.szlcsc\.com\/datasheet\//i.test(a)));
 		if (/^C\d+$/i.test(candidate?.supplierId || ''))
 			urls.push(`https://www.lcsc.com/product-detail/${candidate.supplierId.toUpperCase()}.html`);
 		return [...new Set(urls)].slice(0, 3);
@@ -821,7 +827,7 @@
 	}
 
 	async function downloadLibraryCandidate(candidate, onProgress = () => {}) {
-		const url = candidate.links?.[0];
+		const url = preferredLibraryDatasheetUrl(candidate);
 		if (!url)
 			throw new Error(`${candidate.name} 当前无数据手册`);
 		onProgress('正在下载 PDF…');
@@ -896,7 +902,7 @@
 				progress('正在保存资料…');
 				const saved = await saveCandidatePdf(candidate, {
 					title: file.name,
-					url: candidate?.links?.[0] || '',
+					url: preferredLibraryDatasheetUrl(candidate),
 					base64: bytesToBase64(bytes),
 					pages,
 				});
@@ -1411,7 +1417,7 @@
 			setReaderStatus('正在保存资料…');
 			const saved = await saveCandidatePdf(candidate, {
 				title: file.name,
-				url: candidate?.links?.[0] || '',
+				url: preferredLibraryDatasheetUrl(candidate),
 				base64: bytesToBase64(bytes),
 				pages,
 			});

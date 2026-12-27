@@ -7,6 +7,14 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.4：立创规格书页面解析与规格书优先下载
+
+立创 `item.szlcsc.com/datasheet/<型号>/<目录>.html` 已改为 Next.js 页面：原始 HTML 包含 `__NEXT_DATA__` JSON，规格书在 `props.pageProps.webData.datasheetData.fileTypeVOList`（或 `webData.fileTypeVOList`）的 `fileType: 'pdf_property'` 分组内，`detailVOList[].fileUrl` 是相对路径 `/upload/public/pdf/source/<日期>/<文件>.pdf`；认证资料为 `certification_data_property`，行业资料为 `industry_information`。页面预览 iframe 也可能不再带 `id="myPdfIframe"`，文件名也不一定是 32 位 hex。
+
+`src/flow/datasheet-network.ts` 的 `lcscNextDataPdfFromHtml()` / `lcscNextDataPdf()` 现在优先选择 `pdf_property` 分组中的第一份有效 PDF（多份规格书取第一份）；认证/行业等其他分组不参与自动下载。没有规格书分组时依次回退到 `datasheetData.pdfFileDetailVO`（或顶层 `pdfFileDetailVO`）、`fileList[].annexType === 'productpdf'` 的遗留规格书，以及不依赖 id 的静态预览 iframe（仅接受 `https://atta.szlcsc.com/upload/public/pdf/source/...pdf`，校验 host/路径/无查询参数/无越级）。`lcscAttachmentPdf()` 统一校验这些 PDF 地址；无规格书且无有效 iframe 时仍报原错误并显示本地导入回退。
+
+链接优先：`readLibraryDatasheetLinks()` 返回前把 `item.szlcsc.com/datasheet/...` 排到最前；面板新增 `preferredLibraryDatasheetUrl()`，`downloadLibraryCandidate()` 和本地导入保存元数据时优先使用该入口；`www.lcsc.com/product-detail/...` 只保留在失败卡片的人工浏览器地址中，不作为自动下载地址。PDF 实际仍从 `atta.szlcsc.com` 附件地址下载，20 MiB 限制与 PDF 签名校验不变。
+
 ## 1.2.3：立创预览页解析失败后的浏览器地址与本地导入回退
 
 **原因**：`downloadDatasheet()` 对 `item.szlcsc.com/datasheet/...html` 先获取预览页 HTML，再由 `lcscIframePdf()` 严格查找静态 `<iframe id="myPdfIframe" src="https://atta.szlcsc.com/upload/public/pdf/source/YYYYMMDD/<32位hex>.pdf">`。C115962 等页面的原始 HTML 已是动态/新版结构，找不到该 iframe 时抛出「未在立创预览页找到可验证的公开 PDF 地址」。请求已到达页面（非 CORS/无手册），只是解析规则不再匹配；1.2.2 又移除了本地导入，因此旧提示无法操作。
