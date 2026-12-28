@@ -7,6 +7,10 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.7：插件介绍文案
+
+`extension.json` 的 `description` 更新为功能清单式介绍（电源树驱动的硬件开发工具，支持：绘制电源树、电源树节点选型、电源功率预算分析、Agent分析电源功率、浮窗数据手册、导出带有电源树绑定原理图跳转的PDF）。仅商店展示文案变更，不涉及代码与数据结构。
+
 ## 1.2.6：负载节点标记与悬停联动高亮
 
 **负载判定与角标**：`pbNodeIsLoad(node)` 仅对 `role === 'process'` 且 `pbPowerOf(node).processLoad === true` 的节点返回 true（`processLoad` 默认 true）。`pbSyncLoadMarker(node)` 在负载节点内追加 `path.load-mark`（`M 0 0 H 14 L 0 14 Z`，琥珀黄 `#e5a93c`，`pointer-events:none`），非负载时移除；在 `pbApplyNodeTitle()` 末尾统一调用，覆盖新建、导入、撤销/重做与场景恢复；`pbSetPower()` 修改 `processLoad` 后同步更新。
