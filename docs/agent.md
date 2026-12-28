@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.7 负载电流流动点击触发与插件介绍文案
+
+悬停负载只做轻微渐隐：非路径节点/连线渐隐到 85%，路径元素用 `is-linkage-keep` 保持原有外观（不金色高亮、不播放动画）；点击选中负载后仅选中路径加 `is-linkage-path` 并触发持续金色高亮与流动动画，鼠标移开不消失，Shift+点击多选负载可同时查看多路流动，点击空白清除。`extension.json` 的 `description` 改为功能清单式介绍；Agent 相关接口、工具与授权范围均不变。
+
 ## 1.2.6 负载节点标记与悬停联动高亮
 
 `pbNodeIsLoad(node)` 判定 process 且 `processLoad` 为 true 的负载；`pbSyncLoadMarker` 给负载节点加左上角琥珀黄 `.load-mark` 三角（其他节点无）。悬停负载（`#diagram` `pointermove` + 仅 select 工具）时 `pbLinkageHoverId` 生效：`pbLinkagePathFor` 沿输入边向上回溯正极得到供电路径，用几何包含定位负载所属 ground 容器，并识别直接接在负载节点上通往 ground/negative 的连线，沿电源边找到 negative 回流路径；给路径节点/导线加 `is-linkage-path`、给 diagram 加 `is-linkage-active`。非路径节点/导线过渡到 `opacity:.85`，路径保持高亮，路径导线使用 `pb-linkage-flow` 流动虚线动画（2.4s 一个循环）；深色主题仅加琥珀描边、不覆盖深色填充，浅色主题使用浅色填充高亮；选中的负载保留既有选中样式；Shift 取消选择但鼠标不移开时悬停高亮仍在；`pointerleave` 清除并恢复。`renderInspector` 会刷新联动，`replaceScene`/`pbApplyGraph` 清理临时联动类。
@@ -146,7 +150,7 @@ PDF 原理图页不再绘制左上角板名按钮：`schematicProjectLinkRect(pa
 **选型**：新图在 `powerbudget-flow` 的根对象加入 `coreChoices`，应用图后展示。已有图使用 `powerbudget-schematic-action` 的 `action: "cores"`。每一槽对应一个互斥选择；主槽 `core` 必填，关键晶振等可另设槽，普通外围进入下一步。以下均为协议示意，不是真实器件或可直接写入的设计：
 
 ```json
-{"format":"power-budget-schematic-action","version":1,"action":"cores","coreChoices":[{"nodeId":"mcu","id":"core","label":"主控","options":[{"name":"真实库名","supplierId":"C编号","prefix":"U","reason":"规格、封装、取舍"}]}]}
+{ "format": "power-budget-schematic-action", "version": 1, "action": "cores", "coreChoices": [{ "nodeId": "mcu", "id": "core", "label": "主控", "options": [{ "name": "真实库名", "supplierId": "C编号", "prefix": "U", "reason": "规格、封装、取舍" }] }] }
 ```
 
 0.15.19 起：某个信号接口只要任一端出现在本轮方案中，本端就必须写 `kind:"signal"`、名称严格为 `<netPrefix>_<线名>` 的线网（对端未参与也要写；两端都参与时必须同名）；接口未标注协议/用途时由 Agent 按节点职责命名并在摘要说明假设，不把线名交给用户决定。
@@ -173,59 +177,59 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 
 ```jsonc
 {
-  "nodes": [
-    {
-      "id": "bat",              // 必填且唯一；省略会生成 flow-<n>
-      "role": "positive",       // positive | convert | process | ground | negative
-      "title": "24V 电池",       // 显示名
-      "description": "DC 24 V / 5 A", // 可选：节点第二行说明（器件型号或功能备注）
-      "coreComponent": "ME3121AM6G", // 可选：节点核心器件（0.11.1 起可多个，用 ; 分隔；可由用户/Agent 选型填写）
-      "supplierId": "C2891839", // 可选：嘉立创供应商编号（多个用 ; 分隔，顺序同 coreComponent）
-      "x": 60,                  // 0-1040，流程图坐标（px）
-      "y": 80,                  // 0-680
-      "width": 105,             // 可选，默认由 role 决定
-      "height": 30,
-      "status": "pending",      // 可选
-      "binding": {              // 可选；生成原理图时使用
-        "name": "AMS1117-3.3",        // 元件库器件名
-        "supplierId": "C2891839",     // 可选：嘉立创供应商编号（元件库检索/按编号绑定后记录）
-        "libraryUuid": "<uuid>",      // 必填（绑定器件时）
-        "symbolUuid": "<uuid>",       // 可选，取引脚几何用
-        "symbolLibraryUuid": "<uuid>",
-        "designator": "U1",           // 留空/写 U? 由 EDA 自动分配
-        "vin": "VBUS_24V",            // 输入网络
-        "vout": "VOUT_5V",            // 输出网络
-        "gndNet": "GND",              // 参考地网络
-        "pinIn": "VIN",               // 可选，覆盖自动引脚匹配
-        "pinOut": "VOUT",
-        "pinGnd": "GND",
-        "circuit": {                          // 可选：绑定的原理图电路
-          "primitiveIds": ["<id>"],           // 图元 ID，用于定位
-          "designators": ["C1", "C2"],        // 位号，便于阅读
-          "frames": [{ "primitiveId": "<id>", "x": 100, "y": 200, "width": 400, "height": 300 }],
-          "bbox": { "minX": 100, "minY": 200, "maxX": 500, "maxY": 500 },
-          "count": 2,
-          "schematicUuid": "<schematic-uuid>",  // 可选，新数据包含
-          "schematicName": "Schematic1_1",      // 任意原理图图页
-          "pageUuid": "<page-uuid>",            // 可选，新数据包含
-          "pageName": "P1",
-          "capturedAt": "2026-12-14T03:00:00.000Z"
-        }
-      },
-      "power": {                // 可选；节点电源特性，缺省使用默认值
-        "outputConstant": true,
-        "outputVoltage": 24,    // V；留空表示未设置
-        "outputCurrent": 5,     // A
-        "outputRipple": 1,      // %，默认 1
-        "outputEfficiency": 100, // %，默认 100
-        "ratedPower": 100,      // W；留空时正极/变换按 V×I 自动推算
-        "maxPower": 120         // W；填写后优先于 V×I
-      }
-    }
-  ],
-  "edges": [
-    { "from": "bat", "to": "buck5", "layer": "power", "direction": "one-way" }
-  ]
+	"nodes": [
+		{
+			"id": "bat", // 必填且唯一；省略会生成 flow-<n>
+			"role": "positive", // positive | convert | process | ground | negative
+			"title": "24V 电池", // 显示名
+			"description": "DC 24 V / 5 A", // 可选：节点第二行说明（器件型号或功能备注）
+			"coreComponent": "ME3121AM6G", // 可选：节点核心器件（0.11.1 起可多个，用 ; 分隔；可由用户/Agent 选型填写）
+			"supplierId": "C2891839", // 可选：嘉立创供应商编号（多个用 ; 分隔，顺序同 coreComponent）
+			"x": 60, // 0-1040，流程图坐标（px）
+			"y": 80, // 0-680
+			"width": 105, // 可选，默认由 role 决定
+			"height": 30,
+			"status": "pending", // 可选
+			"binding": { // 可选；生成原理图时使用
+				"name": "AMS1117-3.3", // 元件库器件名
+				"supplierId": "C2891839", // 可选：嘉立创供应商编号（元件库检索/按编号绑定后记录）
+				"libraryUuid": "<uuid>", // 必填（绑定器件时）
+				"symbolUuid": "<uuid>", // 可选，取引脚几何用
+				"symbolLibraryUuid": "<uuid>",
+				"designator": "U1", // 留空/写 U? 由 EDA 自动分配
+				"vin": "VBUS_24V", // 输入网络
+				"vout": "VOUT_5V", // 输出网络
+				"gndNet": "GND", // 参考地网络
+				"pinIn": "VIN", // 可选，覆盖自动引脚匹配
+				"pinOut": "VOUT",
+				"pinGnd": "GND",
+				"circuit": { // 可选：绑定的原理图电路
+					"primitiveIds": ["<id>"], // 图元 ID，用于定位
+					"designators": ["C1", "C2"], // 位号，便于阅读
+					"frames": [{ "primitiveId": "<id>", "x": 100, "y": 200, "width": 400, "height": 300 }],
+					"bbox": { "minX": 100, "minY": 200, "maxX": 500, "maxY": 500 },
+					"count": 2,
+					"schematicUuid": "<schematic-uuid>", // 可选，新数据包含
+					"schematicName": "Schematic1_1", // 任意原理图图页
+					"pageUuid": "<page-uuid>", // 可选，新数据包含
+					"pageName": "P1",
+					"capturedAt": "2026-12-14T03:00:00.000Z"
+				}
+			},
+			"power": { // 可选；节点电源特性，缺省使用默认值
+				"outputConstant": true,
+				"outputVoltage": 24, // V；留空表示未设置
+				"outputCurrent": 5, // A
+				"outputRipple": 1, // %，默认 1
+				"outputEfficiency": 100, // %，默认 100
+				"ratedPower": 100, // W；留空时正极/变换按 V×I 自动推算
+				"maxPower": 120 // W；填写后优先于 V×I
+			}
+		}
+	],
+	"edges": [
+		{ "from": "bat", "to": "buck5", "layer": "power", "direction": "one-way" }
+	]
 }
 ```
 
@@ -268,12 +272,12 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 
 ```json
 {
-  "id": "sig1",
-  "from": "mcu",
-  "to": "motor",
-  "layer": "signal",
-  "direction": "two-way",
-  "signal": { "protocol": "can", "control": "pwm", "acquisition": "other", "acquisitionCustom": "电压采样", "level": 5 }
+	"id": "sig1",
+	"from": "mcu",
+	"to": "motor",
+	"layer": "signal",
+	"direction": "two-way",
+	"signal": { "protocol": "can", "control": "pwm", "acquisition": "other", "acquisitionCustom": "电压采样", "level": 5 }
 }
 ```
 
@@ -301,12 +305,29 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 
 ```json
 {
-  "nodes": [{ "id": "u1", "role": "convert", "title": "降压 5V", "x": 300, "y": 80,
-    "svg": "<path class=\"node-shape\" d=\"...\"/><text class=\"node-title\">降压 5V</text>",
-    "binding": { "name": "AMS1117-5.0", "libraryUuid": "<lib>", "vin": "VBUS_24V", "vout": "VOUT_5V", "gndNet": "GND" } }],
-  "edges": [{ "id": "c1", "from": "bat", "to": "u1", "direction": "two-way",
-    "geometry": { "d": "M 165 105 H 300", "fromLocal": { "x": 0, "y": 15 }, "toLocal": { "x": -60, "y": 0 },
-      "fromAxis": "horizontal", "toAxis": "horizontal", "waypoints": [] } }]
+	"nodes": [{
+		"id": "u1",
+		"role": "convert",
+		"title": "降压 5V",
+		"x": 300,
+		"y": 80,
+		"svg": "<path class=\"node-shape\" d=\"...\"/><text class=\"node-title\">降压 5V</text>",
+		"binding": { "name": "AMS1117-5.0", "libraryUuid": "<lib>", "vin": "VBUS_24V", "vout": "VOUT_5V", "gndNet": "GND" }
+	}],
+	"edges": [{
+		"id": "c1",
+		"from": "bat",
+		"to": "u1",
+		"direction": "two-way",
+		"geometry": {
+			"d": "M 165 105 H 300",
+			"fromLocal": { "x": 0, "y": 15 },
+			"toLocal": { "x": -60, "y": 0 },
+			"fromAxis": "horizontal",
+			"toAxis": "horizontal",
+			"waypoints": []
+		}
+	}]
 }
 ```
 
@@ -314,22 +335,40 @@ Agent 不需要操作画布，也不需要 DOM，通过扩展导出函数读写�
 
 ```json
 {
-  "nodes": [
-    { "id": "bat", "role": "positive", "title": "24V 电池", "x": 60, "y": 90, "binding": { "vin": "VBUS_24V" } },
-    { "id": "buck5", "role": "convert", "title": "降压至 5V", "x": 300, "y": 90,
-      "binding": { "name": "AMS1117-5.0", "libraryUuid": "<lib>", "vin": "VBUS_24V", "vout": "VOUT_5V", "gndNet": "GND" } },
-    { "id": "mcu", "role": "process", "title": "主控单片机", "x": 560, "y": 90,
-      "binding": { "name": "STM32F103C8T6", "libraryUuid": "<lib>", "vin": "VOUT_3V3", "gndNet": "GND" } },
-    { "id": "buck33", "role": "convert", "title": "降压至 3.3V", "x": 560, "y": 260,
-      "binding": { "name": "AMS1117-3.3", "libraryUuid": "<lib>", "vin": "VOUT_5V", "vout": "VOUT_3V3", "gndNet": "GND" } },
-    { "id": "ret", "role": "negative", "title": "负极回流", "x": 860, "y": 560, "binding": { "gndNet": "GND" } }
-  ],
-  "edges": [
-    { "from": "bat", "to": "buck5" },
-    { "from": "buck5", "to": "buck33" },
-    { "from": "buck33", "to": "mcu" },
-    { "from": "mcu", "to": "ret" }
-  ]
+	"nodes": [
+		{ "id": "bat", "role": "positive", "title": "24V 电池", "x": 60, "y": 90, "binding": { "vin": "VBUS_24V" } },
+		{
+			"id": "buck5",
+			"role": "convert",
+			"title": "降压至 5V",
+			"x": 300,
+			"y": 90,
+			"binding": { "name": "AMS1117-5.0", "libraryUuid": "<lib>", "vin": "VBUS_24V", "vout": "VOUT_5V", "gndNet": "GND" }
+		},
+		{
+			"id": "mcu",
+			"role": "process",
+			"title": "主控单片机",
+			"x": 560,
+			"y": 90,
+			"binding": { "name": "STM32F103C8T6", "libraryUuid": "<lib>", "vin": "VOUT_3V3", "gndNet": "GND" }
+		},
+		{
+			"id": "buck33",
+			"role": "convert",
+			"title": "降压至 3.3V",
+			"x": 560,
+			"y": 260,
+			"binding": { "name": "AMS1117-3.3", "libraryUuid": "<lib>", "vin": "VOUT_5V", "vout": "VOUT_3V3", "gndNet": "GND" }
+		},
+		{ "id": "ret", "role": "negative", "title": "负极回流", "x": 860, "y": 560, "binding": { "gndNet": "GND" } }
+	],
+	"edges": [
+		{ "from": "bat", "to": "buck5" },
+		{ "from": "buck5", "to": "buck33" },
+		{ "from": "buck33", "to": "mcu" },
+		{ "from": "mcu", "to": "ret" }
+	]
 }
 ```
 
@@ -513,12 +552,15 @@ lceda-pro --mcp http --port 3030 --token <token>
 MCP 工具为 `lceda-pro.help`、`lceda-pro.discover`、`lceda-pro.call`。Power Budget 不另起 MCP Server，而是在加载/激活时用 `eda.sys_ExternalApi.register` 注册 `external.powerBudget.*`；外部 Agent 通过 `lceda-pro.call(input:{path:"invoke", input:{session, code}})` 中运行 JS 调用：
 
 ```javascript
-const skills = await external.powerBudget.listSkills();
-const guide = await external.powerBudget.getSkill({ id: "power-budget-mcp" });
-const tree = await external.powerBudget.getSkill({ id: "power-tree-drawing" });
-const flow = await external.powerBudget.getFlow();
-const result = await external.powerBudget.applyFlow({ graph: flow.graph, mode: "merge" });
-return { skills, guide, tree, result };
+// 示意：代码片段通过 lceda-pro.call 的 code 参数下发，CLI 会把它包进函数执行，return 值即调用结果。
+async (external) => {
+	const skills = await external.powerBudget.listSkills();
+	const guide = await external.powerBudget.getSkill({ id: 'power-budget-mcp' });
+	const tree = await external.powerBudget.getSkill({ id: 'power-tree-drawing' });
+	const flow = await external.powerBudget.getFlow();
+	const result = await external.powerBudget.applyFlow({ graph: flow.graph, mode: 'merge' });
+	return { skills, guide, tree, result };
+};
 ```
 
 | external API | 作用 |
@@ -558,12 +600,12 @@ AI 回复生成时会记录该次上下文对应的原理图目标页（`schemat
 
 ```json
 {
-  "format": "power-budget-flow",
-  "version": 2,
-  "exportedAt": "2026-12-14T03:00:00.000Z",
-  "project": { "projectId": "...", "schematicName": "Schematic1_1", "pageName": "P1" },
-  "document": { "title": "主电源", "boardBinding": { "projectId": "...", "boardName": "A板" } },
-  "graph": { "nodes": [], "edges": [] }
+	"format": "power-budget-flow",
+	"version": 2,
+	"exportedAt": "2026-12-14T03:00:00.000Z",
+	"project": { "projectId": "...", "schematicName": "Schematic1_1", "pageName": "P1" },
+	"document": { "title": "主电源", "boardBinding": { "projectId": "...", "boardName": "A板" } },
+	"graph": { "nodes": [], "edges": [] }
 }
 ```
 
