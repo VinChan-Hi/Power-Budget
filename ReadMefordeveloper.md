@@ -7,9 +7,11 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
-## 1.2.7：插件介绍文案
+## 1.2.7：负载电流流动点击触发与插件介绍文案
 
-`extension.json` 的 `description` 更新为功能清单式介绍（电源树驱动的硬件开发工具，支持：绘制电源树、电源树节点选型、电源功率预算分析、Agent分析电源功率、浮窗数据手册、导出带有电源树绑定原理图跳转的PDF）。仅商店展示文案变更，不涉及代码与数据结构。
+**点击触发流动 / 悬停只渐隐**：1.2.6 的悬停联动拆成两层——悬停只让非路径节点/连线渐隐到 85%，路径上的节点/连线保持原有外观（不金色高亮、不播放动画）；点击选中负载后触发金色高亮与持续流动。`pbSyncLinkageSelection()` 对当前选中集合里的每个负载节点求 `pbLinkagePathFor` 的并集，存入 `pbLinkageSelectionPaths`。`pbApplyLinkageHover()` 先给悬停路径与选中路径的并集节点/导线加 `is-linkage-keep`（仅豁免 85% 渐隐，不改变外观），再只给 `basePath`（选中负载）的节点/导线加 `is-linkage-path`，其导线加 `is-linkage-flow`；因此悬停只产生“路径保持原样、非路径渐隐”的效果，金色高亮、流动虚线（`stroke-dasharray: 10 8` + `pb-linkage-flow 2.4s`，逐导线 `.wire.is-linkage-flow`）只跟随点击选中的负载。`pbApplyNodeSelection` 与 `updateConnectionSelection` 都会调用 `pbSyncLinkageSelection`；`pointerleave` 改为 `pbSetLinkageHover(null)`（只清悬停预览），因此鼠标移开后选中负载的流动、高亮与渐隐持续保持；`pbSetPower` 改动 `processLoad` 后同样重算。点击空白画布清空选择即全部恢复常态。顺带移除了 1.2.0 起无调用方的 `pbShowDesignBrief` 死代码。
+
+**插件介绍文案**：`extension.json` 的 `description` 更新为功能清单式介绍（电源树驱动的硬件开发工具，支持：绘制电源树、电源树节点选型、电源功率预算分析、Agent分析电源功率、浮窗数据手册、导出带有电源树绑定原理图跳转的PDF）。仅商店展示文案变更，不涉及代码与数据结构。
 
 ## 1.2.6：负载节点标记与悬停联动高亮
 
