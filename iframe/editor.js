@@ -61,6 +61,8 @@
 	let pbAiDesignRangeMode = 'auto';
 	let selectedConnectionId = null;
 	let pbLinkageHoverId = null;
+	// 选中负载锁定的联动路径：持续显示渐隐高亮与流动动画，不随鼠标移开而消失（悬停只高亮不流动）。
+	let pbLinkageSelectionPaths = null;
 	const PB_PCB_LAYER_OPTIONS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
 	const PB_PCB_COPPER_OPTIONS = [0.5, 1, 2, 3];
 	const PB_PCB_MATERIALS = ['FR-4', 'FPC软板', '铝基板', '铜基板'];
@@ -719,6 +721,7 @@
 		selectedConnectionId = null;
 		inspectorMode = selected.length === 1 && openProperties ? 'properties' : 'tree';
 		pbSyncResizeSelection();
+		pbSyncLinkageSelection();
 		renderInspector();
 		pbRenderWireHandles();
 		if (dispatch)
@@ -746,6 +749,7 @@
 		selectedNodeIds.clear();
 		selectedNodeId = null;
 		pbSyncResizeSelection();
+		pbSyncLinkageSelection();
 		selectedConnectionId = wire?.dataset.connectionId || null;
 		if (wire)
 			wire.classList.add('selected');
@@ -3309,7 +3313,8 @@
 		hideConnectionAnchor();
 		if (placementPreview)
 			placementPreview.style.visibility = 'hidden';
-		pbClearLinkageHover();
+		// 只清悬停预览；选中负载触发的联动与流动动画保持，直到选中集变化。
+		pbSetLinkageHover(null);
 	});
 	diagram.addEventListener('pointerup', (event) => {
 		if (marqueeOrigin) {
@@ -7291,7 +7296,7 @@
 			focus,
 			enterReader: Boolean(options.enterReader),
 			devices: pbDatasheetPanelDevices(),
-			onStandaloneDevice: (device) => pbRegisterStandaloneDatasheetDevice(device),
+			onStandaloneDevice: device => pbRegisterStandaloneDatasheetDevice(device),
 			request: (method, params, timeout) => pbRequest(method, params, timeout),
 			notify: message => notify(message),
 			confirm: (message, title, confirmText, cancelText) => pbConfirmAction(message, title, confirmText, cancelText),
@@ -7362,43 +7367,6 @@
 			const button = pbDesignElement(refs, 'button', text, 'ai-design-reference');
 			button.type = 'button';
 			button.addEventListener('click', () => pbOpenDatasheetPanel(item));
-		}
-	}
-
-	async function pbShowDesignBrief() {
-		const messages = document.querySelector('#chat-messages');
-		const ids = pbAiContextAllowsSchematicEdit() ? pbDesignFocus() || [] : [...selectedNodeIds];
-		const graph = pbGraph();
-		const data = pbCollectAiFlowData();
-		const calcById = Object.fromEntries(data.nodes.map(n => [n.id, n.calc]));
-		try {
-			const ir = await pbRequest('designBrief', { graph, selectedNodeIds: ids, calcById });
-			if (ir?.format !== 'power-tree-ir')
-				throw new Error('请更新扩展后重新打开编辑器');
-			messages.querySelector('.ai-local-brief')?.remove();
-			const card = pbDesignElement(messages, 'div', '', 'ai-schematic-action ai-module-card ai-local-brief');
-			pbDesignElement(card, 'strong', ids.length ? `节点任务书 · ${ir.tasks.length} 个` : '电源树 · 电气摘要');
-			pbDesignElement(card, 'small', `本地预览 · 全树 ${graph.nodes.length} 个节点，${graph.nodes.filter(n => !n.binding?.primitiveId && !n.binding?.circuit?.primitiveIds?.length).length} 个未关联原理图 · 不会发送或写入`);
-			for (const task of ir.tasks) {
-				pbDesignElement(card, 'b', task.node.title);
-				const nets = list => list.map(p => p.net || '未决').join('、') || '—';
-				pbDesignElement(card, 'small', `输入 ${nets(task.ports.inputs)}\n输出 ${nets(task.ports.outputs)}\n参考地 ${task.ports.ground.net || '未确认'} · 信号 ${task.ports.signals.length} 路`);
-				if (task.ports.inputReturn)
-					pbDesignElement(card, 'small', `独立输入回流 ${task.ports.inputReturn.net || '未决'} · 来源 ${task.ports.inputReturn.peerId || '待确认'}`);
-				if (task.node.binding?.pairedNegativeId)
-					pbDesignElement(card, 'small', `与负极 ${task.node.binding.pairedNegativeId} 共用器件 · 正脚 ${task.node.binding.pinOut} / 负脚 ${task.node.binding.pinGnd}`);
-				if (task.unresolved.length)
-					pbDesignElement(card, 'div', task.unresolved.join('\n'), 'ai-schematic-action-warnings');
-			}
-			if (!ids.length)
-				pbDesignElement(card, 'small', `${ir.nodes.length} 个节点 · ${ir.rails.length} 条电源轨 · ${ir.signals.length} 个信号接口 · ${ir.grounds.length} 个地网络\n${ir.warnings.join('\n')}`);
-			const details = pbDesignElement(card, 'details');
-			pbDesignElement(details, 'summary', '查看电气 JSON');
-			pbDesignElement(details, 'pre', JSON.stringify(ids.length ? ir.tasks : ir, null, 2));
-			pbAiScrollToBottom();
-		}
-		catch (error) {
-			notify(`任务书生成失败：${error.message}`);
 		}
 	}
 
@@ -11550,7 +11518,7 @@
 		else
 			delete node.dataset.power;
 		pbSyncLoadMarker(node);
-		if (pbLinkageHoverId)
+		if (pbLinkageHoverId || pbLinkageSelectionPaths)
 			pbRefreshLinkageHover();
 		saveScene();
 		pbMarkDirty();
@@ -11735,41 +11703,80 @@
 	}
 
 	function pbApplyLinkageHover() {
-		if (!pbLinkageHoverId) {
+		const hoverNode = pbLinkageHoverId ? pbNode(pbLinkageHoverId) : null;
+		const hoverPath = hoverNode && pbNodeIsLoad(hoverNode) ? pbLinkagePathFor(pbLinkageHoverId) : null;
+		const basePath = pbLinkageSelectionPaths;
+		diagram.querySelectorAll('.is-linkage-path, .is-linkage-keep, .wire.is-linkage-flow').forEach((item) => {
+			item.classList.remove('is-linkage-path');
+			item.classList.remove('is-linkage-keep');
+			item.classList.remove('is-linkage-flow');
+		});
+		if (!hoverPath && !basePath) {
 			diagram.classList.remove('is-linkage-active');
-			diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
+			diagram.classList.remove('is-linkage-flow');
 			delete diagram.dataset.linkageLoad;
 			return false;
 		}
-		const loadNode = pbNode(pbLinkageHoverId);
-		const path = loadNode && pbNodeIsLoad(loadNode) ? pbLinkagePathFor(pbLinkageHoverId) : null;
-		if (!path) {
-			diagram.classList.remove('is-linkage-active');
-			diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
-			delete diagram.dataset.linkageLoad;
-			return false;
-		}
-		diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
 		diagram.classList.add('is-linkage-active');
-		diagram.dataset.linkageLoad = pbLinkageHoverId;
-		for (const id of path.nodeIds) {
+		// 悬停路径只用 is-linkage-keep 保持原样不去渐隐，不做金色高亮/流动；
+		// 点击选中的负载才给路径加 is-linkage-path 与 is-linkage-flow（持续高亮 + 流动）。
+		diagram.classList.toggle('is-linkage-flow', Boolean(basePath));
+		const nodeIds = new Set();
+		const edgeIds = new Set();
+		for (const id of hoverPath?.nodeIds || [])
+			nodeIds.add(id);
+		for (const id of hoverPath?.edgeIds || [])
+			edgeIds.add(id);
+		for (const id of basePath?.nodeIds || [])
+			nodeIds.add(id);
+		for (const id of basePath?.edgeIds || [])
+			edgeIds.add(id);
+		for (const id of nodeIds) {
 			const node = pbNode(id);
-			if (node)
+			if (!node)
+				continue;
+			node.classList.add('is-linkage-keep');
+			if (basePath?.nodeIds.has(id))
 				node.classList.add('is-linkage-path');
 		}
 		for (const wire of diagram.querySelectorAll('.wire[data-connection-id]')) {
-			if (path.edgeIds.has(wire.dataset.connectionId))
+			if (edgeIds.has(wire.dataset.connectionId))
+				wire.classList.add('is-linkage-keep');
+			// 悬停另一颗负载时其路径保持原样；is-linkage-flow 只加在选中负载的路径导线上。
+			if (basePath?.edgeIds.has(wire.dataset.connectionId)) {
 				wire.classList.add('is-linkage-path');
+				wire.classList.add('is-linkage-flow');
+			}
 		}
+		diagram.dataset.linkageLoad = pbLinkageHoverId || basePath?.loads?.[0] || '';
 		return true;
 	}
 
-	function pbRefreshLinkageHover() {
-		if (!pbLinkageHoverId) {
-			pbClearLinkageHover();
-			return;
+	// 重新汇总选中负载（可多选）的路径并刷新显示；选中集变化或路径图变化时调用。
+	function pbSyncLinkageSelection() {
+		const loads = [...selectedNodeIds].map(pbNode).filter(node => node && pbNodeIsLoad(node));
+		if (!loads.length) {
+			pbLinkageSelectionPaths = null;
+		}
+		else {
+			const nodeIds = new Set();
+			const edgeIds = new Set();
+			for (const load of loads) {
+				const path = pbLinkagePathFor(load.dataset.nodeId);
+				if (!path)
+					continue;
+				for (const id of path.nodeIds)
+					nodeIds.add(id);
+				for (const id of path.edgeIds)
+					edgeIds.add(id);
+			}
+			pbLinkageSelectionPaths = { nodeIds, edgeIds, loads: loads.map(node => node.dataset.nodeId) };
 		}
 		pbApplyLinkageHover();
+	}
+
+	function pbRefreshLinkageHover() {
+		pbSyncLinkageSelection();
 	}
 
 	function pbSetLinkageHover(id) {
@@ -11782,9 +11789,7 @@
 
 	function pbClearLinkageHover() {
 		pbLinkageHoverId = null;
-		diagram.classList.remove('is-linkage-active');
-		diagram.querySelectorAll('.is-linkage-path').forEach(item => item.classList.remove('is-linkage-path'));
-		delete diagram.dataset.linkageLoad;
+		pbApplyLinkageHover();
 	}
 
 	function pbUpdateLoadHoverFromPointer(event) {
@@ -13311,14 +13316,18 @@
 		const target = event.target;
 		const current = pbNormalizePcbInfo(activeDocument.pcbInfo);
 		const next = { ...current };
-		if (target.id === 'pcb-layer-count')
+		if (target.id === 'pcb-layer-count') {
 			next.layers = Number(target.value);
-		else if (target.id === 'pcb-outer-copper')
+		}
+		else if (target.id === 'pcb-outer-copper') {
 			next.outerCopperOz = Number(target.value);
-		else if (target.id === 'pcb-inner-copper')
+		}
+		else if (target.id === 'pcb-inner-copper') {
 			next.innerCopperOz = Number(target.value);
-		else if (target.id === 'pcb-material')
+		}
+		else if (target.id === 'pcb-material') {
 			next.material = target.value;
+		}
 		else if (target.id === 'pcb-min-trace-width') {
 			const raw = Number(target.value);
 			const mil = pbTraceWidthUnit() === 'mm' ? raw / PB_MM_PER_MIL : raw;
@@ -13329,8 +13338,9 @@
 			}
 			next.minTraceMil = Math.round(mil * 10000) / 10000;
 		}
-		else
+		else {
 			return;
+		}
 		activeDocument.pcbInfo = pbNormalizePcbInfo(next);
 		pbRenderPcbInfo();
 		pbRenderPowerWirePanel();

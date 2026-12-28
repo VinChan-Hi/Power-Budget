@@ -2169,12 +2169,17 @@ html[data-theme] .flow-node.convert-node .node-title.title-compact { font-size: 
 .flow-node, .wire { transition: opacity .35s ease; }
 .diagram.is-linkage-active .flow-node:not(.placement-preview),
 .diagram.is-linkage-active .wire:not(.connection-preview) { opacity: .85; }
+/* 悬停联动的路径元素仅保持不渐隐（is-linkage-keep）；点击选中才加 is-linkage-path 做金色高亮。 */
 .diagram.is-linkage-active .flow-node.is-linkage-path,
-.diagram.is-linkage-active .wire.is-linkage-path { opacity: 1; }
+.diagram.is-linkage-active .flow-node.is-linkage-keep,
+.diagram.is-linkage-active .wire.is-linkage-path,
+.diagram.is-linkage-active .wire.is-linkage-keep { opacity: 1; }
 html[data-theme="light"] .flow-node.is-linkage-path:not(.selected):not(.ground-node) .node-shape { fill: #fff7e3 !important; stroke: #d6a64f !important; stroke-width: 2px !important; }
 html[data-theme="dark"] .flow-node.is-linkage-path:not(.selected):not(.ground-node) .node-shape { stroke: #e3b55f !important; stroke-width: 2px !important; }
 html[data-theme="light"] .flow-node.ground-node.is-linkage-path:not(.selected) .network-box { fill: #fbe9b7 !important; stroke: #d6a64f !important; stroke-width: 2px !important; }
 html[data-theme="dark"] .flow-node.ground-node.is-linkage-path:not(.selected) .network-box { stroke: #e3b55f !important; stroke-width: 2px !important; }
-.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; stroke-dasharray: 10 8; animation: pb-linkage-flow 2.4s linear infinite; }
+.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; }
+/* 流动虚线动画只挂在选中负载路径的导线上（逐导线 is-linkage-flow）；悬停路径只保持原样，不播放动画。 */
+.wire.is-linkage-flow { stroke-dasharray: 10 8; animation: pb-linkage-flow 2.4s linear infinite; }
 html[data-theme="dark"] .diagram.is-linkage-active .wire.is-linkage-path { stroke: #e3b55f; }
 @keyframes pb-linkage-flow { to { stroke-dashoffset: -36; } }

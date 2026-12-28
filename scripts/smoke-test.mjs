@@ -1088,6 +1088,21 @@ if (!iframeCss.includes('.load-mark { fill: #e5a93c;') || iframeCss.includes('fi
 	|| !iframeEditor.includes('直接接在负载节点') || !iframeEditor.includes('有些连线直接从负载节点接到地网络或负极回流节点')
 	|| !iframeCss.includes('animation: pb-linkage-flow 2.4s linear infinite'))
 	failures.push('1.2.6 负载角标应为琥珀黄，深色高亮不得覆盖深色填充，并应识别负载直接接地线');
+// 1.2.7: only clicking (selecting) a load starts the persistent flow animation; hovering only highlights.
+if (!iframeEditor.includes('let pbLinkageSelectionPaths') || !iframeEditor.includes('function pbSyncLinkageSelection')
+	|| !iframeEditor.includes("classList.toggle('is-linkage-flow', Boolean(basePath))")
+	|| !iframeEditor.includes("wire.classList.add('is-linkage-flow')")
+	|| !iframeEditor.includes('pbSyncLinkageSelection();'))
+	failures.push('1.2.7 缺少点击选中负载触发持续电流流动的实现');
+if (!iframeCss.includes('.wire.is-linkage-flow { stroke-dasharray: 10 8; animation: pb-linkage-flow 2.4s linear infinite; }')
+	|| !iframeCss.includes('.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; }')
+	|| iframeCss.includes('.diagram.is-linkage-flow .wire.is-linkage-path')
+	|| iframeCss.includes('.diagram.is-linkage-active .wire.is-linkage-path { stroke: #d6a64f; stroke-width: 2.7; stroke-dasharray'))
+	failures.push('1.2.7 流动动画必须逐导线挂在选中路径的 is-linkage-flow 上，悬停路径不得被动画波及');
+if (!iframeEditor.includes('is-linkage-keep') || !iframeCss.includes('.diagram.is-linkage-active .flow-node.is-linkage-keep')
+	|| !iframeCss.includes('.diagram.is-linkage-active .wire.is-linkage-keep')
+	|| !iframeEditor.includes("if (basePath?.nodeIds.has(id))") || !iframeEditor.includes("if (basePath?.edgeIds.has(wire.dataset.connectionId))"))
+	failures.push('1.2.7 悬停态只用 is-linkage-keep 保持路径原样不去渐隐，金色高亮 is-linkage-path 只允许点击选中负载触发');
 const traceWidthSource = fs.readFileSync(path.join(root, 'src/flow/trace-width.ts'), 'utf8');
 if (!traceWidthSource.includes('DEFAULT_MIN_TRACE_WIDTH_MIL = 6') || !traceWidthSource.includes('minTraceMil')
 	|| !traceWidthSource.includes('Math.max(pcbInfo.minTraceMil, width)'))
