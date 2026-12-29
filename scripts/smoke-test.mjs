@@ -1599,8 +1599,19 @@ if (!buildUtils.includes('bundlePdfReader') || !buildUtils.includes('iframe/pdf-
 
 if (!iframeHtml.includes('id="theme-setting"') || !iframeHtml.includes('data-theme-choice="dark"')
 	|| !iframeCss.includes('html[data-theme="dark"]') || !iframeEditor.includes('function pbApplyTheme')
-	|| !iframeEditor.includes("theme: 'light'") || !iframeEditor.includes('pbSettings().theme'))
+	|| !iframeEditor.includes("theme: 'dark'") || !iframeEditor.includes('pbSettings().theme'))
 	failures.push('0.15.23 缺少暗色模式设置控件、样式或持久化');
+if (!iframeHtml.includes('<html lang="zh-Hans" data-theme="dark">')
+	|| !iframeHtml.includes("savedEditorSettings.theme === 'light' ? 'light' : 'dark'")
+	|| !iframeHtml.includes('data-theme-choice="dark" aria-pressed="true"')
+	|| !iframeEditor.includes("const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'dark'"))
+	failures.push('1.2.8 首次进入必须默认暗色（已保存的浅色偏好仍应生效）');
+// 1.2.8: unbound converter titles are centered; bound converters shift left for the right lamp.
+if (!iframeEditor.includes('function pbConvertTextLayout')
+	|| !iframeEditor.includes('pbConvertTextLayout(node, definition)')
+	|| !iframeEditor.includes('pbConvertTextLayout(group, definition)')
+	|| !/if \(role === 'convert'\)\r?\n\s*pbApplyNodeTitle\(node\);/.test(iframeEditor))
+	failures.push('1.2.8 缺少变换节点未绑定居中/绑定后左移的布局逻辑');
 
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.

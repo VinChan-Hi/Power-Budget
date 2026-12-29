@@ -1528,14 +1528,15 @@
 			label.setAttribute('y', String((Number(node.dataset.height) || definition.h) - 8));
 		}
 		else {
-			label.setAttribute('x', String(definition.titleX));
+			const convertLayout = role === 'convert' ? pbConvertTextLayout(node, definition) : null;
+			label.setAttribute('x', String(convertLayout ? convertLayout.x : definition.titleX));
 			label.setAttribute('text-anchor', 'middle');
 			// 变换标题默认 15px；完整标题放不下时先缩到小号，仍放不下才截断。
 			label.classList.remove('title-compact');
-			let fitted = pbFitNodeTitle(label, fullTitle, definition.titleBox);
+			let fitted = pbFitNodeTitle(label, fullTitle, convertLayout ? convertLayout.box : definition.titleBox);
 			if (fitted.truncated && definition.titleCompact) {
 				label.classList.add('title-compact');
-				fitted = pbFitNodeTitle(label, fullTitle, definition.titleBox);
+				fitted = pbFitNodeTitle(label, fullTitle, convertLayout ? convertLayout.box : definition.titleBox);
 			}
 			if (fitted.measured) {
 				pbPendingTitleNodes.delete(node);
@@ -1543,6 +1544,11 @@
 			else {
 				pbPendingTitleNodes.add(node);
 				pbQueueNodeTitleFit();
+			}
+			if (convertLayout) {
+				const meta = node.querySelector(':scope > .node-meta');
+				if (meta)
+					meta.setAttribute('x', String(convertLayout.x));
 			}
 		}
 		let tooltip = node.querySelector(':scope > title.node-full-title');
@@ -1554,6 +1560,15 @@
 		tooltip.textContent = fullTitle;
 		node.setAttribute('aria-label', fullTitle);
 		pbSyncLoadMarker(node);
+	}
+
+	// 变换节点：未绑定原理图时标题/副标题居中；绑定后右侧出现状态灯，文字整体左移让位。
+	function pbConvertTextLayout(node, definition) {
+		const width = Number(node?.dataset?.width) || definition.w;
+		const bound = pbIsCircuitBound(node);
+		return bound
+			? { x: (width - 21) / 2, box: [9, Math.max(48, width - 30)] }
+			: { x: width / 2, box: [9, Math.max(48, width - 9)] };
 	}
 
 	// titleBox 是节点本地坐标下的标题文字区域 [左, 右]，避开端口图标、状态灯和外形斜边；显示范围按实测宽度决定。
@@ -2483,7 +2498,8 @@
 			const definition = nodeDefinition(role);
 			meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
 			meta.setAttribute('class', 'node-meta');
-			meta.setAttribute('x', String(role === 'ground' ? 15 : definition.metaX ?? definition.titleX));
+			const metaX = role === 'convert' ? pbConvertTextLayout(node, definition).x : (definition.metaX ?? definition.titleX);
+			meta.setAttribute('x', String(role === 'ground' ? 15 : metaX));
 			meta.setAttribute('y', String(role === 'ground' ? 38 : definition.titleY + 17));
 			meta.setAttribute('text-anchor', role === 'ground' ? 'start' : 'middle');
 			node.append(meta);
@@ -2544,6 +2560,9 @@
 			node.querySelectorAll('.node-icon, .icon-mark, .return-icon, .return-mark').forEach(element => element.remove());
 
 		const bound = pbIsCircuitBound(node);
+		// 绑定状态变化会增删右侧状态灯，变换节点的标题/副标题可用区域随之变化。
+		if (role === 'convert')
+			pbApplyNodeTitle(node);
 		let badge = node.querySelector('.status-badge');
 		if (!bound) {
 			badge?.remove();
@@ -11081,7 +11100,7 @@
 	}
 
 	function pbSettings() {
-		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'light', traceWidthUnit: 'mil', designRangeMode: 'auto' };
+		const defaults = { autoLoad: true, defaultGnd: 'GND', theme: 'dark', traceWidthUnit: 'mil', designRangeMode: 'auto' };
 		try {
 			const stored = JSON.parse(window.localStorage.getItem(PB_SETTINGS_KEY) || '{}');
 			return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
@@ -14085,7 +14104,8 @@
 				if (bindingText && !group.querySelector('.node-meta')) {
 					const meta = document.createElementNS('http://www.w3.org/2000/svg', 'text');
 					meta.setAttribute('class', 'node-meta');
-					meta.setAttribute('x', String(definition.metaX ?? definition.titleX));
+					const metaX = node.role === 'convert' ? pbConvertTextLayout(group, definition).x : (definition.metaX ?? definition.titleX);
+					meta.setAttribute('x', String(metaX));
 					meta.setAttribute('y', String(definition.titleY + 17));
 					meta.setAttribute('text-anchor', 'middle');
 					meta.textContent = bindingText;
