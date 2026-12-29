@@ -7,6 +7,12 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.2.8：首次默认暗色与变换节点文字布局
+
+**首次默认暗色**：`pbSettings()` 的 `theme` 默认值改为 `'dark'`；`iframe/index.html` 的初始 `<html data-theme="dark">` 与首屏内联预读脚本同步为“仅当已保存设置显式 `theme === 'light'` 时用浅色，否则暗色”，避免首屏闪白。已在设置中保存浅色偏好的用户保持浅色；设置里切换浅色/暗色仍写入 localStorage。
+
+**变换节点文字布局**：新增 `pbConvertTextLayout(node, definition)`：未绑定原理图（`pbIsCircuitBound` 为 false）时标题与 `.node-meta` 以节点中线 `width/2` 居中（默认宽 135 → x=67.5），标题可用区域对称 `[9, width-9]`；绑定后右侧出现 `.status-badge`（cx=width-20），标题/副标题左移到 `(width-21)/2`（默认 x=57），可用区域 `[9, width-30]` 避免与状态灯重叠。`pbApplyNodeTitle()` 计算 `convertLayout` 并按该布局设置 x、`titleBox` 与现有 meta x；`pbApplyNodeDescription()` 与 `pbApplyGraph()` 新建 meta 时复用同一布局；`pbSyncStatusBadge()` 在绑定状态变化时对 convert 节点重新执行 `pbApplyNodeTitle()` 触发重新测量与截断。未绑定节点继续使用 `title-compact` 逻辑（15px→11px→省略号）。非变换节点布局不变。
+
 ## 1.2.7：负载电流流动点击触发与插件介绍文案
 
 **点击触发流动 / 悬停只渐隐**：1.2.6 的悬停联动拆成两层——悬停只让非路径节点/连线渐隐到 85%，路径上的节点/连线保持原有外观（不金色高亮、不播放动画）；点击选中负载后触发金色高亮与持续流动。`pbSyncLinkageSelection()` 对当前选中集合里的每个负载节点求 `pbLinkagePathFor` 的并集，存入 `pbLinkageSelectionPaths`。`pbApplyLinkageHover()` 先给悬停路径与选中路径的并集节点/导线加 `is-linkage-keep`（仅豁免 85% 渐隐，不改变外观），再只给 `basePath`（选中负载）的节点/导线加 `is-linkage-path`，其导线加 `is-linkage-flow`；因此悬停只产生“路径保持原样、非路径渐隐”的效果，金色高亮、流动虚线（`stroke-dasharray: 10 8` + `pb-linkage-flow 2.4s`，逐导线 `.wire.is-linkage-flow`）只跟随点击选中的负载。`pbApplyNodeSelection` 与 `updateConnectionSelection` 都会调用 `pbSyncLinkageSelection`；`pointerleave` 改为 `pbSetLinkageHover(null)`（只清悬停预览），因此鼠标移开后选中负载的流动、高亮与渐隐持续保持；`pbSetPower` 改动 `processLoad` 后同样重算。点击空白画布清空选择即全部恢复常态。顺带移除了 1.2.0 起无调用方的 `pbShowDesignBrief` 死代码。
@@ -170,7 +176,7 @@ PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，�
 
 ## 0.15.23：暗色模式
 
-设置 →「画布主题」现在可以在**浅色 / 暗色**之间切换：点击立即生效，并写入本地设置（刷新、重开编辑器后保留）。**当前版本首次进入默认是浅色模式**（1.1.9 调整；0.15.23 至 1.1.8 曾默认暗色）；在设置中改成浅色或暗色后，以你选择的模式为准；已有用户保存的暗色偏好不会被重置。暗色模式会同时切换画布纸张、网格、节点、连线和输出网络标注，左侧属性/EDA 面板，右侧 AI 预算助手及各类弹窗、表单、报告，不只是画布背景；强调色与通过/警告/错误状态色保留。启动前会预读已保存主题，避免先闪白。
+设置 →「画布主题」现在可以在**浅色 / 暗色**之间切换：点击立即生效，并写入本地设置（刷新、重开编辑器后保留）。**1.2.8 起首次进入默认暗色**（1.1.9 至 1.2.7 曾默认浅色；0.15.23 至 1.1.8 也曾默认暗色）；在设置中改成浅色或暗色后，以你选择的模式为准；已有用户保存的浅色/暗色偏好不会被重置。暗色模式会同时切换画布纸张、网格、节点、连线和输出网络标注，左侧属性/EDA 面板，右侧 AI 预算助手及各类弹窗、表单、报告，不只是画布背景；强调色与通过/警告/错误状态色保留。启动前会预读已保存主题，避免先闪白。
 
 ## 0.15.22：更精简的 AI 预算助手工具栏
 

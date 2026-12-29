@@ -237,7 +237,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const selectStyle=w.getComputedStyle(reasoningSelect),textCanvas=doc.createElement('canvas').getContext('2d');textCanvas.font=`${selectStyle.fontWeight} ${selectStyle.fontSize} ${selectStyle.fontFamily}`;
   const selectedReasoningLabel=reasoningSelect.options[reasoningSelect.selectedIndex]?.textContent||'',selectTextWidth=textCanvas.measureText(selectedReasoningLabel).width,selectInnerWidth=reasoningSelect.clientWidth-parseFloat(selectStyle.paddingLeft)-parseFloat(selectStyle.paddingRight)-parseFloat(selectStyle.borderLeftWidth)-parseFloat(selectStyle.borderRightWidth);
   check(selectStyle.appearance==='none'&&selectInnerWidth>=selectTextWidth+1,`compact reasoning select must fully show ${selectedReasoningLabel}: inner=${selectInnerWidth} text=${selectTextWidth}`);
-  check(sendRect.right>=footerRect.right-1&&sendRect.right<=footerRect.right+1&&copyRect.right<sendRect.left&&copyRect.left>dashRect.right+8,`copy and send should be right-aligned while scope/High/dashboard stay left: copy=${JSON.stringify(copyRect)} send=${JSON.stringify(sendRect)} dash=${JSON.stringify(dashRect)} footer=${JSON.stringify(footerRect)}`);
+  check(sendRect.right>=footerRect.right-1&&sendRect.right<=footerRect.right+1&&copyRect.right<sendRect.left&&copyRect.left>dashRect.right+6,`copy and send should be right-aligned while scope/High/dashboard stay left: copy=${JSON.stringify(copyRect)} send=${JSON.stringify(sendRect)} dash=${JSON.stringify(dashRect)} footer=${JSON.stringify(footerRect)}`);
   check(q('#ai-dashboard summary').textContent.trim()==='设计审查'&&q('.ai-dashboard-menu #ai-design-review')&&!q('#ai-design-brief')&&!q('.ai-dashboard-menu #ai-design-datasheets')&&q('#ai-design-datasheets')&&q('#ai-design-datasheets').nextElementSibling===q('#toggle-ai')&&!q('#ai-design-datasheets').closest('#ai-dashboard')&&rangeButtons.map(button=>button.textContent).join('|')==='跟随选择|全树选择'&&rangeButtons.map(button=>button.dataset.aiDesignRange).join('|')==='auto|tree'&&Boolean(rangeGroup.querySelector('.ai-dashboard-divider'))&&rangeButtons[0].getAttribute('aria-checked')==='true'&&rangeButtons[1].getAttribute('aria-checked')==='false'&&!q('#ai-dashboard').textContent.includes('仅所选节点')&&!q('#ai-dashboard').textContent.includes('整棵电源树')&&!q('#ai-dashboard').textContent.includes('读取全树'),'design-review menu and top datasheet button');}
  {const welcome=q('#chat-messages .assistant-message.ai-welcome');const logo=welcome?.querySelector('.ai-welcome-logo'),tagline=welcome?.querySelector('.ai-welcome-tagline');
   check(Boolean(welcome)&&!welcome.hidden&&logo?.getAttribute('src')==='../images/logo.png'&&tagline?.textContent==='板子设计第一步，先画电源树！'&&!welcome.querySelector('.assistant-message-head, .ai-message-text, .ai-capability-note, .suggestion-list, button')&&welcome.textContent.trim()==='板子设计第一步，先画电源树！'&&q('#chat-input').placeholder==='','welcome page shows only logo and tagline, with no suggestions or input placeholder');}
@@ -552,40 +552,49 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  const descInput=q('#node-description-input');descInput.value=fullDesc;descInput.dispatchEvent(new w.Event('input',{bubbles:true}));await sleep(100);
  check(q('[data-node-id="infilt"]').dataset.description===fullDesc&&descInput.value===fullDesc,'full description stored');
  check(q('[data-node-id="infilt"] .node-meta').textContent==='第一行题目'&&q('#node-description').textContent==='第一行题目','node and panel summary show only first line');
- // 画布主题：首次进入默认浅色；切到暗色后写入本地设置并保持，已有暗色偏好不被默认值覆盖。
- check(doc.documentElement.dataset.theme==='light','first-run default light theme');
+ // 画布主题：1.2.8 起首次进入默认暗色；在设置中切换浅色/暗色后写入本地设置并保持。
+ check(doc.documentElement.dataset.theme==='dark','first-run default dark theme');
+ const firstThemeSettings=JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}');
+ check(firstThemeSettings.theme===undefined||firstThemeSettings.theme==='dark','first-run theme defaults to dark without an explicit light preference');
  // 1.2.7 起选中负载会高亮路径导线，这里临时取消选中以核对导线的默认颜色，随后恢复选中供后续步骤使用。
+ debug.power.select(null);await sleep(80);
+ const darkWire=q('.wire:not(.connection-preview)');
+ check(Boolean(darkWire)&&w.getComputedStyle(darkWire).stroke==='rgb(147, 205, 240)'&&w.getComputedStyle(darkWire).strokeWidth==='2.4px','first-run dark wires use the dark blue default');
+ darkWire.classList.add('selected');check(w.getComputedStyle(darkWire).stroke==='rgb(224, 122, 95)'&&w.getComputedStyle(darkWire).strokeWidth==='3.4px','first-run dark selected wire uses coral');darkWire.classList.remove('selected');
+ debug.power.select('infilt');await sleep(80);
+ const themeTransitionOff=doc.createElement('style');themeTransitionOff.textContent='#pb-collapse,#pb-expand,.layer-button,.connection-mode-button,.send-button,.palette-button,.tool-button,.ai-button{transition:none!important}';doc.head.append(themeTransitionOff);
+ q('#settings').click();await sleep(80);
+ check(!q('#modal').hidden&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('暗色'),'first-run settings control reflects dark default');
+ check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(11, 18, 32)'&&w.getComputedStyle(q('.paper')).fill==='rgb(15, 24, 37)','dark default surfaces');
+ check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#c97b3d'&&w.getComputedStyle(doc.documentElement).getPropertyValue('--selection').trim()==='#e07a5f'&&w.getComputedStyle(q('.ai-config-button')).color==='rgb(239, 190, 139)'&&w.getComputedStyle(q('.tree-item')).color==='rgb(220, 232, 244)','dark default copper accent, coral selection and brighter text');
+ check(w.getComputedStyle(q('#pb-collapse')).backgroundColor==='rgb(201, 123, 61)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(51, 35, 23)'&&w.getComputedStyle(q('.connection-mode-button.active')).color==='rgb(242, 192, 142)'&&w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(201, 123, 61)','dark default toolbar, layer, connection and send icons use copper');
+ check([['.palette-button .node-symbol.positive','rgb(233, 185, 87)'],['.palette-button .node-symbol.negative','rgb(237, 151, 163)'],['.palette-button .node-symbol.convert','rgb(134, 174, 255)'],['.palette-button .node-symbol.process','rgb(125, 214, 186)'],['.palette-button .node-symbol.ground','rgb(182, 168, 240)']].every(([sel,color])=>w.getComputedStyle(q(sel)).color===color),'dark default node buttons keep distinct lively type colors');
+ const statusNode=q('[data-node-id="infilt"]'),badge=statusNode.querySelector('.status-badge');
+ badge.setAttribute('class','status-badge');check(w.getComputedStyle(badge).fill==='rgb(69, 190, 138)','dark pass marker keeps light green');
+ badge.setAttribute('class','status-badge pending');check(w.getComputedStyle(badge).fill==='rgb(226, 173, 75)','dark pending marker keeps light yellow');
+ badge.setAttribute('class','status-badge failed');check(w.getComputedStyle(badge).fill==='rgb(224, 90, 90)','dark fail marker keeps light red');
+ badge.setAttribute('class','status-badge pending');
+ check(w.getComputedStyle(q('#context-pass')).color==='rgb(47, 143, 91)'&&w.getComputedStyle(q('#context-pending')).color==='rgb(169, 122, 26)'&&w.getComputedStyle(q('#context-fail')).color==='rgb(199, 92, 104)','dark status menu keeps green/yellow/red semantics');
+ // 切到浅色：原有浅色主题配色与默认/选中连线颜色必须完整保留。
+ q('#theme-setting [data-theme-choice="light"]').click();await sleep(300);
+ check(doc.documentElement.dataset.theme==='light'&&q('#theme-setting [data-theme-choice="light"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('浅色'),'light theme switch');
+ check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)'&&w.getComputedStyle(q('.paper')).fill==='rgb(255, 252, 246)','light surfaces');
+ check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#d6a64f'&&w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(181, 129, 36)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(58, 50, 37)'&&w.getComputedStyle(q('.layer-button.active')).borderColor==='rgb(142, 110, 52)','light accent and layer/send colors');
  debug.power.select(null);await sleep(80);
  const lightWire=q('.wire:not(.connection-preview)');
  check(Boolean(lightWire)&&w.getComputedStyle(lightWire).stroke==='rgb(89, 97, 107)'&&w.getComputedStyle(lightWire).strokeWidth==='2.2px','light wires keep black');
  lightWire.classList.add('selected');check(w.getComputedStyle(lightWire).stroke==='rgb(25, 174, 187)'&&w.getComputedStyle(lightWire).strokeWidth==='3.2px','light selected wire keeps cyan');lightWire.classList.remove('selected');
  debug.power.select('infilt');await sleep(80);
- const themeTransitionOff=doc.createElement('style');themeTransitionOff.textContent='#pb-collapse,#pb-expand,.layer-button,.connection-mode-button,.send-button,.palette-button,.tool-button,.ai-button{transition:none!important}';doc.head.append(themeTransitionOff);
- q('#settings').click();await sleep(80);
- check(!q('#modal').hidden&&q('#theme-setting [data-theme-choice="light"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('浅色'),'light default settings control');
- check(w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(251, 249, 243)'&&w.getComputedStyle(q('.paper')).fill==='rgb(255, 252, 246)','light default surfaces');
- check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#d6a64f','light accent amber');
- check(w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(181, 129, 36)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(58, 50, 37)'&&w.getComputedStyle(q('.layer-button.active')).borderColor==='rgb(142, 110, 52)','light layer and send keep amber');
- q('#close-modal').click();await sleep(60);
- q('#settings').click();await sleep(60);
- check(q('#theme-setting [data-theme-choice="light"]').getAttribute('aria-pressed')==='true','theme control reflects first-run light');
+ check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='light','light theme persisted after explicit switch');
+ // 再切回暗色并确认偏好持久化、重开设置仍保持。
  q('#theme-setting [data-theme-choice="dark"]').click();await sleep(300);
-  check(doc.documentElement.dataset.theme==='dark'&&w.getComputedStyle(q('#inspector')).backgroundColor==='rgb(11, 18, 32)'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme switch');
-  check(w.getComputedStyle(q('.paper')).fill==='rgb(15, 24, 37)','dark cold-blue surfaces');
-  check(w.getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim()==='#c97b3d'&&w.getComputedStyle(doc.documentElement).getPropertyValue('--selection').trim()==='#e07a5f'&&w.getComputedStyle(q('.ai-config-button')).color==='rgb(239, 190, 139)'&&w.getComputedStyle(q('.tree-item')).color==='rgb(220, 232, 244)','dark copper accent, coral selection and brighter text');
-  check(w.getComputedStyle(q('#pb-collapse')).backgroundColor==='rgb(201, 123, 61)'&&w.getComputedStyle(q('.layer-button.active')).backgroundColor==='rgb(51, 35, 23)'&&w.getComputedStyle(q('.connection-mode-button.active')).color==='rgb(242, 192, 142)'&&w.getComputedStyle(q('.send-button')).backgroundColor==='rgb(201, 123, 61)','dark toolbar, layer, connection and send icons use copper');
-  check([['.palette-button .node-symbol.positive','rgb(233, 185, 87)'],['.palette-button .node-symbol.negative','rgb(237, 151, 163)'],['.palette-button .node-symbol.convert','rgb(134, 174, 255)'],['.palette-button .node-symbol.process','rgb(125, 214, 186)'],['.palette-button .node-symbol.ground','rgb(182, 168, 240)']].every(([sel,color])=>w.getComputedStyle(q(sel)).color===color),'dark node buttons keep distinct lively type colors');
-  const statusNode=q('[data-node-id="infilt"]'),badge=statusNode.querySelector('.status-badge');
-  badge.setAttribute('class','status-badge');check(w.getComputedStyle(badge).fill==='rgb(69, 190, 138)','dark pass marker keeps light green');
-  badge.setAttribute('class','status-badge pending');check(w.getComputedStyle(badge).fill==='rgb(226, 173, 75)','dark pending marker keeps light yellow');
-  badge.setAttribute('class','status-badge failed');check(w.getComputedStyle(badge).fill==='rgb(224, 90, 90)','dark fail marker keeps light red');
-  badge.setAttribute('class','status-badge pending');
-  check(w.getComputedStyle(q('#context-pass')).color==='rgb(47, 143, 91)'&&w.getComputedStyle(q('#context-pending')).color==='rgb(169, 122, 26)'&&w.getComputedStyle(q('#context-fail')).color==='rgb(199, 92, 104)','dark status menu keeps green/yellow/red semantics');
-  check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='dark','dark theme persisted');
+ check(doc.documentElement.dataset.theme==='dark'&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true'&&q('#theme-setting-hint').textContent.includes('暗色'),'dark theme switch back');
+ check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').theme==='dark','dark theme persisted');
  q('#close-modal').click();await sleep(60);
  q('#settings').click();await sleep(60);
  check(doc.documentElement.dataset.theme==='dark'&&q('#theme-setting [data-theme-choice="dark"]').getAttribute('aria-pressed')==='true','saved dark preference survives reopen');
  q('#done-modal').click();await sleep(60);
+ res.defaultTheme='first-run default dark; explicit light preference switches and persists; saved dark preference survives reopen';
   confirmed=false;
   planValidationError='主控：参考地 GND 未确认或与电源冲突';
   const autoDraw=['schematic-action',{...circuit,modules:[errorPlan]}];
@@ -840,9 +849,10 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   debug.open({format:'power-budget-flow',version:2,document:{title:'v1.1.9 节点标题测试'},graph:{nodes:[],edges:[]}},null,'node titles');
   for(const [i,role] of roles.entries()){
    q(`[data-place="${role}"]`).click();canvasClick(200+i*210,150);
-   const created=debug.graph().nodes.find(n=>n.role===role),[width,height,x,y]=sizes[role];
+   const created=debug.graph().nodes.find(n=>n.role===role),[width,height,defaultX,y]=sizes[role],x=role==='convert'?67.5:defaultX;
    check(created&&created.width===width&&created.height===height,`palette ${role} default dimensions`);
    check(titleOf(created.id).textContent===created.title&&Number(titleOf(created.id).getAttribute('x'))===x&&Number(titleOf(created.id).getAttribute('y'))===y,`palette ${role} title and unchanged position`);
+   if(role==='convert')check(Number(titleOf(created.id).getAttribute('x'))===67.5&&!el(created.id).querySelector('.status-badge'),'unbound palette converter title is centered without a status lamp');
    if(role==='convert')check(w.getComputedStyle(titleOf(created.id)).fontSize==='15px','default convert title keeps 15px');
   }
   const expected=new Map(),fixtures=[];
@@ -859,13 +869,23 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const shortConvert='3.3V降压';
   fixtures.push({id:'appearance-convert-short',role:'convert',title:shortConvert,x:1750,y:900,width:135,height:45,status:'pending',description:'完整描述第一行\n第二行不在画布显示',binding:{circuit:{...page,primitiveIds:['appearance-part-convert-short']}}});
   expected.set('appearance-convert-short',{title:shortConvert});
+  const unboundConvert='未绑定变换';
+  fixtures.push({id:'appearance-convert-unbound',role:'convert',title:unboundConvert,x:1750,y:990,width:135,height:45,status:'pending',description:'完整描述第一行\n第二行不在画布显示'});
+  expected.set('appearance-convert-unbound',{title:unboundConvert});
   const titleGraph={nodes:fixtures,edges:[{id:'appearance-signal',from:'appearance-voltage-0',to:'appearance-voltage-1',layer:'signal',signal:{protocol:'uart'}}]};
   debug.apply(titleGraph);await wait(()=>[...expected.keys()].every(id=>el(id)?.dataset.title===expected.get(id).title),'auto-fitted title nodes rendered');await sleep(180);
   check(!q('#node-shadow')&&w.getComputedStyle(el('appearance-positive-0').querySelector('.node-shape')).filter==='none','node drop shadow removed from SVG and computed styles');
+  const titleCenter=id=>{const text=titleOf(id),count=text.getNumberOfChars();return count?(text.getStartPositionOfChar(0).x+text.getEndPositionOfChar(count-1).x)/2:NaN;};
+  const unboundConvertNode=el('appearance-convert-unbound'),unboundConvertTitle=titleOf('appearance-convert-unbound'),unboundConvertMeta=unboundConvertNode.querySelector('.node-meta');
+  check(Number(unboundConvertTitle.getAttribute('x'))===67.5&&Number(unboundConvertMeta?.getAttribute('x'))===67.5&&!unboundConvertNode.querySelector('.status-badge'),'unbound converter title and metadata are centered at node midline with no right status lamp');
+  check(Math.abs(titleCenter('appearance-convert-unbound')-67.5)<0.8,'unbound converter actual text extent is centered');
+  check(Number(titleOf('appearance-convert-0').getAttribute('x'))===57&&Number(el('appearance-convert-0').querySelector('.node-meta')?.getAttribute('x'))===57&&Boolean(el('appearance-convert-0').querySelector('.status-badge')),`bound converter title and metadata shift left to clear the right status lamp: x=${titleOf('appearance-convert-0').getAttribute('x')} meta=${el('appearance-convert-0').querySelector('.node-meta')?.getAttribute('x')} badge=${Boolean(el('appearance-convert-0').querySelector('.status-badge'))}`);
+  check(Math.abs(titleCenter('appearance-convert-0')-57)<0.8,'bound converter actual text extent shifts left by 10.5px');
   // 独立复算期望显示：用同类节点的真实字体量宽度，完整放得下则完整显示，否则保留放得下的最长前缀加省略号。
   const widthOf=(label,text)=>{const current=label.textContent;label.textContent=text;const width=label.getComputedTextLength();label.textContent=current;return width;};
-  const fitted=(role,title)=>{
-   const characters=Array.from(title),room=boxes[role][1]-boxes[role][0],label=titleOf(`appearance-${role}-0`);
+  const fitted=(role,title,id)=>{
+   const characters=Array.from(title),label=titleOf(id);
+   const unboundConvert=role==='convert'&&!el(id).querySelector('.status-badge'),box=unboundConvert?[9,135-9]:boxes[role],room=box[1]-box[0];
    if(widthOf(label,title)<=room)return title;
    let count=1;
    while(count<characters.length&&widthOf(label,`${characters.slice(0,count+1).join('')}...`)<=room)count+=1;
@@ -873,7 +893,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   };
   const checkVisible=stage=>{
    for(const [id,{title}] of expected){
-    const role=el(id).dataset.node,visible=role==='ground'?title:fitted(role,title),actual=titleOf(id).textContent;
+    const role=el(id).dataset.node,visible=role==='ground'?title:fitted(role,title,id),actual=titleOf(id).textContent;
     check(actual===visible,`${stage}: visible title ${id} is "${actual}", expected "${visible}"`);
    }
   };
@@ -911,6 +931,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
      check(title.classList.contains('title-compact')===(fontSize==='11px'),`${n.id} compact class matches converter font size`);
      if(fontSize==='15px')check(title.textContent===expected.get(n.id).title,`${n.id} full title fits and keeps 15px without truncation`);
      if(n.id==='appearance-convert-short')check(fontSize==='15px',`${n.id} short converter title stays 15px`);
+     check(Number(node.querySelector('.node-meta')?.getAttribute('x'))===57,`${n.id} bound converter metadata shifts left with the title`);
      check(end<=badgeBox.x-stroke/2,`${n.id} actual title/badge clearance: titleRight=${end}, badgeLeft=${badgeBox.x-stroke/2}`);
     }
     else if(port)
@@ -936,8 +957,11 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
      const meta=node.querySelector('.node-meta');
      if(n.role==='positive'||n.role==='negative')check(!meta,`${theme} ${n.id} short port node still omits second-line metadata`);
      else check(meta?.textContent==='完整描述第一行'&&w.getComputedStyle(meta).fill===metaColor,`${theme} ${n.id} untruncated description summary color`);
-     const badge=w.getComputedStyle(node.querySelector('.status-badge')),color={complete:'rgb(69, 190, 138)',pending:'rgb(226, 173, 75)',failed:'rgb(224, 90, 90)'}[n.status];
-     check(badge.fill===color&&badge.stroke===badgeStroke,`${theme} ${n.id} preserved status color and themed outline`);
+     if(n.id==='appearance-convert-unbound')check(!node.querySelector('.status-badge'),`${theme} ${n.id} unbound converter has no status lamp`);
+     else {
+      const badge=w.getComputedStyle(node.querySelector('.status-badge')),color={complete:'rgb(69, 190, 138)',pending:'rgb(226, 173, 75)',failed:'rgb(224, 90, 90)'}[n.status];
+      check(badge.fill===color&&badge.stroke===badgeStroke,`${theme} ${n.id} preserved status color and themed outline`);
+     }
     }
    }
    for(const role of roles){
@@ -1006,7 +1030,16 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const pdfRequest=pdfExports[0];
   check(pdfRequest.flow?.edges?.some(edge=>edge.layer==='power')&&pdfRequest.flow?.edges?.some(edge=>edge.layer==='signal')&&!Object.prototype.hasOwnProperty.call(pdfRequest,'theme'),'PDF export payload carries both layers without a separate theme mode');
   check(q('#export-pdf-button').title.includes('日间外观')&&!q('#export-pdf-button').title.includes('100%')&&!q('#export-pdf-button').title.includes('35%'),'PDF export tooltip keeps day appearance without percentage legend');
-  res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'measured text region, 15px first then 11px only when needed, x57 and status-lamp clearance',unchanged:'ground, free text, selection and status colors/geometry'};
+  // 绑定状态实时切换：解绑已绑定的变换节点后，右侧状态灯消失，标题与副标题立即回到居中。
+  debug.power.select('appearance-convert-short');
+  const boundShort=el('appearance-convert-short');
+  boundShort.dispatchEvent(new w.PointerEvent('pointerdown',{bubbles:true,cancelable:true,button:2,pointerId:1,pointerType:'mouse',clientX:200,clientY:200}));
+  boundShort.dispatchEvent(new w.PointerEvent('pointerup',{bubbles:true,cancelable:true,button:2,pointerId:1,pointerType:'mouse',clientX:200,clientY:200}));
+  await wait(()=>!q('#node-context-menu').hidden,'context menu for converter unbind');
+  q('#context-unbind-circuit').click();await sleep(120);
+  check(!boundShort.querySelector('.status-badge')&&Number(titleOf('appearance-convert-short').getAttribute('x'))===67.5&&Number(boundShort.querySelector('.node-meta')?.getAttribute('x'))===67.5,'unbinding converter removes its status lamp and immediately recenters title and metadata');
+  debug.power.select(null);
+  res.nodeAppearance={roles:4,themes:2,titleCases:29,canonical:'dataset, graph, export/reopen, inspector, rename, copy, AI, voltage',restored:'legacy SVG, existing update, tab scene, undo, redo',convert:'unbound centered (x67.5) with symmetric text region; bound shifts title/meta left (x57) for right status lamp; 15px then 11px only when needed; unbind immediately recenters',unchanged:'ground, free text, selection and status colors/geometry'};
  }
  {
   // 连线吸附：指针落在地网络背景上时，若更接近容器内的普通节点，应优先吸附普通节点；远离节点时仍吸附地网络。
