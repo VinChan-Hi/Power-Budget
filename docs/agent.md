@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.8 首次默认暗色与变换节点文字布局
+
+首次无保存主题时默认暗色：`pbSettings()` 默认 `theme: 'dark'`，`iframe/index.html` 初始 `data-theme="dark"`，首屏内联脚本仅当已保存设置显式 `theme === 'light'` 时用浅色，否则暗色；已有浅色偏好保留。变换节点由 `pbConvertTextLayout(node, definition)` 计算文字布局：未绑定原理图时标题/副标题居中（x=width/2，标题区 `[9, width-9]`）；绑定后右侧有 `.status-badge`，标题/副标题左移（x=(width-21)/2，标题区 `[9, width-30]`）。`pbApplyNodeTitle` 应用布局并按区宽重新适配标题；`pbApplyNodeDescription`、`pbApplyGraph` 新建 `.node-meta` 使用同一 x；`pbSyncStatusBadge` 在绑定变化时对 convert 节点重跑 `pbApplyNodeTitle`，因此绑定/解绑后自动切换居中/左移。非变换节点布局不变。
+
 ## 1.2.7 负载电流流动点击触发与插件介绍文案
 
 悬停负载只做轻微渐隐：非路径节点/连线渐隐到 85%，路径元素用 `is-linkage-keep` 保持原有外观（不金色高亮、不播放动画）；点击选中负载后仅选中路径加 `is-linkage-path` 并触发持续金色高亮与流动动画，鼠标移开不消失，Shift+点击多选负载可同时查看多路流动，点击空白清除。`extension.json` 的 `description` 改为功能清单式介绍；Agent 相关接口、工具与授权范围均不变。
