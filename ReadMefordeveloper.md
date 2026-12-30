@@ -7,6 +7,16 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.3.4：空图页/缺件绑定的重新选型与重建
+
+**根因**：核心选型联合放置（或节点电路补绘）会从节点的 `binding.primitiveId`、`binding.circuit.moduleParts`、`selectedDevices` 与 `coreImports` 收集候选图元 ID。用户删除原理图器件后，流程图仍保留这些旧引用；即使当前页已经没有对应图元，`preparePart()` 也会把旧 ID 当作“必须复用”的器件，最终在 `page.byId.has(existing)` 处抛出“core 不在目标图页，不能重复创建”。
+
+**空图页重建**：`prepare()` 通过 `page.byId.size === 0` 判断目标页没有任何器件。此状态下，对旧 `binding.circuit` 匹配当前工程/图页（或没有明确其他页信息）的节点，调用 `clearEmptyPageBinding()` 清除 `primitiveId`、`designator`、`circuit`、`libraryUuid`、`symbolUuid`、`symbolLibraryUuid` 与 `coreImports`，再按本次方案创建新器件；`gndNet`、`pairedNegativeId`、`vin/vout`、`coreSelections` 等流程/选型元数据保持不变。这样旧模块已删除后，同型号或换型号重新选型都能在当前空页生成，并会取得当前页的新位号/图元 ID。
+
+**单节点缺件**：页面已有其他器件时，`preparePart()` 只把当前页真实存在（`page.byId.has(id)`）的绑定图元、`coreImports` 与 `selectedDevices` 纳入复用候选；已删除的旧引用被忽略，随后按方案重新放置。仍有实际图元存在时继续严格核对供应商编号、位号、节点/模块归属与多部件分组，不会重复放置或覆盖其他器件。明确绑定到其他工程/图页的旧 `circuit` 仍由 `prepare()` 的“绑定在别的工程或图页”守卫拒绝，避免跨页重复创建。
+
+**测试**：`node-circuit-selftest.ts` 增加空页旧 U2 绑定 + coreImports 指向已删除器件时同型号重新选型、空页旧模块换型重建、已有 U1 页面中单节点旧引用重新放置并生成 U2，以及原有显式跨页 circuit 绑定拒绝用例；真实 EDA 4.1.140 空页实测重建 U1，并在非空页用失效绑定继续放置 U2。`smoke-test.mjs` 增加 1.3.4 静态检查。
+
 ## 1.3.3：联网搜索默认 25 轮、历史与消息上限 25、新原理图版面与 netPorts 回滚
 
 **搜索与历史默认值**：`src/flow/ai.ts` 将 `AI_DEFAULT_SEARCH_ROUNDS` 拆分为 `AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15` 与 `AI_DEFAULT_WEB_SEARCH_ROUNDS = 25`，`normalizeAiSearchRoundLimits()` 缺省分别回退 15 / 25；显式保存的轮数仍优先使用（`null` 表示不设上限）。`iframe/editor.js` 的 `AI_DEFAULT_DEVICE_SEARCH_ROUNDS` / `AI_DEFAULT_WEB_SEARCH_ROUNDS`、配置归一、默认配置与保存回退同步更新，`iframe/index.html` 的搜索提示改为「默认元件库搜索 15 轮、联网搜索 25 轮」。`AI_HISTORY_MAX_CONVERSATIONS` 由 30 改为 25，`iframe/editor.js` 的 `AI_CONVERSATION_LIMIT` 由 30 改为 25、`AI_REQUEST_MESSAGE_LIMIT` 由 24 改为 25；`getAiHistory()` / `saveAiHistory()` 按 25 条截断或拒绝，历史列表与新建对话提示随常量显示，每次请求发送 `pbAiConversation.slice(-25)`。每条对话仍最多保存 100 条消息；轮数定义、每轮最多 4 次调用与 MCP 3 轮 / 6 次保护不变。
