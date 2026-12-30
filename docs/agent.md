@@ -1,5 +1,11 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.3.4 空图页/缺件绑定的重新选型与重建
+
+- **空图页重建**：`prepare()` 以 `page.byId.size === 0` 判断目标页已无任何器件。若节点的旧 `binding.circuit` 指向当前工程/图页（或没有明确其他页信息），通过 `clearEmptyPageBinding()` 清除 `primitiveId`、`designator`、`circuit`、`libraryUuid`、`symbolUuid`、`symbolLibraryUuid` 与 `coreImports` 后按本次方案创建；保留 `gndNet`、`pairedNegativeId`、`vin/vout` 与 `coreSelections` 等流程/选型数据。用于修复“用户删除器件后重新选型/联合放置报 core 不在目标图页，不能重复创建”。
+- **单节点缺件**：页面有其他器件时，`preparePart()` 只复用 `page.byId` 中仍存在的 `binding.primitiveId`、`coreImports` 与 `selectedDevices`；失效旧引用被忽略并按方案重建，仍存在的图元继续严格核对身份/归属。明确指向其他工程/图页的旧 `circuit` 仍由“绑定在别的工程或图页”守卫拒绝。
+- **测试**：`node-circuit-selftest.ts` 覆盖空页同型号重建、空页换型重建、已有其他器件时单节点旧引用重新放置及显式跨页绑定保护；真实 EDA 空页重建与非空页失效引用放置均通过。
+
 ## 1.3.3 单端信号网络端口、共轨地网名、netPorts 回滚与 25 轮/25 条默认值
 
 - **单端信号改用贴脚输入网络端口**：`node-circuit.ts` 的 `inspectPage()` 收集 `netport` / `netflag` 图元及全部图元 ID；方案含单端信号网络（将绘制网络端口）时，`prepare()` 以 `{ netports: true }` 调用 `circuitLayout()` 预留标签空间，并检查 `sch_PrimitiveComponent.createNetPort`。`draw()` 对非 existing、非电源/地/回流且本模块内只有一个端点的网络，先画短引线，再在端点调用 `createNetPort('IN', name, x, y, rotation, false)`；旋转按 EDA 4.1.140 实测包围盒校准为左 0 / 右 180 / 上 90 / 下 270，校验返回的图元 ID 与实际名称；其余信号/局部网继续走导线布线。跨模块/对外信号仍使用 `kind:"signal"`，模块内部晶振/负载电容、反馈/复位 RC、去耦使用 `kind:"local"`，不要把局部网标成 `signal`。显式 `signal` 中带 `DETECT/SENSE/DEBUG/PWM` 等限定词的名称不会被 `GND_`/`_VDD` 子串误判成电源/地符号；`VIN_PROT`/`PGND`/`AGND`/`BAT_NEG` 等旧方案兼容仍按名称识别。

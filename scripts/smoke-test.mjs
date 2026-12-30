@@ -1831,6 +1831,20 @@ if (!agentPromptSource.includes('地网络命名约定')
 	|| !agentPromptSource.includes('旁注完整地网名'))
 	failures.push('1.3.3 提示词应约定地网命名（PGND/DGND/AGND/GND）、signal/local 区分、LDO/MCU/雷达去耦滤波与晶振、共轨及地网名可见标注');
 
+// 1.3.4: rebuilding on an empty page after the user deleted components, without losing cross-sheet guards.
+const nodeCircuitTestSource = fs.readFileSync(path.join(root, 'scripts/node-circuit-selftest.ts'), 'utf8');
+if (!nodeCircuitSource.includes('function clearEmptyPageBinding')
+	|| !nodeCircuitSource.includes('const workingGraph: FlowGraph = page.byId.size === 0')
+	|| !nodeCircuitSource.includes('page.byId.has(node.binding.primitiveId)')
+	|| !nodeCircuitSource.includes('old?.primitiveId && page.byId.has(old.primitiveId)')
+	|| !nodeCircuitSource.includes('page.byId.has(entry.primitiveId)')
+	|| !nodeCircuitSource.includes('oldCircuit && !circuitMatchesContext(oldCircuit, ctx)')
+	|| !nodeCircuitTestSource.includes('same-supplier core reselection on an empty page must rebuild')
+	|| !nodeCircuitTestSource.includes('empty-page rebuild must allow selecting a different supplier')
+	|| !nodeCircuitTestSource.includes('missing binding/coreImport refs must not block placement beside other page components')
+	|| !nodeCircuitTestSource.includes('explicit binding to another sheet stays protected'))
+	failures.push('1.3.4 应支持空页/单节点缺件时按当前方案重建核心件，同时保留已有图元身份校验与跨工程显式绑定保护');
+
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.
 const nodeTitleCases = {
