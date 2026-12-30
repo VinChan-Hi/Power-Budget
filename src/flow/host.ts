@@ -39,6 +39,7 @@ import { diagnoseEda, edaDocument, edaLastRoute, executeEda } from './eda-execut
 import {
 	applyFlowGraph,
 	applySchematicOperations,
+	captureSchematicRestorePoint,
 	captureSelection,
 	flowchartSchematicState,
 	focusCircuit,
@@ -51,6 +52,7 @@ import {
 	readSchematicSnapshot,
 	readSelectionState,
 	renderCircuitPreview,
+	restoreSchematicRestorePoint,
 	saveGraph,
 	searchDevices,
 	status,
@@ -682,6 +684,14 @@ async function invokeNative(method: string, params?: Record<string, any>): Promi
 
 		case 'readSchematicSnapshot':
 			return readSchematicSnapshot();
+		case 'captureSchematicRestorePoint':
+			return captureSchematicRestorePoint(
+				params?.context && typeof params.context === 'object' && !Array.isArray(params.context)
+					? params.context as SchematicContext
+					: undefined,
+			);
+		case 'restoreSchematicRestorePoint':
+			return restoreSchematicRestorePoint(params?.restorePoint);
 		case 'renameSchematicNets': {
 			const caps = getAiCapabilities();
 			const target = params?.context;

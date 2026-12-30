@@ -1,5 +1,12 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.3.2 冻结请求流程与目标页、写入前快照与失败自动恢复
+
+- **请求冻结与切回目标页**：请求开始时记录 `generation.owner`、`generation.requestGraph`；自动任务校验不再因流程图 `flowKey`、选区 `focusIds`、活动流程图标签、当前原理图页/工程或板子绑定变化而失败，只保留任务暂停/生成上下文/能力检查。`pbAiEnsureTargetPageForAuto()` 在同工程内切回请求时图页；跨 EDA 工程不自动 `openProject`，需切回原工程。等待期间对流程图的改动保留，缺失节点仅告警。
+- **写入前快照事务**：`pbApplyModuleCardTransactional` 在预画框/补绘前调用 `captureSchematicRestorePoint`（完整 `SchematicSnapshot` + 器件/导线/网络符号/矩形/文本 ID 基线）。异常、不完整模块或部分预画框失败时先调用 `restoreSchematicRestorePoint` 删除本次新增图元，再由 `pbAiRestoreFlowBindings` 恢复受影响节点 `dataset`、`doc.boardBinding` 与按钮状态并保存，随后自动重试一次；恢复失败不重试。既有图元不改写，DRC/电气问题仍生成后报告。
+- **桥接与引擎**：`restoreSchematicRestorePoint` 按 `netFlag → wire → text → rectangle → component` 顺序删除，等待持久化/画布一致后回读；返回删除/残留/缺失基线告警。`host.ts` 增加原生桥接但**不加入 `editorTasks`**，避免 CLI 写入锁阻断回滚。恢复点仅覆盖新增图元回滚；既有图元的删除/改名恢复仍由各自流程负责。
+- **测试**：`schematic-restore-selftest.ts`；UI 回归覆盖等待期间改流程与切页、部分写入自动重试、预画框部分失败绑定回滚；`smoke-test.mjs` 增加 1.3.2 静态检查。
+
 ## 1.3.1 节点半格拖动、配置关闭保存询问、DSML 工具兼容与自动绘制软限制
 
 - **节点半格移动**：`iframe/editor.js` 新增 `NODE_DRAG_GRID_STEP = 7.5`；`clampNodePosition(..., step = 15)` 支持步长，单节点拖动传 7.5；`pbClampGroupDelta()` 对 `dx/dy` 使用 7.5，多选整体同偏移移动。创建/放置预览与地网络边缘缩放仍为 15 整格，连线/折点仍为 7.5。

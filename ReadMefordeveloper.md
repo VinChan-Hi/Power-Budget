@@ -7,6 +7,18 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.3.2：冻结请求流程与目标页，写入前快照与失败自动恢复
+
+**请求上下文冻结**：`pbAiRequestAssistantReply()` 在发送请求时把 `requestDoc`、`requestKey` 和 `pbAiCloneFlowGraph(pbGraph())` 深拷贝写入 `generation.owner` / `generation.requestGraph`。`pbRunLiveTask()` 的 `verify()` 只校验请求目标字段、任务仍未暂停、生成上下文仍有效与原理图写入能力，不再比较 `pbDesignFlowKey()`、当前选区 `focusIds`、`activeDocument`、`pbContext` 的页/工程或 `pbAiSchematicTargetMatchesCurrentFlow()`；自动补绘开始写入前由 `pbAiEnsureTargetPageForAuto()` 在同一工程内调用 `openFlowchartBoardSchematic`（指定 `targetPageUuid`）切回请求时图页，并调用 `pbApplyBoardContext()` 同步界面上下文。`pbSyncRenamedNets()` 也先激活原流程图标签并按原目标页复检。跨 EDA 工程不会自动调用 `openProject`（该接口会直接丢失当前工程未保存内容），而是明确提示切回原工程。
+
+**写入事务与流程绑定回滚**：新增 `pbApplyModuleCardTransactional(options, retryLimit=1)`，卡片点击和 `autoTask=circuit` 都通过它进入 `pbApplyModuleCard()`。`pbApplyModuleCard()` 支持传入冻结的 `owner`/`graph`/`context`，写入结果以实时绑定为基准合并，显式带入本次填写的参考地，保留等待期间对节点标题、端口与其它绑定的修改；节点已缺失时告警跳过，不阻断原理图生成。每次实际预画框或补绘前，`captureBeforeWrite()` 先再次定位目标页并调用 `captureSchematicRestorePoint`；若写入抛错、返回不完整模块或预画框部分节点无效，`tx.flowState` 记录受影响节点的 `dataset`、`doc.boardBinding` 与按钮状态，事务先调用 `restoreSchematicRestorePoint`，再由 `pbAiRestoreFlowBindings()` 恢复并保存，随后自动重试一次（默认 `retryLimit=1`）。恢复失败时不重试并抛出核对图页的明确错误；最终报告包含首次未完整完成、已恢复并重试的说明。核心件、默认补绘、手动画框预画统一走该事务；手动确认弹窗在重试时跳过，预画框「继续生成」仍复用原快照中的框。`pbCheckAfterDrawing` 的 DRC/电气核对仍在写入成功后报告问题，不作为回滚条件。
+
+**恢复点引擎与桥接**：`src/flow/types.ts` 新增 `SchematicRestorePoint`（`version:1`、完整只读 `snapshot`、`context`、`capturedAt` 与五类图元 ID 基线）和 `SchematicRestoreResult`（`restored`、删除/残留计数、`warnings`）。`src/flow/engine.ts` 的 `captureSchematicRestorePoint(contextOverride?)` 会激活目标页、等待画布同步、读取全部图元 ID 与 `readSchematicSnapshot()`，读取期间页被切走则拒绝继续；`restoreSchematicRestorePoint(point)` 重新定位原页，按当前 ID 与基线差集删除新增图元，顺序为网络符号（`removeNetFlag`）→导线→文本→矩形→器件（`remove` 且 `withWires:false`），等待 `waitForPersistReady` / `waitForAllDocsConsistent` 后最多两次回读并重试删除；已有图元缺失或仍有新增残留时返回 `restored:false` 与告警，绝不改写或删除基线中的用户图元。`src/flow/host.ts` 的 `invokeNative` 增加 `captureSchematicRestorePoint` / `restoreSchematicRestorePoint`；两者不加入 `editorTasks`，因此 CLI 模式的活动文档锁不会阻断回滚。
+
+**边界**：恢复点基于“写入只新增图元”的自动补绘/节点设计写入模型，适合回退本次新增器件、导线、网络符号、模块框与标注；它不重建被用户或其它操作删除的既有图元，也不用于撤销结构化改图/网络改名的既有图元修改（改网名仍由 `renameSchematicNets` 的逐组校验与组内回滚负责）。跨工程切换与写入后的 DRC/电气问题不作为自动回滚条件。
+
+**测试**：新增 `schematic-restore-selftest.ts`，mock EDA 校验捕获时切页、快照/ID 基线内容、五类新增图元删除顺序、残留在二次恢复时清除、幂等、基线缺失与切页后恢复；`node-design-ui-test.py` 新增等待期间改标题/选区并切页仍自动写入并绑定原节点、首次部分写入时 `capture→apply→restore→capture→apply` 触发一次重试、预画框两次部分失败后恢复节点绑定与按钮且不写电路；`smoke-test.mjs` 增加 1.3.2 静态检查。
+
 ## 1.3.1：节点半格拖动、配置关闭询问、DSML 工具兼容与自动绘制软限制
 
 **节点半格移动**：`iframe/editor.js` 新增 `NODE_DRAG_GRID_STEP = 7.5`。`clampNodePosition(node, x, y, width, height, step = 15)` 支持指定吸附步长，单节点拖动传入 `NODE_DRAG_GRID_STEP`；`pbClampGroupDelta()` 的 `dx/dy` 使用 `snap(dx, NODE_DRAG_GRID_STEP)` / `snap(dy, NODE_DRAG_GRID_STEP)`，多选组整体按 7.5 位移并保持相对位置。节点创建、放置预览与地网络边缘缩放仍使用默认 15 整格，连线/折点继续使用 7.5。
