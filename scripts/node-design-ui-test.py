@@ -199,6 +199,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  const changeEngine=value=>{engine.value=value;engine.dispatchEvent(new w.Event('change',{bubbles:true}))};
  const detect=async()=>{testConnection.click();await wait(()=>!testConnection.disabled&&!status.hidden,'connection check');return status.textContent};
   await openConfig();check(engine.value==='prefer'&&!lab.checked&&!q('#ai-mcp-details').hidden,'fresh engine defaults');
+  check(q('#ai-model-concurrency').value==='3','default local model concurrency is 3');
   check(q('#ai-reasoning-presets').children.length===3&&[...q('#ai-reasoning-presets').querySelectorAll('[data-reasoning-field="label"]')].map(i=>i.value).join(',')==='Max,High,Medium','default reasoning presets');
   q('#ai-reasoning-presets [data-reasoning-field="label"]').value='Maximum';q('#ai-reasoning-presets [data-reasoning-field="label"]').dispatchEvent(new w.Event('input',{bubbles:true}));
   q('#ai-reasoning-add').click();check(q('#ai-reasoning-presets').children.length===4,'add reasoning preset');

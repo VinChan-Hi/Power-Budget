@@ -1612,6 +1612,11 @@ if (!iframeEditor.includes('function pbConvertTextLayout')
 	|| !iframeEditor.includes('pbConvertTextLayout(group, definition)')
 	|| !/if \(role === 'convert'\)\r?\n\s*pbApplyNodeTitle\(node\);/.test(iframeEditor))
 	failures.push('1.2.8 缺少变换节点未绑定居中/绑定后左移的布局逻辑');
+const aiQueueSource = fs.readFileSync(path.join(root, 'src/flow/ai-request-queue.ts'), 'utf8');
+if (!aiQueueSource.includes('const DEFAULT_CONCURRENCY = 3;') || !iframeEditor.includes('modelConcurrency: 3')
+	|| !iframeEditor.includes('modelConcurrency || 3') || iframeEditor.includes('modelConcurrency: 2')
+	|| !iframeHtml.includes('本地模型并发（1–8，默认 3）'))
+	failures.push('1.2.9 本地模型并发默认值必须为 3，并同步 iframe 状态与配置文案');
 
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.

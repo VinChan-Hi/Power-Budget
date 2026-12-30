@@ -1,5 +1,9 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.2.9 AI 原理图流程审查与默认并发 3
+
+本地模型并发默认值由 2 调整为 3：`src/flow/ai-request-queue.ts` 的 `DEFAULT_CONCURRENCY=3`，`iframe/editor.js` 的初始/回退 `modelConcurrency` 与 `iframe/index.html` 的「本地模型并发（1–8，默认 3）」同步；用户保存的配置不变，1–8 仍可设。AI 原理图/PCB 流程与三 Agent 分工审查见 [`docs/ai-schematic-workflow-review.md`](./ai-schematic-workflow-review.md)：当前只有手册资料员与引脚假设两个辅助子智能体，主 Agent 负责选型/原理图方案；`autoTask=circuit` 已可在直接提交且完全权限时跳过预画框与点击，由宿主自动定区、写入并核对引脚/网表/DRC。
+
 ## 1.2.8 首次默认暗色与变换节点文字布局
 
 首次无保存主题时默认暗色：`pbSettings()` 默认 `theme: 'dark'`，`iframe/index.html` 初始 `data-theme="dark"`，首屏内联脚本仅当已保存设置显式 `theme === 'light'` 时用浅色，否则暗色；已有浅色偏好保留。变换节点由 `pbConvertTextLayout(node, definition)` 计算文字布局：未绑定原理图时标题/副标题居中（x=width/2，标题区 `[9, width-9]`）；绑定后右侧有 `.status-badge`，标题/副标题左移（x=(width-21)/2，标题区 `[9, width-30]`）。`pbApplyNodeTitle` 应用布局并按区宽重新适配标题；`pbApplyNodeDescription`、`pbApplyGraph` 新建 `.node-meta` 使用同一 x；`pbSyncStatusBadge` 在绑定变化时对 convert 节点重跑 `pbApplyNodeTitle`，因此绑定/解绑后自动切换居中/左移。非变换节点布局不变。
