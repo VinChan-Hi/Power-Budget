@@ -10,6 +10,64 @@ const context = { projectId: 'project', projectName: 'Test', schematicName: 'S',
 const graph: FlowGraph = { nodes: ['reg', 'reg2'].map(id => ({ id, title: id, role: 'convert', x: 0, y: 0 })), edges: [] };
 const primary = { name: 'LDO', id: 'core', role: 'primary' as const, supplierId: 'C123' };
 const cap = { name: 'CAP', id: 'cin', role: 'support' as const, supplierId: 'C456', prefix: 'C' };
+const mcu = { name: 'MCU', id: 'core', role: 'primary' as const, supplierId: 'C900' };
+const mcuPins = [
+	{ pinNumber: '1', x: -80, y: 80, side: 'left' },
+	{ pinNumber: '2', x: -80, y: 40, side: 'left' },
+	{ pinNumber: '3', x: -80, y: 20, side: 'left' },
+	{ pinNumber: '4', x: -80, y: -20, side: 'left' },
+	{ pinNumber: '5', x: -80, y: -50, side: 'left' },
+	{ pinNumber: '6', x: 80, y: 60, side: 'right' },
+	{ pinNumber: '7', x: 80, y: 30, side: 'right' },
+	{ pinNumber: '8', x: 80, y: 0, side: 'right' },
+	{ pinNumber: '9', x: 80, y: -30, side: 'right' },
+	{ pinNumber: '10', x: -40, y: 100, side: 'top' },
+	{ pinNumber: '11', x: -10, y: 100, side: 'top' },
+	{ pinNumber: '12', x: 20, y: 100, side: 'top' },
+	{ pinNumber: '13', x: 50, y: 100, side: 'top' },
+	{ pinNumber: '14', x: -40, y: -70, side: 'bottom' },
+	{ pinNumber: '15', x: -10, y: -70, side: 'bottom' },
+	{ pinNumber: '16', x: 20, y: -70, side: 'bottom' },
+	{ pinNumber: '17', x: 50, y: -70, side: 'bottom' },
+];
+const mcuBody = { minX: -55, maxX: 55, minY: -70, maxY: 100 };
+const mcuBox = { minX: -80, maxX: 80, minY: -70, maxY: 100 };
+function wireHits(list: Array<{ net: string; line: number[][] }>) {
+	const eps = 0.05;
+	const onSegment = (point: number[], line: number[][]) => {
+		const [x, y] = point;
+		const [[x1, y1], [x2, y2]] = line;
+		if (Math.abs(y1 - y2) <= eps)
+			return Math.abs(y - y1) <= eps && x >= Math.min(x1, x2) - eps && x <= Math.max(x1, x2) + eps;
+		if (Math.abs(x1 - x2) <= eps)
+			return Math.abs(x - x1) <= eps && y >= Math.min(y1, y2) - eps && y <= Math.max(y1, y2) + eps;
+		return false;
+	};
+	const overlap = (a: number[][], b: number[][]) => {
+		const aH = Math.abs(a[0][1] - a[1][1]) <= eps;
+		const bH = Math.abs(b[0][1] - b[1][1]) <= eps;
+		const aV = Math.abs(a[0][0] - a[1][0]) <= eps;
+		const bV = Math.abs(b[0][0] - b[1][0]) <= eps;
+		if (aH && bH && Math.abs(a[0][1] - b[0][1]) <= eps)
+			return Math.min(Math.max(a[0][0], a[1][0]), Math.max(b[0][0], b[1][0])) - Math.max(Math.min(a[0][0], a[1][0]), Math.min(b[0][0], b[1][0])) > eps;
+		if (aV && bV && Math.abs(a[0][0] - b[0][0]) <= eps)
+			return Math.min(Math.max(a[0][1], a[1][1]), Math.max(b[0][1], b[1][1])) - Math.max(Math.min(a[0][1], a[1][1]), Math.min(b[0][1], b[1][1])) > eps;
+		return false;
+	};
+	const hits: string[] = [];
+	for (let i = 0; i < list.length; i++) {
+		for (let j = i + 1; j < list.length; j++) {
+			const a = list[i];
+			const b = list[j];
+			if (a.net === b.net)
+				continue;
+			if (overlap(a.line, b.line) || onSegment(a.line[0], b.line) || onSegment(a.line[1], b.line)
+				|| onSegment(b.line[0], a.line) || onSegment(b.line[1], a.line))
+				hits.push(`${a.net} ${JSON.stringify(a.line)} <> ${b.net} ${JSON.stringify(b.line)}`);
+		}
+	}
+	return hits;
+}
 const core: NodeCircuitPlan = { nodeId: 'reg', parts: [primary] };
 const full: NodeCircuitPlan = { nodeId: 'reg', parts: [primary, cap], nets: [
 	{ name: 'FB', kind: 'local', pins: ['core.1', 'cin.1'] },
@@ -22,6 +80,7 @@ const wires: any[] = [];
 const frames: any[] = [];
 const labels: any[] = [];
 const flags: any[] = [];
+const ports: any[] = [];
 let failWire = 1;
 let settled = true;
 let librarySummaryMissing = false;
@@ -32,16 +91,34 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 	dmt_Project: { getCurrentProjectInfo: () => ({ uuid: 'project', data: [{ itemType: 'Schematic', uuid: 's', name: 'S', page: [{ uuid: 'p', name: 'P' }] }] }) },
 	dmt_Schematic: { getCurrentSchematicPageInfo: () => ({ uuid: 'p', titleBlockData: { Width: 1600, Height: 1100 } }) },
 	lib_Device: {
-		search: (id: string) => [primary, cap].filter(p => p.supplierId === id && !(librarySummaryMissing && p === primary)).map(p => ({ ...p, uuid: p.id, libraryUuid: 'lib', ...(librarySummaryMissing ? {} : { symbol: { uuid: 'sym', libraryUuid: 'lib' } }) })),
+		search: (id: string) => [primary, cap, mcu].filter(p => p.supplierId === id && !(librarySummaryMissing && p === primary)).map(p => ({ ...p, uuid: p.id, libraryUuid: 'lib', ...(librarySummaryMissing ? {} : { symbol: { uuid: p.supplierId === 'C900' ? 'mcu-sym' : 'sym', libraryUuid: 'lib' } }) })),
 		get: (uuid: string, libraryUuid: string) => ({ uuid, libraryUuid, association: { symbol: { uuid: 'sym', libraryUuid: 'lib' } } }),
 	},
-	lib_Symbol: { getGeometry: () => ({ bodyBBox: body, fullBBox: { ...body, minX: -20, minY: -20 }, pins, textAnchors: [] }) },
-	sch_PrimitiveComponent: { getAll: () => [...parts, ...flags] },
+	lib_Symbol: {
+		getGeometry: (uuid?: string) => uuid === 'mcu-sym'
+			? { bodyBBox: mcuBody, fullBBox: mcuBox, pins: mcuPins, textAnchors: [] }
+			: { bodyBBox: body, fullBBox: { ...body, minX: -20, minY: -20 }, pins, textAnchors: [] },
+	},
+	sch_PrimitiveComponent: {
+		getAll: (kind?: string) => kind === 'part' ? parts : kind === 'netflag' ? flags : kind === 'netport' ? ports : [...parts, ...flags, ...ports],
+		createNetPort: (direction: string, net: string, x: number, y: number, rotation = 0, mirror = false) => {
+			const id = `port-${ports.length}`;
+			const port = item({ primitiveId: id, name: net, net, x, y, rotation, mirror, direction });
+			port.getState_ComponentType = () => 'netport';
+			port.getState_Name = () => net;
+			port.getState_Net = () => net;
+			port.getState_X = () => x;
+			port.getState_Y = () => y;
+			port.getState_Rotation = () => rotation;
+			ports.push(port);
+			return port;
+		},
+	},
 	sch_PrimitiveRectangle: { getAll: () => frames },
 	sch_PrimitiveWire: { getAll: () => wires },
 	sch_Primitive: {
 		getPrimitivesBBox: ([id]: string[]) => {
-			const p = [...parts, ...frames, ...labels, ...flags].find(p => p.primitiveId === id);
+			const p = [...parts, ...frames, ...labels, ...flags, ...ports].find(p => p.primitiveId === id);
 			if (p.text)
 				return { minX: p.x, minY: p.y - 16, maxX: p.x + String(p.text).length * 16, maxY: p.y + 4 };
 			if (p.net)
@@ -56,7 +133,7 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 	},
 	sch_SourcePrimitiveComponent: {
 		add: (p: any) => {
-			const placed = item({ ...p, primitiveId: `part-${parts.length}` });
+			const placed = item({ ...p, primitiveId: `part-${parts.length}`, pinSet: p.name === 'MCU' ? mcuPins : pins, bodyBox: p.name === 'MCU' ? mcuBody : body });
 			parts.push(placed);
 			return ok(placed);
 		},
@@ -77,8 +154,10 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 	},
 	sch_SourcePin: { getGeometry: ({ primitiveId }: any) => {
 		const p = parts.find(part => part.primitiveId === primitiveId);
-		return ok(pins.map(pin => ({ ...pin, x: p.x + pin.x, y: p.y + pin.y,
-			bodyBBox: { minX: p.x - 10, minY: p.y - 10, maxX: p.x + 10, maxY: p.y + 10 } })));
+		const pinSet = p.pinSet || pins;
+		const box = p.bodyBox || body;
+		return ok(pinSet.map((pin: any) => ({ ...pin, x: p.x + pin.x, y: p.y + pin.y,
+			bodyBBox: { minX: p.x + box.minX, minY: p.y + box.minY, maxX: p.x + box.maxX, maxY: p.y + box.maxY } })));
 	} },
 	sch_SourcePrimitiveWire: { add: (w: any) => {
 		if (wires.length === failWire)
@@ -171,12 +250,13 @@ assert(c.complete && c.circuit.moduleComplete);
 assert.equal(wires[0].net, 'REG_FB');
 assert.equal(wires[1].net, 'GND');
 assert(wires[1].line[0][1] > wires[1].line[1][1]);
-assert.equal(c.circuit.primitiveIds.length, 9);
+assert.equal(c.circuit.primitiveIds.length, 11, 'two GND labels are recorded with the net symbols');
 assert.deepEqual(c.circuit.routing, { direct: 0, stubs: 2, reused: 2 });
 assert.equal(flags.length, 2);
 assert.deepEqual(flags.map(f => [f.type, f.net]), [['Ground', 'GND'], ['Ground', 'GND']]);
 assert.deepEqual(c.circuit.moduleNets, c.circuit.expectedNets);
-graph.nodes[0].binding.circuit = c.circuit;
+// 强制走旧版重放分支，继续验证旧模块的导线复用与手工线保护；新版模块同方案重跑走幂等短路。
+graph.nodes[0].binding.circuit = { ...c.circuit, wiringStyle: undefined };
 const repeated = await run(full);
 assert.equal(repeated.modules[0].complete, true);
 assert.equal(repeated.modules[0].circuit.drawingReview?.status, 'unknown');
@@ -514,7 +594,8 @@ parts.splice(parts.findIndex(part => part.primitiveId === 'pvother'), 1);
 const pvResult = (await applyNodeCircuits(pvGraph, [pvPlan], context, 'circuit')).modules[0];
 assert(pvResult.complete && pvResult.circuit.moduleComplete);
 assert.equal(frames.length, 1);
-assert.equal(labels.length, 1);
+assert.equal(labels.length, 2, 'frame caption plus the named GND label');
+assert(labels.some(label => label.text === 'GND'), 'ground net flag gets a visible net-name label');
 assert.equal(pvResult.circuit.frameLabels?.[0].primitiveId, pvPreview.modules[0].frameLabel.primitiveId);
 assert.equal(pvResult.circuit.frames?.[0].primitiveId, pvPreview.modules[0].frame.primitiveId);
 
@@ -592,6 +673,199 @@ const flagPlan2: NodeCircuitPlan = { nodeId: 'flag2', parts: [primary], nets: [
 const flagged2 = (await applyNodeCircuits(flagGraph2, [flagPlan2], context, 'circuit')).modules[0];
 assert(flagged2.complete);
 assert.deepEqual(flags.map(f => [f.type, f.net]), [['AnalogGround', 'AGND'], ['Ground', 'BAT_NEG']]);
+
+// 1.3.3：单端信号用输入网络端口缩在引脚旁；MCU 电源/地引脚按网络与一侧共轨，输出 ⏚ 时带网名文字。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const mcuGraph: FlowGraph = { nodes: [{ id: 'mcu', title: '单片机主控', role: 'process', x: 0, y: 0 }], edges: [] };
+	const mcuPlan: NodeCircuitPlan = {
+		nodeId: 'mcu',
+		template: 'mcu',
+		parts: [mcu, { ...cap, function: 'decoupling' }],
+		nets: [
+			{ name: 'LDO33', kind: 'power', pins: ['core.1', 'core.2', 'core.6', 'cin.1'] },
+			{ name: 'GND', kind: 'ground', pins: ['core.3', 'core.4', 'core.7', 'cin.2'] },
+			{ name: 'MCU_MOTOR_PWMA', kind: 'signal', pins: ['core.5'] },
+			{ name: 'MCU_SWDIO', kind: 'signal', pins: ['core.8'] },
+			{ name: 'MCU_SWCLK', kind: 'signal', pins: ['core.9'] },
+		],
+	};
+	const mcuResult = (await applyNodeCircuits(mcuGraph, [mcuPlan], context, 'circuit')).modules[0];
+	assert(mcuResult.complete, 'MCU module with ports and rails completes');
+	assert.equal(mcuResult.circuit.wiringStyle, 'netports');
+	assert.deepEqual(ports.map(port => [port.name, port.rotation]), [
+		['MCU_MOTOR_PWMA', 0],
+		['MCU_SWDIO', 180],
+		['MCU_SWCLK', 180],
+	]);
+	assert.deepEqual(flags.map(f => [f.type, f.net]), [
+		['Power', 'LDO33'], ['Power', 'LDO33'], ['Power', 'LDO33'],
+		['Ground', 'GND'], ['Ground', 'GND'], ['Ground', 'GND'],
+	]);
+	const gndLabels = labels.filter(label => label.text === 'GND');
+	assert.equal(gndLabels.length, 3, 'each ⏚ group carries a visible GND label');
+	assert(labels.some(label => label.text === '单片机主控 · 处理'), 'frame caption remains');
+	assert(mcuResult.parts.length === 2 && mcuResult.circuit.moduleParts?.every(part => part.primitiveId));
+	// 左侧 VDD/VSS 引脚成列共轨，不是每脚一个独立符号；晶振/去耦布局有足够走线余量。
+	const frame = mcuResult.circuit.bbox!;
+	assert(ports.every(port => port.x > frame.minX && port.x < frame.maxX && port.y > frame.minY && port.y < frame.maxY), 'ports stay inside the module frame');
+	assert(wires.filter(wire => wire.net === 'LDO33').some(wire => wire.line[0][0] === wire.line[1][0]), 'VDD pins share a vertical rail');
+	assert(wires.filter(wire => wire.net === 'GND').some(wire => wire.line[0][0] === wire.line[1][0]), 'VSS pins share a vertical rail');
+	const mcuElement = parts.find(part => part.name === 'MCU');
+	const leftPinX = mcuElement.x - 80;
+	const leftRails = (net: string) => wires.filter(wire => wire.net === net && wire.line[0][0] === wire.line[1][0] && wire.line[0][0] < leftPinX);
+	const leftVddRail = leftRails('LDO33')[0];
+	const leftGndRail = leftRails('GND')[0];
+	assert(leftVddRail && leftGndRail, 'left-side VDD/VSS pins share rails');
+	if (leftVddRail.line[0][0] === leftGndRail.line[0][0]) {
+		const vRange = [Math.min(leftVddRail.line[0][1], leftVddRail.line[1][1]), Math.max(leftVddRail.line[0][1], leftVddRail.line[1][1])];
+		const gRange = [Math.min(leftGndRail.line[0][1], leftGndRail.line[1][1]), Math.max(leftGndRail.line[0][1], leftGndRail.line[1][1])];
+		assert(vRange[1] < gRange[0] || gRange[1] < vRange[0], 'same-lane power and ground rails must not overlap');
+	}
+	assert(flags.filter(flag => flag.net === 'LDO33').some(flag => flag.x < leftPinX), 'left-side VDD rail terminates in a top power flag');
+	assert(flags.filter(flag => flag.net === 'GND').some(flag => flag.x < leftPinX), 'left-side VSS rail terminates in a bottom ground flag');
+	// 同方案再次应用走幂等短路，不重复放置器件、网络端口、地标签或导线。
+	mcuGraph.nodes[0].binding = { primitiveId: mcuResult.parts[0].primitiveId, circuit: mcuResult.circuit };
+	const before = [parts.length, wires.length, flags.length, ports.length, labels.length].join(',');
+	const repeated = (await applyNodeCircuits(mcuGraph, [mcuPlan], context, 'circuit')).modules[0];
+	assert.deepEqual(repeated.circuit, JSON.parse(JSON.stringify(mcuResult.circuit)));
+	assert.equal([parts.length, wires.length, flags.length, ports.length, labels.length].join(','), before, 'netport module rerun must not duplicate its graphics');
+	// 网络顺序变化不会命中 JSON 短路；重跑必须复用已有端口/地符号/标签，并保留它们的绑定引用。
+	const reordered = { ...mcuPlan, nets: [...mcuPlan.nets].reverse() };
+	const reorderedResult = (await applyNodeCircuits(mcuGraph, [reordered], context, 'circuit')).modules[0];
+	assert(reorderedResult.complete);
+	assert.equal(reorderedResult.circuit.wiringStyle, 'netports');
+	assert.equal([parts.length, wires.length, flags.length, ports.length, labels.length].join(','), before, 'reordered-net rerun must not duplicate graphics');
+	assert.deepEqual([...new Set(reorderedResult.circuit.primitiveIds)].sort(), [...new Set(mcuResult.circuit.primitiveIds)].sort(), 'reused ports, flags, ground labels and wires stay in the binding');
+}
+
+// PGND 高功率地与 AGND 小功率模拟地都用 ⏚，并各自输出可见网名。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const groundGraph: FlowGraph = { nodes: [{ id: 'g', title: '电源地测试', role: 'convert', x: 0, y: 0 }], edges: [] };
+	const groundPlan: NodeCircuitPlan = {
+		nodeId: 'g',
+		parts: [primary],
+		nets: [{ name: 'PGND', kind: 'ground', pins: ['core.1'] }, { name: 'AGND', kind: 'ground', pins: ['core.2'] }],
+	};
+	const groundResult = (await applyNodeCircuits(groundGraph, [groundPlan], context, 'circuit')).modules[0];
+	assert(groundResult.complete);
+	assert.deepEqual(flags.map(flag => [flag.type, flag.net]), [['ProtectGround', 'PGND'], ['AnalogGround', 'AGND']]);
+	assert(labels.some(label => label.text === 'PGND') && labels.some(label => label.text === 'AGND'), 'high-power and analog ground labels are visible');
+}
+
+// 顶/底边交错的同网络多引脚必须竖直到各自车道再横轨，不能把不同网络的水平 stub 叠在同一行。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const topGraph: FlowGraph = { nodes: [{ id: 'mcu', title: '顶边电源测试', role: 'convert', x: 0, y: 0 }], edges: [] };
+	const topPlan: NodeCircuitPlan = {
+		nodeId: 'mcu',
+		template: 'generic',
+		parts: [mcu],
+		nets: [
+			{ name: 'LDO33', kind: 'power', pins: ['core.10', 'core.12'] },
+			{ name: 'GND', kind: 'ground', pins: ['core.11', 'core.13'] },
+		],
+	};
+	const topResult = (await applyNodeCircuits(topGraph, [topPlan], context, 'circuit')).modules[0];
+	assert(topResult.complete, 'top-side power/ground clusters complete');
+	assert.deepEqual(wireHits(wires.map(wire => ({ net: wire.net, line: wire.line }))), [], 'top-side VDD/GND rails must not overlap or T-connect');
+	const topMcu = parts.find(part => part.name === 'MCU');
+	assert(flags.filter(flag => flag.net === 'LDO33').every(flag => flag.y > topMcu.y + 100 && flag.rotation === 0), 'top power rail goes upward to a power symbol');
+	assert(flags.filter(flag => flag.net === 'GND').every(flag => flag.y > topMcu.y + 100 && flag.rotation === 180), 'top ground rail goes upward to an inverted ground symbol');
+
+	parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+	const bottomPlan: NodeCircuitPlan = {
+		...topPlan,
+		nets: [
+			{ name: 'LDO33', kind: 'power', pins: ['core.14', 'core.16'] },
+			{ name: 'GND', kind: 'ground', pins: ['core.15', 'core.17'] },
+		],
+	};
+	const bottomResult = (await applyNodeCircuits(topGraph, [bottomPlan], context, 'circuit')).modules[0];
+	assert(bottomResult.complete, 'bottom-side power/ground clusters complete');
+	assert.deepEqual(wireHits(wires.map(wire => ({ net: wire.net, line: wire.line }))), [], 'bottom-side VDD/GND rails must not overlap or T-connect');
+	const bottomMcu = parts.find(part => part.name === 'MCU');
+	assert(flags.filter(flag => flag.net === 'LDO33').every(flag => flag.y < bottomMcu.y - 70 && flag.rotation === 180), 'bottom power rail goes downward to an inverted power symbol');
+	assert(flags.filter(flag => flag.net === 'GND').every(flag => flag.y < bottomMcu.y - 70 && flag.rotation === 0), 'bottom ground rail goes downward to a ground symbol');
+}
+
+// 网络端口四向旋转：左 0、右 180、上 90、下 270；顶/底单端信号脚同样生成端口。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const portGraph: FlowGraph = { nodes: [{ id: 'mcu', title: '端口方向测试', role: 'convert', x: 0, y: 0 }], edges: [] };
+	const portPlan: NodeCircuitPlan = {
+		nodeId: 'mcu',
+		template: 'generic',
+		parts: [mcu],
+		nets: [
+			{ name: 'TOP_A', kind: 'signal', pins: ['core.10'] },
+			{ name: 'TOP_B', kind: 'signal', pins: ['core.12'] },
+			{ name: 'BOT_A', kind: 'signal', pins: ['core.14'] },
+			{ name: 'BOT_B', kind: 'signal', pins: ['core.16'] },
+		],
+	};
+	const portResult = (await applyNodeCircuits(portGraph, [portPlan], context, 'circuit')).modules[0];
+	assert(portResult.complete, 'top/bottom single-ended signal ports complete');
+	assert.deepEqual(ports.map(port => [port.name, port.rotation]), [['TOP_A', 90], ['TOP_B', 90], ['BOT_A', 270], ['BOT_B', 270]]);
+	const portMcu = parts.find(part => part.name === 'MCU');
+	assert(ports.filter(port => port.name.startsWith('TOP_')).every(port => port.y > portMcu.y + 100), 'top ports extend above their pins');
+	assert(ports.filter(port => port.name.startsWith('BOT_')).every(port => port.y < portMcu.y - 70), 'bottom ports extend below their pins');
+	const portFrame = portResult.circuit.bbox!;
+	assert(ports.every(port => port.x > portFrame.minX && port.x < portFrame.maxX && port.y > portFrame.minY && port.y < portFrame.maxY), 'top/bottom ports stay inside the module frame');
+}
+
+// 显式 signal 的检测/调试名不能被 GND_/_VDD 子串误判成电源/地符号；真正的电源/地旧写法仍保持兼容。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const detectGraph: FlowGraph = { nodes: [{ id: 'mcu', title: '检测信号测试', role: 'process', x: 0, y: 0 }], edges: [] };
+	const detectPlan: NodeCircuitPlan = {
+		nodeId: 'mcu',
+		template: 'generic',
+		parts: [mcu],
+		nets: [
+			{ name: 'GND_DETECT', kind: 'signal', pins: ['core.5'] },
+			{ name: 'DEBUG_VDD', kind: 'signal', pins: ['core.8'] },
+		],
+	};
+	const detectResult = (await applyNodeCircuits(detectGraph, [detectPlan], context, 'circuit')).modules[0];
+	assert(detectResult.complete);
+	assert.equal(flags.length, 0, 'detection/debug signals must not become power/ground symbols');
+	assert.deepEqual(ports.map(port => port.name), ['GND_DETECT', 'DEBUG_VDD']);
+}
+
+// 增量补绘新增共轨网络时必须避让既有轨道，不得叠线或 T 接到旧网络。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const extendGraph: FlowGraph = { nodes: [{ id: 'mcu', title: '增量共轨测试', role: 'process', x: 0, y: 0 }], edges: [] };
+	const basePlan: NodeCircuitPlan = {
+		nodeId: 'mcu',
+		template: 'mcu',
+		parts: [mcu, { ...cap, function: 'decoupling' }],
+		nets: [
+			{ name: 'LDO33', kind: 'power', pins: ['core.1', 'core.5', 'cin.1'] },
+			{ name: 'GND', kind: 'ground', pins: ['core.4', 'cin.2'] },
+			{ name: 'MCU_SWDIO', kind: 'signal', pins: ['core.8'] },
+			{ name: 'MCU_SWCLK', kind: 'signal', pins: ['core.9'] },
+		],
+	};
+	const first = (await applyNodeCircuits(extendGraph, [basePlan], context, 'circuit')).modules[0];
+	assert(first.complete && first.circuit.wiringStyle === 'netports');
+	extendGraph.nodes[0].binding = { primitiveId: first.parts[0].primitiveId, circuit: first.circuit };
+	const oldVddRails = wires.filter(wire => wire.net === 'LDO33' && wire.line[0][0] === wire.line[1][0]).map(wire => wire.line);
+	const partCount = parts.length;
+	const extendedPlan: NodeCircuitPlan = {
+		...basePlan,
+		nets: [...basePlan.nets!, { name: 'AGND', kind: 'ground', pins: ['core.2', 'core.3'] }],
+	};
+	const second = (await applyNodeCircuits(extendGraph, [extendedPlan], context, 'circuit')).modules[0];
+	assert(second.complete && second.circuit.wiringStyle === 'netports');
+	assert.equal(parts.length, partCount, 'incremental module reuses all existing parts');
+	const oldX = new Set(oldVddRails.map(line => line[0][0]));
+	const newAgndRails = wires.filter(wire => wire.net === 'AGND' && wire.line[0][0] === wire.line[1][0]);
+	assert(newAgndRails.length > 0 && newAgndRails.every(wire => !oldX.has(wire.line[0][0])), 'new AGND rail must not reuse the existing VDD lane');
+	assert.deepEqual(wireHits(wires.map(wire => ({ net: wire.net, line: wire.line }))), [], 'incremental AGND rail must not overlap or T-connect existing VDD wiring');
+}
 console.log('Shared connector: unique physical pins, one owner, independent named return and drawing reviews passed');
 console.log('Routing: direct pairs, shared branch, manual wire protection, normalized expectations and legacy edge fallback passed');
 console.log('Overflow: full page, outside obstacles, multi-node, supplemental drawing and frame reuse passed');

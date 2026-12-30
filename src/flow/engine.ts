@@ -36,6 +36,7 @@ import type {
 	SchematicSnapshot,
 	SchematicSnapshotComponent,
 	SchematicSnapshotNetFlag,
+	SchematicSnapshotNetPort,
 	SchematicSnapshotPin,
 	SchematicSnapshotWire,
 } from './types';
@@ -2462,7 +2463,7 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
 		const entry: SchematicSnapshotNetFlag = {
 			primitiveId: String(flag.getState_PrimitiveId?.() ?? ''),
 			name: String(flag.getState_Name?.() ?? ''),
-			net: String(flag.getState_Net?.() ?? ''),
+			net: String(flag.getState_Net?.() || flag.getState_Name?.() || ''),
 			x: Number(flag.getState_X?.() ?? 0),
 			y: Number(flag.getState_Y?.() ?? 0),
 			rotation: Number(flag.getState_Rotation?.() ?? 0),
@@ -2475,6 +2476,21 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
 			entry.componentType = String(componentType);
 		return entry;
 	});
+	let rawNetPorts: any[] = [];
+	try {
+		rawNetPorts = await E().sch_PrimitiveComponent.getAll('netport') ?? [];
+	}
+	catch {
+		rawNetPorts = [];
+	}
+	const netPorts: SchematicSnapshotNetPort[] = rawNetPorts.map((port: any) => ({
+		primitiveId: String(port.getState_PrimitiveId?.() ?? ''),
+		name: String(port.getState_Name?.() ?? ''),
+		net: String(port.getState_Net?.() || port.getState_Name?.() || ''),
+		x: Number(port.getState_X?.() ?? 0),
+		y: Number(port.getState_Y?.() ?? 0),
+		rotation: Number(port.getState_Rotation?.() ?? 0),
+	}));
 	return {
 		projectId: context.projectId,
 		projectName: context.projectName,
@@ -2487,17 +2503,19 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
 		componentCount: components.length,
 		wireCount: wires.length,
 		netFlagCount: netFlags.length,
+		netPortCount: netPorts.length,
 		page: pageGeometry,
 		components,
 		wires,
 		netFlags,
+		netPorts,
 	};
 }
 
 type RestorePrimitiveKind = keyof SchematicRestorePoint['primitiveIds'];
 type RestorePrimitiveIds = SchematicRestorePoint['primitiveIds'];
 
-const RESTORE_PRIMITIVE_KINDS: RestorePrimitiveKind[] = ['components', 'wires', 'netFlags', 'rectangles', 'texts'];
+const RESTORE_PRIMITIVE_KINDS: RestorePrimitiveKind[] = ['components', 'wires', 'netFlags', 'netPorts', 'rectangles', 'texts'];
 
 function sameSchematicTarget(left: Partial<SchematicContext> | undefined, right: Partial<SchematicContext> | undefined): boolean {
 	return Boolean(left?.projectId && right?.projectId
@@ -2507,7 +2525,7 @@ function sameSchematicTarget(left: Partial<SchematicContext> | undefined, right:
 }
 
 function emptyRestoreCounts(): Record<RestorePrimitiveKind, number> {
-	return { components: 0, wires: 0, netFlags: 0, rectangles: 0, texts: 0 };
+	return { components: 0, wires: 0, netFlags: 0, netPorts: 0, rectangles: 0, texts: 0 };
 }
 
 function primitiveIdsOf(list: any[], kind: string): string[] {
@@ -2531,10 +2549,20 @@ async function readRestorePrimitiveIds(): Promise<RestorePrimitiveIds> {
 			throw new Error(`读取${kind}失败：${String((error as any)?.message || error)}`);
 		}
 	};
+	const optional = async (kind: string, getter: () => Promise<any[]>): Promise<string[]> => {
+		try {
+			return primitiveIdsOf(await getter() ?? [], kind);
+		}
+		catch {
+			// 旧版 EDA 可能不认识 netport 类型；缺省按空清单继续，避免阻断旧模块的捕获/恢复。
+			return [];
+		}
+	};
 	return {
 		components: await read('器件', () => api.sch_PrimitiveComponent.getAll('part')),
 		wires: await read('导线', () => api.sch_PrimitiveWire.getAll()),
 		netFlags: await read('网络符号', () => api.sch_PrimitiveComponent.getAll('netflag')),
+		netPorts: await optional('网络端口', () => api.sch_PrimitiveComponent.getAll('netport')),
 		rectangles: await read('矩形/模块框', () => api.sch_PrimitiveRectangle.getAll()),
 		texts: await read('文本标注', () => api.sch_PrimitiveText.getAll()),
 	};
@@ -2550,7 +2578,7 @@ function diffPrimitiveIds(current: RestorePrimitiveIds, baseline: RestorePrimiti
 }
 
 function emptyRestoreIds(): RestorePrimitiveIds {
-	return { components: [], wires: [], netFlags: [], rectangles: [], texts: [] };
+	return { components: [], wires: [], netFlags: [], netPorts: [], rectangles: [], texts: [] };
 }
 
 function countRestoreIds(ids: RestorePrimitiveIds): Record<RestorePrimitiveKind, number> {
@@ -2657,6 +2685,11 @@ function validateRestorePoint(value: unknown): SchematicRestorePoint {
 		throw new Error('缺少有效的原理图恢复点，无法恢复写入前快照');
 	}
 	for (const kind of RESTORE_PRIMITIVE_KINDS) {
+		if (kind === 'netPorts' && point.primitiveIds[kind] === undefined) {
+			// 1.3.2 及更早版本的恢复点没有 netPorts 类别，按空清单兼容。
+			(point.primitiveIds as any)[kind] = [];
+			continue;
+		}
 		const ids = point.primitiveIds[kind];
 		if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id))
 			throw new Error(`原理图恢复点的 ${kind} 图元清单无效`);
@@ -2670,6 +2703,8 @@ function validateRestorePoint(value: unknown): SchematicRestorePoint {
  * 不重写或删除恢复点中已有的图元；若既有图元缺失或仍残留新增图元，会返回 restored=false 与告警。
  */
 export async function restoreSchematicRestorePoint(restorePointInput: unknown): Promise<SchematicRestoreResult> {
+	// 旧版恢复点没有 netPorts 基线；无法判断哪些端口是新增的，恢复时以当前端口清单为基线，保留既有端口。
+	const legacyNetPorts = !(restorePointInput as any)?.primitiveIds?.netPorts;
 	const restorePoint = validateRestorePoint(restorePointInput);
 	const target = normalizeRestoreTarget(restorePoint.context);
 	const context = await activateRestoreTarget(target);
@@ -2714,6 +2749,19 @@ export async function restoreSchematicRestorePoint(restorePointInput: unknown): 
 			await remove('texts', id, () => api.sch_SourcePrimitiveText.remove({ ...identity, primitiveId: id }));
 		for (const id of ids.rectangles)
 			await remove('rectangles', id, () => api.sch_SourcePrimitiveRectangle.remove({ ...identity, primitiveId: id }));
+		for (const id of ids.netPorts) {
+			let removedByEditor = false;
+			if (typeof api.sch_PrimitiveComponent?.delete === 'function') {
+				try {
+					removedByEditor = Boolean(await api.sch_PrimitiveComponent.delete(id));
+				}
+				catch {
+					removedByEditor = false;
+				}
+			}
+			if (!removedByEditor)
+				await remove('netPorts', id, () => api.sch_SourcePrimitiveComponent.remove({ ...identity, primitiveId: id, withWires: false }));
+		}
 		for (const id of ids.components)
 			await remove('components', id, () => api.sch_SourcePrimitiveComponent.remove({ ...identity, primitiveId: id, withWires: false }));
 		if (failures.length)
@@ -2723,6 +2771,8 @@ export async function restoreSchematicRestorePoint(restorePointInput: unknown): 
 	const requiredApi = E();
 	let canRemove = true;
 	const first = await scan();
+	if (legacyNetPorts)
+		baseline.netPorts = [...first.netPorts];
 	const initialAdded = diffPrimitiveIds(first, baseline);
 	const initialAddedTotal = countRestoreTotal(countRestoreIds(initialAdded));
 	if (initialAddedTotal > 0) {
