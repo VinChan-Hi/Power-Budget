@@ -625,6 +625,61 @@ assert.equal(parts.length, beforeExplicit);
 (globalThis as any).eda.sch_PrimitiveComponent.getAll = baseGetAll;
 (globalThis as any).eda.lib_Device.search = originalSearch;
 
+// 删除当前页全部器件后，旧绑定/旧 coreImports 仍指向已删除图元；同型号或换型重新选型都应能在空页重建。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const deletedGraph: FlowGraph = { nodes: [{
+		id: 'ldo', title: '3.3V稳压', role: 'convert', x: 0, y: 0,
+		binding: { primitiveId: 'deleted-u2', name: 'LDO', supplierId: 'C123', designator: 'U2', gndNet: 'GND' },
+		coreImports: [{ name: 'LDO', supplierId: 'C123', primitiveId: 'deleted-u2', designator: 'U2', pageUuid: 'p', schematicUuid: 's' }],
+	}], edges: [] };
+	const deletedResult = (await applyNodeCircuits(deletedGraph, [{ nodeId: 'ldo', parts: [primary] }], context, 'cores')).modules[0];
+	assert(deletedResult.complete, 'same-supplier core reselection on an empty page must rebuild');
+	assert.equal(deletedResult.parts.length, 1);
+	assert.notEqual(deletedResult.parts[0].primitiveId, 'deleted-u2', 'stale binding primitiveId must not be reused');
+	assert.equal(deletedResult.parts[0].designator, 'U1');
+	assert.equal(parts.length, 1);
+}
+
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const reselectGraph: FlowGraph = { nodes: [{
+		id: 'ldo', title: '3.3V稳压', role: 'convert', x: 0, y: 0,
+		binding: {
+			primitiveId: 'old-u2', name: 'OLD-LDO', supplierId: 'C456', designator: 'U2',
+			circuit: {
+				projectId: 'project', schematicUuid: 's', pageUuid: 'p', pageName: 'P',
+				moduleParts: [{ id: 'core', name: 'OLD-LDO', role: 'primary', supplierId: 'C456', primitiveId: 'old-u2', designator: 'U2' }],
+				primitiveIds: ['old-u2'], moduleNets: [], expectedNets: [], moduleComplete: true,
+			},
+		},
+		coreImports: [{ name: 'OLD-LDO', supplierId: 'C456', primitiveId: 'old-u2', designator: 'U2', pageUuid: 'p', schematicUuid: 's' }],
+	}], edges: [] };
+	const reselectResult = (await applyNodeCircuits(reselectGraph, [{ nodeId: 'ldo', parts: [primary] }], context, 'cores')).modules[0];
+	assert(reselectResult.complete, 'empty-page rebuild must allow selecting a different supplier than the deleted module');
+	assert.equal(reselectResult.parts[0].supplierId, 'C123');
+	assert.notEqual(reselectResult.parts[0].primitiveId, 'old-u2');
+	assert.equal(reselectResult.circuit.moduleParts?.[0].supplierId, 'C123');
+}
+
+// 页面已有其他器件时，单个节点遗留的已删除 primitiveId/coreImport 也不能阻塞其重新放置。
+parts.length = wires.length = frames.length = labels.length = flags.length = ports.length = 0;
+{
+	const seedGraph: FlowGraph = { nodes: [{ id: 'seed', title: '已有主控', role: 'process', x: 0, y: 0 }], edges: [] };
+	const seeded = (await applyNodeCircuits(seedGraph, [{ nodeId: 'seed', parts: [mcu] }], context, 'cores')).modules[0];
+	assert(seeded.complete && parts.length === 1);
+	const staleGraph: FlowGraph = { nodes: [{
+		id: 'ldo', title: '3.3V稳压', role: 'convert', x: 0, y: 0,
+		binding: { primitiveId: 'gone-u2', name: 'LDO', supplierId: 'C123', designator: 'U2' },
+		coreImports: [{ name: 'LDO', supplierId: 'C123', primitiveId: 'gone-u2', designator: 'U2', pageUuid: 'p', schematicUuid: 's' }],
+	}], edges: [] };
+	const staleResult = (await applyNodeCircuits(staleGraph, [{ nodeId: 'ldo', parts: [primary] }], context, 'cores')).modules[0];
+	assert(staleResult.complete, 'missing binding/coreImport refs must not block placement beside other page components');
+	assert.notEqual(staleResult.parts[0].primitiveId, 'gone-u2');
+	assert.equal(staleResult.parts[0].designator, 'U2');
+	assert.equal(parts.length, 2);
+}
+
 // 自动起草遇到输入回流未确认时仍先写入；checkReturn 的严格拒绝在自动模式交给写后报告。
 parts.length = wires.length = frames.length = labels.length = flags.length = 0;
 const returnGraph: FlowGraph = { nodes: [{ id: 'reg', title: '独立回流模块', role: 'process', x: 0, y: 0, binding: { gndNet: 'GND', returnNet: 'RET' } }], edges: [] };

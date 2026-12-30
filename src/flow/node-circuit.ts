@@ -341,15 +341,19 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 		&& (!entry.schematicUuid || entry.schematicUuid === ctx.schematicUuid));
 	const explicitBinding = !!(main && node.binding?.circuit);
 	// 跨板切换后已清除 circuit，但 binding.primitiveId / coreImports 可能遗留旧 U 位号。
-	// 只有仍属于当前页且型号相符的来源才是复用依据；明确 circuit 绑定仍由下方守卫拦截。
-	const bindingRef = main && node.binding?.primitiveId && sameSupplier(node.binding.supplierId)
-		&& (explicitBinding || !(node.coreImports || []).some(entry => entry.primitiveId === node.binding!.primitiveId && !targetPage(entry)));
-	const refs = new Set([old?.primitiveId, bindingRef && node.binding?.primitiveId].filter(Boolean));
+	// 只有仍实际存在于当前页且型号相符的来源才是复用依据；已被用户删除的旧 primitiveId / coreImport 视为历史记录。
+	const bindingPrimitiveId = main && node.binding?.primitiveId && page.byId.has(node.binding.primitiveId) ? node.binding.primitiveId : '';
+	const bindingRef = Boolean(bindingPrimitiveId && sameSupplier(node.binding?.supplierId)
+		&& (explicitBinding || !(node.coreImports || []).some(entry => entry.primitiveId === bindingPrimitiveId && !targetPage(entry))));
+	const refs = new Set([
+		old?.primitiveId && page.byId.has(old.primitiveId) ? old.primitiveId : '',
+		bindingRef ? bindingPrimitiveId : '',
+	].filter(Boolean));
 	if (!refs.size && !node.binding?.circuit?.moduleParts?.length) {
 		const circuit = node.binding?.circuit;
 		for (const p of circuit?.selectedDevices || []) {
 			const currentUnit = page.byId.get(p.primitiveId)?.getState_SubPartName?.();
-			if (circuit?.primitiveIds.includes(p.primitiveId) && upper(p.supplierId) === upper(spec.supplierId)
+			if (page.byId.has(p.primitiveId) && circuit?.primitiveIds.includes(p.primitiveId) && upper(p.supplierId) === upper(spec.supplierId)
 				&& (!spec.subPartName || unitName(currentUnit) === spec.subPartName)) {
 				refs.add(p.primitiveId);
 			}
@@ -357,7 +361,7 @@ async function preparePart(node: FlowNode, spec: NodeCircuitPlan['parts'][number
 	}
 	if (main && !old && !bindingRef) {
 		for (const entry of node.coreImports || []) {
-			if (entry.primitiveId && targetPage(entry) && upper(entry.supplierId) === upper(spec.supplierId))
+			if (entry.primitiveId && page.byId.has(entry.primitiveId) && targetPage(entry) && upper(entry.supplierId) === upper(spec.supplierId))
 				refs.add(entry.primitiveId);
 		}
 	}
@@ -851,8 +855,19 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 	const devices = new Map<string, DeviceSummary>();
 	const localNames = new Set<string>();
 	const claimedPrimitiveIds = new Set<string>();
-	const shortNames = shortNodeNames(graph.nodes);
-	for (const node of graph.nodes) {
+	// 当前图页一个器件都没有时，旧绑定指向的器件已被用户删除，按当前空页重建；
+	// 但明确绑定到其他工程/图页的 circuit 仍保留，交给下方守卫拒绝，避免误跨页重复放置。
+	const workingGraph: FlowGraph = page.byId.size === 0
+		? {
+				...graph,
+				nodes: graph.nodes.map((node) => {
+					const oldCircuit = node.binding?.circuit;
+					return oldCircuit && !circuitMatchesContext(oldCircuit, ctx) ? node : clearEmptyPageBinding(node);
+				}),
+			}
+		: graph;
+	const shortNames = shortNodeNames(workingGraph.nodes);
+	for (const node of workingGraph.nodes) {
 		const c = node.binding?.circuit;
 		if (c?.moduleParts?.length && c.pageUuid === ctx.pageUuid && c.bbox && !c.frames?.length) {
 			// 旧 bbox 可能是早期布局留下的坐标，若它已经不能包住当前实际模块器件，
@@ -876,13 +891,13 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		}
 	}
 	for (const plan of plans) {
-		const node = graph.nodes.find(n => n.id === plan.nodeId);
+		const node = workingGraph.nodes.find(n => n.id === plan.nodeId);
 		check(node && !jobs.some(j => j.node.id === node.id), `节点 ${plan.nodeId} 不存在或重复`);
 		check(node.role !== 'negative' && node.role !== 'ground' && !node.binding?.portOnly, `${node.title} 是网络端口，不单独放件`);
 		const negative = node.binding?.pairedNegativeId?.trim();
 		if (negative) {
-			check(node.role === 'positive' && graph.nodes.some(n => n.id === negative && n.role === 'negative')
-				&& !graph.nodes.some(n => n !== node && n.binding?.pairedNegativeId?.trim() === negative), `${node.title} 需要唯一配对的负极`);
+			check(node.role === 'positive' && workingGraph.nodes.some(n => n.id === negative && n.role === 'negative')
+				&& !workingGraph.nodes.some(n => n !== node && n.binding?.pairedNegativeId?.trim() === negative), `${node.title} 需要唯一配对的负极`);
 		}
 		const old = node.binding?.circuit;
 		check(!old || ((!old.projectId || old.projectId === ctx.projectId) && (!old.schematicUuid || old.schematicUuid === ctx.schematicUuid)
@@ -901,7 +916,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			check(spec.function === undefined || typeof spec.function === 'string', `${spec.id} 功能标注应为字符串`);
 			const requiredPins = [...new Set((plan.nets || []).flatMap(net => (net.pins || []).filter(ref => typeof ref === 'string' && ref.startsWith(`${spec.id}.`)).map(ref => ref.slice(spec.id.length + 1))))];
 			const p = await preparePart(node, spec, ctx, page, devices, requiredPins, claimedPrimitiveIds);
-			check(!p.primitiveId || !graph.nodes.some(other => other.id !== node.id && (other.binding?.primitiveId === p.primitiveId
+			check(!p.primitiveId || !workingGraph.nodes.some(other => other.id !== node.id && (other.binding?.primitiveId === p.primitiveId
 				|| other.binding?.circuit?.primitiveIds?.includes(p.primitiveId) || other.coreImports?.some(i => i.primitiveId === p.primitiveId))), `图元 ${p.primitiveId} 已属于其他节点`);
 			check(!p.primitiveId || ![...jobs.flatMap(j => j.parts), ...parts].some(prev => prev.primitiveId === p.primitiveId), `图元 ${p.primitiveId} 重复绑定`);
 			if (p.primitiveId)
@@ -1100,6 +1115,30 @@ function groupFlagTraces(job: Job, items: Array<{ trace: Trace; type: NetFlagTyp
 
 function groundLabelPoint(x: number, y: number, rotation: number) {
 	return { x: x + 12, y: rotation === 180 ? y + 12 : y - 10 };
+}
+
+function circuitMatchesContext(circuit: FlowCircuitBinding, ctx: SchematicContext): boolean {
+	return (!circuit.projectId || circuit.projectId === ctx.projectId)
+		&& (!circuit.schematicUuid || circuit.schematicUuid === ctx.schematicUuid)
+		&& (!circuit.pageUuid || circuit.pageUuid === ctx.pageUuid)
+		&& (!circuit.pageName || circuit.pageName === ctx.pageName);
+}
+
+/**
+ * 当前空图页上看不到任何旧器件时，绑定里的 primitiveId/circuit/coreImports 都只是历史记录。
+ * 清掉图元身份信息再重建，但保留 pairedNegativeId、gndNet、vin/vout、coreSelections 等流程与选型元数据。
+ */
+function clearEmptyPageBinding(node: FlowNode): FlowNode {
+	if (!node.binding)
+		return node.coreImports?.length ? { ...node, coreImports: [] } : node;
+	const binding = { ...node.binding };
+	delete binding.circuit;
+	delete binding.primitiveId;
+	delete binding.designator;
+	delete binding.libraryUuid;
+	delete binding.symbolUuid;
+	delete binding.symbolLibraryUuid;
+	return { ...node, binding, coreImports: [] };
 }
 
 interface PlannedWire {
