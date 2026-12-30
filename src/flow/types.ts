@@ -144,6 +144,8 @@ export interface FlowCircuitBinding {
 	expectedNets?: FlowModuleNet[];
 	expectedParts?: Array<{ id: string; name: string; supplierId: string }>;
 	layoutTemplate?: string;
+	/** 新版外围绘制样式：单端信号用网络端口、成组电源/地引脚共轨并标注地网名。旧模块缺省按兼容样式重放。 */
+	wiringStyle?: 'netports';
 	routing?: { direct: number; stubs: number; reused: number };
 	lastCheck?: CircuitCheckReport;
 	drawingReview?: { status: 'pass' | 'warning' | 'unknown'; issues: string[]; checkedAt: string; basis?: string };
@@ -460,6 +462,15 @@ export interface SchematicSnapshotNetFlag {
 	rotation: number;
 }
 
+export interface SchematicSnapshotNetPort {
+	primitiveId: string;
+	name: string;
+	net: string;
+	x: number;
+	y: number;
+	rotation: number;
+}
+
 export interface SchematicSnapshot {
 	projectId: string;
 	projectName: string;
@@ -474,9 +485,11 @@ export interface SchematicSnapshot {
 	componentCount: number;
 	wireCount: number;
 	netFlagCount: number;
+	netPortCount?: number;
 	components: SchematicSnapshotComponent[];
 	wires: SchematicSnapshotWire[];
 	netFlags: SchematicSnapshotNetFlag[];
+	netPorts?: SchematicSnapshotNetPort[];
 }
 
 /** 写入前记录的原理图恢复点：完整快照 + 各类图元 ID，用于失败时删除本次新增图元。 */
@@ -489,6 +502,7 @@ export interface SchematicRestorePoint {
 		components: string[];
 		wires: string[];
 		netFlags: string[];
+		netPorts: string[];
 		rectangles: string[];
 		texts: string[];
 	};
@@ -502,6 +516,7 @@ export interface SchematicRestoreResult {
 		components: number;
 		wires: number;
 		netFlags: number;
+		netPorts: number;
 		rectangles: number;
 		texts: number;
 	};
@@ -509,6 +524,7 @@ export interface SchematicRestoreResult {
 		components: number;
 		wires: number;
 		netFlags: number;
+		netPorts: number;
 		rectangles: number;
 		texts: number;
 	};

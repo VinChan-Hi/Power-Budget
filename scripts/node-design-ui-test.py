@@ -117,8 +117,9 @@ const dsHost=p=>{dsCalls.push(clone(p));
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0, readerRestoreCount=0, readerMode=false;
  const clone=x=>JSON.parse(JSON.stringify(x));
-  const bridgeCalls=[],connectionChecks=[],configSaves=[],configModels=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[],saveFlowCalls=[],readerWindowCalls=[];
+  const bridgeCalls=[],connectionChecks=[],configSaves=[],configModels=[],configPayloads=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[],saveFlowCalls=[],readerWindowCalls=[];
   let saveFlowCancel=false,saveFlowPickCount=0;
+  let historyFixture=null;
   let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
   let reasoningPresets=[{id:'max',label:'Max',value:'max'},{id:'high',label:'High',value:'high'},{id:'medium',label:'Medium',value:'medium'}],selectedReasoningPresetId='max';
   let edaDoc={projectId:'pcb-project',documentUuid:'pcb-id',documentType:3,documentName:'PCB-A'};
@@ -130,7 +131,7 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'context':return clone(activeSchematicContext);
  case 'load':return {revision:1};
  case 'aiGetConfig':return aiConfig();
-  case 'aiSaveConfig':{configModels.push(p.model);if(p.mcp){configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};}
+  case 'aiSaveConfig':{configPayloads.push(clone(p));configModels.push(p.model);if(p.mcp){configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};}
    if(p.reasoningPresets){reasoningPresets=clone(p.reasoningPresets);selectedReasoningPresetId=p.selectedReasoningPresetId||reasoningPresets[0].id;reasoningSaves.push({reasoningPresets:clone(reasoningPresets),selectedReasoningPresetId});}return aiConfig();}
  case 'edaConnection':{
   const {mode,token,url}=p.mcp;connectionChecks.push(clone(p.mcp));
@@ -140,11 +141,12 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
   return {ok:true,mode,route:'cli',message:'已连接 '+token,version:'3.2.1',sessionId:'session-id',projectName:'工程 A',documentName:'PCB-A',documentType:3};}
  case 'edaLastRoute':return lastRoute;
  case 'edaDocument':return clone(edaDoc);
- case 'aiGetSkills':case 'aiGetHistory':case 'getFlowSamples': return [];
+ case 'aiGetSkills':case 'getFlowSamples': return [];
+ case 'aiGetHistory':return clone(historyFixture||[]);
  case 'aiSaveHistory':return p.conversations;
  case 'aiChatProgress':if(streamTest){progressCount++;return {status:'生成中',reasoning:'step\n'.repeat(80+progressCount*5),content:'line\n'.repeat(100+progressCount*5)}}return null;
  case 'aiChat':{chats.push(p);if(streamTest)return new Promise(resolve=>{finishStream=resolve});const [kind,reply]=replies.shift();return {content:'```powerbudget-'+kind+'\n'+JSON.stringify(reply)+'\n```'};}
- case 'readSchematicSnapshot':reads++;return {components:[],wires:[{primitiveId:'wire',line:[[0,0],[4,0]],net:'OLD_LONG'}],netFlags:[]};
+ case 'readSchematicSnapshot':reads++;return {components:[],wires:[{primitiveId:'wire',line:[[0,0],[4,0]],net:'OLD_LONG'}],netFlags:[],netPortCount:0,netPorts:[]};
  case 'renameSchematicNets':check(p.wires[0].net==='OLD_LONG'&&p.renames[0].to==='NEW','rename input');return {applied:p.renames,warnings:[],summary:'改名后网表核对一致，全图 DRC：0 个错误'};
  case 'validateCircuitBindings':return {results:[]};
  case 'flowchartSchematicState':return p.scope.projectId==='p'&&p.scope.boardName==='A'?{opened:edaDoc?.documentUuid==='pg'&&edaDoc?.documentType===1,target:clone(page)}:{opened:false};
@@ -154,12 +156,17 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
    return {opened:true,context:clone(activeSchematicContext),target:clone(activeSchematicContext)};}
  case 'captureSchematicRestorePoint':{
    const context=clone(p.context||activeSchematicContext);
-   capturePoints.push({context});writeEvents.push('capture');
-   return {version:1,context,capturedAt:new Date().toISOString(),primitiveIds:{components:['existing-part'],wires:['existing-wire'],netFlags:[],rectangles:[],texts:[]},snapshot:{...context,capturedAt:new Date().toISOString(),componentCount:1,wireCount:1,netFlagCount:0,components:[],wires:[],netFlags:[]}};}
+   // 1.3.3：恢复点必须同时记录 netPorts 基线与快照计数，避免恢复前后各类图元计数不一致。
+   const primitiveIds={components:['existing-part'],wires:['existing-wire'],netFlags:[],netPorts:['existing-netport'],rectangles:[],texts:[]};
+   const snapshot={...context,capturedAt:new Date().toISOString(),componentCount:1,wireCount:1,netFlagCount:0,netPortCount:1,components:[],wires:[],netFlags:[],netPorts:[{primitiveId:'existing-netport',name:'SPI_CS',net:'SPI_CS',x:30,y:40,rotation:180}]};
+   capturePoints.push({context,primitiveIds:clone(primitiveIds),netPortCount:snapshot.netPortCount});writeEvents.push('capture');
+   return {version:1,context,capturedAt:new Date().toISOString(),primitiveIds,snapshot};}
  case 'restoreSchematicRestorePoint':{
    restoreRequests.push({restorePoint:clone(p.restorePoint)});writeEvents.push('restore');
-   const context=clone(p.restorePoint?.context||activeSchematicContext);
-   return {restored:true,context,removed:{components:0,wires:0,netFlags:0,rectangles:0,texts:0},remainingAdded:{components:0,wires:0,netFlags:0,rectangles:0,texts:0},warnings:[]};}
+   const restorePoint=p.restorePoint||{},context=clone(restorePoint.context||activeSchematicContext);
+   check(['components','wires','netFlags','netPorts','rectangles','texts'].every(kind=>Array.isArray(restorePoint.primitiveIds?.[kind])),'restore point must include the netPorts baseline for every primitive kind');
+   check(Array.isArray(restorePoint.snapshot?.netPorts)&&restorePoint.snapshot.netPortCount===restorePoint.snapshot.netPorts.length,'restore point snapshot must carry netPorts and a matching netPortCount');
+   return {restored:true,context,removed:{components:0,wires:0,netFlags:0,netPorts:0,rectangles:0,texts:0},remainingAdded:{components:0,wires:0,netFlags:0,netPorts:0,rectangles:0,texts:0},warnings:[]};}
  case 'save':snapshots.push(clone(p.graph));return true;
   case 'saveFlowFile':{const call={requestedPath:p.path||null,title:p.title||'',content:p.content||''};saveFlowCalls.push(call);
    if(!call.requestedPath){if(saveFlowCancel)return {ok:false,cancelled:true};return {ok:true,path:`C:\\mock-docs\\picked-${++saveFlowPickCount}-${call.title||'flow'}.powerbudget.json`};}
@@ -216,6 +223,8 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  const detect=async()=>{testConnection.click();await wait(()=>!testConnection.disabled&&!status.hidden,'connection check');return status.textContent};
   await openConfig();check(engine.value==='prefer'&&!lab.checked&&!q('#ai-mcp-details').hidden,'fresh engine defaults');
   check(q('#ai-model-concurrency').value==='3','default local model concurrency is 3');
+  check(q('#ai-device-search-rounds').value==='15'&&q('#ai-web-search-rounds').value==='25','default search rounds must be 15 device searches and 25 web rounds');
+  check(q('#ai-config-form').textContent.includes('默认元件库搜索 15 轮、联网搜索 25 轮')&&!q('#ai-config-form').textContent.includes('默认各 15 轮'),'config hint explains the split 15/25 search defaults');
   check(q('#ai-reasoning-presets').children.length===3&&[...q('#ai-reasoning-presets').querySelectorAll('[data-reasoning-field="label"]')].map(i=>i.value).join(',')==='Max,High,Medium','default reasoning presets');
   q('#ai-reasoning-presets [data-reasoning-field="label"]').value='Maximum';q('#ai-reasoning-presets [data-reasoning-field="label"]').dispatchEvent(new w.Event('input',{bubbles:true}));
   q('#ai-reasoning-add').click();check(q('#ai-reasoning-presets').children.length===4,'add reasoning preset');
@@ -229,6 +238,7 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  check(['CLI','3.2.1','session-id','工程 A','PCB-A','类型 3'].every(s=>connected.includes(s))&&!connected.includes(token.value),'connection fields or echoed secret');
  check(connectionChecks.at(-1).url===url.value&&connectionChecks.at(-1).token===token.value&&connectionChecks.at(-1).mode==='cli'&&!configSaves.length,'unsaved settings used for detection only');
   lab.click();await saveConfig();check(configSaves[0].mode==='cli'&&configSaves[0].enabled&&configSaves[0].routingLab&&configSaves[0].token==='test-only-secret'&&!token.value,'save CLI and routing opt-in');
+  check(configPayloads[0].searchRoundLimits?.deviceSearch===15&&configPayloads[0].searchRoundLimits?.webAccess===25,'saved config payload must submit the default 15/25 search round limits');
   check(reasoningSaves[0].reasoningPresets.length===3&&reasoningSaves[0].reasoningPresets[0].label==='Maximum'&&!reasoningSaves[0].reasoningPresets.some(p=>p.id==='high'),'save renamed/added/deleted reasoning presets');
  await openConfig();check(engine.value==='cli'&&lab.checked&&!token.value&&token.placeholder.includes('已保存')&&url.value.endsWith(':3031'),'reopen saved config');
  url.value='http://127.0.0.1:4040';testConnection.click();await wait(()=>delayedCheck,'delayed detection');
@@ -686,6 +696,8 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const retryEvents=writeEvents.slice(retryBaseEvents).join(',');
   check(retryEvents==='capture,apply,restore,capture,apply','partial write must snapshot, restore, snapshot again and retry once: '+retryEvents);
   check(chats.length===retryBaseChats+1&&calls.length===retryBaseCalls+2&&restoreRequests.length===retryBaseRestores+1&&capturePoints.length===retryBaseCaptures+2,'partial write uses exactly one rollback and one retry');
+  check(capturePoints.at(-1).primitiveIds?.netPorts?.includes('existing-netport')&&capturePoints.at(-1).netPortCount===1,'capture mock records the netPorts baseline and snapshot count');
+  {const retryPoint=restoreRequests.at(-1)?.restorePoint;check(retryPoint&&['components','wires','netFlags','netPorts','rectangles','texts'].every(kind=>Array.isArray(retryPoint.primitiveIds?.[kind]))&&retryPoint.primitiveIds.netPorts.includes('existing-netport')&&retryPoint.snapshot?.netPortCount===1&&retryPoint.snapshot?.netPorts?.[0]?.primitiveId==='existing-netport'&&retryPoint.snapshot?.netPorts?.[0]?.name==='SPI_CS','rollback request must carry netPorts snapshot fields and baseline');}
   check(chats.at(-1).autoTask==='circuit'&&q('#chat-messages').textContent.includes('首次写入未完整完成，已恢复写入前原理图快照并自动重试'),'retry outcome clearly reported');
   check(byId('infilt').binding?.circuit?.primitiveIds?.includes('box'),'retry completed node binding');
   // 1.3.2：失败发生在节点绑定已部分更新之后时，也要恢复节点绑定与按钮状态；两次预画框均失败后清晰报错且不写电路。
@@ -1489,6 +1501,31 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   const toast2=rq2('#toast').textContent;check(toast2.includes('已保存 2 张流程图')&&!/尚未保存|未保存到本地/.test(toast2),'batch save must not show unsaved-local warning: '+toast2);
   check(Boolean(rq2('#diagram .flow-node.selected')),'active selection restored after background tab saves');
   res.saveAll='Ctrl+S saves every dirty local flowchart; an active unsaved flowchart opens the picker after local saves; non-local inactive tabs are skipped without a warning; multiple saves are summarized and active selection remains';}
+ { // 1.3.3：历史对话最多保留 25 条，且每次请求只携带最近 25 条消息。
+  const fixture=[];for(let i=0;i<25;i++){const count=i===0?30:2,messages=[];for(let j=0;j<count;j++)messages.push({role:j%2===0?'user':'assistant',content:`HIST_${i}_MSG_${j}`});const stamp=new Date(Date.UTC(2026,0,1,0,i===0?59:i)).toISOString();fixture.push({id:'hist-'+i,title:'历史对话 '+i,createdAt:stamp,updatedAt:stamp,contextType:'agentFlow',messages});}
+  historyFixture=fixture;
+  frame.contentWindow.location.reload();await wait(()=>frame.contentWindow.powerBudgetDebug&&frame.contentWindow.document!==doc&&frame.contentWindow.document.querySelector('#toggle-ai'),'reload for history');await sleep(800);
+  const hw=frame.contentWindow,hd=hw.document,hq=s=>hd.querySelector(s);
+  if(hq('#ai-panel').hidden)hq('#toggle-ai').click();
+  await wait(()=>!hq('#ai-panel').hidden&&hq('#chat-messages')&&hq('#chat-messages').textContent.includes('HIST_0_MSG_29'),'latest history conversation opens');await sleep(200);
+  hq('#ai-history-button').click();await wait(()=>!hq('#ai-history-modal').hidden,'open history modal');await sleep(120);
+  check(hq('#ai-history-list').children.length===25&&hq('#ai-history-note').textContent.includes('当前工程历史对话已达 25 条')&&!hq('#ai-history-note').textContent.includes('30 条'),'history modal lists 25 records and reports the 25-conversation limit');
+  hq('#ai-history-close-footer').click();await wait(()=>hq('#ai-history-modal').hidden,'close history modal');await sleep(80);
+  const histCalls=chats.length;
+  hq('#ai-new-chat').click();await wait(()=>!hq('#ai-history-modal').hidden&&hq('#ai-history-note').textContent.includes('已达 25 条'),'history limit blocks new conversation');await sleep(80);
+  check(hq('#ai-history-note').textContent.includes('删除至少 1 条')&&hq('#toast').textContent.includes('历史对话已达 25 条'),'25-history limit prompts the user to free a slot');
+  hq('#ai-history-close-footer').click();await wait(()=>hq('#ai-history-modal').hidden,'close limit modal');await sleep(80);
+  streamTest=false;replies.length=0;replies.push(['flow',tree]);
+  hq('#chat-input').value='窗口测试';hq('#chat-form').dispatchEvent(new hw.Event('submit',{bubbles:true,cancelable:true}));
+  await wait(()=>chats.length===histCalls+1,'history request after reload');await wait(()=>!hq('.send-button').disabled&&!hq('.ai-pending'),'history window reply final');await sleep(250);
+  const win=chats.at(-1).messages||[];
+  check(win.length===25&&win[0].content==='HIST_0_MSG_6'&&win[23].content==='HIST_0_MSG_29'&&win[24].role==='user'&&win[24].content==='窗口测试'&&!win.some(message=>String(message.content).includes('HIST_0_MSG_5')),`request window must send only the latest 25 messages: len=${win.length}, first=${win[0]?.content}, last=${win[24]?.content}`);
+  hq('#ai-history-button').click();await wait(()=>!hq('#ai-history-modal').hidden&&hq('#ai-history-list').children.length===25,'history modal before delete');await sleep(100);
+  const askDelete=hq('#ai-history-list [data-ai-history-action="ask-delete"]');check(Boolean(askDelete),'history delete button exists');askDelete.click();
+  await wait(()=>hq('#ai-history-list [data-ai-history-action="confirm-delete"]'),'confirm history delete');hq('#ai-history-list [data-ai-history-action="confirm-delete"]').click();
+  await wait(()=>hq('#ai-history-list').children.length===24&&hq('#ai-history-note').textContent.includes('最多保存 25 条，当前 24 条'),'history limit updated after delete');await sleep(100);
+  check(hq('#ai-history-note').textContent.includes('仅显示当前工程的历史对话')&&!hq('#ai-history-note').classList.contains('warning'),'24-record history keeps the 25-record limit note without warning');
+  res.limits='default search rounds 15/25; 25 history records; latest 25 messages per request';}
  res.ok=true;res.steps=['PCB info + power trace width','tree','select alternate','cancel','apply','brief','template','auto check','locate','recheck','AI draft','pending','scope guard','mixed retry','custom search','preserve accepted','tree only','two-node apply','skip MOS','Shift add/remove','whole-tree reads','return preview and confirm','shared connector','collapse and auto-bind','core code ordering','cancel on page switch','error follow-up','frame cancel','full description first line','compact dashboard toolbar','always-on auto-task','theme switching','wire colors and hit area','ground split + GND return + non-blocking parameter notice','Ctrl+C/V copy nodes'];
 }catch(e){res.error=String(e.stack||e);res.panel=doc?.querySelector('#pb-ds-status')?.textContent;res.log=doc?.querySelector('#chat-messages')?.textContent.slice(-240)}document.querySelector('#results').textContent=JSON.stringify(res)})();
 </script>'''

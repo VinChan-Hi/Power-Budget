@@ -20,8 +20,10 @@ interface Point { x: number; y: number }
 type Pin = Point & { pinNumber: string; side: string; bodyBBox?: Box };
 type Part = FlowModulePart & { anchor: Point; pins: Pin[]; box: Box };
 interface Wire { id: string; net: string; box: Box }
+interface PageNetPort { id: string; name: string; net: string; x: number; y: number; rotation: number }
+interface PageNetFlag { id: string; name: string; net: string; x: number; y: number; rotation: number }
 interface Result { nodeId: string; parts: FlowModulePart[]; circuit: FlowCircuitBinding; complete: boolean }
-interface Job { node: FlowNode; parts: Part[]; nets: FlowModuleNet[]; frame: Box; result: Result }
+interface Job { node: FlowNode; parts: Part[]; nets: FlowModuleNet[]; frame: Box; result: Result; legacyWiring?: boolean; reuseComplete?: boolean }
 const api = () => eda as any;
 const upper = (v: unknown) => String(v ?? '').trim().toUpperCase();
 const text = (err: unknown) => err instanceof Error ? err.message : String(err);
@@ -155,6 +157,29 @@ async function inspectPage() {
 	const known = new Map(parts.map(c => [String(c.getState_PrimitiveId()), c]));
 	const used = new Set([...known.values()].map(c => upper(c.getState_Designator())));
 	const frames = new Set(rectangles.map(r => String(r.getState_PrimitiveId())));
+	const netPorts: PageNetPort[] = current.filter(c => c.getState_ComponentType?.() === 'netport').map((port) => {
+		const name = upper(port.getState_Name?.() ?? port.getState_Net?.());
+		return {
+			id: String(port.getState_PrimitiveId?.() ?? ''),
+			name,
+			net: name,
+			x: Number(port.getState_X?.() ?? 0),
+			y: Number(port.getState_Y?.() ?? 0),
+			rotation: Number(port.getState_Rotation?.() ?? 0),
+		};
+	});
+	const netFlags: PageNetFlag[] = current.filter(c => c.getState_ComponentType?.() === 'netflag').map((flag) => {
+		const name = String(flag.getState_Name?.() ?? '');
+		return {
+			id: String(flag.getState_PrimitiveId?.() ?? ''),
+			name,
+			net: upper(flag.getState_Net?.() ?? name),
+			x: Number(flag.getState_X?.() ?? 0),
+			y: Number(flag.getState_Y?.() ?? 0),
+			rotation: Number(flag.getState_Rotation?.() ?? 0),
+		};
+	});
+	const allPrimitiveIds = new Set<string>([...obstacles.keys(), ...wires.map(wire => wire.id)]);
 	return {
 		sheet: bounds(page),
 		usable: bounds(page.usable),
@@ -166,6 +191,9 @@ async function inspectPage() {
 		known,
 		used,
 		frames,
+		netPorts,
+		netFlags,
+		allPrimitiveIds,
 	};
 }
 
@@ -898,7 +926,23 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		for (const prev of old?.moduleNets || []) {
 			check(prev.pins.every(pin => nets.some(n => n.name === upper(prev.name) && n.pins.includes(pin))), `${node.title} 不能删除或改接已有网络 ${prev.name}`);
 		}
-		const placement = circuitLayout(node, plan);
+		const legacyWiring = Boolean(old?.moduleComplete && old.wiringStyle !== 'netports');
+		const usesNetPorts = !legacyWiring && nets.some(net => net.pins.length === 1 && !netFlagTypeFor(net, node));
+		if (usesNetPorts)
+			check(api().sch_PrimitiveComponent?.createNetPort, '当前 EDA 版本缺少网络端口绘制接口，未写入；请升级嘉立创 EDA 到支持网络端口的版本');
+		const sameParts = parts.every(part => old?.moduleParts?.some(saved => saved.id === part.id && saved.role === part.role
+			&& upper(saved.supplierId) === upper(part.supplierId) && saved.primitiveId === part.primitiveId && saved.designator === part.designator));
+		const reusableComplete = !preview && phase === 'circuit' && old?.moduleComplete === true && old.wiringStyle === 'netports'
+			&& sameParts && old.moduleParts?.length === parts.length
+			&& JSON.stringify(nets) === JSON.stringify(old.expectedNets)
+			&& Boolean(old.primitiveIds?.length) && old.primitiveIds.every(id => page.allPrimitiveIds.has(id));
+		if (reusableComplete) {
+			const circuit = JSON.parse(JSON.stringify(old)) as FlowCircuitBinding;
+			const result: Result = { nodeId: node.id, parts: circuit.moduleParts!, circuit, complete: true };
+			jobs.push({ node, parts, nets, frame: bounds(circuit.bbox!), result, legacyWiring, reuseComplete: true });
+			continue;
+		}
+		const placement = circuitLayout(node, plan, { netports: usesNetPorts });
 		const frame = layout(node, parts, page, placement, preview, phase === 'cores');
 		const savedFrame = old?.frames?.[0];
 		const savedBox = savedFrame ? page.obstacles.get(savedFrame.primitiveId) : undefined;
@@ -922,6 +966,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			expectedParts: parts.map(({ id, name, supplierId }) => ({ id, name, supplierId })),
 			expectedNets: nets,
 			layoutTemplate: placement.template,
+			...(old?.wiringStyle === 'netports' ? { wiringStyle: 'netports' as const } : {}),
 			routing: { direct: 0, stubs: 0, reused: 0 },
 			moduleNets: [],
 			moduleParts: [],
@@ -929,7 +974,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			...(references.length ? { designReferences: references } : {}),
 		};
 		const result: Result = { nodeId: node.id, parts: circuit.moduleParts!, circuit, complete: false };
-		const job = { node, parts, nets, frame, result };
+		const job: Job = { node, parts, nets, frame, result, legacyWiring };
 		if (!preview)
 			traces(job, page);
 		jobs.push(job);
@@ -967,6 +1012,10 @@ type NetFlagType = 'Power' | 'Ground' | 'AnalogGround' | 'ProtectGround';
 function netFlagTypeFor(trace: { name: string; kind?: string }, node: FlowNode): NetFlagType | null {
 	const name = upper(trace.name);
 	const kind = String(trace.kind || '').toLowerCase();
+	// 旧方案常把 VIN_PROT/PGND/AGND/BAT_NEG 这类实际电源/地写成 kind:"signal"；保留名称识别兼容。
+	// 但带 DETECT/SENSE/DEBUG/PWM 等信号限定词的名称不应被 GND/VDD 包含关系误判成电源/地符号。
+	if (kind === 'signal' && /(?:^|_)(?:DETECT|SENSE|MON|DEBUG|FAULT|OK|PWM|TX|RX|SCL|SDA|MOSI|MISO|SCK|CS)(?:_|$)/.test(name))
+		return null;
 	const boundPower = [node.binding?.vin, node.binding?.vout].map(upper).filter(Boolean);
 	const boundGround = [node.binding?.gndNet, node.binding?.returnNet].map(upper).filter(Boolean);
 	const groundLike = kind === 'ground' || kind === 'return' || boundGround.includes(name)
@@ -994,10 +1043,170 @@ function netFlagRotation(type: NetFlagType, line: number[][]): number {
 	return dy > 0 ? 180 : 0;
 }
 
-async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' | 'circuit') {
+type TraceSide = 'left' | 'right' | 'top' | 'bottom';
+interface FlagCluster { type: NetFlagType; side: TraceSide; partId: string; primary: boolean; traces: Trace[] }
+
+function traceSide(trace: Trace, part?: Part): TraceSide {
+	const [x, y] = trace.line[0] || [];
+	const [ex, ey] = trace.line[1] || [];
+	const dx = (ex ?? x ?? 0) - (x ?? 0);
+	const dy = (ey ?? y ?? 0) - (y ?? 0);
+	if (Math.abs(dx) >= Math.abs(dy) && dx !== 0)
+		return dx < 0 ? 'left' : 'right';
+	if (dy !== 0)
+		return dy > 0 ? 'top' : 'bottom';
+	if (part) {
+		const cx = (part.box.minX + part.box.maxX) / 2;
+		const cy = (part.box.minY + part.box.maxY) / 2;
+		if (Math.abs((x ?? 0) - cx) >= Math.abs((y ?? 0) - cy))
+			return (x ?? 0) >= cx ? 'right' : 'left';
+		return (y ?? 0) >= cy ? 'top' : 'bottom';
+	}
+	return 'left';
+}
+
+/**
+ * 同网络同侧的电源/地引脚按器件分组：主芯片左右各共轨；外围件按邻近关系成组（如一排去耦电容）。
+ * 单个引脚保持独立引线，避免把工具或未连接器件强行串成长轨。
+ */
+function groupFlagTraces(job: Job, items: Array<{ trace: Trace; type: NetFlagType }>): FlagCluster[] {
+	const parts = new Map(job.parts.map(part => [part.id, part]));
+	const clusters: FlagCluster[] = [];
+	for (const item of items) {
+		const ref = String(item.trace.ref || '');
+		const partId = ref.split('.')[0];
+		const part = parts.get(partId);
+		if (!part)
+			continue;
+		const side = traceSide(item.trace, part);
+		const primary = part.role === 'primary';
+		const [x, y] = item.trace.line[0] || [];
+		const target = clusters.find(cluster => cluster.primary === primary && cluster.partId === (primary ? partId : cluster.partId)
+			&& cluster.type === item.type && cluster.side === side
+			&& (primary
+				? cluster.traces[0]?.name === item.trace.name
+				: cluster.traces[0]?.name === item.trace.name && cluster.traces.some((trace) => {
+					const [px, py] = trace.line[0] || [];
+					return Math.hypot((px ?? 0) - (x ?? 0), (py ?? 0) - (y ?? 0)) <= 150;
+				})));
+		if (!target) {
+			clusters.push({ type: item.type, side, partId, primary, traces: [item.trace] });
+			continue;
+		}
+		target.traces.push(item.trace);
+	}
+	return clusters;
+}
+
+function groundLabelPoint(x: number, y: number, rotation: number) {
+	return { x: x + 12, y: rotation === 180 ? y + 12 : y - 10 };
+}
+
+interface PlannedWire {
+	net: string;
+	line: number[][];
+}
+
+/** 把已存在导线的包围盒还原为水平/竖直线段；斜线不参与本次轨道避让。 */
+function plannedWireFromBox(box: Box, net: string): PlannedWire | null {
+	const horizontal = Math.abs(box.maxY - box.minY) <= 0.05;
+	const vertical = Math.abs(box.maxX - box.minX) <= 0.05;
+	if (!horizontal && !vertical)
+		return null;
+	return { net: upper(net), line: [[box.minX, box.minY], [box.maxX, box.maxY]] };
+}
+
+function pointOnPlannedWire(x: number, y: number, wire: PlannedWire): boolean {
+	const [[x1, y1], [x2, y2]] = wire.line;
+	const eps = 0.05;
+	if (Math.abs(y1 - y2) <= eps)
+		return Math.abs(y - y1) <= eps && x >= Math.min(x1, x2) - eps && x <= Math.max(x1, x2) + eps;
+	if (Math.abs(x1 - x2) <= eps)
+		return Math.abs(x - x1) <= eps && y >= Math.min(y1, y2) - eps && y <= Math.max(y1, y2) + eps;
+	return false;
+}
+
+/** 不同网络的导线若共线重叠或任一端点落在另一段上（T 接），Source API 会静默并网，必须避开。 */
+function plannedWiresConflict(a: PlannedWire, b: PlannedWire): boolean {
+	if (a.net && a.net === b.net)
+		return false;
+	const eps = 0.05;
+	const [[ax1, ay1], [ax2, ay2]] = a.line;
+	const [[bx1, by1], [bx2, by2]] = b.line;
+	const aHorizontal = Math.abs(ay1 - ay2) <= eps;
+	const bHorizontal = Math.abs(by1 - by2) <= eps;
+	const aVertical = Math.abs(ax1 - ax2) <= eps;
+	const bVertical = Math.abs(bx1 - bx2) <= eps;
+	if (aHorizontal && bHorizontal) {
+		if (Math.abs(ay1 - by1) > eps)
+			return false;
+		return Math.min(Math.max(ax1, ax2), Math.max(bx1, bx2)) - Math.max(Math.min(ax1, ax2), Math.min(bx1, bx2)) >= -eps;
+	}
+	if (aVertical && bVertical) {
+		if (Math.abs(ax1 - bx1) > eps)
+			return false;
+		return Math.min(Math.max(ay1, ay2), Math.max(by1, by2)) - Math.max(Math.min(ay1, ay2), Math.min(by1, by2)) >= -eps;
+	}
+	// 垂直交叉只允许两段都在交点内部（中段十字交叉不并网）；端点落在另一段上会形成 T 接，必须拒绝。
+	const horizontal = aHorizontal ? a : b;
+	const vertical = aHorizontal ? b : a;
+	if (!horizontal || Math.abs(horizontal.line[0][1] - horizontal.line[1][1]) > eps
+		|| Math.abs(vertical.line[0][0] - vertical.line[1][0]) > eps) {
+		return false;
+	}
+	const h = horizontal.line;
+	const v = vertical.line;
+	const x = v[0][0];
+	const y = h[0][1];
+	const hMin = Math.min(h[0][0], h[1][0]);
+	const hMax = Math.max(h[0][0], h[1][0]);
+	const vMin = Math.min(v[0][1], v[1][1]);
+	const vMax = Math.max(v[0][1], v[1][1]);
+	if (x < hMin - eps || x > hMax + eps || y < vMin - eps || y > vMax + eps)
+		return false;
+	return Math.abs(x - hMin) <= eps || Math.abs(x - hMax) <= eps || Math.abs(y - vMin) <= eps || Math.abs(y - vMax) <= eps;
+}
+
+async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' | 'circuit', trackedWireIds: Set<string>) {
 	const { node, result, parts, frame } = job;
 	const { circuit } = result;
 	const target = identity(ctx);
+	if (job.reuseComplete && node.binding?.circuit) {
+		const saved = JSON.parse(JSON.stringify(node.binding.circuit)) as FlowCircuitBinding;
+		result.parts = saved.moduleParts || [];
+		result.circuit = saved;
+		result.complete = true;
+		return;
+	}
+	const legacyWiring = job.legacyWiring === true;
+	// 记录本模块涉及的旧导线与本轮新增导线，绘制后按真实存活 ID 清理；应对 Source API 把 T 接/分支合并成同一线组后旧 ID 消失。
+	const initialWireIds = new Set(page.wires.map(wire => wire.id));
+	for (const id of node.binding?.circuit?.primitiveIds || []) {
+		if (initialWireIds.has(id))
+			trackedWireIds.add(id);
+	}
+	const wireNetById = new Map<string, string>();
+	for (const wire of page.wires)
+		wireNetById.set(wire.id, upper(wire.net));
+	const registerWire = (wire: any, net: string, what: string): string => {
+		const id = idOf(wire);
+		const targetNet = upper(net);
+		const actualNet = upper(wire?.getState_Net?.() ?? wire?.net ?? '');
+		const priorNet = wireNetById.get(id);
+		if (priorNet && priorNet !== targetNet)
+			throw new Error(`${what}：新增导线 ${targetNet} 被并入既有 ${priorNet} 网络，已停止后续写入；请核对图页`);
+		if (actualNet && actualNet !== targetNet)
+			throw new Error(`${what}：实际网络名 ${actualNet} 与方案 ${targetNet} 不一致`);
+		wireNetById.set(id, targetNet);
+		trackedWireIds.add(id);
+		return id;
+	};
+	// 非短路重跑（如网络顺序变化、旧绑定缺少 expectedNets、方案新增引脚）时，旧样式下已存在的
+	// 网络端口/电源地符号/地网文字/导线不会再触发新建；保留仍存在的旧图元引用，避免绑定丢失它们。
+	for (const id of node.binding?.circuit?.primitiveIds || []) {
+		if (page.allPrimitiveIds.has(id))
+			record(result, id);
+	}
 	for (const p of parts.filter(p => p.primitiveId))
 		recordPart(result, p);
 	for (const frame of circuit.frames || [])
@@ -1010,6 +1219,7 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 	for (const t of traces(job, page)) {
 		if (t.existing) {
 			record(result, t.existing);
+			trackedWireIds.add(t.existing);
 			recordNet(circuit, t);
 			circuit.routing!.reused++;
 		}
@@ -1035,13 +1245,23 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 	}
 	// 读回真实引脚几何后计算引出线；受阻/越界不再中止，优先避让、缩短并先绘制，由 drawingReview 报告。
 	const stubs = traces(job, page);
-	const flagTraces: Trace[] = [];
+	const flagItems: Array<{ trace: Trace; type: NetFlagType }> = [];
+	const netPortTraces: Trace[] = [];
 	const wireTraces: Trace[] = [];
+	const netPinCount = new Map(job.nets.map(net => [net.name, net.pins.length]));
 	for (const trace of stubs) {
-		if (!trace.existing && netFlagTypeFor(trace, node))
-			flagTraces.push(trace);
-		else
-			wireTraces.push(trace);
+		if (!trace.existing) {
+			const type = netFlagTypeFor(trace, node);
+			if (type) {
+				flagItems.push({ trace, type });
+				continue;
+			}
+			if (!legacyWiring && (netPinCount.get(trace.name) || 0) === 1) {
+				netPortTraces.push(trace);
+				continue;
+			}
+		}
+		wireTraces.push(trace);
 	}
 	const lines = routeCircuit({
 		traces: wireTraces,
@@ -1069,29 +1289,187 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 		// 按路由器给定的主干、分支顺序逐条提交，图元 ID 以每次实际返回为准。
 		const label = line.refs.join(' / ');
 		const wire = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: line.line, net: line.name }), `连接 ${label}`);
-		record(result, idOf(wire));
-		check(upper(wire.net) === line.name, `${label} 实际网络名与方案不一致`);
+		record(result, registerWire(wire, line.name, `连接 ${label}`));
 		for (const ref of line.refs)
 			recordNet(circuit, { ...line, ref });
 		circuit.routing![line.direct ? 'direct' : 'stubs']++;
 	}
-	// 电源/地/回流引脚：短导线直接接标准网络符号（T / ⏚），不用长线把同名电源/地引脚串成文字网名。
-	for (const trace of flagTraces) {
-		const type = netFlagTypeFor(trace, node)!;
-		const end = trace.line[1];
-		const stub = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: trace.line }), `连接 ${trace.ref}`);
-		record(result, idOf(stub));
-		const flag = source(await api().sch_SourcePrimitiveComponent.addNetFlag({
-			...target,
-			type,
-			net: trace.name,
-			x: end[0],
-			y: end[1],
-			rotation: netFlagRotation(type, trace.line),
-		}), `放置 ${trace.name} 网络符号`);
+	const addNetWire = async (line: number[][], net: string, what: string) => {
+		const wire = source(await api().sch_SourcePrimitiveWire.add({ ...target, line, net }), `连接 ${what}`);
+		record(result, registerWire(wire, net, `连接 ${what}`));
+	};
+	const placeFlag = async (type: NetFlagType, net: string, x: number, y: number, rotation: number) => {
+		const flag = source(await api().sch_SourcePrimitiveComponent.addNetFlag({ ...target, type, net, x, y, rotation }), `放置 ${net} 网络符号`);
 		record(result, idOf(flag));
+		if (type !== 'Power') {
+			const label = groundLabelPoint(x, y, rotation);
+			const textResult = source(await api().sch_SourcePrimitiveText.add({ ...target, text: net, x: label.x, y: label.y }), `标注 ${net} 地网络`);
+			record(result, idOf(textResult));
+		}
+	};
+	const drawSingleFlag = async (item: { trace: Trace; type: NetFlagType }) => {
+		const { trace, type } = item;
+		const end = trace.line[1];
+		await addNetWire(trace.line, trace.name, trace.ref);
+		await placeFlag(type, trace.name, end[0], end[1], netFlagRotation(type, trace.line));
 		recordNet(circuit, trace);
 		circuit.routing!.stubs++;
+	};
+	const planFlagCluster = (cluster: FlagCluster, lane: number) => {
+		const pins = cluster.traces.map(trace => trace.line[0]);
+		const xs = pins.map(pin => pin[0]);
+		const ys = pins.map(pin => pin[1]);
+		const minX = Math.min(...xs);
+		const maxX = Math.max(...xs);
+		const minY = Math.min(...ys);
+		const maxY = Math.max(...ys);
+		const extension = 15;
+		const isPower = cluster.type === 'Power';
+		const name = cluster.traces[0].name;
+		const segments: Array<{ line: number[][]; net: string; what: string }> = [];
+		// 上/下边引脚：先竖直到各自车道，再横向共轨；避免同排不同网络的 stub 共线重叠。
+		if (cluster.side === 'top' || cluster.side === 'bottom') {
+			const outward = cluster.side === 'top' ? 1 : -1;
+			const trunkY = outward > 0 ? maxY + lane : minY - lane;
+			for (const trace of cluster.traces) {
+				const [x, y] = trace.line[0];
+				segments.push({ line: [[x, y], [x, trunkY]], net: name, what: trace.ref });
+			}
+			if (maxX - minX > 0.05)
+				segments.push({ line: [[minX, trunkY], [maxX, trunkY]], net: name, what: name });
+			const flagX = isPower ? maxX : minX;
+			const rotation = netFlagRotation(cluster.type, [[flagX, outward > 0 ? maxY : minY], [flagX, trunkY]]);
+			return { segments, flag: { x: flagX, y: trunkY, rotation } };
+		}
+		// 侧边横向铺开的电容排用上下横轨；芯片左右成列引脚用竖轨。
+		const horizontal = (cluster.side === 'left' || cluster.side === 'right') && maxX - minX > Math.max(20, maxY - minY);
+		if (horizontal) {
+			const trunkY = isPower ? maxY + lane : minY - lane;
+			for (const trace of cluster.traces)
+				segments.push({ line: [[trace.line[0][0], trace.line[0][1]], [trace.line[0][0], trunkY]], net: name, what: trace.ref });
+			if (maxX - minX > 0.05)
+				segments.push({ line: [[minX, trunkY], [maxX, trunkY]], net: name, what: name });
+			return { segments, flag: { x: isPower ? maxX : minX, y: trunkY, rotation: 0 } };
+		}
+		const trunkX = cluster.side === 'left' ? minX - lane : maxX + lane;
+		for (const trace of cluster.traces)
+			segments.push({ line: [[trace.line[0][0], trace.line[0][1]], [trunkX, trace.line[0][1]]], net: name, what: trace.ref });
+		const yBottom = isPower ? minY : minY - extension;
+		const yTop = isPower ? maxY + extension : maxY;
+		segments.push({ line: [[trunkX, yBottom], [trunkX, yTop]], net: name, what: name });
+		return { segments, flag: { x: trunkX, y: isPower ? yTop : yBottom, rotation: 0 } };
+	};
+	const drawFlagCluster = async (cluster: FlagCluster, lane: number) => {
+		const plan = planFlagCluster(cluster, lane);
+		for (const segment of plan.segments)
+			await addNetWire(segment.line, segment.net, segment.what);
+		await placeFlag(cluster.type, cluster.traces[0].name, plan.flag.x, plan.flag.y, plan.flag.rotation);
+		for (const trace of cluster.traces) {
+			recordNet(circuit, trace);
+			circuit.routing!.stubs++;
+		}
+	};
+	if (legacyWiring) {
+		// 旧模块沿用逐引脚短引线，避免在旧图上重复堆叠网络端口或改变已验收布局。
+		for (const item of flagItems) {
+			const { trace, type } = item;
+			const end = trace.line[1];
+			const stub = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: trace.line }), `连接 ${trace.ref}`);
+			record(result, registerWire(stub, trace.name, `连接 ${trace.ref}`));
+			const flag = source(await api().sch_SourcePrimitiveComponent.addNetFlag({
+				...target,
+				type,
+				net: trace.name,
+				x: end[0],
+				y: end[1],
+				rotation: netFlagRotation(type, trace.line),
+			}), `放置 ${trace.name} 网络符号`);
+			record(result, idOf(flag));
+			recordNet(circuit, trace);
+			circuit.routing!.stubs++;
+		}
+	}
+	else {
+		const flagClusters = groupFlagTraces(job, flagItems);
+		const existingWires = page.wires.map(wire => plannedWireFromBox(wire.box, wire.net)).filter((wire): wire is PlannedWire => Boolean(wire));
+		const existingFlagPoints = [
+			...page.netFlags.map(flag => ({ net: upper(flag.net || flag.name), x: flag.x, y: flag.y })),
+			...page.netPorts.map(port => ({ net: upper(port.net || port.name), x: port.x, y: port.y })),
+		];
+		const plannedWires: PlannedWire[] = [];
+		const plannedFlagPoints: Array<{ net: string; x: number; y: number }> = [];
+		// 每侧最多 4 条共轨车道（距引脚 15/20/25/30），保证轨道位于网络端口短线（35）以内。
+		// 极端情况下同侧超过 4 组共轨网络时，多出的组退化为逐引脚短引线，避免车道重叠或压到端口。
+		const lanesBySide = new Map<TraceSide, FlagCluster[]>();
+		for (const cluster of flagClusters) {
+			if (cluster.traces.length <= 1)
+				continue;
+			const list = lanesBySide.get(cluster.side) || [];
+			list.push(cluster);
+			lanesBySide.set(cluster.side, list);
+		}
+		const laneOf = new Map<FlagCluster, number>();
+		for (const list of lanesBySide.values()) {
+			list.sort((a, b) => {
+				const typeOrder = Number(a.type === 'Power') - Number(b.type === 'Power');
+				return typeOrder || String(a.traces[0]?.name || '').localeCompare(String(b.traces[0]?.name || '')) || a.traces[0].ref.localeCompare(b.traces[0].ref);
+			});
+			for (const cluster of list) {
+				const name = upper(cluster.traces[0].name);
+				for (const lane of [15, 20, 25, 30]) {
+					const plan = planFlagCluster(cluster, lane);
+					const candidateWires = plan.segments.map(segment => ({ net: upper(segment.net), line: segment.line }));
+					const flagPoint = { net: name, x: plan.flag.x, y: plan.flag.y };
+					// 新轨不得与既有/本轮其它网络的导线重叠或 T 接，也不得落在其它网络的网络符号/端口锚点上。
+					const flagBlocked = existingWires.some(wire => wire.net !== name && pointOnPlannedWire(flagPoint.x, flagPoint.y, wire))
+						|| plannedWires.some(wire => wire.net !== name && pointOnPlannedWire(flagPoint.x, flagPoint.y, wire))
+						|| [...existingFlagPoints, ...plannedFlagPoints].some(point => point.net !== name
+							&& Math.abs(point.x - flagPoint.x) <= 0.05 && Math.abs(point.y - flagPoint.y) <= 0.05);
+					const wireBlocked = candidateWires.some(segment =>
+						existingWires.some(wire => plannedWiresConflict(segment, wire))
+						|| plannedWires.some(wire => plannedWiresConflict(segment, wire))
+						|| [...existingFlagPoints, ...plannedFlagPoints].some(point => point.net !== name && pointOnPlannedWire(point.x, point.y, segment)));
+					if (flagBlocked || wireBlocked)
+						continue;
+					laneOf.set(cluster, lane);
+					plannedWires.push(...candidateWires);
+					plannedFlagPoints.push(flagPoint);
+					break;
+				}
+			}
+		}
+		for (const cluster of flagClusters) {
+			const lane = laneOf.get(cluster);
+			if (cluster.traces.length === 1) {
+				await drawSingleFlag({ trace: cluster.traces[0], type: cluster.type });
+			}
+			else if (lane !== undefined) {
+				await drawFlagCluster(cluster, lane);
+			}
+			else {
+				for (const trace of cluster.traces)
+					await drawSingleFlag({ trace, type: cluster.type });
+			}
+		}
+		for (const trace of netPortTraces) {
+			const end = trace.line[1];
+			const [x, y] = trace.line[0];
+			const dx = end[0] - x;
+			const dy = end[1] - y;
+			// 实测（EDA 4.1.140 getPrimitivesBBox）：rot0 本体在锚点左侧、180 在右侧，90 在上方、270 在下方。
+			const rotation = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 180 : 0) : (dy > 0 ? 90 : 270);
+			await addNetWire(trace.line, trace.name, trace.ref);
+			const port = await api().sch_PrimitiveComponent.createNetPort('IN', trace.name, end[0], end[1], rotation, false);
+			const portId = String(port?.getState_PrimitiveId?.() ?? port?.primitiveId ?? '');
+			check(portId, `放置 ${trace.name} 网络端口未返回图元 ID，请核对图页`);
+			const actual = String(port?.getState_Name?.() ?? trace.name);
+			check(upper(actual) === trace.name, `${trace.name} 网络端口实际名称不符`);
+			record(result, portId);
+			recordNet(circuit, trace);
+			circuit.routing!.stubs++;
+		}
+		if (flagItems.length || netPortTraces.length)
+			circuit.wiringStyle = 'netports';
 	}
 	circuit.drawingReview = reviewDrawing({ frame, sheet: page.sheet, parts, nets: job.nets, lines, reused: circuit.routing!.reused });
 	result.complete = true;
@@ -1118,9 +1496,12 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 		await assertTarget(context);
 		const warnings: string[] = [];
 		const results: Result[] = [];
+		const trackedWireIdsByNode = new Map<string, Set<string>>();
 		for (const job of jobs) {
+			const trackedWireIds = new Set<string>();
+			trackedWireIdsByNode.set(job.node.id, trackedWireIds);
 			try {
-				await draw(job, context, page, phase);
+				await draw(job, context, page, phase, trackedWireIds);
 				results.push(job.result);
 			}
 			catch (err) {
@@ -1145,13 +1526,37 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 			})(),
 			consistent().then(() => assertTarget(context)),
 		]);
+		let synced = true;
 		for (const barrier of barriers) {
 			if (barrier.status === 'fulfilled')
 				continue;
+			synced = false;
 			warnings.push(`写入后未能确认同步：${text(barrier.reason)}，请核对图页后再继续`);
 			for (const r of results) {
 				r.complete = r.circuit.moduleComplete = false;
 				r.circuit.drawingReview = unknownDrawingReview('写入后未确认同步，请核对实际图页。');
+			}
+		}
+		// Source API 会把相邻/T 接导线合并成一个线组并删除旧组 ID。必须等画布与落盘同步后再回读存活导线，
+		// 清理绑定中已消失的旧 stub/trunk ID；否则首次幂等重跑、PDF 定位与审计计数会引用不存在的图元。
+		if (synced && results.length && typeof E.sch_PrimitiveWire?.getAll === 'function') {
+			try {
+				const liveWires = new Set((await E.sch_PrimitiveWire.getAll()).map((wire: any) => String(wire.getState_PrimitiveId?.() ?? wire.primitiveId ?? '')));
+				if (liveWires.size) {
+					for (const result of results) {
+						const tracked = trackedWireIdsByNode.get(result.nodeId);
+						if (!tracked?.size)
+							continue;
+						const stale = new Set([...tracked].filter(id => !liveWires.has(id)));
+						if (!stale.size)
+							continue;
+						result.circuit.primitiveIds = result.circuit.primitiveIds.filter(id => !stale.has(id));
+						result.circuit.count = result.circuit.primitiveIds.length;
+					}
+				}
+			}
+			catch (error) {
+				warnings.push(`写入后未能回读存活导线，绑定暂保留 Source 返回的导线 ID：${text(error)}`);
 			}
 		}
 		return { modules: results, warnings };

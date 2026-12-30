@@ -11,13 +11,14 @@ interface LayoutPart {
 	primitiveId: string;
 	box: Box;
 	anchor: { x: number; y: number };
+	pins?: Array<{ pinNumber: string; side?: string }>;
 }
 
 // fullBBox 已含引脚和文字锚点；两侧留 30 的引线/符号间隔。1.3.0 起收紧，避免自动模块框过大。
 export const circuitPadding = 30;
 // 新器件锚点使用 5 个原理图单位（50 mil）栅格；已有器件保持原位。
 const schematicGrid = 5;
-const gap = 2 * circuitPadding + 4;
+const baseGap = 2 * circuitPadding + 4;
 const width = (b: Box) => b.maxX - b.minX;
 const height = (b: Box) => b.maxY - b.minY;
 const cx = (b: Box) => (b.minX + b.maxX) / 2;
@@ -145,11 +146,16 @@ function selectTemplate(node: FlowNode, plan: NodeCircuitPlan, functions: string
 }
 
 /** 只选布局偏好，不改变引脚、网络、器件选型或固定器件坐标。坐标 Y 向上。 */
-export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
+export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan, options: { netports?: boolean } = {}) {
 	const functions = new Map<string, ReturnType<typeof partFunction>>(plan.parts.filter(p => p.role !== 'primary').map(p => [p.id, partFunction(p, plan, node)]));
 	const template = selectTemplate(node, plan, [...functions.values()]);
 	const hasInductor = template === 'buck' && [...functions.values()].includes('inductor');
 	const bridge = template === 'buckboost';
+	// 网络端口会向芯片两侧伸出文字，横向要给标签留出足够空间；电源/地共轨也放在芯片外侧留白中。
+	const maxNetName = Math.max(0, ...(plan.nets || []).map(net => String(net.name || '').length));
+	const netportTextWidth = Math.min(120, Math.max(60, maxNetName * 6 + 14));
+	const gapX = baseGap + (options.netports ? 86 + Math.max(0, netportTextWidth - 110) : 0);
+	const gapY = baseGap;
 	// [水平位置，垂直位置，排布次序]；开关节点先放电感，再把输出电容排在它右侧。
 	const presets: Record<Exclude<ReturnType<typeof partFunction>, 'other'>, [number, number, number]> = {
 		inputCap: [bridge ? -2 : -1, 0, 1],
@@ -178,6 +184,13 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 		reset: [-1, -1, 2],
 		debug: [1, 0, 2],
 	};
+	if (options.netports && template === 'mcu') {
+		// 靠近参考图：去耦电容与复位/调试件放在芯片下方，晶振放在右侧；左右两侧留给网络端口。
+		presets.decoupling = [0, -1, 0];
+		presets.crystal = [1, 0, 1];
+		presets.reset = [1, -1, 2];
+		presets.debug = [-1, -1, 2];
+	}
 	if (template === 'protection') {
 		// 主件可能是入口端子、防反管或扼流圈；压缩缺省级，保留从左到右的保护链。
 		const stages = ['connector', 'fuse', 'reverseMos', 'commonModeChoke'] as const;
@@ -206,16 +219,110 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 
 	function preferredSize(parts: LayoutPart[]) {
 		const main = parts.find(p => p.role === 'primary')!.box;
+		// 同一槽位可能放多颗滤波/去耦件或晶振+负载电容。nearestCell 会把它们沿槽位方向排开，
+		// 因此边框尺寸必须计入“同槽多件”占用的额外宽度/高度，否则小框 locate 失败后会直接落到图框外。
+		const groups = new Map<string, LayoutPart[]>();
+		for (const p of parts) {
+			const slot = slots.get(p.id);
+			if (!slot)
+				continue;
+			const key = `${slot.dx},${slot.dy}`;
+			const group = groups.get(key);
+			if (group)
+				group.push(p);
+			else
+				groups.set(key, [p]);
+		}
+		let halfW = 0;
+		let halfH = 0;
+		for (const [key, group] of groups) {
+			const [dx, dy] = key.split(',').map(Number);
+			const maxW = Math.max(...group.map(p => width(p.box)));
+			const maxH = Math.max(...group.map(p => height(p.box)));
+			if (dx !== 0) {
+				// 侧边槽位沿竖直方向排开。以主件中心为界，多出来的件可能分布在上下两侧。
+				const rows = Math.ceil((group.length - 1) / 2);
+				if (rows > 0) {
+					const pitch = Math.ceil((maxH + 2 * circuitPadding) / 5) * 5;
+					halfH = Math.max(halfH, rows * pitch + maxH / 2 + circuitPadding + 10);
+				}
+			}
+			if (dy !== 0) {
+				// 上/下槽位沿水平方向排开；单颗也必须让开主件本体，两颗可分列主件左右。
+				const columns = Math.max(0, Math.ceil(group.length / 2) - 1);
+				halfW = Math.max(halfW, width(main) / 2 + maxW + 3 * circuitPadding + 10 + columns * (maxW + 2 * circuitPadding));
+			}
+		}
+		if (options.netports) {
+			const textWidth = netportTextWidth;
+			let left = width(main) / 2 + 35 + textWidth;
+			let right = left;
+			let bottom = height(main) / 2 + 40;
+			let top = bottom;
+			const singlePinNames = new Map<string, string>();
+			for (const net of plan.nets || []) {
+				if (net.pins?.length === 1)
+					singlePinNames.set(net.pins[0], String(net.name || ''));
+			}
+			let topPortText = 0;
+			let bottomPortText = 0;
+			let hasTopPin = false;
+			let hasBottomPin = false;
+			for (const p of parts) {
+				for (const pin of p.pins || []) {
+					if (pin.side === 'top')
+						hasTopPin = true;
+					else if (pin.side === 'bottom')
+						hasBottomPin = true;
+					const name = singlePinNames.get(`${p.id}.${pin.pinNumber}`);
+					if (!name)
+						continue;
+					const labelWidth = Math.min(120, Math.max(60, name.length * 6 + 14));
+					if (pin.side === 'top')
+						topPortText = Math.max(topPortText, labelWidth);
+					else if (pin.side === 'bottom')
+						bottomPortText = Math.max(bottomPortText, labelWidth);
+				}
+			}
+			if (topPortText)
+				top = Math.max(top, height(main) / 2 + 35 + topPortText + 10);
+			if (bottomPortText)
+				bottom = Math.max(bottom, height(main) / 2 + 35 + bottomPortText + 10);
+			// 顶/底边的电源、地共轨和单引脚符号也要占用竖直空间；没有顶底引脚时保持原尺寸。
+			if (hasTopPin)
+				top = Math.max(top, height(main) / 2 + 70);
+			if (hasBottomPin)
+				bottom = Math.max(bottom, height(main) / 2 + 70);
+			for (const p of parts) {
+				const slot = slots.get(p.id);
+				if (!slot)
+					continue;
+				const offX = slot.dx * ((width(main) + width(p.box)) / 2 + gapX);
+				const offY = slot.dy * ((height(main) + height(p.box)) / 2 + gapY);
+				left = Math.max(left, -(offX - width(p.box) / 2));
+				right = Math.max(right, offX + width(p.box) / 2);
+				bottom = Math.max(bottom, -(offY - height(p.box) / 2));
+				top = Math.max(top, offY + height(p.box) / 2);
+			}
+			return {
+				w: Math.max(left + right + 2 * (circuitPadding + 10), 2 * halfW),
+				h: Math.max(top + bottom + 2 * (circuitPadding + 10), 2 * halfH),
+			};
+		}
 		let w = width(main) + 80;
 		let h = height(main) + 80;
 		for (const p of parts) {
 			const slot = slots.get(p.id);
 			if (!slot)
 				continue;
-			w = Math.max(w, width(main) + 80 + 2 * Math.abs(slot.dx) * (width(p.box) + gap));
-			h = Math.max(h, height(main) + 80 + 2 * Math.abs(slot.dy) * (height(p.box) + gap));
+			w = Math.max(w, width(main) + 80 + 2 * Math.abs(slot.dx) * (width(p.box) + baseGap));
+			h = Math.max(h, height(main) + 80 + 2 * Math.abs(slot.dy) * (height(p.box) + baseGap));
 		}
-		return { w, h };
+		const hasTopPin = parts.some(p => p.pins?.some(pin => pin.side === 'top'));
+		const hasBottomPin = parts.some(p => p.pins?.some(pin => pin.side === 'bottom'));
+		if (hasTopPin || hasBottomPin)
+			h = Math.max(h, height(main) + (hasTopPin ? 70 : 40) + (hasBottomPin ? 70 : 40));
+		return { w: Math.max(w, 2 * halfW), h: Math.max(h, 2 * halfH) };
 	}
 
 	function locate(frame: Box, obstacles: Box[], parts: LayoutPart[]) {
@@ -238,8 +345,8 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 			const base = cells.get(main.id)?.box || frame;
 			const w = width(p.box);
 			const h = height(p.box);
-			const x = cx(base) + dx * ((width(base) + w) / 2 + gap);
-			const y = cy(base) + dy * ((height(base) + h) / 2 + gap);
+			const x = cx(base) + dx * ((width(base) + w) / 2 + gapX);
+			const y = cy(base) + dy * ((height(base) + h) / 2 + gapY);
 			const cell = nearestCell(frame, occupied, x, y, p.box);
 			if (!cell)
 				return false;

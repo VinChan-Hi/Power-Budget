@@ -115,6 +115,27 @@ assert(box.minY + anchor.y >= shiftedFrame.minY + circuitPadding + 5 && box.maxY
 assert(fractional.layout.locate(shiftedFrame, [], fractional.parts));
 assert.deepEqual(fractional.parts[0].anchor, anchor, 'grid search must be deterministic');
 
+// 网络端口样式：芯片左右留标签位，MCU 晶振在右、去耦与复位/调试件在下方。
+const mcuPorts = build(['debug', 'crystal', 'reset', 'decoupling', 'decoupling']);
+const portLayout = circuitLayout(node, mcuPorts.plan, { netports: true });
+const portFrame = { minX: -700, minY: -500, maxX: 700, maxY: 500 };
+assert(portLayout.locate(portFrame, [], mcuPorts.parts));
+const legacySize = mcu.layout.preferredSize(mcu.parts);
+const portSize = portLayout.preferredSize(mcuPorts.parts);
+assert(portSize.w > legacySize.w + 80, 'netport styling reserves horizontal label space');
+const [debugPort, xtalPort, resetPort, decPort] = mcuPorts.parts.map(part => part.anchor);
+assert(xtalPort.x > 156, 'crystal sits to the right of the chip with label-safe gap');
+assert(decPort.y < 0 && resetPort.y < 0 && debugPort.y < 0, 'decoupling, reset and debug parts stay below the chip');
+
+// 输入/输出各两颗滤波电容时，同一侧槽位会上下排开；尺寸估算必须计入多件，否则 locate 失败后会溢出图框。
+const ldoFilter = build(['inputCap', 'inputCap', 'outputCap', 'outputCap'], 'ldo');
+const filterSize = ldoFilter.layout.preferredSize(ldoFilter.parts);
+const ldoTwoCaps = build(['inputCap', 'outputCap'], 'ldo');
+const twoCapSize = ldoTwoCaps.layout.preferredSize(ldoTwoCaps.parts);
+assert(filterSize.h > twoCapSize.h + 100, 'stacked same-slot capacitors enlarge the preferred frame height');
+const filterFrame = { minX: 0, minY: 0, maxX: 600, maxY: Math.ceil(filterSize.h / 10) * 10 };
+assert(filterSize.w <= 600 && ldoFilter.layout.locate(filterFrame, [], ldoFilter.parts), 'same-slot filter capacitors fit the preferred frame');
+
 // 已放器件即使不在格点上，也不能被本次布局擅自移动。
 const existing = build(['inputCap'], 'ldo');
 existing.parts[1].primitiveId = 'fixed-off-grid';

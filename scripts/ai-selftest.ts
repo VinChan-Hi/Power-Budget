@@ -112,17 +112,28 @@ assert(initial.configured === false && initial.hasApiKey === false, 'initial con
 assert(initial.baseUrl === 'https://api.deepseek.com', 'default base url should be DeepSeek');
 assert(initial.model === 'deepseek-flash', 'default model should be deepseek-flash');
 assert(!('apiKey' in initial), 'public config must not expose apiKey');
-assert(initial.searchRoundLimits.deviceSearch === 15 && initial.searchRoundLimits.webAccess === 15,
-	'search round limits should default to 15 per search category');
+assert(initial.searchRoundLimits.deviceSearch === 15 && initial.searchRoundLimits.webAccess === 25,
+	'search round limits should default to 15 device searches and 25 web rounds');
 assert(initial.conversationTimeLimitMinutes === 30, 'conversation time limit should default to 30 minutes');
 assert(JSON.stringify(initial.reasoningPresets.map(item => [item.label, item.value])) === JSON.stringify([['Max', 'max'], ['High', 'high'], ['Medium', 'medium']]), 'default reasoning presets should be Max/High/Medium');
 assert(initial.selectedReasoningPresetId === 'max', 'default reasoning preset should be Max');
+
+// 1.3.3：联网搜索默认 25 轮、元件库仍 15 轮；显式保存 15/15 必须覆盖默认值。
+const explicitRoundLimits = await saveAiConfig({ apiKey: 'sk-round-override', model: 'model-a', searchRoundLimits: { deviceSearch: 15, webAccess: 15 } });
+assert(explicitRoundLimits.searchRoundLimits.deviceSearch === 15 && explicitRoundLimits.searchRoundLimits.webAccess === 15,
+	'explicitly saved 15/15 search limits should override the 25-round web default');
+storage.delete('powerBudget.ai');
+const restoredDefaults = getAiConfig();
+assert(restoredDefaults.searchRoundLimits.deviceSearch === 15 && restoredDefaults.searchRoundLimits.webAccess === 25,
+	'removing stored config should restore the 15 device / 25 web defaults');
 
 const saved = await saveAiConfig({ baseUrl: 'https://example.test/v1/', apiKey: 'sk-test', model: 'model-a' });
 assert(saved.configured && saved.hasApiKey, 'saved config should be configured');
 assert(saved.baseUrl === 'https://example.test/v1', 'base url should be normalized');
 assert(!('apiKey' in saved), 'saved public config must not expose apiKey');
 assert((storage.get('powerBudget.ai') as any).apiKey === 'sk-test', 'api key should be stored');
+assert(saved.searchRoundLimits.deviceSearch === 15 && saved.searchRoundLimits.webAccess === 25,
+	'saving unrelated config must preserve default 15 device / 25 web search limits');
 
 const updated = await saveAiConfig({ baseUrl: 'https://example.test/v1', apiKey: '', model: 'model-b' });
 assert(updated.model === 'model-b' && updated.hasApiKey, 'blank key should preserve the stored key');
@@ -174,6 +185,8 @@ assert(body.messages[0].content.includes('referenceCases'), 'system prompt shoul
 assert(body.messages[0].content.includes('powerbudget-tool-call') && body.messages[0].content.includes('searchDevices')
 	&& body.messages[0].content.includes('webSearch') && body.messages[0].content.includes('webFetch'),
 	'system prompt should include component and web search tool protocol');
+assert(body.messages[0].content.includes('元件库搜索：15 轮') && body.messages[0].content.includes('联网搜索与网页读取：25 轮'),
+	'default system prompt should advertise 15 device search rounds and 25 web search rounds');
 assert(body.messages[1].content === '检查预算', 'user message should be sent');
 assert(!body.messages[0].content.includes('power-budget-flow-proposal'), 'normal chat should not include the agent drawing prompt');
 
@@ -608,7 +621,20 @@ storage.set('powerBudget.aiHistory', [{ ...conversation, id: 'conv-legacy', titl
 assert(getAiHistory({ projectId: 'project-a' }).length === 1 && getAiHistory({ projectId: 'project-a' })[0].id === 'conv-test-1', 'legacy global history must not leak into a project');
 assert(getAiHistory({}).length === 0, 'missing project id should not read legacy history');
 
-const tooMany = Array.from({ length: 31 }, (_, index) => ({
+const maxConversations = Array.from({ length: 25 }, (_, index) => ({
+	id: `conv-max-${index}`,
+	title: `对话 ${index}`,
+	createdAt: '2026-12-16T00:00:00.000Z',
+	updatedAt: '2026-12-16T00:00:00.000Z',
+	messages: [{ role: 'user', content: 'hello' }],
+}));
+const maxHistorySaved = await saveAiHistory({ projectId: 'project-max', conversations: maxConversations });
+assert(maxHistorySaved.length === 25 && getAiHistory({ projectId: 'project-max' }).length === 25,
+	'history should accept exactly 25 conversations');
+storage.set('powerBudget.aiHistory.project-overflow', Array.from({ length: 27 }, (_, index) => ({ ...conversation, id: `conv-stored-${index}` })));
+assert(getAiHistory({ projectId: 'project-overflow' }).length === 25,
+	'reading stored history should cap at the latest 25 conversations');
+const tooMany = Array.from({ length: 26 }, (_, index) => ({
 	id: `conv-limit-${index}`,
 	title: `对话 ${index}`,
 	createdAt: '2026-12-16T00:00:00.000Z',
@@ -622,7 +648,7 @@ try {
 catch (error) {
 	historyLimitError = String((error as any).message || error);
 }
-assert(historyLimitError.includes('30'), 'history should reject more than 30 conversations');
+assert(historyLimitError.includes('25') && historyLimitError.includes('最多保存'), 'history should reject more than 25 conversations');
 assert(getAiHistory({ projectId: 'project-a' }).length === 1, 'failed history save should not overwrite stored history');
 
 let historyMissingProjectError = '';

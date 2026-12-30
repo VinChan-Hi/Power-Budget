@@ -7,6 +7,18 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.3.3：联网搜索默认 25 轮、历史与消息上限 25、新原理图版面与 netPorts 回滚
+
+**搜索与历史默认值**：`src/flow/ai.ts` 将 `AI_DEFAULT_SEARCH_ROUNDS` 拆分为 `AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15` 与 `AI_DEFAULT_WEB_SEARCH_ROUNDS = 25`，`normalizeAiSearchRoundLimits()` 缺省分别回退 15 / 25；显式保存的轮数仍优先使用（`null` 表示不设上限）。`iframe/editor.js` 的 `AI_DEFAULT_DEVICE_SEARCH_ROUNDS` / `AI_DEFAULT_WEB_SEARCH_ROUNDS`、配置归一、默认配置与保存回退同步更新，`iframe/index.html` 的搜索提示改为「默认元件库搜索 15 轮、联网搜索 25 轮」。`AI_HISTORY_MAX_CONVERSATIONS` 由 30 改为 25，`iframe/editor.js` 的 `AI_CONVERSATION_LIMIT` 由 30 改为 25、`AI_REQUEST_MESSAGE_LIMIT` 由 24 改为 25；`getAiHistory()` / `saveAiHistory()` 按 25 条截断或拒绝，历史列表与新建对话提示随常量显示，每次请求发送 `pbAiConversation.slice(-25)`。每条对话仍最多保存 100 条消息；轮数定义、每轮最多 4 次调用与 MCP 3 轮 / 6 次保护不变。
+
+**新版原理图版面**：`FlowCircuitBinding` 新增 `wiringStyle?: 'netports'`。`node-circuit.ts` 的 `inspectPage()` 读取 `netport` / `netflag` 图元；方案含单端信号网络（将绘制网络端口）时，`prepare()` 调用 `circuitLayout(node, plan, { netports: true })` 预留横向标签空间，并检查 `sch_PrimitiveComponent.createNetPort`。`draw()` 将非 existing 的 trace 分类：电源/地/回流进入 `flagItems`，本模块内只有一个端点且不是电源/地/回流的网络进入 `netPortTraces`，其余走导线布线。`groupFlagTraces()` 将同网络、同侧、同类型的电源/地引脚按器件分组：主芯片按器件与侧分组，外围件按邻近关系成组（同组外围件间距 ≤150）；单引脚保持独立短引线，多引脚组由 `drawFlagCluster()` 画共轨：左右侧电源轨接向上方、地轨接向下方；顶/底边引脚先竖直引出到独立 y 车道再横轨，并按出线方向翻转电源/地符号。同侧多组共轨在距引脚 15/20/25/30 的车道中选用不与既有导线、符号锚点重叠或 T 接的车道；无安全车道时退化为逐引脚短引线。`placeFlag()` 对非 Power 符号调用 `sch_SourcePrimitiveText.add`，在符号旁写完整地网名；`netFlagTypeFor()` 将 AGND 归为 AnalogGround、PGND 归为 ProtectGround，DGND/GND 归为 Ground。`netPortTraces` 先画短导线到引脚外端点，再调用 `createNetPort('IN', name, x, y, rotation, false)`；旋转按 EDA 4.1.140 `getPrimitivesBBox` 实测校准为左 0 / 右 180 / 上 90 / 下 270，随后校验返回的图元 ID 与实际名称。`circuitLayout()` 的 `preferredSize()` 会计入同一槽位多颗滤波/去耦件沿槽位方向排开的额外尺寸、顶/底单端端口的纵向文字预算，并按最长网络名调整端口与外围件间距；避免小框 `locate` 失败后被 `overflowFrame` 放到图框外。`AI_AGENT_DRAWING_PROMPT` 与 `Skill/schematic-modify/SKILL.md` 同步要求：LDO 列出输入/输出滤波电容，MCU 列出各电源域去耦电容与外部晶振/负载电容，激光雷达/传感器/连接器模块列出电源入口去耦电容；模块内部晶振/负载电容、反馈/复位 RC、去耦用 `kind:"local"`；小功率地按用途使用 DGND/AGND/GND，高功率 Buck 开关回路与电机驱动功率地使用 PGND。程序只排布方案中给出的真实器件，不补造缺失器件、参数或引脚；去耦/滤波器件是否齐全仍由 Agent 方案与人工复核保证。
+
+**旧模块兼容与幂等**：`prepare()` 中 `legacyWiring = Boolean(old?.moduleComplete && old.wiringStyle !== 'netports')`。已完成的旧模块继续走原逐引脚短引线加独立网络符号样式（不加共轨、不放置网络端口、不写地网名文字）；未完成旧模块与新模块按新样式绘制，画出电源/地符号或网络端口时记录 `wiringStyle: 'netports'`。新样式完整模块在同器件、同 role/位号/图元、同 `expectedNets`、原图元仍在且非预览的 `circuit` 阶段重跑时，直接复用已保存绑定并跳过绘制，不重复放置器件、网络端口、导线或地标签；其余重跑仍受原有导线复用与手工线保护约束。网络顺序变化、旧绑定缺少 `expectedNets` 或方案新增引脚等未命中短路的非短路重跑，会从旧绑定延续仍存在的端口/电源地符号/地网文字/导线引用及 `wiringStyle`，避免重算后丢失旧图元绑定。`draw()` 通过 `registerWire()` 校验每次新增导线的实际网络，发现被并入其它网络立即报错；`applyNodeCircuits()` 在持久化与画布一致性屏障之后回读存活导线，清理 Source API 合并线组时消失的旧 stub/trunk ID，并同步修正 `primitiveIds` 与 `count`。
+
+**恢复点 netPorts**：`types.ts` 新增 `SchematicSnapshotNetPort`，`SchematicSnapshot` 增加 `netPorts` / `netPortCount`，`SchematicRestorePoint.primitiveIds` 与 `SchematicRestoreResult` 的删除/残留计数增加 `netPorts`。`engine.ts` 的 `readSchematicSnapshot()` 读取 `sch_PrimitiveComponent.getAll('netport')`（读取失败按空列表处理；网络名 `getState_Net` 为空时回退 `getState_Name`），`readRestorePrimitiveIds()` 将其纳入基线（旧 EDA 缺少 netport 读取时按空清单继续），`RESTORE_PRIMITIVE_KINDS` 增加 `netPorts`。`restoreSchematicRestorePoint()` 按 `netFlag → wire → text → rectangle → netPort → component` 顺序删除新增图元：网络端口优先调用 `sch_PrimitiveComponent.delete(id)`，返回 false 或抛错时回退 `sch_SourcePrimitiveComponent.remove({...identity, primitiveId, withWires:false})`；残留回读、删除失败告警与计数同步覆盖网络端口。旧版恢复点缺少 `netPorts` 时，恢复开始以当前网络端口清单为基线，兼容保留既有端口。1.3.2 的跨 EDA 工程不自动切换、写入后 DRC/电气问题只报告不回滚边界保持不变。
+
+**测试**：`schematic-restore-selftest.ts` 增加 `netport` 基线、六类图元删除顺序（网络符号→导线→文本→矩形→网络端口→器件）、残留与重试、既有端口保留及旧版恢复点缺少 `netPorts` 的兼容断言；`node-circuit-selftest.ts` 增加 MCU 单端信号 IN 端口四向旋转、电源/地共轨与同侧轨道分离、顶/底边交错电源地共轨、⏚ 地网名文本、PGND/AGND 符号与标签、同方案重跑不重复放置、网络顺序变化时保留端口/地符号绑定及增量新增网络的轨道避让；`circuit-layout-selftest.ts` 验证网络端口横向留白、MCU 晶振/去耦/复位/调试布局、同槽多颗滤波电容及顶底端口标签的尺寸估算；`ai-selftest.ts` 覆盖默认 15/25 轮与 25 条历史上限；`node-design-ui-test.py` 覆盖默认轮数配置与恢复点 `netPorts` 字段；`smoke-test.mjs` 增加 1.3.3 静态检查（含消息窗口、网络端口/共轨/地标签/PGND/AGND、netPorts 回滚与提示词规则）。
+
 ## 1.3.2：冻结请求流程与目标页，写入前快照与失败自动恢复
 
 **请求上下文冻结**：`pbAiRequestAssistantReply()` 在发送请求时把 `requestDoc`、`requestKey` 和 `pbAiCloneFlowGraph(pbGraph())` 深拷贝写入 `generation.owner` / `generation.requestGraph`。`pbRunLiveTask()` 的 `verify()` 只校验请求目标字段、任务仍未暂停、生成上下文仍有效与原理图写入能力，不再比较 `pbDesignFlowKey()`、当前选区 `focusIds`、`activeDocument`、`pbContext` 的页/工程或 `pbAiSchematicTargetMatchesCurrentFlow()`；自动补绘开始写入前由 `pbAiEnsureTargetPageForAuto()` 在同一工程内调用 `openFlowchartBoardSchematic`（指定 `targetPageUuid`）切回请求时图页，并调用 `pbApplyBoardContext()` 同步界面上下文。`pbSyncRenamedNets()` 也先激活原流程图标签并按原目标页复检。跨 EDA 工程不会自动调用 `openProject`（该接口会直接丢失当前工程未保存内容），而是明确提示切回原工程。
@@ -483,7 +495,7 @@ PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，�
 - **API Key**：必填；保存后输入框不再显示 Key，留空保存表示保持已保存的 Key。
 - **模型**：默认 `deepseek-flash`；可填写其他可用的 OpenAI 兼容模型。
 - **能力与 Skills**：配置弹窗提供「核心能力（始终启用，不可关闭）」和「可关闭能力」：可关闭项为元件库搜索、联网搜索与网页读取、读取原理图的 AI 工作流、从电源树放置器件/生成原理图、修改原理图。
-- **搜索轮数与对话时限**：在「可关闭能力」下方可分别设置「元件库搜索轮数」「联网搜索轮数」（1–999）；留空表示不设上限。0.11.0 起默认各 15 轮；轮数按模型发起的一轮工具调用计，同一轮多个同类调用只算 1 轮，每轮最多 4 次。还可设置「单次对话时限（分钟）」（1–1440），默认 30 分钟，留空表示不设上限（仍可随时暂停生成）；达到时限会自动停止并保留已生成内容和思考过程。MCP 等其他工具仍沿用 3 轮 / 6 次保护。
+- **搜索轮数与对话时限**：在「可关闭能力」下方可分别设置「元件库搜索轮数」「联网搜索轮数」（1–999）；留空表示不设上限。0.11.0 起默认各 15 轮，1.3.3 起元件库搜索仍默认 15 轮、联网搜索默认 25 轮（已显式保存的值保持不变）；轮数按模型发起的一轮工具调用计，同一轮多个同类调用只算 1 轮，每轮最多 4 次。还可设置「单次对话时限（分钟）」（1–1440），默认 30 分钟，留空表示不设上限（仍可随时暂停生成）；达到时限会自动停止并保留已生成内容和思考过程。MCP 等其他工具仍沿用 3 轮 / 6 次保护。
 - **内置 Skills**：`Skill/` 目录下的 3 个原理图 `.md`（读取原理图、从电源树放置器件/生成原理图、修改原理图）在配置的 Skills 区显示为「内置」，可逐项启用/禁用，不占自定义 Skill 名额。另有 `Skill/power-budget-mcp/SKILL.md` 作为外部 Agent 的 MCP 调用指南，不在内置助手的配置列表中。
 - **自定义 Skills**：可导入自己的 `SKILL.md` / Markdown / 文本规则（最多 10 个、合计 80000 字符）。导入后默认显示「待复检 + 未启用」；需先运行兼容性检测，再通过「确认Skill」启用，且仅「完全权限」生效。检测/适配只分析文本，不执行 Skill 附件脚本/CLI。
 - **EDA 执行引擎**：选择 CLI 优先、仅 CLI 或仅原生，按本页 0.16.0 说明配置。实时读取与原理图执行使用固定任务，通用 MCP 工具仅在完全权限且明确询问 CLI/MCP 时按需开放。
@@ -497,7 +509,7 @@ PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，�
 
 0.10.4 起，AI 回复生成时还会记录当次上下文对应的原理图目标页（随对话历史保存）。之后即使在对话过程中切到其他原理图，点击 Agent 原理图卡片的 **生成到原理图**、**重新生成** 或 **应用修改** 时，扩展会先立刻切回该回复对应的目标图页并弹出确认框；写入前会再次校验目标页，生成/修改请求同时携带目标 `SchematicContext` 给宿主，不会按“当前打开页”写入。卡片说明、确认框也会显示目标页；若回复所基于的板子与当前流程图绑定不一致，或目标页已不存在，会阻止执行并提示切回原流程图或重新生成回复。旧历史消息未记录目标页时，按当前流程图绑定板子与节点绑定重新定位。
 
-上下文栏右侧有 **新对话** 和 **历史** 两个按钮。打开 AI 面板时会自动定位到会话最底部，并自动打开当前 EDA 工程最近更新的会话；当前工程没有历史对话时才显示欢迎页。对话完成后会自动保存到扩展用户配置 `powerBudget.aiHistory.<工程UUID>`，历史按工程隔离，每个工程最多保留 30 条；达到上限后点击「新对话」会打开当前工程的历史列表并要求先删除至少 1 条旧对话。历史记录可以重新打开继续聊天，删除时需要二次确认；每条对话最多保存最近 100 条消息，而每次实际发给模型的消息仍为最近 24 条。打开 AI 面板期间切换 EDA 工程时，会自动切换到新工程的最近会话，历史列表也只显示当前工程。旧版本 `powerBudget.aiHistory` 未记录工程归属，升级后不再展示，避免跨工程串历史；原数据仍保留在配置中。
+上下文栏右侧有 **新对话** 和 **历史** 两个按钮。打开 AI 面板时会自动定位到会话最底部，并自动打开当前 EDA 工程最近更新的会话；当前工程没有历史对话时才显示欢迎页。对话完成后会自动保存到扩展用户配置 `powerBudget.aiHistory.<工程UUID>`，历史按工程隔离，1.3.3 起每个工程最多保留 25 条（此前为 30 条）；达到上限后点击「新对话」会打开当前工程的历史列表并要求先删除至少 1 条旧对话。历史记录可以重新打开继续聊天，删除时需要二次确认；每条对话最多保存最近 100 条消息，而每次实际发给模型的消息为最近 25 条（1.3.3 起，此前为 24 条）。打开 AI 面板期间切换 EDA 工程时，会自动切换到新工程的最近会话，历史列表也只显示当前工程。旧版本 `powerBudget.aiHistory` 未记录工程归属，升级后不再展示，避免跨工程串历史；原数据仍保留在配置中。
 
 每条 AI 回复下方有 **重新生成** 按钮：重新生成会移除该条回复及其后的对话，并按当前上下文重新请求。输入框右下角有 **复制会话** 和 **发送** 按钮；复制会话会以 Markdown 纯文本复制完整会话，保留助手回复的原始 Markdown 语法，角色标记为当前用户显示名和「预算助手」。每条用户消息下方有 **修改** 按钮，点击后该消息会填入输入框；发送修改会从这条消息起截断后续对话并重新生成回复，取消修改会恢复原输入草稿。
 
@@ -509,7 +521,7 @@ API Key 保存在扩展用户配置 `powerBudget.ai` 中，不会写入流程图
 
 网络请求通过 EDA 的 `SYS_ClientUrl` 发出：需要开启扩展的外部交互权限，并且目标 API 需要允许跨域（CORS）。如果直连超时或跨域失败，请填写可访问的 OpenAI 兼容代理地址。0.6.0 起，内置预算助手可以生成/修改**当前流程图**（须用户点击确认后应用）；0.7.0 起，在「完全权限」上下文中还可读取当前原理图快照，并通过用户确认后修改原理图器件/导线/网络标记；0.8.0 起还可按需搜索元件库、联网检索和读取网页。内置写操作仍不生成/修改 PCB，也不运行外部 CLI 或 Skill 附件脚本；导入的自定义 Skills 只提供文本规则。扩展沙箱不能直接启动本地进程，因此 CLI/脚本类 Skill 还需要额外的本地桥接服务或由外部 Agent 执行。
 
-预算助手还可按需调用 `searchDevices`（`LIB_Device.search` 元件库搜索）、`webSearch` / `webFetch`（联网搜索与公开网页正文）。模型用 `powerbudget-tool-call` 块发起，扩展执行后把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（0.11.0 起默认各 15 轮，留空不设上限；同一轮多个同类调用只算 1 轮，每轮最多 4 次）；MCP 等其他工具仍受 3 轮 / 6 次保护。
+预算助手还可按需调用 `searchDevices`（`LIB_Device.search` 元件库搜索）、`webSearch` / `webFetch`（联网搜索与公开网页正文）。模型用 `powerbudget-tool-call` 块发起，扩展执行后把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（0.11.0 起默认各 15 轮，留空不设上限；1.3.3 起元件库搜索仍默认 15 轮、联网搜索默认 25 轮；同一轮多个同类调用只算 1 轮，每轮最多 4 次）；MCP 等其他工具仍受 3 轮 / 6 次保护。
 
 0.11.1 起，Agent 可以按用户要求做**节点器件选型**：先用 `searchDevices` 查嘉立创真实器件，再在完整的 `powerbudget-flow` 方案中为每个节点写入 `coreComponent`（真实 name，多个用 `;` 分隔）、`supplierId`（同顺序 `;` 分隔）和 `description`（选型说明），不编造 binding、保留未改动节点。点击方案卡片的「本流程图」应用后，核心器件、描述与供应商编号写入节点。0.11.3 起底部「导入到原理图」按钮已移除；需要生成原理图时请使用原有节点绑定与「生成到原理图」。
 
@@ -609,7 +621,7 @@ return { skills, skill, flow };
 - **按图框放置原理图**：生成时读取当前图页 `dmt_Schematic.getCurrentSchematicPageInfo().titleBlockData.Width/Height`（缺失时用 `sch_Primitive.getPrimitivesBBox` 读取图纸图元包围盒，再缺省按 A4）。EDA 原理图坐标为 10mil 单位、Y 向上；节点包围盒映射进扣除边距与标题栏后的 `usable` 安全区，器件锚点再按 `LIB_Symbol.getGeometry` 本体中心偏移校正。修复固定大坐标与上下颠倒问题；从原理图同步按同一映射反算。
 - **快照 page**：`schematic.snapshot.page` 新增 `minX/minY/maxX/maxY/width/height`、`usable`、`source`、`showTitleBlock`、`coordinateSystem: "y-up"`。完全权限提示词要求先读取 page.usable 与已有坐标，再执行 addComponent / addWire / addNetFlag，不能把器件放到图框外或标题栏上。
 - **LDO 压差规则**：仅 `Vin − Vout ≤ 2V` 时辅助电源优先 LDO；`>2V` 必须选 DC-DC buck 或其他开关拓扑（例如 7.4V→3.3V 压差 4.1V，应选 3.3V Buck）。提案校验会对标成 LDO 且压差 >2V 的节点显示建模警告，不强行阻止应用。
-- **搜索工具**：模型可输出 `powerbudget-tool-call` 块，调用 `searchDevices`（`LIB_Device.search`）、`webSearch`（通过 `eda.sys_ClientUrl.request` 读取搜索 RSS）和 `webFetch`（读取公网网页正文）。宿主执行工具后把结果作为内部消息回传，模型继续回答；0.10.7 起可在配置中分别设置元件库搜索轮数与联网搜索轮数（0.11.0 起默认各 15 轮，留空不设上限），同一轮多个同类调用只算 1 轮，每轮最多 4 次；MCP 等其他工具仍为 3 轮 / 6 次。提示词要求搜索真实 `libraryUuid` 后再绑定或新增器件，联网资料要引用 URL 并当作不可信外部数据。
+- **搜索工具**：模型可输出 `powerbudget-tool-call` 块，调用 `searchDevices`（`LIB_Device.search`）、`webSearch`（通过 `eda.sys_ClientUrl.request` 读取搜索 RSS）和 `webFetch`（读取公网网页正文）。宿主执行工具后把结果作为内部消息回传，模型继续回答；0.10.7 起可在配置中分别设置元件库搜索轮数与联网搜索轮数（0.11.0 起默认各 15 轮，留空不设上限；1.3.3 起元件库搜索仍默认 15 轮、联网搜索默认 25 轮），同一轮多个同类调用只算 1 轮，每轮最多 4 次；MCP 等其他工具仍为 3 轮 / 6 次。提示词要求搜索真实 `libraryUuid` 后再绑定或新增器件，联网资料要引用 URL 并当作不可信外部数据。
 - **配置中的自定义 Skills**：配置弹窗提供「导入 SKILL.md…」，支持 `.md/.markdown/.txt`（最多 10 个、合计 80000 字符，`name/description` 从 frontmatter 解析）。导入后保存在 `powerBudget.aiSkills`，0.10.0 起需先检测并「确认Skill」才注入；支持多选、重新导入覆盖同名来源、重置检测/适配，移除。当前只导入文本规则，不执行 Skill 附件脚本/CLI，也不直接生成或修改 PCB。
 - 详细协议见 [`docs/power-tree-modeling.md`](./docs/power-tree-modeling.md) 与 [`docs/agent.md`](./docs/agent.md)。
 
