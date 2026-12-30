@@ -1716,6 +1716,52 @@ if (!nodeCircuitSource.includes('const candidates = [35, 20, 10, 5].map((length)
 	|| !circuitRouterSource.includes('越界短线无法在框内桥接时原样保留为具名短线'))
 	failures.push('1.3.1 自动绘制应对受阻/越界引出线、缺失或不适用模块框、越界引脚、默认图框等软限制先绘制，而非整次中止');
 
+// 1.3.2: freeze request flow/page, restore schematic snapshot and flow bindings on failure, retry once.
+const restoreTypesSource = fs.readFileSync(path.join(root, 'src/flow/types.ts'), 'utf8');
+const uiTestSource = fs.readFileSync(path.join(root, 'scripts/node-design-ui-test.py'), 'utf8');
+const editorTasksSource = hostSource.match(/const editorTasks = new Set\(\[([\s\S]*?)\]\);/)?.[1] || '';
+if (!iframeEditor.includes('generation.requestGraph = pbAiCloneFlowGraph(pbGraph());')
+	|| !iframeEditor.includes('generation.owner = requestDoc;')
+	|| !iframeEditor.includes('async function pbAiEnsureTargetPageForAuto(rawTarget)')
+	|| !iframeEditor.includes("pbRequest('openFlowchartBoardSchematic', { scope, targetPageUuid: target.pageUuid, refs: [] }, 60000)")
+	|| !iframeEditor.includes('async function pbApplyModuleCardTransactional(options, retryLimit = 1)')
+	|| !iframeEditor.includes('pbApplyModuleCardTransactional({')
+	|| !iframeEditor.includes('graph: generation.requestGraph || pbGraph()')
+	|| !iframeEditor.includes('任务已暂停或生成上下文已失效')
+	|| iframeEditor.includes('工程、图页、选区或流程图已改变，或任务已暂停')
+	|| iframeEditor.includes('target.flowKey !== pbDesignFlowKey() || JSON.stringify(target.focusIds')
+	|| !iframeEditor.includes('await pbRequest(\'captureSchematicRestorePoint\', { context }, 120000)')
+	|| !iframeEditor.includes('await pbRequest(\'restoreSchematicRestorePoint\', { restorePoint: tx.restorePoint }, 180000)')
+	|| !iframeEditor.includes('tx.writeStarted = true')
+	|| !iframeEditor.includes('if (!tx.writeStarted || !tx.restorePoint)')
+	|| !iframeEditor.includes('pbAiRestoreFlowBindings')
+	|| !iframeEditor.includes('首次写入未完整完成，已恢复写入前原理图快照，正在重新生成原理图…')
+	|| !iframeEditor.includes('首次写入未完整完成，已恢复写入前原理图快照并自动重试'))
+	failures.push('1.3.2 自动任务应冻结请求流程图与目标页、切回同工程目标页，并在写入失败/不完整时恢复快照与流程绑定后自动重试一次');
+
+if (!restoreTypesSource.includes('export interface SchematicRestorePoint')
+	|| !restoreTypesSource.includes('export interface SchematicRestoreResult')
+	|| !engineSource.includes('export async function captureSchematicRestorePoint(contextOverride?: SchematicContext): Promise<SchematicRestorePoint>')
+	|| !engineSource.includes('export async function restoreSchematicRestorePoint(restorePointInput: unknown): Promise<SchematicRestoreResult>')
+	|| !engineSource.includes("const RESTORE_PRIMITIVE_KINDS: RestorePrimitiveKind[] = ['components', 'wires', 'netFlags', 'rectangles', 'texts'];")
+	|| !engineSource.includes('removeNetFlag({ ...identity, primitiveId: id })')
+	|| !engineSource.includes('withWires: false')
+	|| !engineSource.includes('diffPrimitiveIds(finalIds, baseline)')
+	|| !engineSource.includes('waitForPersistReady({ projectId, timeoutMs: 120000 })')
+	|| !engineSource.includes('remainingAdded')
+	|| !hostSource.includes("case 'captureSchematicRestorePoint':")
+	|| !hostSource.includes("case 'restoreSchematicRestorePoint':")
+	|| !editorTasksSource
+	|| editorTasksSource.includes('captureSchematicRestorePoint')
+	|| editorTasksSource.includes('restoreSchematicRestorePoint'))
+	failures.push('1.3.2 应提供原理图恢复点捕获/差量恢复引擎与宿主原生桥接（不进入 CLI 写入任务集合），支持残留与基线缺失告警');
+
+if (!uiTestSource.includes('flow/page changes must not block automatic write or trigger rollback')
+	|| !uiTestSource.includes("retryEvents==='capture,apply,restore,capture,apply'")
+	|| !uiTestSource.includes('manual preview failure restores node binding to pre-write state')
+	|| !uiTestSource.includes('等待期间改名的输入保护'))
+	failures.push('1.3.2 界面回归应覆盖等待期间流程图/选区/页变化、部分写入自动重试与预画框绑定回滚');
+
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.
 const nodeTitleCases = {

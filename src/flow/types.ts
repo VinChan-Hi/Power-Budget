@@ -479,6 +479,42 @@ export interface SchematicSnapshot {
 	netFlags: SchematicSnapshotNetFlag[];
 }
 
+/** 写入前记录的原理图恢复点：完整快照 + 各类图元 ID，用于失败时删除本次新增图元。 */
+export interface SchematicRestorePoint {
+	version: 1;
+	context: SchematicContext;
+	capturedAt: string;
+	snapshot: SchematicSnapshot;
+	primitiveIds: {
+		components: string[];
+		wires: string[];
+		netFlags: string[];
+		rectangles: string[];
+		texts: string[];
+	};
+}
+
+/** 恢复到写入前快照的结果；只回退本次新增图元，不改动用户原有图元。 */
+export interface SchematicRestoreResult {
+	restored: boolean;
+	context: SchematicContext;
+	removed: {
+		components: number;
+		wires: number;
+		netFlags: number;
+		rectangles: number;
+		texts: number;
+	};
+	remainingAdded: {
+		components: number;
+		wires: number;
+		netFlags: number;
+		rectangles: number;
+		texts: number;
+	};
+	warnings: string[];
+}
+
 /** 当前原理图图框/可用放置区；EDA 原理图坐标 Y 向上 */
 export interface SchematicPageGeometry {
 	minX: number;

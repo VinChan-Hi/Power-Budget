@@ -60,7 +60,7 @@ const retry={format:'power-budget-schematic-action',version:1,action:'cores',cor
  {nodeId:'src',id:'mos',options:[{name:'NEW-MOS',supplierId:'C6'}]}]};
 const replies = [['flow',tree],['schematic-action',circuit],['schematic-action',{...circuit,modules:[{...modulePlan,nodeId:'src'}]}],['schematic-action',{...retry,coreChoices:choices}],['schematic-action',retry]];
 const searches=[];
-const calls=[],previews=[],discards=[],chats=[],snapshots=[],checks=[],locations=[],planChecks=[];let confirmed=false,reads=0,planValidationError='';
+const calls=[],previews=[],discards=[],chats=[],snapshots=[],checks=[],locations=[],planChecks=[],capturePoints=[],restoreRequests=[],writeEvents=[],applyFailures=[],previewFailures=[];let confirmed=false,reads=0,planValidationError='',activeSchematicContext={...page};
 const dsDocs=new Map(),dsFigures=new Map(),dsSaved=[],dsAccess=[],dsCalls=[],dsOpenManuals=[],sentPages=[];let dsVision={baseUrl:'',model:'',configured:false,hasApiKey:false};
 let dsDelayAction='',dsPending=null;
 const dsKey=p=>JSON.stringify([p.projectId,p.model||'',p.supplierId||'',p.id]);
@@ -127,7 +127,7 @@ const dsHost=p=>{dsCalls.push(clone(p));
 window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'startupLoad':return {projectId:'p',projectName:'test',bound:false,flowcharts:[]};
  case 'status':return {context:clone(page),revision:1};
- case 'context':return clone(page);
+ case 'context':return clone(activeSchematicContext);
  case 'load':return {revision:1};
  case 'aiGetConfig':return aiConfig();
   case 'aiSaveConfig':{configModels.push(p.model);if(p.mcp){configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};}
@@ -149,8 +149,17 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'validateCircuitBindings':return {results:[]};
  case 'flowchartSchematicState':return p.scope.projectId==='p'&&p.scope.boardName==='A'?{opened:edaDoc?.documentUuid==='pg'&&edaDoc?.documentType===1,target:clone(page)}:{opened:false};
  case 'openFlowchartBoardSchematic':{
-  if(locateTest){locateCalls++;check(p.scope.boardName==='A'&&p.scope.projectId==='p','owner scope');if(locateFail)return {opened:false,reason:'定位测试失败'};edaDoc={projectId:'p',documentUuid:'pg',documentType:1};}
-  return {opened:true,context:clone(page),target:clone(page)};}
+   if(locateTest){locateCalls++;check(p.scope.boardName==='A'&&p.scope.projectId==='p','owner scope');if(locateFail)return {opened:false,reason:'定位测试失败'};edaDoc={projectId:'p',documentUuid:'pg',documentType:1};}
+   activeSchematicContext=clone(page);
+   return {opened:true,context:clone(activeSchematicContext),target:clone(activeSchematicContext)};}
+ case 'captureSchematicRestorePoint':{
+   const context=clone(p.context||activeSchematicContext);
+   capturePoints.push({context});writeEvents.push('capture');
+   return {version:1,context,capturedAt:new Date().toISOString(),primitiveIds:{components:['existing-part'],wires:['existing-wire'],netFlags:[],rectangles:[],texts:[]},snapshot:{...context,capturedAt:new Date().toISOString(),componentCount:1,wireCount:1,netFlagCount:0,components:[],wires:[],netFlags:[]}};}
+ case 'restoreSchematicRestorePoint':{
+   restoreRequests.push({restorePoint:clone(p.restorePoint)});writeEvents.push('restore');
+   const context=clone(p.restorePoint?.context||activeSchematicContext);
+   return {restored:true,context,removed:{components:0,wires:0,netFlags:0,rectangles:0,texts:0},remainingAdded:{components:0,wires:0,netFlags:0,rectangles:0,texts:0},warnings:[]};}
  case 'save':snapshots.push(clone(p.graph));return true;
   case 'saveFlowFile':{const call={requestedPath:p.path||null,title:p.title||'',content:p.content||''};saveFlowCalls.push(call);
    if(!call.requestedPath){if(saveFlowCancel)return {ok:false,cancelled:true};return {ok:true,path:`C:\\mock-docs\\picked-${++saveFlowPickCount}-${call.title||'flow'}.powerbudget.json`};}
@@ -167,15 +176,22 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'readSelectionState':return {...page,pageUuid:selectionPage,primitiveIds:[...selectionIds]};
  case 'captureSelection':return {...page,pageUuid:selectionPage,primitiveIds:[...selectionIds],count:selectionIds.length,selectedPartCount:selectionIds.length,selectedDevices:selectionIds.map(id=>id==='p2'?{primitiveId:id,designator:'U2',name:'CAP2',supplierId:'C2'}:{primitiveId:id,designator:'R1',name:'RES',supplierId:'C3'})};
  case 'datasheet':return dsHost(p);
- case 'previewNodeCircuits':{previews.push(clone(p));return {warnings:[],modules:p.modules.map(m=>({nodeId:m.nodeId,title:'STM32数字控制',frame:{primitiveId:m.nodeId==='mcu'?'box':('frame-'+m.nodeId),x:20,y:300,width:100,height:150},bbox:{minX:20,minY:150,maxX:120,maxY:300},conflicts:m.nodeId==='mcu'?[{primitiveId:'oldcap',designator:'C9',name:'CAP'}]:[],wireCount:0,createdFrame:true,createdLabel:true,frameLabel:{primitiveId:'label-'+m.nodeId,text:'STM32数字控制 · 处理'}}))};}
+ case 'previewNodeCircuits':{
+   previews.push(clone(p));const failure=previewFailures.shift();
+   const modules=p.modules.map(m=>({nodeId:m.nodeId,title:'STM32数字控制',frame:{primitiveId:m.nodeId==='mcu'?'box':('frame-'+m.nodeId),x:20,y:300,width:100,height:150},bbox:{minX:20,minY:150,maxX:120,maxY:300},conflicts:m.nodeId==='mcu'?[{primitiveId:'oldcap',designator:'C9',name:'CAP'}]:[],wireCount:0,createdFrame:true,createdLabel:true,frameLabel:{primitiveId:'label-'+m.nodeId,text:'STM32数字控制 · 处理'}}));
+   if(failure==='partial')return {warnings:['模拟预画框部分失败'],modules:[{...modules[0],frame:{...modules[0].frame,primitiveId:'preview-box'},frameLabel:{...modules[0].frameLabel,primitiveId:'preview-label'}},...(modules.length>1?modules.slice(1):[{nodeId:'ghost',title:'ghost',frame:null,bbox:null}])]};
+   return {warnings:[],modules};}
  case 'discardNodeCircuitFrames':{discards.push(clone(p));return {removed:[],warnings:[]};}
  case 'applyNodeCircuits':{
-  calls.push(clone(p));const full=p.phase==='circuit';
-  return {warnings:[],modules:p.modules.map(m=>{
-   const parts=m.parts.map((o,i)=>({...o,designator:(i?'C':'U')+(m.nodeId==='mcu'?1:2),primitiveId:(m.nodeId==='mcu'?'p':'src')+i,libraryUuid:'lib'}));
-   const ids=parts.map(o=>o.primitiveId);if(full)ids.push('box','wire');
-   return {nodeId:m.nodeId,complete:true,parts,circuit:{...page,primitiveIds:ids,designators:parts.map(o=>o.designator),count:ids.length,moduleParts:parts,moduleComplete:full,layoutTemplate:m.template,routing:{direct:2,stubs:1,reused:0},frames:full?[{primitiveId:'box',x:20,y:300,width:100,height:150}]:[],frameLabels:full?[{primitiveId:'label-'+m.nodeId,text:'STM32数字控制 · 处理'}]:[]}};
-  })};}
+   calls.push(clone(p));writeEvents.push('apply');const full=p.phase==='circuit';const failure=applyFailures.shift();
+   const modules=p.modules.map(m=>{
+    const parts=m.parts.map((o,i)=>({...o,designator:(i?'C':'U')+(m.nodeId==='mcu'?1:2),primitiveId:(m.nodeId==='mcu'?'p':'src')+i,libraryUuid:'lib'}));
+    const ids=parts.map(o=>o.primitiveId);if(full)ids.push('box','wire');
+    return {nodeId:m.nodeId,complete:true,parts,circuit:{...page,primitiveIds:ids,designators:parts.map(o=>o.designator),count:ids.length,moduleParts:parts,moduleComplete:full,layoutTemplate:m.template,routing:{direct:2,stubs:1,reused:0},frames:full?[{primitiveId:'box',x:20,y:300,width:100,height:150}]:[],frameLabels:full?[{primitiveId:'label-'+m.nodeId,text:'STM32数字控制 · 处理'}]:[]}};
+   });
+   if(failure==='throw')throw new Error('模拟原理图写入中断');
+   if(failure==='partial')return {warnings:['模拟首次写入未完整完成'],modules:modules.map((m,i)=>i===0?{...m,complete:false,circuit:{...m.circuit,moduleComplete:false}}:m)};
+   return {warnings:[],modules};}
  case 'focusCircuit':locations.push(p);return true;
  case 'checkNodeCircuits':{
   checks.push(clone(p));const status=['error','unknown','pass'][checks.length-1]||'pass';
@@ -646,7 +662,45 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  check(!chats.at(-1).autoTask&&calls.length===autoWrites+1,'diagnostic message must not execute');
  replies.push(['schematic-action',{...circuit,action:'modify',operations:[{op:'removeWire',primitiveId:'wire'}]}]);send('请补绘当前节点');await wait(()=>q('#chat-messages').textContent.includes('不会执行删线重画'),'unexpected modify blocked');await sleep(250);
  check(calls.length===autoWrites+1,'unexpected action type must not execute');
- await chooseDesignRange('tree');check(q('#ai-design-scope').textContent==='全树'&&q('.ai-design-range-option[data-ai-design-range="tree"]').getAttribute('aria-checked')==='true','tree range selection updates indicator');check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').designRangeMode==='tree','design range is persisted');
+  // 1.3.2：等待期间修改节点标题、选区并切换原理图页，自动任务仍按请求时冻结的流程图与目标页写入并绑定原节点。
+  clickNode('infilt');await sleep(80);
+  const flowBaseChats=chats.length,flowBaseCalls=calls.length,flowBaseChecks=checks.length,flowBaseRestores=restoreRequests.length,flowBaseCaptures=capturePoints.length;
+  const flowBefore=debug.graph(),originalInfiltTitle=flowBefore.nodes.find(n=>n.id==='infilt').title;
+  streamTest=true;send('请补绘选中节点的完整原理图');
+  await wait(()=>chats.length===flowBaseChats+1&&typeof finishStream==='function','hold automatic response');
+  const flowBaseOpen=bridgeCalls.filter(m=>m==='openFlowchartBoardSchematic').length;
+  const changedFlow=debug.graph();changedFlow.nodes.find(n=>n.id==='infilt').title='等待期间改名的输入保护';debug.apply(changedFlow);clickNode('bat2s');
+  activeSchematicContext={...page,pageUuid:'other-page',pageName:'P2'};
+  finishStream({content:'```powerbudget-schematic-action\n'+JSON.stringify({format:'power-budget-schematic-action',version:1,action:'circuit',modules:[errorPlan]})+'\n```'});streamTest=false;
+  await wait(()=>checks.length===flowBaseChecks+1,'automatic write after flow/page change');await sleep(350);
+  check(chats.at(-1).autoTask==='circuit'&&calls.length===flowBaseCalls+1&&capturePoints.length===flowBaseCaptures+1&&restoreRequests.length===flowBaseRestores,'flow/page changes must not block automatic write or trigger rollback');
+  const flowOpenCount=bridgeCalls.filter(m=>m==='openFlowchartBoardSchematic').length;
+  check(activeSchematicContext.pageUuid==='pg'&&flowOpenCount>=flowBaseOpen+1,'automatic task switches back to frozen target page: page='+activeSchematicContext.pageUuid+', open='+flowOpenCount+', baseline='+flowBaseOpen+', tail='+bridgeCalls.slice(-8).join(','));
+  check(byId('infilt').title==='等待期间改名的输入保护'&&byId('infilt').binding?.circuit?.pageUuid==='pg'&&byId('infilt').binding?.circuit?.primitiveIds?.includes('box'),'binding written to original node without overwriting flow edits');
+  check(q('#chat-messages').textContent.includes('执行与检测结果'),'successful auto report after flow/page changes');
+  const flowAfter=debug.graph();flowAfter.nodes.find(n=>n.id==='infilt').title=originalInfiltTitle;debug.apply(flowAfter);clickNode('infilt');await sleep(100);
+  // 1.3.2：首次仅部分写入时，恢复写入前快照并自动重试一次，最终绑定与报告均以重试结果为准。
+  const retryBaseChats=chats.length,retryBaseCalls=calls.length,retryBaseChecks=checks.length,retryBaseRestores=restoreRequests.length,retryBaseCaptures=capturePoints.length,retryBaseEvents=writeEvents.length;
+  applyFailures.push('partial');replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'circuit',modules:[errorPlan]}]);send('请补绘选中节点的完整原理图');
+  await wait(()=>checks.length===retryBaseChecks+1,'automatic retry after partial write');await sleep(350);
+  const retryEvents=writeEvents.slice(retryBaseEvents).join(',');
+  check(retryEvents==='capture,apply,restore,capture,apply','partial write must snapshot, restore, snapshot again and retry once: '+retryEvents);
+  check(chats.length===retryBaseChats+1&&calls.length===retryBaseCalls+2&&restoreRequests.length===retryBaseRestores+1&&capturePoints.length===retryBaseCaptures+2,'partial write uses exactly one rollback and one retry');
+  check(chats.at(-1).autoTask==='circuit'&&q('#chat-messages').textContent.includes('首次写入未完整完成，已恢复写入前原理图快照并自动重试'),'retry outcome clearly reported');
+  check(byId('infilt').binding?.circuit?.primitiveIds?.includes('box'),'retry completed node binding');
+  // 1.3.2：失败发生在节点绑定已部分更新之后时，也要恢复节点绑定与按钮状态；两次预画框均失败后清晰报错且不写电路。
+  const previewBaseChats=chats.length,previewBaseCalls=calls.length,previewBaseRestores=restoreRequests.length,previewBaseCaptures=capturePoints.length;
+  const previewBeforeBinding=JSON.stringify(byId('infilt').binding);
+  previewFailures.push('partial','partial');
+  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'circuit',modules:[errorPlan]}]);send('仅预览：补绘选中节点');
+  await wait(()=>chats.length===previewBaseChats+1,'manual preview card for rollback');await sleep(350);
+  const previewCard=[...doc.querySelectorAll('.ai-module-card')].at(-1),previewFrameBtn=previewCard?.querySelector('button[data-ai-schematic-action="frame"]');
+  check(Boolean(previewFrameBtn),'manual frame button for rollback');previewFrameBtn.click();
+  await wait(()=>previewCard.querySelector('.ai-error-followup'),'manual preview rollback error');await sleep(300);
+  check(previewFailures.length===0&&calls.length===previewBaseCalls&&restoreRequests.length===previewBaseRestores+2&&capturePoints.length===previewBaseCaptures+2,'manual preview must restore both attempts without writing circuit');
+  check(JSON.stringify(byId('infilt').binding)===previewBeforeBinding&&!byId('infilt').binding?.circuit?.frames?.some(f=>f.primitiveId==='preview-box'),'manual preview failure restores node binding to pre-write state');
+  check(previewFrameBtn.textContent==='手动画框'&&!previewFrameBtn.dataset.aiSchematicDone&&!previewFrameBtn.dataset.aiFrameReady&&previewCard.textContent.includes('已自动重试 1 次仍未完成')&&previewCard.textContent.includes('已恢复写入前原理图快照'),'manual preview failure restores button and reports rollback: '+previewCard.textContent.slice(-320));
+  await chooseDesignRange('tree');check(q('#ai-design-scope').textContent==='全树'&&q('.ai-design-range-option[data-ai-design-range="tree"]').getAttribute('aria-checked')==='true','tree range selection updates indicator');check(JSON.parse(w.localStorage.getItem('powerBudget.editorSettings')||'{}').designRangeMode==='tree','design range is persisted');
  lastRoute={route:'native',method:'renameSchematicNets',message:'原生改名'};
  replies.push(['schematic-action',{format:'power-budget-schematic-action',version:1,action:'renameNets',renames:[{from:'OLD_LONG',to:'NEW'}]}]);
  send('帮我改改现在原理图中的连线的标签字段，有点长了，改短一点');await wait(()=>q('#chat-messages').textContent.includes('改名后网表核对一致'),'rename then check');

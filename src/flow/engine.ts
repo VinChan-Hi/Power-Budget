@@ -31,6 +31,8 @@ import type {
 	SchematicOperationResult,
 	SchematicOperationsResult,
 	SchematicPageGeometry,
+	SchematicRestorePoint,
+	SchematicRestoreResult,
 	SchematicSnapshot,
 	SchematicSnapshotComponent,
 	SchematicSnapshotNetFlag,
@@ -2489,6 +2491,283 @@ export async function readSchematicSnapshot(): Promise<SchematicSnapshot> {
 		components,
 		wires,
 		netFlags,
+	};
+}
+
+type RestorePrimitiveKind = keyof SchematicRestorePoint['primitiveIds'];
+type RestorePrimitiveIds = SchematicRestorePoint['primitiveIds'];
+
+const RESTORE_PRIMITIVE_KINDS: RestorePrimitiveKind[] = ['components', 'wires', 'netFlags', 'rectangles', 'texts'];
+
+function sameSchematicTarget(left: Partial<SchematicContext> | undefined, right: Partial<SchematicContext> | undefined): boolean {
+	return Boolean(left?.projectId && right?.projectId
+		&& left.projectId === right.projectId
+		&& left.schematicUuid === right.schematicUuid
+		&& left.pageUuid === right.pageUuid);
+}
+
+function emptyRestoreCounts(): Record<RestorePrimitiveKind, number> {
+	return { components: 0, wires: 0, netFlags: 0, rectangles: 0, texts: 0 };
+}
+
+function primitiveIdsOf(list: any[], kind: string): string[] {
+	const ids: string[] = [];
+	for (const item of list || []) {
+		const id = String(item?.getState_PrimitiveId?.() ?? '').trim();
+		if (!id)
+			throw new Error(`${kind} 中有图元缺少 ID，无法可靠记录恢复点`);
+		ids.push(id);
+	}
+	return [...new Set(ids)].sort();
+}
+
+async function readRestorePrimitiveIds(): Promise<RestorePrimitiveIds> {
+	const api = E();
+	const read = async (kind: string, getter: () => Promise<any[]>): Promise<string[]> => {
+		try {
+			return primitiveIdsOf(await getter() ?? [], kind);
+		}
+		catch (error) {
+			throw new Error(`读取${kind}失败：${String((error as any)?.message || error)}`);
+		}
+	};
+	return {
+		components: await read('器件', () => api.sch_PrimitiveComponent.getAll('part')),
+		wires: await read('导线', () => api.sch_PrimitiveWire.getAll()),
+		netFlags: await read('网络符号', () => api.sch_PrimitiveComponent.getAll('netflag')),
+		rectangles: await read('矩形/模块框', () => api.sch_PrimitiveRectangle.getAll()),
+		texts: await read('文本标注', () => api.sch_PrimitiveText.getAll()),
+	};
+}
+
+function diffPrimitiveIds(current: RestorePrimitiveIds, baseline: RestorePrimitiveIds): RestorePrimitiveIds {
+	const diff = emptyRestoreIds();
+	for (const kind of RESTORE_PRIMITIVE_KINDS) {
+		const base = new Set(baseline[kind]);
+		diff[kind] = current[kind].filter(id => !base.has(id)).sort();
+	}
+	return diff;
+}
+
+function emptyRestoreIds(): RestorePrimitiveIds {
+	return { components: [], wires: [], netFlags: [], rectangles: [], texts: [] };
+}
+
+function countRestoreIds(ids: RestorePrimitiveIds): Record<RestorePrimitiveKind, number> {
+	const counts = emptyRestoreCounts();
+	for (const kind of RESTORE_PRIMITIVE_KINDS)
+		counts[kind] = ids[kind].length;
+	return counts;
+}
+
+function countRestoreTotal(counts: Record<RestorePrimitiveKind, number>): number {
+	return RESTORE_PRIMITIVE_KINDS.reduce((total, kind) => total + counts[kind], 0);
+}
+
+function normalizeRestoreTarget(value: Partial<SchematicContext> | undefined): SchematicContext {
+	const target: SchematicContext = {
+		projectId: String(value?.projectId || '').trim(),
+		projectName: String(value?.projectName || ''),
+		...(value?.boardName ? { boardName: String(value.boardName) } : {}),
+		schematicUuid: String(value?.schematicUuid || '').trim(),
+		schematicName: String(value?.schematicName || '').trim(),
+		pageUuid: String(value?.pageUuid || '').trim(),
+		pageName: String(value?.pageName || '').trim(),
+	};
+	if (!target.projectId || !target.schematicUuid || !target.pageUuid || !target.schematicName || !target.pageName)
+		throw new Error('目标原理图页信息不完整，无法定位恢复目标');
+	return target;
+}
+
+async function activateRestoreTarget(target: SchematicContext): Promise<SchematicContext> {
+	const info = await E().dmt_Project.getCurrentProjectInfo();
+	if (!info)
+		throw new Error('请先在嘉立创 EDA 专业版中打开原工程');
+	if (String(info.uuid || '') !== target.projectId)
+		throw new Error('当前 EDA 已切换到其他工程，无法自动切回；请切回原工程后重试');
+	const boardName = String(target.boardName || '').trim();
+	const state = await openFlowchartBoardSchematic({
+		scope: {
+			projectId: target.projectId,
+			boardName,
+			...(boardName ? {} : { schematicUuid: target.schematicUuid }),
+		},
+		targetPageUuid: target.pageUuid,
+		refs: [],
+	});
+	if (!state.opened || !state.context || !sameSchematicTarget(state.context, target))
+		throw new Error(state.reason || '未能切回写入前的原理图页，请检查目标图页是否仍存在');
+	return state.context;
+}
+
+async function waitForRestoreSettled(projectId: string, warnings: string[]): Promise<void> {
+	try {
+		const persisted = await E().sch_SourceDocument.waitForPersistReady({ projectId, timeoutMs: 120000 });
+		if (persisted?.ok !== true && persisted?.notApplicable !== true)
+			warnings.push(`等待写入落盘未确认：${persisted?.error?.message || persisted?.error?.code || '未知状态'}`);
+	}
+	catch (error) {
+		warnings.push(`等待写入落盘失败：${String((error as any)?.message || error)}`);
+	}
+	try {
+		const state = await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 });
+		if (state?.ok !== true || state?.timeout)
+			warnings.push(state?.timeout ? '等待画布刷新超时' : '画布尚未确认同步');
+	}
+	catch (error) {
+		warnings.push(`等待画布刷新失败：${String((error as any)?.message || error)}`);
+	}
+}
+
+/**
+ * 在写入前记录原理图恢复点。
+ * 记录完整只读快照与当前各类图元 ID；恢复时只删除快照之后新增的图元，保留用户既有内容。
+ */
+export async function captureSchematicRestorePoint(contextOverride?: SchematicContext): Promise<SchematicRestorePoint> {
+	const requested = contextOverride ? normalizeRestoreTarget(contextOverride) : null;
+	const context = requested
+		? await activateRestoreTarget(requested)
+		: normalizeRestoreTarget(await getContext());
+	try {
+		await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 });
+	}
+	catch {
+		// 画布未就绪时仍尝试读取；若无法读取完整图元会明确失败，不会在无快照时写入
+	}
+	const primitiveIds = await readRestorePrimitiveIds();
+	const snapshot = await readSchematicSnapshot();
+	if (!sameSchematicTarget(snapshot, context))
+		throw new Error('读取恢复快照期间图页已切换，未开始写入');
+	const actual = await getContext();
+	if (!sameSchematicTarget(actual, context))
+		throw new Error('记录恢复快照期间活动图页已变化，未开始写入');
+	return {
+		version: 1,
+		context,
+		capturedAt: new Date().toISOString(),
+		snapshot,
+		primitiveIds,
+	};
+}
+
+function validateRestorePoint(value: unknown): SchematicRestorePoint {
+	const point = value as SchematicRestorePoint;
+	if (!point || typeof point !== 'object' || point.version !== 1 || !point.context || typeof point.context !== 'object'
+		|| !point.primitiveIds || typeof point.primitiveIds !== 'object' || !point.snapshot || typeof point.snapshot !== 'object') {
+		throw new Error('缺少有效的原理图恢复点，无法恢复写入前快照');
+	}
+	for (const kind of RESTORE_PRIMITIVE_KINDS) {
+		const ids = point.primitiveIds[kind];
+		if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id))
+			throw new Error(`原理图恢复点的 ${kind} 图元清单无效`);
+	}
+	normalizeRestoreTarget(point.context);
+	return point;
+}
+
+/**
+ * 恢复写入前快照：删除恢复点之后新增的器件、导线、网络符号、模块框与标注。
+ * 不重写或删除恢复点中已有的图元；若既有图元缺失或仍残留新增图元，会返回 restored=false 与告警。
+ */
+export async function restoreSchematicRestorePoint(restorePointInput: unknown): Promise<SchematicRestoreResult> {
+	const restorePoint = validateRestorePoint(restorePointInput);
+	const target = normalizeRestoreTarget(restorePoint.context);
+	const context = await activateRestoreTarget(target);
+	const identity = {
+		projectId: context.projectId,
+		schematicName: context.schematicName,
+		pageName: context.pageName,
+	};
+	const baseline = restorePoint.primitiveIds;
+	const warnings: string[] = [];
+	const removed = emptyRestoreCounts();
+	let remainingAdded = emptyRestoreIds();
+	let missingBaseline = emptyRestoreIds();
+	try {
+		await E().sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 });
+	}
+	catch {
+		// 后续读取与回读会给出明确结果
+	}
+
+	const scan = async (): Promise<RestorePrimitiveIds> => {
+		const current = await readRestorePrimitiveIds();
+		return current;
+	};
+
+	const removePrimitives = async (ids: RestorePrimitiveIds): Promise<void> => {
+		const api = E();
+		const failures: string[] = [];
+		const remove = async (kind: RestorePrimitiveKind, id: string, run: () => Promise<any>) => {
+			try {
+				unwrap(await run());
+			}
+			catch (error) {
+				failures.push(`${kind}:${id}（${String((error as any)?.message || error)}）`);
+			}
+		};
+		for (const id of ids.netFlags)
+			await remove('netFlags', id, () => api.sch_SourcePrimitiveComponent.removeNetFlag({ ...identity, primitiveId: id }));
+		for (const id of ids.wires)
+			await remove('wires', id, () => api.sch_SourcePrimitiveWire.remove({ ...identity, primitiveId: id }));
+		for (const id of ids.texts)
+			await remove('texts', id, () => api.sch_SourcePrimitiveText.remove({ ...identity, primitiveId: id }));
+		for (const id of ids.rectangles)
+			await remove('rectangles', id, () => api.sch_SourcePrimitiveRectangle.remove({ ...identity, primitiveId: id }));
+		for (const id of ids.components)
+			await remove('components', id, () => api.sch_SourcePrimitiveComponent.remove({ ...identity, primitiveId: id, withWires: false }));
+		if (failures.length)
+			warnings.push(`删除新增图元时有 ${failures.length} 项未成功：${failures.slice(0, 6).join('；')}${failures.length > 6 ? ' 等' : ''}`);
+	};
+
+	const requiredApi = E();
+	let canRemove = true;
+	const first = await scan();
+	const initialAdded = diffPrimitiveIds(first, baseline);
+	const initialAddedTotal = countRestoreTotal(countRestoreIds(initialAdded));
+	if (initialAddedTotal > 0) {
+		canRemove = Boolean(requiredApi.sch_SourcePrimitiveComponent?.remove && requiredApi.sch_SourcePrimitiveComponent?.removeNetFlag
+			&& requiredApi.sch_SourcePrimitiveWire?.remove && requiredApi.sch_SourcePrimitiveRectangle?.remove
+			&& requiredApi.sch_SourcePrimitiveText?.remove);
+		if (!canRemove)
+			warnings.push('当前 EDA 版本缺少删除新增图元的接口，未能恢复写入前快照');
+	}
+	if (canRemove) {
+		let pending = initialAdded;
+		for (let pass = 0; pass < 2; pass++) {
+			if (countRestoreTotal(countRestoreIds(pending)) === 0)
+				break;
+			await removePrimitives(pending);
+			await waitForRestoreSettled(context.projectId, warnings);
+			const afterPass = await scan();
+			pending = diffPrimitiveIds(afterPass, baseline);
+			if (countRestoreTotal(countRestoreIds(pending)) === 0)
+				break;
+			if (pass === 1)
+				warnings.push('回读后仍有新增图元残留，请手动核对图页');
+		}
+	}
+	await waitForRestoreSettled(context.projectId, warnings);
+	const finalIds = await scan();
+	remainingAdded = diffPrimitiveIds(finalIds, baseline);
+	missingBaseline = diffPrimitiveIds(baseline, finalIds);
+	for (const kind of RESTORE_PRIMITIVE_KINDS) {
+		if (missingBaseline[kind].length)
+			warnings.push(`写入前已有的 ${missingBaseline[kind].length} 个 ${kind} 图元已不在图页，无法由恢复点重建`);
+	}
+	const remainingCounts = countRestoreIds(remainingAdded);
+	const missingCounts = countRestoreIds(missingBaseline);
+	for (const kind of RESTORE_PRIMITIVE_KINDS)
+		removed[kind] = Math.max(0, initialAdded[kind].length - remainingCounts[kind]);
+	const restored = countRestoreTotal(remainingCounts) === 0 && countRestoreTotal(missingCounts) === 0;
+	if (!restored && countRestoreTotal(remainingCounts) > 0 && canRemove)
+		warnings.push(`恢复后仍残留 ${countRestoreTotal(remainingCounts)} 个新增图元`);
+	return {
+		restored,
+		context: { ...context, projectId: target.projectId },
+		removed,
+		remainingAdded: remainingCounts,
+		warnings: [...new Set(warnings)],
 	};
 }
 
