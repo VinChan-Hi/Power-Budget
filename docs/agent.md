@@ -1,5 +1,12 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.3.0 默认无框自动原理图、标题栏安全区与电源/地符号
+
+- **默认无框绘制**：`ai-module-card` 原理图卡片主按钮「应用修改」直接走 `applyNodeCircuits` 无框自动定位，不再调用 `previewNodeCircuits` 或要求点「继续生成」；新增「手动画框」按钮（`manualFrame: mode === 'frame'`）保留预画框 fallback，取消时恢复按钮与输入控件。`autoTask` 无点击路径不变。
+- **紧凑模块框与安全区**：`node-circuit.ts` 新增 `compactFrameBase` / `frameSizeCandidates`（最小 220×140，去掉固定 520×340，按器件包络逐级放大；`circuitPadding` 30、槽位余量 80）；`engine.ts` 的 `readSchematicPageGeometry()` 新增 `safe` 与右下 `titleBlock` 禁布区（A4 → X∈[35,1140]、Y∈[37,785]，标题栏 Y≤230），`insideSafe()` 用于框定位/预览/溢出扩展/旧框复用；`cores` 阶段只保留可扩展虚拟预留，补绘时重算紧凑框（不沿用虚拟框，已画出的框继续复用）。
+- **网络符号**：`netFlagTypeFor()` 按 kind、绑定端口与网名识别 `Power` / `Ground` / `AnalogGround` / `ProtectGround`；`draw()` 对电源/地/回流引脚先画短导线再调用 `addNetFlag` 绘制 T / ⏚ 符号，不再只靠文字网名；已有导线继续复用。
+- **CLI 路由**：宿主 `editorTasks` 中的 `applyNodeCircuits` / `previewNodeCircuits` / `discardNodeCircuitFrames` 等统一经 `executeEda(..., remote)`，配置 CLI 后优先走官方 CLI，按模式回退原生。
+
 ## 1.2.9 AI 原理图流程审查与默认并发 3
 
 本地模型并发默认值由 2 调整为 3：`src/flow/ai-request-queue.ts` 的 `DEFAULT_CONCURRENCY=3`，`iframe/editor.js` 的初始/回退 `modelConcurrency` 与 `iframe/index.html` 的「本地模型并发（1–8，默认 3）」同步；用户保存的配置不变，1–8 仍可设。AI 原理图/PCB 流程与三 Agent 分工审查见 [`docs/ai-schematic-workflow-review.md`](./ai-schematic-workflow-review.md)：当前只有手册资料员与引脚假设两个辅助子智能体，主 Agent 负责选型/原理图方案；`autoTask=circuit` 已可在直接提交且完全权限时跳过预画框与点击，由宿主自动定区、写入并核对引脚/网表/DRC。

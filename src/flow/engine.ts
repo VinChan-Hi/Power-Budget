@@ -490,15 +490,35 @@ export async function readSchematicPageGeometry(): Promise<SchematicPageGeometry
 		source = 'default';
 	}
 	const showTitleBlock = pageInfo?.showTitleBlock !== false;
-	const horizontalMargin = Math.max(45, Math.round(width * 0.045));
-	const topMargin = Math.max(40, Math.round(height * 0.05));
-	const bottomBase = Math.max(40, Math.round(height * 0.05));
-	const titleBlockReserve = showTitleBlock ? Math.max(90, Math.round(height * 0.14)) : 0;
-	const usable = {
+	// 按 lceda-sch-rules 的 A4 安全区比例收敛：A4(1169×827) → safe X∈[35,1140]、
+	// Y∈[37,785]（上边界对齐规则的 785）、标题栏约占底部右侧 23% 高度（到 Y=190），框底至少留到约 Y=230。
+	// safe 为完整安全区；titleBlock 为右下标题栏禁布区（含安全间距）；usable 仍保留
+	// “整条底带都避开标题栏”的保守矩形，供不便做非矩形避让的旧调用方使用。
+	const horizontalMargin = Math.max(30, Math.round(width * 0.03));
+	const rightMargin = Math.max(25, Math.round(width * 0.025));
+	const topMargin = Math.max(35, Math.ceil(height * 0.05));
+	const bottomBase = Math.max(35, Math.round(height * 0.045));
+	const titleBlockTop = showTitleBlock ? Math.max(150, Math.round(height * 0.23)) : 0;
+	const titleBlockGap = showTitleBlock ? Math.max(40, Math.round(height * 0.045)) : 0;
+	const safe = {
 		minX: minX + horizontalMargin,
-		minY: minY + bottomBase + titleBlockReserve,
-		maxX: minX + width - horizontalMargin,
+		minY: minY + bottomBase,
+		maxX: minX + width - rightMargin,
 		maxY: minY + height - topMargin,
+	};
+	const titleBlock = showTitleBlock
+		? {
+				minX: minX + Math.round(width * 0.3935),
+				minY: minY + Math.max(10, Math.round(height * 0.012)),
+				maxX: minX + width,
+				maxY: minY + titleBlockTop + titleBlockGap,
+			}
+		: undefined;
+	const usable = {
+		minX: safe.minX,
+		minY: minY + (showTitleBlock ? titleBlockTop + titleBlockGap : bottomBase),
+		maxX: safe.maxX,
+		maxY: safe.maxY,
 	};
 	if (usable.maxX - usable.minX < 200 || usable.maxY - usable.minY < 120) {
 		usable.minX = minX + 30;
@@ -515,6 +535,8 @@ export async function readSchematicPageGeometry(): Promise<SchematicPageGeometry
 		height,
 		source,
 		showTitleBlock,
+		safe,
+		...(titleBlock ? { titleBlock } : {}),
 		usable,
 		coordinateSystem: 'y-up',
 	};

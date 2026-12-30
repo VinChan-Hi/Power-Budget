@@ -155,7 +155,18 @@ async function inspectPage() {
 	const known = new Map(parts.map(c => [String(c.getState_PrimitiveId()), c]));
 	const used = new Set([...known.values()].map(c => upper(c.getState_Designator())));
 	const frames = new Set(rectangles.map(r => String(r.getState_PrimitiveId())));
-	return { sheet: bounds(page), usable: bounds(page.usable), obstacles, wires, byId, known, used, frames };
+	return {
+		sheet: bounds(page),
+		usable: bounds(page.usable),
+		safe: bounds(page.safe ?? page.usable),
+		titleBlock: page.titleBlock ? bounds(page.titleBlock) : null,
+		obstacles,
+		wires,
+		byId,
+		known,
+		used,
+		frames,
+	};
 }
 
 type Page = Awaited<ReturnType<typeof inspectPage>>;
@@ -487,7 +498,7 @@ type Layout = ReturnType<typeof circuitLayout>;
 
 /** 图内找不到独立区域才启用。新模块在纸张右侧逐行扩展；已有主件只能原地扩展。 */
 function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box | null, previous: Box | undefined, w: number, h: number, locate: Layout['locate']) {
-	const { sheet, usable } = page;
+	const { sheet } = page;
 	const clear = (box: Box) => !blocks.some(b => overlap(expand(box, 5), b));
 	for (const scale of [1, 1.3, 1.7, 2.2, 3, 5, 8, 12]) {
 		const width = Math.ceil(w * scale / 10) * 10;
@@ -499,7 +510,7 @@ function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box |
 			for (const x of lefts) {
 				for (const top of tops) {
 					const box = rect(x, top - height, width, height);
-					if (overlap(box, sheet) && !inside(box, usable))
+					if (overlap(box, sheet) && !insideSafe(box, page))
 						continue;
 					if (inside(expand(required, 6), box) && clear(box) && locate(box, [], parts))
 						return box;
@@ -529,6 +540,37 @@ function overflowFrame(page: Page, parts: Part[], blocks: Box[], required: Box |
 }
 
 const FRAME_ROLE_LABELS: Record<string, string> = { positive: '正极', convert: '变换', process: '处理', negative: '负极', ground: '地网络' };
+const FRAME_MIN_WIDTH = 220;
+const FRAME_MIN_HEIGHT = 140;
+
+/** 以实际器件/固定器件包络为基准定框，不再使用 520×340 固定大框；放不下时再逐级扩大。 */
+function compactFrameBase(parts: Part[], required: Box | null): { w: number; h: number } {
+	const reqW = required ? required.maxX - required.minX : 0;
+	const reqH = required ? required.maxY - required.minY : 0;
+	const partW = Math.max(0, ...parts.map(p => p.box.maxX - p.box.minX));
+	const partH = Math.max(0, ...parts.map(p => p.box.maxY - p.box.minY));
+	const w = Math.max(FRAME_MIN_WIDTH, Math.ceil((Math.max(partW, reqW) + 2 * pad + 40) / 10) * 10);
+	const h = Math.max(FRAME_MIN_HEIGHT, Math.ceil((Math.max(partH, reqH) + 2 * pad + 40) / 10) * 10);
+	return { w, h };
+}
+
+function frameSizeCandidates(baseW: number, baseH: number): Array<{ w: number; h: number }> {
+	const out: Array<{ w: number; h: number }> = [];
+	const seen = new Set<string>();
+	const add = (w: number, h: number) => {
+		const size = { w: Math.ceil(w / 10) * 10, h: Math.ceil(h / 10) * 10 };
+		const key = `${size.w}x${size.h}`;
+		if (w <= 0 || h <= 0 || seen.has(key))
+			return;
+		seen.add(key);
+		out.push(size);
+	};
+	// 从小框开始；只有 locate 放不下才增大，优先贴近器件包络。
+	add(baseW, baseH);
+	for (const factor of [1.25, 1.6, 2.1, 2.8, 3.8, 5])
+		add(baseW * factor, baseH * factor);
+	return out;
+}
 
 function frameLabelText(node: FlowNode) {
 	const title = String(node.title || node.id || '').trim();
@@ -562,7 +604,15 @@ async function ensureFrameLabel(node: FlowNode, target: ReturnType<typeof identi
 	return { primitiveId, text };
 }
 
-function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSize }: Layout, preview = false): Box {
+function insideSafe(box: Box, page: Page): boolean {
+	const keepout = page.titleBlock;
+	// 框底/框边恰好贴在标题栏安全线（如 A4 的 Y=230）是允许的，只有真正压入禁布区才拒绝。
+	const hitsTitleBlock = Boolean(keepout && box.minX < keepout.maxX && box.maxX > keepout.minX
+		&& box.minY < keepout.maxY - 0.01 && box.maxY > keepout.minY + 0.01);
+	return inside(box, page.safe) && !hitsTitleBlock;
+}
+
+function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSize }: Layout, preview = false, reserve = false): Box {
 	const old = node.binding?.circuit;
 	const ids = new Set(parts.map(p => p.primitiveId).filter(Boolean));
 	for (const label of old?.frameLabels || []) {
@@ -598,39 +648,46 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 	else if (preview && fixed.length) {
 		// 预画框：围绕已放/已认领器件画框，即使是后者的只读器件或附近旧件；冲突会在画框后明确列出，由用户移走。
 		const required = union(fixed.map(p => p.box));
-		const w = Math.max(520, ...parts.map(p => p.box.maxX - p.box.minX + 120), required.maxX - required.minX + 110);
-		const h = Math.max(340, ...parts.map(p => p.box.maxY - p.box.minY + 120), required.maxY - required.minY + 110);
+		const { w, h } = compactFrameBase(parts, required);
 		const preferred = preferredSize(parts);
-		const ideal = { w: Math.max(w, preferred.w), h: Math.max(h, preferred.h) };
-		const area = page.usable;
-		for (const size of [ideal, ...[1, 1.3, 1.7, 2.2, 3, 5].map(factor => ({ w: w * factor, h: h * factor }))]) {
+		const area = page.safe;
+		for (const size of frameSizeCandidates(Math.max(w, preferred.w), Math.max(h, preferred.h))) {
 			const width = Math.min(area.maxX - area.minX, Math.ceil(size.w / 10) * 10);
 			const height = Math.min(area.maxY - area.minY, Math.ceil(size.h / 10) * 10);
 			const x = Math.max(area.minX, Math.min(area.maxX - width, (required.minX + required.maxX - width) / 2));
 			const y = Math.max(area.minY, Math.min(area.maxY - height, (required.minY + required.maxY - height) / 2));
 			const centered = rect(x, y, width, height);
-			if (inside(expand(required, 6), centered) && locate(centered, [], parts)) {
+			if (insideSafe(centered, page) && inside(expand(required, 6), centered) && locate(centered, [], parts)) {
 				frame = centered;
 				break;
 			}
 		}
 		if (!frame)
-			frame = overflowFrame(page, parts, [], required, old?.bbox, ideal.w, ideal.h, locate);
+			frame = overflowFrame(page, parts, [], required, old?.bbox, w, h, locate);
 	}
 	else {
 		const required = fixed.length ? union(fixed.map(p => p.box)) : null;
-		const w = Math.max(520, ...parts.map(p => p.box.maxX - p.box.minX + 120), required ? required.maxX - required.minX + 110 : 0);
-		const h = Math.max(340, ...parts.map(p => p.box.maxY - p.box.minY + 120), required ? required.maxY - required.minY + 110 : 0);
+		const { w, h } = compactFrameBase(parts, required);
 		const preferred = preferredSize(parts);
-		const ideal = { w: Math.max(w, preferred.w), h: Math.max(h, preferred.h) };
-		const area = page.usable;
+		// cores 阶段只预留虚拟空间、不画框；保留较大的可扩展区域，后续补绘外围时主件不会被贴到边缘。
+		const legacyW = Math.max(520, ...parts.map(p => p.box.maxX - p.box.minX + 120), required ? required.maxX - required.minX + 110 : 0);
+		const legacyH = Math.max(340, ...parts.map(p => p.box.maxY - p.box.minY + 120), required ? required.maxY - required.minY + 110 : 0);
+		const startW = reserve ? Math.max(legacyW, preferred.w) : Math.max(w, preferred.w);
+		const startH = reserve ? Math.max(legacyH, preferred.h) : Math.max(h, preferred.h);
+		const area = page.safe;
 		const clear = (box: Box) => !blocked.some(b => overlap(expand(box, 5), b)) && !wires.some(b => overlap(box, b));
-		// 0.12.1 的虚拟框可能贴着安全区边界，已有主件也可能靠近框角。不要强制重新居中。
-		if (required && old?.bbox && inside(expand(required, 6), old.bbox)
-			&& (inside(old.bbox, area) || !overlap(old.bbox, page.sheet)) && clear(old.bbox) && locate(old.bbox, [], parts)) {
+		// 已实际画出的模块框（含用户手动画框/预览框）必须沿用；仅存在于绑定里的虚拟预留框
+		// 只在 cores 阶段复用。补绘阶段会按当前器件重排并重算紧凑框，否则沿用 cores 留下的
+		// 520×340 虚拟框会让最终模块框仍然偏大。旧虚拟框还须足够容纳本次槽位偏好。
+		const savedFrame = Boolean(saved);
+		const virtualFrameUsable = reserve && old?.bbox
+			&& old.bbox.maxX - old.bbox.minX >= startW - 0.5 && old.bbox.maxY - old.bbox.minY >= startH - 0.5;
+		if (required && old?.bbox && (savedFrame || virtualFrameUsable)
+			&& inside(expand(required, 6), old.bbox)
+			&& (insideSafe(old.bbox, page) || !overlap(old.bbox, page.sheet)) && clear(old.bbox) && locate(old.bbox, [], parts)) {
 			frame = old.bbox;
 		}
-		for (const size of [ideal, ...[1, 1.3, 1.7, 2.2, 3, 5].map(factor => ({ w: w * factor, h: h * factor }))]) {
+		for (const size of frameSizeCandidates(startW, startH)) {
 			if (frame)
 				break;
 			const width = Math.min(area.maxX - area.minX, Math.ceil(size.w / 10) * 10);
@@ -639,7 +696,7 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 				const x = Math.max(area.minX, Math.min(area.maxX - width, (required.minX + required.maxX - width) / 2));
 				const y = Math.max(area.minY, Math.min(area.maxY - height, (required.minY + required.maxY - height) / 2));
 				const centered = rect(x, y, width, height);
-				if (inside(expand(required, 6), centered) && clear(centered) && locate(centered, [], parts)) {
+				if (insideSafe(centered, page) && inside(expand(required, 6), centered) && clear(centered) && locate(centered, [], parts)) {
 					frame = centered;
 					break;
 				}
@@ -649,6 +706,8 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 			for (let y = area.maxY - height; y >= area.minY && !frame && !noFit; y -= 20) {
 				for (let x = area.minX; x + width <= area.maxX; x += 20) {
 					const box = rect(x, y, width, height);
+					if (!insideSafe(box, page))
+						continue;
 					if (required && !inside(expand(required, 6), box))
 						continue;
 					if (!clear(box))
@@ -667,7 +726,7 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 				break;
 		}
 		if (!frame)
-			frame = overflowFrame(page, parts, [...blocked, ...wires], required, old?.bbox, ideal.w, ideal.h, locate);
+			frame = overflowFrame(page, parts, [...blocked, ...wires], required, old?.bbox, w, h, locate);
 	}
 	check(frame, `${node.title} 无法在保留现有器件位置的情况下安全扩展，请移开附近的器件或走线后重试，未写入`);
 	page.obstacles.set(`reserved:${node.id}`, frame);
@@ -815,7 +874,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			check(prev.pins.every(pin => nets.some(n => n.name === upper(prev.name) && n.pins.includes(pin))), `${node.title} 不能删除或改接已有网络 ${prev.name}`);
 		}
 		const placement = circuitLayout(node, plan);
-		const frame = layout(node, parts, page, placement, preview);
+		const frame = layout(node, parts, page, placement, preview, phase === 'cores');
 		const priorFrame = old?.frames?.[0];
 		const references = sanitizeReferences(plan.references);
 		const circuit: FlowCircuitBinding = {
@@ -872,6 +931,39 @@ function recordPart(result: Result, p: Part) {
 	record(result, primitiveId);
 }
 
+type NetFlagType = 'Power' | 'Ground' | 'AnalogGround' | 'ProtectGround';
+
+/** 电源/地/回流网络统一用标准符号（T 电源、⏚ 地）而不是只靠导线上的文字网名。 */
+function netFlagTypeFor(trace: { name: string; kind?: string }, node: FlowNode): NetFlagType | null {
+	const name = upper(trace.name);
+	const kind = String(trace.kind || '').toLowerCase();
+	const boundPower = [node.binding?.vin, node.binding?.vout].map(upper).filter(Boolean);
+	const boundGround = [node.binding?.gndNet, node.binding?.returnNet].map(upper).filter(Boolean);
+	const groundLike = kind === 'ground' || kind === 'return' || boundGround.includes(name)
+		|| /(?:^|_)(?:GND|AGND|PGND|DGND|CHASSIS|EARTH|PE|VSS|0V)(?:_|$)/.test(name)
+		|| /(?:^|_)(?:NEG|RETURN)(?:_|$)/.test(name)
+		|| /(?:GND|GROUND)$/.test(name);
+	if (groundLike) {
+		if (/AGND|ANALOG/.test(name))
+			return 'AnalogGround';
+		if (/PGND|POWER[_ -]?GND|PROTECT[_ -]?GND/.test(name))
+			return 'ProtectGround';
+		return 'Ground';
+	}
+	const powerLike = kind === 'power' || boundPower.includes(name)
+		|| /^(?:VIN|VOUT|VBAT|VBUS|VCC|VDD|AVDD|DVDD|VREF|PWR|POWER)(?:_PROT|_IN|_OUT)?$/.test(name)
+		|| /^\d+V\d*$/.test(name)
+		|| /(?:_VCC|_VDD|_VIN|_VOUT|_VBAT|_PWR)$/.test(name);
+	return powerLike ? 'Power' : null;
+}
+
+function netFlagRotation(type: NetFlagType, line: number[][]): number {
+	const dy = (line[1]?.[1] ?? 0) - (line[0]?.[1] ?? 0);
+	if (type === 'Power')
+		return dy < 0 ? 180 : 0;
+	return dy > 0 ? 180 : 0;
+}
+
 async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' | 'circuit') {
 	const { node, result, parts, frame } = job;
 	const { circuit } = result;
@@ -913,14 +1005,22 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 	}
 	// 只有读回真实引脚几何且每根短线都能安全落笔后，才尝试桥接；已有接线只作障碍。
 	const stubs = traces(job, page);
+	const flagTraces: Trace[] = [];
+	const wireTraces: Trace[] = [];
+	for (const trace of stubs) {
+		if (!trace.existing && netFlagTypeFor(trace, node))
+			flagTraces.push(trace);
+		else
+			wireTraces.push(trace);
+	}
 	const lines = routeCircuit({
-		traces: stubs,
+		traces: wireTraces,
 		bounds: frame,
 		bodies: [...otherObstacles(job, page), ...parts.map(p => p.box)],
 		wires: page.wires.map(w => w.box).filter(b => overlap(b, frame)),
 		pins: parts.flatMap(p => p.pins),
 	});
-	const pending = new Map(stubs.filter(t => !t.existing).map(t => [t.ref, t]));
+	const pending = new Map(wireTraces.filter(t => !t.existing).map(t => [t.ref, t]));
 	for (const line of lines) {
 		for (const ref of line.refs) {
 			const trace = pending.get(ref);
@@ -945,6 +1045,24 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 			recordNet(circuit, { ...line, ref });
 		circuit.routing![line.direct ? 'direct' : 'stubs']++;
 	}
+	// 电源/地/回流引脚：短导线直接接标准网络符号（T / ⏚），不用长线把同名电源/地引脚串成文字网名。
+	for (const trace of flagTraces) {
+		const type = netFlagTypeFor(trace, node)!;
+		const end = trace.line[1];
+		const stub = source(await api().sch_SourcePrimitiveWire.add({ ...target, line: trace.line }), `连接 ${trace.ref}`);
+		record(result, idOf(stub));
+		const flag = source(await api().sch_SourcePrimitiveComponent.addNetFlag({
+			...target,
+			type,
+			net: trace.name,
+			x: end[0],
+			y: end[1],
+			rotation: netFlagRotation(type, trace.line),
+		}), `放置 ${trace.name} 网络符号`);
+		record(result, idOf(flag));
+		recordNet(circuit, trace);
+		circuit.routing!.stubs++;
+	}
 	circuit.drawingReview = reviewDrawing({ frame, sheet: page.sheet, parts, nets: job.nets, lines, reused: circuit.routing!.reused });
 	result.complete = true;
 	circuit.moduleComplete = phase === 'circuit';
@@ -960,7 +1078,9 @@ export async function applyNodeCircuits(graph: FlowGraph, modules: NodeCircuitPl
 	try {
 		const E = api();
 		check(E.sch_SourcePrimitiveComponent?.add && E.sch_SourcePin?.getGeometry && E.sch_SourceDocument?.waitForPersistReady
-			&& E.sch_Document?.waitForAllDocsConsistent && (phase === 'cores' || (E.sch_SourcePrimitiveWire?.add && E.sch_SourcePrimitiveRectangle?.add && E.sch_SourcePrimitiveText?.add)), '当前 EDA 版本缺少节点绘图或同步接口，未写入');
+			&& E.sch_Document?.waitForAllDocsConsistent && (phase === 'cores' || (E.sch_SourcePrimitiveWire?.add
+				&& E.sch_SourcePrimitiveRectangle?.add && E.sch_SourcePrimitiveText?.add
+				&& E.sch_SourcePrimitiveComponent?.addNetFlag)), '当前 EDA 版本缺少节点绘图或同步接口，未写入');
 		await assertTarget(context);
 		await consistent();
 		const page = await inspectPage();

@@ -490,6 +490,20 @@ export interface SchematicPageGeometry {
 	/** 图框来源：title-block = 图页标题栏尺寸，sheet = 图纸图元包围盒，default = A4 后备 */
 	source: 'title-block' | 'sheet' | 'default';
 	showTitleBlock: boolean;
+	/** 四周安全绘图区（未扣标题栏；A4 参考 lceda-sch-rules：X∈[35,1140]、Y∈[37,785]） */
+	safe?: {
+		minX: number;
+		minY: number;
+		maxX: number;
+		maxY: number;
+	};
+	/** 右下标题栏禁布区（已含额外安全间距；自动模块框/导线不能与之重叠） */
+	titleBlock?: {
+		minX: number;
+		minY: number;
+		maxX: number;
+		maxY: number;
+	};
 	/** 扣除四周边距与标题栏后的安全放置区域 */
 	usable: {
 		minX: number;

@@ -253,12 +253,11 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  const node=()=>debug.graph().nodes.find(n=>n.id==='mcu');check(node().binding.primitiveId==='p0'&&node().binding.gndNet==='GND','core association');
  debug.power.select('mcu');q('#ai-dashboard summary').click();await sleep(80);{const menuRect=q('.ai-dashboard-menu').getBoundingClientRect(),summaryRect=q('#ai-dashboard summary').getBoundingClientRect();check(q('#ai-dashboard').open&&menuRect.height>0&&menuRect.bottom<=summaryRect.top+1,`design-review menu opens upward: menu=${JSON.stringify(menuRect)}, trigger=${JSON.stringify(summaryRect)}`);}check(!q('#ai-design-brief')&&q('#ai-design-review')&&q('#ai-design-review').textContent==='设计审查','task brief removed from design-review menu');q('#ai-dashboard summary').click();await sleep(40);check(!q('#ai-dashboard').open,'design-review menu closes');
  send('仅预览：请给出选中节点的补绘方案，不要写入');await wait(()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]:not(:disabled)'),'circuit');
- check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===7&&template.querySelector('[value="protection"]')&&template.querySelector('[value="buckboost"]'),'templates');template.value='mcu';const circuitBtn=()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]');circuitBtn().click();
- await wait(()=>previews.length===1&&circuitBtn().textContent==='继续生成','frame preview');await sleep(200);
- check(calls.length===1&&node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.frameLabels[0].primitiveId==='label-mcu','pre-frame and caption saved');
- const activeCircuitCard=circuitBtn().closest('.ai-module-card');check(activeCircuitCard.textContent.includes('接下来的原理图将在此黑线框内生成')&&activeCircuitCard.textContent.includes('请将框内无关元件：C9移动')&&Boolean(activeCircuitCard.querySelector('.pb-frame-cancel')),'pre-frame user prompt: '+activeCircuitCard.textContent.slice(-300));
- circuitBtn().click();
- await wait(()=>checks.length===1&&q('.ai-module-card .pb-check-link'),'auto report');await sleep(300);check(calls[1].modules[0].template==='mcu'&&node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.moduleParts.length===2,'module frame and template');
+ check(chats[1].context.designScope==='selected'&&!reads,'scope or full snapshot leak');const template=q('.pb-layout-template');check(template.options.length===7&&template.querySelector('[value="protection"]')&&template.querySelector('[value="buckboost"]'),'templates');template.value='mcu';const circuitBtn=()=>q('.ai-module-card button[data-ai-schematic-action="circuit"]'),frameBtn=()=>q('.ai-module-card button[data-ai-schematic-action="frame"]');
+ check(Boolean(frameBtn())&&frameBtn().textContent==='手动画框'&&circuitBtn().textContent==='应用修改','circuit card offers default auto apply plus manual frame fallback');
+ const previewsBeforeMain=previews.length;circuitBtn().click();
+ await wait(()=>checks.length===1&&q('.ai-module-card .pb-check-link'),'auto report');await sleep(300);check(previews.length===previewsBeforeMain&&calls.length===2,'default circuit apply skips pre-frame and writes directly');
+ check(calls[1].modules[0].template==='mcu'&&node().binding.circuit.frames[0].primitiveId==='box'&&node().binding.circuit.moduleParts.length===2,'module frame and template');
  check(node().status==='failed'&&node().binding.checkAutoFailed,'net error should set red');q('.ai-module-card .pb-check-link').click();await sleep(100);
  const report=q('#pb-check-dialog');check(report.open&&report.textContent.includes('预期 VCC')&&report.textContent.includes('全图 DRC')&&report.textContent.includes('直连 2 条'),'report detail');
  check(report.querySelectorAll('.pb-check-issue button').length===1,'unrelated issue must not have a location');report.querySelector('.pb-check-issue button').click();await wait(()=>!report.open,'focus');check(locations[0].primitiveIds[0]==='p0','location');
@@ -539,14 +538,15 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  planValidationError='';
  // Agent 返回新卡后先预画框，再点取消：应移除刚画的框与标注，恢复原绑定，且不写入电路。
  const retryCard=[...doc.querySelectorAll('.ai-module-card')].at(-1);
- const retryBtn=retryCard.querySelector('button[data-ai-schematic-action="circuit"]');
- check(Boolean(retryBtn)&&retryCard!==errCard,'self-fix should produce a fresh circuit card');
- const previewsBefore=previews.length;retryBtn.click();
- await wait(()=>previews.length===previewsBefore+1&&retryBtn.textContent==='继续生成','retry preview');
+ const retryBtn=retryCard.querySelector('button[data-ai-schematic-action="circuit"]'),retryFrameBtn=retryCard.querySelector('button[data-ai-schematic-action="frame"]');
+ check(Boolean(retryBtn)&&Boolean(retryFrameBtn)&&retryCard!==errCard,'self-fix should produce a fresh circuit card with manual frame fallback');
+ const previewsBefore=previews.length;retryFrameBtn.click();
+ await wait(()=>previews.length===previewsBefore+1&&retryFrameBtn.textContent==='继续生成','retry preview');
  check(Boolean(retryCard.querySelector('.pb-frame-cancel'))&&byId('infilt').binding?.circuit?.frames?.length===1,'preview binding and cancel button');
  retryCard.querySelector('.pb-frame-cancel').click();await wait(()=>discards.length===1,'discard pre-frame request');
- await wait(()=>retryBtn.textContent!=='继续生成'&&!byId('infilt').binding?.circuit?.frames?.length,'cancel restore');
+ await wait(()=>retryFrameBtn.textContent!=='继续生成'&&!byId('infilt').binding?.circuit?.frames?.length,'cancel restore');
  check(calls.length===callsBeforeError&&retryCard.textContent.includes('已取消本次生成'),'cancel must not write circuit');
+ check(!retryBtn.disabled&&!retryFrameBtn.disabled,'manual frame cancel re-enables auto apply and manual frame buttons');
  // 完整描述：第一行是题目（节点与属性栏摘要），换行后的全文只能在本面板看到。
  clickNode('infilt');
  const fullDesc='第一行题目\n第二行只在完整描述里显示';

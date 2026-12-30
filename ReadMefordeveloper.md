@@ -7,6 +7,20 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.3.0：默认无框自动原理图、标题栏安全区与电源/地符号
+
+**默认入口与手动画框 fallback**：`iframe/editor.js` 的 `ai-module-card` 原理图卡片按钮改为 `[['circuit', '应用修改'], ['frame', '手动画框']]`；默认 `circuit` 不再调用 `previewNodeCircuits`，直接进入 `pbApplyModuleCard` 无框路径（`manualFrame=false` 时跳过预画框，`phase === 'circuit'` 也不再弹写入确认）；卡片顶部文案说明默认自动寻空位。需要手动指定区域时点「手动画框」（`manualFrame: mode === 'frame'`）仍触发 preview → 画框/框标题 → 「继续生成」，期间禁用其它动作按钮；取消时 `pbCancelFramePreview` 恢复按钮文案、`aiFrameReady`、输入控件与全部动作按钮。`autoTask` 自动无点击路径不变。
+
+**紧凑模块框**：`src/flow/node-circuit.ts` 新增 `compactFrameBase()` / `frameSizeCandidates()`：按器件/固定器件包络 `max(part, required) + 2*pad + 40` 起算（`FRAME_MIN_WIDTH=220`、`FRAME_MIN_HEIGHT=140`），放不下按 1.25/1.6/2.1/2.8/3.8/5 逐级扩大；`circuitPadding` 48→30，`preferredSize()` 的器件余量 120→80。`layout()` 新增 `reserve` 参数：`prepare()` 在 `cores` 阶段传 `phase === 'cores'`，只保留 520×340 级别的虚拟预留区（不画框）给后续补绘外围留空间；`circuit` 阶段使用紧凑框且**不再沿用该虚拟预留框**（仅已实际画出的模块框/预览框复用旧 bbox；`cores` 重跑时虚拟框仍够大且满足安全区/避障/定位才复用）。
+
+**安全区与标题栏**：`readSchematicPageGeometry()` 按 `lceda-sch-rules` 的 A4 比例修正边距（左 3%、右 2.5%、上 5% 向上取整、下 4.5%；A4 → safe X∈[35,1140]、Y∈[37,785]），新增 `safe` 与 `titleBlock`（右下：X≥39.35% 宽、高至 23% + 4.5%，A4 → Y≤230）字段；`usable` 保留旧的“整条底带避开标题栏”保守矩形。`node-circuit.ts` 的 `insideSafe()` 以 `inside(box, page.safe)` 且不与 `titleBlock` 真正重叠判定（相切允许），用于模块框定位、预览框、旧框复用、网格搜索与 `overflowFrame()`。
+
+**网络符号**：`netFlagTypeFor()` 按 `kind`（ground/return/power）、节点绑定端口（vin/vout/gndNet/returnNet）和常见网名推断 `Power | Ground | AnalogGround | ProtectGround`；`draw()` 把非 existing 的电源/地 trace 从 `routeCircuit` 移入 `flagTraces`，先 `sch_SourcePrimitiveWire.add` 画短导线（不传 net），再 `sch_SourcePrimitiveComponent.addNetFlag`（传给符号 type/net、端点坐标、按方向计算的旋转）。`existing` 电源/地线继续复用，重跑不会新增符号。能力检查新增 `addNetFlag`。
+
+**CLI**：`host.ts` 的 `editorTasks` 已包含 `applyNodeCircuits` / `previewNodeCircuits` / `discardNodeCircuitFrames` 等，`invoke()` 统一 `executeEda(config, method, expected, nativeClosure, { remote: { method, params }, timeoutMs: 600000 })`；配置「CLI 优先 / 仅 CLI」且 CLI 可用时优先官方 CLI，`prefer` 回退原生、`cli` 严格不重放。`eda-dispatch.ts` 的 `dispatchCliEdaTask` 对这三个方法均有分支。使用前需在「配置 → 启用嘉立创 MCP」启动本机 CLI 并填写地址/Token；仅原生模式继续使用扩展内 Source API。
+
+**测试**：`node-circuit-selftest.ts` 覆盖紧凑框尺寸、安全区/标题栏避让、Power/AnalogGround/ProtectGround/Ground 符号与复用；`single-unit-circuit-selftest.ts`、`circuit-layout-selftest.ts`（`circuitPadding` 阈值）、`placement-selftest.ts`、`circuit-router-selftest.ts` 同步；`node-design-ui-test.py` 校验默认直接写入不触发 preview、手动画框 fallback、取消后恢复按钮；`smoke-test.mjs` 增加 1.3.0 静态断言（默认无框、手动 fallback、紧凑框、安全区、符号、CLI 路由）。
+
 ## 1.2.9：AI 原理图流程审查与默认并发 3
 
 **默认并发**：`src/flow/ai-request-queue.ts` 的 `DEFAULT_CONCURRENCY` 由 2 改为 3；`iframe/editor.js` 的初始/回退 `modelConcurrency` 及 `iframe/index.html` 的「本地模型并发（1–8，默认 3）」同步。`normalizeAiConcurrency` 仅对整型 1–8 生效，用户已保存的 1/2 等值不会迁移；主请求、数据手册子智能体与引脚假设共享同一队列。
@@ -186,7 +200,7 @@ PDF 导出的流程图由两页合并为一页：电源层连线 100% 显示，�
 
 ## 0.15.22：更精简的 AI 预算助手工具栏
 
-顶部工具区收紧成一行：写入范围下拉（跟随选择 / 仅所选节点 / 整棵电源树）旁是新的 **「仪表盘」** 下拉菜单，里面是「任务书」「数据手册」「设计审查」；点击后自动收起，点外部或按 Esc 也能关闭。去掉了「读取全树 · 写入」文案、「核心选型」「补绘电路」快捷按钮，以及「自动绘制、改名并检测」勾选框——**该自动执行现在默认始终启用**（完全权限且相关能力开启时生效；只看方案请写明“仅预览”）。手动预画框→移动→继续生成的流程仍可用于预览措辞、非直接提交或方案卡。
+顶部工具区收紧成一行：写入范围下拉（跟随选择 / 仅所选节点 / 整棵电源树）旁是新的 **「仪表盘」** 下拉菜单，里面是「任务书」「数据手册」「设计审查」；点击后自动收起，点外部或按 Esc 也能关闭。去掉了「读取全树 · 写入」文案、「核心选型」「补绘电路」快捷按钮，以及「自动绘制、改名并检测」勾选框——**该自动执行现在默认始终启用**（完全权限且相关能力开启时生效；只看方案请写明“仅预览”）。1.3.0 起普通卡片也默认无框自动绘制，手动预画框→移动→继续生成改为卡片上的「手动画框」显式入口。
 
 ## 0.15.21：完全权限下绘制和检测在同一轮完成
 

@@ -21,6 +21,7 @@ const parts: any[] = [];
 const wires: any[] = [];
 const frames: any[] = [];
 const labels: any[] = [];
+const flags: any[] = [];
 let failWire = 1;
 let settled = true;
 let librarySummaryMissing = false;
@@ -35,14 +36,16 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 		get: (uuid: string, libraryUuid: string) => ({ uuid, libraryUuid, association: { symbol: { uuid: 'sym', libraryUuid: 'lib' } } }),
 	},
 	lib_Symbol: { getGeometry: () => ({ bodyBBox: body, fullBBox: { ...body, minX: -20, minY: -20 }, pins, textAnchors: [] }) },
-	sch_PrimitiveComponent: { getAll: () => parts },
+	sch_PrimitiveComponent: { getAll: () => [...parts, ...flags] },
 	sch_PrimitiveRectangle: { getAll: () => frames },
 	sch_PrimitiveWire: { getAll: () => wires },
 	sch_Primitive: {
 		getPrimitivesBBox: ([id]: string[]) => {
-			const p = [...parts, ...frames, ...labels].find(p => p.primitiveId === id);
+			const p = [...parts, ...frames, ...labels, ...flags].find(p => p.primitiveId === id);
 			if (p.text)
 				return { minX: p.x, minY: p.y - 16, maxX: p.x + String(p.text).length * 16, maxY: p.y + 4 };
+			if (p.net)
+				return { minX: p.x - 10, minY: p.y - 10, maxX: p.x + 10, maxY: p.y + 10 };
 			return p.width ? { minX: p.x, minY: p.y, maxX: p.x + p.width, maxY: p.y + p.height }
 				: { minX: p.x - 20, minY: p.y - 20, maxX: p.x + 10, maxY: p.y + 10 };
 		},
@@ -58,6 +61,19 @@ const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primiti
 			return ok(placed);
 		},
 		get: (p: any) => ok(parts.find(part => part.primitiveId === p.primitiveId)),
+		addNetFlag: (f: any) => {
+			const flag = item({ ...f, primitiveId: `flag-${flags.length}` });
+			flag.getState_ComponentType = () => 'netflag';
+			flags.push(flag);
+			// 模拟 EDA 连通性：无 net 的符号短线在挂上网络符号后取得同名网络。
+			for (const wire of wires) {
+				if (!wire.net && Array.isArray(wire.line) && wire.line.some((p: number[]) => p[0] === f.x && p[1] === f.y)) {
+					wire.net = f.net;
+					wire.getState_Net = () => f.net;
+				}
+			}
+			return ok(flag);
+		},
 	},
 	sch_SourcePin: { getGeometry: ({ primitiveId }: any) => {
 		const p = parts.find(part => part.primitiveId === primitiveId);
@@ -138,6 +154,14 @@ assert.equal(partial.parts.length, 2);
 assert.deepEqual(partial.parts.map(p => p.name), ['LDO', 'CAP']);
 assert.equal(partial.circuit.primitiveIds.length, 5);
 assert(!parts[1].properties.PowerBudgetNodeId && parts[1].properties.PowerBudgetPartId === 'cin');
+{
+	const reserveBox = a.circuit.bbox!;
+	const circuitBox = partial.circuit.bbox!;
+	assert(circuitBox.maxX - circuitBox.minX < reserveBox.maxX - reserveBox.minX,
+		'circuit frame must tighten instead of reusing the cores virtual reserve frame');
+	assert(circuitBox.maxX - circuitBox.minX <= 300 && circuitBox.maxY - circuitBox.minY <= 140,
+		`circuit frame stays compact after cores: ${JSON.stringify(circuitBox)}`);
+}
 assert.equal(partial.circuit.frames?.[0].y, frames[0].y + frames[0].height);
 assert.equal(partial.circuit.frames?.[0].x, frames[0].x);
 graph.nodes[0].binding.circuit = partial.circuit;
@@ -147,15 +171,17 @@ assert(c.complete && c.circuit.moduleComplete);
 assert.equal(wires[0].net, 'REG_FB');
 assert.equal(wires[1].net, 'GND');
 assert(wires[1].line[0][1] > wires[1].line[1][1]);
-assert.equal(c.circuit.primitiveIds.length, 6);
-assert.deepEqual(c.circuit.routing, { direct: 1, stubs: 0, reused: 2 });
+assert.equal(c.circuit.primitiveIds.length, 9);
+assert.deepEqual(c.circuit.routing, { direct: 0, stubs: 2, reused: 2 });
+assert.equal(flags.length, 2);
+assert.deepEqual(flags.map(f => [f.type, f.net]), [['Ground', 'GND'], ['Ground', 'GND']]);
 assert.deepEqual(c.circuit.moduleNets, c.circuit.expectedNets);
 graph.nodes[0].binding.circuit = c.circuit;
 const repeated = await run(full);
 assert.equal(repeated.modules[0].complete, true);
 assert.equal(repeated.modules[0].circuit.drawingReview?.status, 'unknown');
 assert.match(repeated.modules[0].circuit.drawingReview!.issues.join(), /旧线/);
-assert.deepEqual([parts.length, wires.length, frames.length], [2, 2, 1]);
+assert.deepEqual([parts.length, wires.length, frames.length], [2, 3, 1]);
 assert.deepEqual(repeated.modules[0].circuit.routing, { direct: 0, stubs: 0, reused: 4 });
 const [px, py] = wires[0].line[0];
 wires.push(item({ primitiveId: 'handWire', line: [[px, py], [px, py + 20]], net: wires[0].net }));
@@ -206,34 +232,38 @@ const counts = [parts.length, wires.length, frames.length];
 assert((await supplement()).modules[0].complete);
 assert.deepEqual([parts.length, wires.length, frames.length], counts);
 
-// Legacy virtual frame at the bottom right: the fixed primary has only 10 units below its pin.
-parts.length = wires.length = frames.length = 0;
+// Legacy virtual frame at the bottom right: 1.3.0 re-frames compactly around the fixed primary
+// instead of carrying the old 520×340 reserve into the drawing, while still avoiding the title block.
+parts.length = wires.length = frames.length = flags.length = 0;
 const edge: FlowGraph = { nodes: [{ id: 'edge', title: 'MCU', x: 0, y: 0, role: 'process' }], edges: [] };
 const edgeCore = (await applyNodeCircuits(edge, [{ ...core, nodeId: 'edge' }], context, 'cores')).modules[0];
-const oldBox = { minX: 1008, maxX: 1528, minY: 209, maxY: 549 };
+const oldBox = { minX: 1008, maxX: 1528, minY: 303, maxY: 643 };
 edge.nodes[0].binding = { primitiveId: edgeCore.parts[0].primitiveId, circuit: { ...edgeCore.circuit, bbox: oldBox, layoutTemplate: undefined } };
-parts[0] = item({ ...parts[0], x: 1500, y: 239 });
+parts[0] = item({ ...parts[0], x: 1500, y: 333 });
 const edgePlan: NodeCircuitPlan = { ...full, nodeId: 'edge', template: 'mcu', nets: [{ name: 'GND', kind: 'ground', pins: ['core.2'] }] };
 const supplementEdge = () => applyNodeCircuits(edge, [edgePlan], context, 'circuit');
 const edgeResult = (await supplementEdge()).modules[0];
 assert(edgeResult.complete);
 assert.equal(edgeResult.circuit.layoutTemplate, 'mcu');
-assert.equal(edgeResult.circuit.drawingReview?.status, 'warning');
-assert.match(edgeResult.circuit.drawingReview!.issues.join(), /首段/);
-assert.deepEqual(edgeResult.circuit.bbox, oldBox);
+assert.equal(edgeResult.circuit.drawingReview?.status, 'unknown');
+assert.match(edgeResult.circuit.drawingReview!.issues.join(), /仅核对器件布局/);
+assert.deepEqual(edgeResult.circuit.bbox, { minX: 1228, minY: 305, maxX: 1528, maxY: 445 });
+assert(edgeResult.circuit.bbox!.minY > 303 && edgeResult.circuit.bbox!.maxX <= 1560, 'compact frame avoids the title block');
 assert.deepEqual(edgeResult.circuit.routing, { direct: 0, stubs: 1, reused: 0 });
-assert.deepEqual(wires[0].line, [[1500, 219], [1500, 214]]);
-assert.deepEqual([parts[0].x, parts[0].y], [1500, 239]);
+assert.deepEqual(wires[0].line, [[1500, 313], [1500, 308]]);
+assert.equal(flags.length, 1);
+assert.deepEqual([flags[0].type, flags[0].net], ['Ground', 'GND']);
+assert.deepEqual([parts[0].x, parts[0].y], [1500, 333]);
 edge.nodes[0].binding.circuit = edgeResult.circuit;
 assert((await supplementEdge()).modules[0].complete);
 assert.deepEqual([parts.length, wires.length, frames.length], [2, 1, 1]);
 
 // Also test a page readback with the trunk and branch grouped as independent segments.
-parts.length = wires.length = frames.length = 0;
+parts.length = wires.length = frames.length = flags.length = 0;
 const multi: FlowGraph = { nodes: [{ id: 'three', title: 'LDO', role: 'convert', x: 0, y: 0 }], edges: [] };
 const multiPlan: NodeCircuitPlan = {
 	nodeId: 'three', parts: [primary, cap, { ...cap, id: 'cout' }],
-	nets: [{ name: 'GND', kind: 'ground', pins: ['core.2', 'cin.2', 'cout.2'] }],
+	nets: [{ name: 'FB', kind: 'local', pins: ['core.1', 'cin.1', 'cout.1'] }],
 };
 const runMulti = () => applyNodeCircuits(multi, [multiPlan], context, 'circuit');
 const multiResult = (await runMulti()).modules[0];
@@ -251,7 +281,7 @@ assert.equal(multiRepeat.circuit.primitiveIds.length, 6, 'three parts, one frame
 assert.deepEqual([parts.length, wires.length, frames.length], [3, 1, 1]);
 
 // A shared connector belongs to the positive node. No placement, even in a cores batch, until both numbers exist exactly once.
-parts.length = wires.length = frames.length = 0;
+parts.length = wires.length = frames.length = flags.length = 0;
 const source = { pairedNegativeId: 'minus', gndNet: 'BAT_NEG', vout: 'BAT_POS', pinOut: '1', pinGnd: '2' };
 const battery: FlowGraph = { nodes: [
 	{ id: 'plus', role: 'positive', title: '电池正极', x: 0, y: 0, binding: source },
@@ -299,7 +329,8 @@ protect.nets![1].name = 'BAT_NEG';
 validateDesignPlan(battery, [pair, protect], 'circuit');
 const [endpoint, receiver] = (await runBattery()).modules;
 assert(endpoint.complete && receiver.complete);
-assert.equal(endpoint.circuit.drawingReview?.status, 'pass');
+assert.equal(endpoint.circuit.drawingReview?.status, 'unknown');
+assert.match(endpoint.circuit.drawingReview!.issues.join(), /仅核对器件布局/);
 assert.match(endpoint.circuit.drawingReview!.basis!, /本次几何.*路由计划.*未读回.*网表\/DRC/);
 assert.equal(receiver.circuit.layoutTemplate, 'protection');
 assert.deepEqual(receiver.circuit.moduleNets, protect.nets);
@@ -314,7 +345,7 @@ assert((await runBattery()).modules.every(m => m.complete));
 assert.deepEqual([parts.length, wires.length, frames.length], pairCounts);
 
 // A dual symbol may require unit B while the library default displays A.
-parts.length = wires.length = frames.length = 0;
+parts.length = wires.length = frames.length = flags.length = 0;
 const edaApi = (globalThis as any).eda;
 const originalSearch = edaApi.lib_Device.search;
 const originalGet = edaApi.lib_Device.get;
@@ -366,7 +397,7 @@ assert((await run(dual)).modules[0].complete);
 assert.deepEqual([parts.length, wires.length, frames.length], dualCounts, 'continue without duplicating the unit');
 
 // 生成前预画框：只写黑线框与“标题 · 角色”框标注，列出框内无关器件；继续生成时复用同一个框和标注。
-parts.length = wires.length = frames.length = labels.length = 0;
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
 const pvCore = item({ primitiveId: 'pvcore', x: 300, y: 300, width: 20, height: 20, designator: 'U1', name: 'LDO', supplierId: 'C123', libraryUuid: 'lib',
 	properties: { PowerBudgetNodeId: 'pv', PowerBudgetSupplierId: 'C123', PowerBudgetPartName: 'LDO' } });
 const pvOther = item({ primitiveId: 'pvother', x: 332, y: 300, width: 20, height: 20, designator: 'U9', name: 'OTHER', properties: {} });
@@ -379,6 +410,12 @@ const pvPlan: NodeCircuitPlan = { nodeId: 'pv', parts: [{ ...primary }], nets: [
 const pvPreview = await previewNodeCircuits(pvGraph, [pvPlan], context);
 assert.equal(wires.length, 0, 'preview must not draw wires');
 assert.equal(frames.length, 1, 'preview must draw exactly one black frame');
+{
+	const previewBox = pvPreview.modules[0].bbox;
+	assert(previewBox.minX >= 48 && previewBox.maxX <= 1560 && previewBox.minY >= 50 && previewBox.maxY <= 1045,
+		'preview frame stays inside the page safe area');
+	assert(!(previewBox.maxX > 630 && previewBox.minY < 303), 'preview frame avoids the bottom-right title block keep-out');
+}
 assert.equal(labels.length, 1, 'preview must place one frame caption');
 assert.equal(pvPreview.modules[0].frameLabel.text, '预览节点 · 处理');
 assert.equal(labels[0].text, '预览节点 · 处理');
@@ -399,7 +436,7 @@ assert.equal(pvResult.circuit.frameLabels?.[0].primitiveId, pvPreview.modules[0]
 assert.equal(pvResult.circuit.frames?.[0].primitiveId, pvPreview.modules[0].frame.primitiveId);
 
 // 空页放置核心件：其他已加载图页的旧同名节点（同为 dac）及旧 U5 不得认领本页器件。
-parts.length = wires.length = frames.length = labels.length = 0;
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
 const baseGetAll = (globalThis as any).eda.sch_PrimitiveComponent.getAll;
 const foreign = item({ primitiveId: 'foreign-u5', x: 600, y: 600, width: 20, height: 20, designator: 'U5', name: 'DAC60502DRXR', supplierId: 'C2876322',
 	properties: { PowerBudgetNodeId: 'dac', PowerBudgetCoreImportNodeId: 'dac', PowerBudgetCoreImportSupplier: 'C2876322' } });
@@ -425,7 +462,7 @@ assert.equal(parts.length, beforeExplicit);
 (globalThis as any).eda.lib_Device.search = originalSearch;
 
 // 自动起草遇到输入回流未确认时仍先写入；checkReturn 的严格拒绝在自动模式交给写后报告。
-parts.length = wires.length = frames.length = labels.length = 0;
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
 const returnGraph: FlowGraph = { nodes: [{ id: 'reg', title: '独立回流模块', role: 'process', x: 0, y: 0, binding: { gndNet: 'GND', returnNet: 'RET' } }], edges: [] };
 const returnPlan: NodeCircuitPlan = { nodeId: 'reg', parts: [{ ...primary }], nets: [{ name: 'VIN', kind: 'power', pins: ['core.1'] }, { name: 'GND', kind: 'ground', pins: ['core.2'] }] };
 const returnCounts = [parts.length, wires.length, frames.length];
@@ -444,6 +481,34 @@ const bad = reviewDrawing({ frame: geometry, sheet: geometry, reused: 0, parts: 
 assert.equal(bad.status, 'warning');
 for (const issue of ['重叠', '具名短线', '相交', '越界', '网名锚点'])
 	assert(bad.issues.join().includes(issue));
+// 电源/地/回流网络用标准符号：按网络名与类型识别 T（Power）/⏚（Ground/AnalogGround/ProtectGround），
+// 同时收紧新模块框（不再固定 520×340），并让框落在安全区且避开标题栏。
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
+const flagGraph: FlowGraph = { nodes: [{ id: 'flag', title: 'flag', role: 'convert', x: 0, y: 0 }], edges: [] };
+const flagPlan: NodeCircuitPlan = { nodeId: 'flag', parts: [primary], nets: [
+	{ name: 'VIN_PROT', kind: 'signal', pins: ['core.1'] },
+	{ name: 'PGND', kind: 'signal', pins: ['core.2'] },
+] };
+const flagged = (await applyNodeCircuits(flagGraph, [flagPlan], context, 'circuit')).modules[0];
+assert(flagged.complete, 'named power/ground nets use standard symbols');
+assert.deepEqual(flags.map(f => [f.type, f.net]), [['Power', 'VIN_PROT'], ['ProtectGround', 'PGND']]);
+assert.equal(wires.filter(w => w.net === 'VIN_PROT' || w.net === 'PGND').length, 2, 'power/ground pins get short symbol stubs');
+const compactBox = flagged.circuit.bbox!;
+assert(compactBox.maxX - compactBox.minX <= 280 && compactBox.maxY - compactBox.minY <= 200,
+	`automatic frame is compact instead of the old 520x340: ${JSON.stringify(compactBox)}`);
+assert(compactBox.minX >= 48 && compactBox.maxX <= 1560 && compactBox.minY >= 50 && compactBox.maxY <= 1045,
+	'compact frame stays inside the page safe area');
+assert(!(compactBox.maxX > 630 && compactBox.minY < 303), 'compact frame avoids the title block keep-out');
+
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
+const flagGraph2: FlowGraph = { nodes: [{ id: 'flag2', title: 'flag2', role: 'convert', x: 0, y: 0 }], edges: [] };
+const flagPlan2: NodeCircuitPlan = { nodeId: 'flag2', parts: [primary], nets: [
+	{ name: 'AGND', kind: 'signal', pins: ['core.1'] },
+	{ name: 'BAT_NEG', kind: 'signal', pins: ['core.2'] },
+] };
+const flagged2 = (await applyNodeCircuits(flagGraph2, [flagPlan2], context, 'circuit')).modules[0];
+assert(flagged2.complete);
+assert.deepEqual(flags.map(f => [f.type, f.net]), [['AnalogGround', 'AGND'], ['Ground', 'BAT_NEG']]);
 console.log('Shared connector: unique physical pins, one owner, independent named return and drawing reviews passed');
 console.log('Routing: direct pairs, shared branch, manual wire protection, normalized expectations and legacy edge fallback passed');
 console.log('Overflow: full page, outside obstacles, multi-node, supplemental drawing and frame reuse passed');
