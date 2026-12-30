@@ -1661,6 +1661,61 @@ if (!hostSource.includes("'applyNodeCircuits',")
 	|| !edaDispatchSource.includes("method === 'discardNodeCircuitFrames'"))
 	failures.push('1.3.0 原理图自动绘制任务应优先走官方 CLI（executeEda remote 路由），并保留 native 回退');
 
+// 1.3.1: node dragging uses a half (7.5) step while creation/placement stays on the full grid.
+if (!iframeEditor.includes('const NODE_DRAG_GRID_STEP = 7.5;')
+	|| !iframeEditor.includes('function clampNodePosition(node, x, y, width, height, step = 15)')
+	|| !iframeEditor.includes('x: Math.max(minX, Math.min(maxX, snap(x, step)))')
+	|| !iframeEditor.includes('const deltaX = snap(dx, NODE_DRAG_GRID_STEP);')
+	|| !iframeEditor.includes('const deltaY = snap(dy, NODE_DRAG_GRID_STEP);')
+	|| !iframeEditor.includes('clampNodePosition(dragTarget, dragOrigin.x + dx, dragOrigin.y + dy, undefined, undefined, NODE_DRAG_GRID_STEP);'))
+	failures.push('1.3.1 节点拖动应使用半格 7.5 吸附，多选整体同偏移；新建/放置预览保持整格');
+
+// 1.3.1: closing a dirty AI config asks save/discard/cancel; X/Cancel/Esc/panel close share the guard.
+if (!iframeHtml.includes('id="ai-config-unsaved-modal"')
+	|| !iframeHtml.includes('id="ai-config-unsaved-save"')
+	|| !iframeHtml.includes('id="ai-config-unsaved-discard"')
+	|| !iframeHtml.includes('id="ai-config-unsaved-cancel"')
+	|| !iframeHtml.includes('保存配置更改？')
+	|| !iframeCss.includes('.ai-config-unsaved-modal .pb-power-hint')
+	|| !iframeEditor.includes('function pbAiConfigDraftSnapshot()')
+	|| !iframeEditor.includes('function pbAiConfigDirty()')
+	|| !iframeEditor.includes('async function pbRequestCloseAiConfigModal()')
+	|| !iframeEditor.includes('pbAiConfigClosePromise')
+	|| !iframeEditor.includes('pbRequestCloseAiConfigModal()')
+	|| !iframeEditor.includes("document.querySelector('#ai-config-close')?.addEventListener('click', () => void pbRequestCloseAiConfigModal());")
+	|| !iframeEditor.includes("document.querySelector('#ai-config-cancel')?.addEventListener('click', () => void pbRequestCloseAiConfigModal());")
+	|| !iframeEditor.includes('pbAiResolveUnsavedConfigPrompt(\'cancel\')')
+	|| !iframeEditor.includes('pbAiResolveUnsavedConfigPrompt(\'discard\')')
+	|| !iframeEditor.includes('pbAiResolveUnsavedConfigPrompt(\'save\')')
+	|| iframeEditor.includes("document.querySelector('#ai-config-close')?.addEventListener('click', pbCloseAiConfigModal)"))
+	failures.push('1.3.1 配置页有未保存更改时，×/取消/ESC/AI 面板关闭应先询问保存、不保存或取消，且保留失败留页与并发关闭保护');
+
+// 1.3.1: DSML/XML-style native tool calls from some models must be parsed into controlled tool calls.
+if (!aiToolsSource.includes('function normalizeDsmlMarkup(value: string): string')
+	|| !aiToolsSource.includes('function extractDsmlBlocks(text: string): DsmlToolBlock[]')
+	|| !aiToolsSource.includes('function parseDsmlCallsBody(rawBody: string): DsmlToolParse')
+	|| !aiToolsSource.includes('function parseDsmlInvoke(tag: string, rawBody: string): DsmlToolParse')
+	|| !aiToolsSource.includes('DSML 工具调用块未包含有效的 tool/arguments JSON 或动作块。')
+	|| !aiToolsSource.includes("record.format.startsWith('power-budget-')")
+	|| !agentPromptSource.includes('不要输出 DSML、XML invoke'))
+	failures.push('1.3.1 应兼容模型输出的 DSML/XML 工具调用标记，并转成受控工具调用/围栏动作块；提示词需禁止原生标记');
+
+// 1.3.1: drawing geometry constraints are soft limits; only electrical/safety checks remain hard.
+const circuitRouterSource = fs.readFileSync(path.join(root, 'src/flow/circuit-router.ts'), 'utf8');
+if (!nodeCircuitSource.includes('const candidates = [35, 20, 10, 5].map((length) => {')
+	|| !nodeCircuitSource.includes('const chosen = candidates.find(item => item.clear && item.insideFrame)')
+	|| !nodeCircuitSource.includes('[...candidates].reverse().find(item => item.clear)')
+	|| nodeCircuitSource.includes('引出线受阻或越界，请预留出线空间')
+	|| !nodeCircuitSource.includes('if (saved && !page.frames.has(saved.primitiveId))')
+	|| !nodeCircuitSource.includes('blocked = [...blocked, box];')
+	|| !nodeCircuitSource.includes('if (!frame && !preview) {')
+	|| nodeCircuitSource.includes('实际引脚超出预期符号外框，未继续布线')
+	|| nodeCircuitSource.includes("check(page.source !== 'default'")
+	|| !circuitRouterSource.includes('const validLine = trace.line.length === 2')
+	|| circuitRouterSource.includes('p.every(Number.isFinite) && inside(p, bounds)')
+	|| !circuitRouterSource.includes('越界短线无法在框内桥接时原样保留为具名短线'))
+	failures.push('1.3.1 自动绘制应对受阻/越界引出线、缺失或不适用模块框、越界引脚、默认图框等软限制先绘制，而非整次中止');
+
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.
 const nodeTitleCases = {

@@ -117,7 +117,7 @@ const dsHost=p=>{dsCalls.push(clone(p));
  return {};};
  let selectionIds=[], selectionPage='pg', collapsedCount=0, restoredCount=0, readerRestoreCount=0, readerMode=false;
  const clone=x=>JSON.parse(JSON.stringify(x));
-  const bridgeCalls=[],connectionChecks=[],configSaves=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[],saveFlowCalls=[],readerWindowCalls=[];
+  const bridgeCalls=[],connectionChecks=[],configSaves=[],configModels=[],reasoningSaves=[],traceWidthCalls=[],pdfExports=[],saveFlowCalls=[],readerWindowCalls=[];
   let saveFlowCancel=false,saveFlowPickCount=0;
   let mcpConfig={mode:'prefer',enabled:true,url:'http://127.0.0.1:3030',hasToken:false},lastRoute=null,delayedCheck;
   let reasoningPresets=[{id:'max',label:'Max',value:'max'},{id:'high',label:'High',value:'high'},{id:'medium',label:'Medium',value:'medium'}],selectedReasoningPresetId='max';
@@ -130,7 +130,7 @@ window.powerBudgetHost={async invoke(m,p){bridgeCalls.push(m);switch(m){
  case 'context':return clone(page);
  case 'load':return {revision:1};
  case 'aiGetConfig':return aiConfig();
-  case 'aiSaveConfig':{if(p.mcp){configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};}
+  case 'aiSaveConfig':{configModels.push(p.model);if(p.mcp){configSaves.push(clone(p.mcp));const {token,...saved}=p.mcp;mcpConfig={...saved,hasToken:!!token||mcpConfig.hasToken};}
    if(p.reasoningPresets){reasoningPresets=clone(p.reasoningPresets);selectedReasoningPresetId=p.selectedReasoningPresetId||reasoningPresets[0].id;reasoningSaves.push({reasoningPresets:clone(reasoningPresets),selectedReasoningPresetId});}return aiConfig();}
  case 'edaConnection':{
   const {mode,token,url}=p.mcp;connectionChecks.push(clone(p.mcp));
@@ -219,9 +219,40 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
  changeEngine('native');check(q('#ai-mcp-details').hidden&&(await detect()).includes('原生')&&!connectionChecks.at(-1).enabled,'native test without CLI');
  delayedCheck({ok:true,route:'cli',message:'stale'});await sleep(50);check(!status.textContent.includes('stale'),'ignore stale test result');
  lab.click();await saveConfig();check(!configSaves[1].enabled&&configSaves[1].mode==='native'&&!configSaves[1].routingLab&&!configSaves[1].token,'save native and opt out');
- mcpConfig={enabled:false,hasToken:false};await openConfig();check(engine.value==='native'&&!lab.checked,'legacy disabled stays native');
-  changeEngine('prefer');await saveConfig();check(configSaves.at(-1).mode==='prefer'&&configSaves.at(-1).enabled,'save preferred CLI');
-  const reasoningSelect=q('#ai-reasoning-preset-select');check(q('#ai-design-scope').previousElementSibling===null&&reasoningSelect.previousElementSibling===q('#ai-design-scope')&&reasoningSelect.nextElementSibling===q('#ai-dashboard')&&q('#ai-dashboard').nextElementSibling===q('#ai-copy-conversation-button')&&!q('#chat-form').textContent.includes('AI 建议仅供参考'),'scope, reasoning select and dashboard immediately left of copy and footer hint removed');
+  mcpConfig={enabled:false,hasToken:false};await openConfig();check(engine.value==='native'&&!lab.checked,'legacy disabled stays native');
+   changeEngine('prefer');await saveConfig();check(configSaves.at(-1).mode==='prefer'&&configSaves.at(-1).enabled,'save preferred CLI');
+  {
+   // 配置页有未保存更改时点击 ×/取消/ESC 要先询问；保存、放弃、继续编辑三条路径都要正确。
+   const promptOpen=()=>!q('#ai-config-unsaved-modal').hidden;
+   const savesBefore=configSaves.length,savedModelsBefore=configModels.length;
+   await openConfig();check(q('#ai-config-model').value==='mock'&&!promptOpen(),'config reopens with saved values');
+   q('#ai-config-close').click();await wait(()=>q('#ai-config-modal').hidden,'clean close');
+   check(!promptOpen()&&configSaves.length===savesBefore,'unchanged config closes without save prompt');
+   await openConfig();q('#ai-config-model').value='mock-unsaved';q('#ai-config-close').click();
+   await wait(()=>promptOpen(),'dirty close shows unsaved prompt');
+   check(!q('#ai-config-modal').hidden&&q('#ai-config-unsaved-modal').textContent.includes('尚未保存')&&q('#ai-config-unsaved-save').textContent==='保存并关闭'&&q('#ai-config-unsaved-discard').textContent==='不保存'&&q('#ai-config-unsaved-cancel').textContent==='取消','unsaved prompt offers save/discard/cancel');
+   q('#ai-config-unsaved-cancel').click();await wait(()=>!promptOpen(),'cancel unsaved prompt');
+   check(!q('#ai-config-modal').hidden&&q('#ai-config-model').value==='mock-unsaved'&&configSaves.length===savesBefore,'cancel keeps editing and does not save');
+   q('#ai-config-close').click();await wait(()=>promptOpen(),'unsaved prompt after second close');
+   q('#ai-config-unsaved-discard').click();await wait(()=>q('#ai-config-modal').hidden&&!promptOpen(),'discard unsaved close');
+   check(configSaves.length===savesBefore,'discard does not save');
+   await openConfig();check(q('#ai-config-model').value==='mock','discard restores saved config on reopen');
+   q('#ai-config-model').value='mock-esc';doc.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   await wait(()=>promptOpen(),'Escape shows unsaved prompt');
+   check(!q('#ai-config-modal').hidden,'Escape keeps config visible while asking');
+   doc.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await wait(()=>!promptOpen(),'Escape cancels unsaved prompt');
+   check(!q('#ai-config-modal').hidden&&q('#ai-config-model').value==='mock-esc'&&configSaves.length===savesBefore,'Escape cancel keeps draft and does not save');
+   q('#ai-config-model').value='mock-invalid';q('#ai-model-concurrency').value='9';q('#ai-config-close').click();await wait(()=>promptOpen(),'invalid draft prompt');
+   q('#ai-config-unsaved-save').click();await wait(()=>!promptOpen()&&!q('#ai-config-error').hidden,'invalid save reports error');
+   check(!q('#ai-config-modal').hidden&&q('#ai-config-error').textContent.includes('本地模型并发')&&configSaves.length===savesBefore&&configModels.length===savedModelsBefore,'failed save stays on config page and does not write');
+   q('#ai-model-concurrency').value='3';q('#ai-config-model').value='mock';q('#ai-config-close').click();await wait(()=>q('#ai-config-modal').hidden,'restored draft closes cleanly');
+   await openConfig();q('#ai-config-model').value='mock-save-close';q('#ai-config-close').click();await wait(()=>promptOpen(),'save prompt for dirty draft');
+   q('#ai-config-unsaved-save').click();await wait(()=>q('#ai-config-modal').hidden&&!promptOpen(),'save and close');
+   check(configSaves.length===savesBefore+1&&configModels.at(-1)==='mock-save-close','save-and-close persists the edited config');
+   await openConfig();check(q('#ai-config-model').value==='mock','after save the host config reloads');q('#ai-config-close').click();await wait(()=>q('#ai-config-modal').hidden,'close after save');
+   res.unsavedConfig='dirty X/Cancel/Escape prompts save/discard/cancel; failed save keeps editing; save-and-close persists';
+  }
+   const reasoningSelect=q('#ai-reasoning-preset-select');check(q('#ai-design-scope').previousElementSibling===null&&reasoningSelect.previousElementSibling===q('#ai-design-scope')&&reasoningSelect.nextElementSibling===q('#ai-dashboard')&&q('#ai-dashboard').nextElementSibling===q('#ai-copy-conversation-button')&&!q('#chat-form').textContent.includes('AI 建议仅供参考'),'scope, reasoning select and dashboard immediately left of copy and footer hint removed');
   reasoningSelect.value='medium';reasoningSelect.dispatchEvent(new w.Event('change',{bubbles:true}));await wait(()=>reasoningSaves.at(-1).selectedReasoningPresetId==='medium'&&!reasoningSelect.disabled,'reasoning selection saved');
  check(!bridgeCalls.includes('edaLastRoute')&&!bridgeCalls.includes('edaDocument'),'no polling while idle');
  res.engine='prefer, cli, native, legacy disabled, test unsaved, no token echo, stale check, routing opt-in';
@@ -1198,7 +1229,37 @@ async function wait(test,label){for(let i=0;i<180;i++){if(test())return;await sl
   debug.power.select(null);
   res.groundResize='four border hit strips replace the corner handle; each edge drags with grid snap, minimum size and canvas margin; undo/redo and legacy scenes rebuild the strips';
  }
- q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
+ {
+  // 节点拖动改为半格（7.5）吸附；新建/放置预览仍按整格吸附。
+  const dgGraph={format:'power-budget-flow',version:2,document:{title:'节点半格拖动测试'},graph:{nodes:[
+   {id:'dg-a',role:'process',title:'拖动节点',x:105,y:150,width:135,height:60},
+   {id:'dg-b',role:'positive',title:'相邻节点',x:360,y:150,width:105,height:30},
+  ],edges:[]}};
+  debug.open(dgGraph,null,'node half-grid drag');
+  q('[data-tool="select"]').click();
+  const dgEl=id=>q(`#diagram .flow-node[data-node-id="${id}"]`);
+  const dgScreen=(x,y)=>{const p=q('#diagram').createSVGPoint();p.x=x;p.y=y;const s=p.matrixTransform(q('#diagram').getScreenCTM());return {clientX:s.x,clientY:s.y};};
+  const dgPointer=(target,type,x,y)=>target.dispatchEvent(new w.PointerEvent(type,{bubbles:true,cancelable:true,button:0,pointerId:1,pointerType:'mouse',...dgScreen(x,y)}));
+  const dgPos=id=>{const m=dgEl(id).getAttribute('transform').match(/translate\(([-\d.]+) ([-\d.]+)\)/);return {x:+m[1],y:+m[2]};};
+  const dgDrag=(x1,y1,x2,y2)=>{dgPointer(dgEl('dg-a').querySelector('.node-shape'),'pointerdown',x1,y1);dgPointer(q('#diagram'),'pointermove',(x1+x2)/2,(y1+y2)/2);dgPointer(q('#diagram'),'pointermove',x2,y2);dgPointer(q('#diagram'),'pointerup',x2,y2);};
+  dgDrag(172.5,180,180,187.5);await sleep(30);
+  const half=dgPos('dg-a');
+  check(Math.abs(half.x-112.5)<0.01&&Math.abs(half.y-157.5)<0.01,`single node drag should snap to half of the 15-grid: ${JSON.stringify(half)}`);
+  // 多选整体拖动：两个节点使用同一 7.5 偏移，且相对位置不变。
+  dgEl('dg-a').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(60);
+  const dgSel1=[...doc.querySelectorAll('#diagram .flow-node.selected')].map(node=>node.dataset.nodeId);
+  dgEl('dg-b').dispatchEvent(new w.MouseEvent('click',{bubbles:true,shiftKey:true}));await sleep(60);
+  const dgSel2=[...doc.querySelectorAll('#diagram .flow-node.selected')].map(node=>node.dataset.nodeId);
+  check(dgSel2.length===2,`two nodes selected for group drag: first=${JSON.stringify(dgSel1)} second=${JSON.stringify(dgSel2)}`);
+  dgDrag(180,187.5,187.5,195);await sleep(30);
+  const groupA=dgPos('dg-a'),groupB=dgPos('dg-b');
+  check(Math.abs(groupA.x-120)<0.01&&Math.abs(groupA.y-165)<0.01&&Math.abs(groupB.x-367.5)<0.01&&Math.abs(groupB.y-157.5)<0.01,`multi-select drag should use the same half-grid delta: a=${JSON.stringify(groupA)} b=${JSON.stringify(groupB)}`);
+  check(q('#diagram .flow-node[data-node-id="dg-b"]').getAttribute('transform')!==null,'neighbor remains after group drag');
+  // 真实指针抬起后浏览器还会派发一次 click；这里补上，避免 suppressCanvasClick 残留并吞掉后续测试的首次点击。
+  q('#diagram').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await sleep(20);
+  res.nodeDrag='single and multi-select node drags snap to half of the 15-grid (7.5) while creation/placement stays on the full grid';
+ }
+  q('#ai-context-select').value='agentFlow';q('#ai-context-select').dispatchEvent(new w.Event('change',{bubbles:true}));
  q('#ai-new-chat').click();await sleep(250);streamTest=true;send('滚动跟随测试');
  const chat=q('#chat-messages'),bottom=el=>el.scrollHeight-el.clientHeight-el.scrollTop<2;
  await wait(()=>progressCount>=2,'stream updates');const thought=q('.ai-pending .ai-thinking-reasoning');

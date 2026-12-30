@@ -134,7 +134,7 @@ function readWires(raw: any[]): Wire[] {
 
 async function inspectPage() {
 	const page = await readSchematicPageGeometry();
-	check(page.source !== 'default', '无法读取实际图框，不能安全分配模块区域');
+	// 即使只能使用 A4 默认回退图框，也先按该区域尝试绘制；实际越界/冲突由 drawingReview 报告。
 	const current: any[] = await api().sch_PrimitiveComponent.getAll();
 	const rectangles: any[] = await api().sch_PrimitiveRectangle.getAll();
 	const wires = readWires(await api().sch_PrimitiveWire.getAll());
@@ -619,17 +619,16 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 		if (label?.primitiveId)
 			ids.add(label.primitiveId);
 	}
-	const saved = old?.frames?.[0];
-	if (saved) {
-		check(page.frames.has(saved.primitiveId), `${node.title} 的模块框已删除，需核对后再补绘`);
+	let saved = old?.frames?.[0];
+	if (saved && !page.frames.has(saved.primitiveId))
+		saved = undefined; // 框被删除时自动重新定框，不再阻止补绘。
+	if (saved)
 		ids.add(saved.primitiveId);
-	}
 	page.obstacles.delete(`reserved:${node.id}`);
-	const blocked = [...page.obstacles].filter(([id]) => !ids.has(id)).map(([, b]) => b);
+	let blocked = [...page.obstacles].filter(([id]) => !ids.has(id)).map(([, b]) => b);
 	const wires = page.wires.map(w => w.box);
 	const fixed = parts.filter(p => p.primitiveId);
 	let frame: Box | undefined;
-	const labelOf = (id: string) => String(page.byId.get(id)?.getState_Designator?.() || '').trim();
 	if (saved) {
 		const box = page.obstacles.get(saved.primitiveId)!;
 		if (preview) {
@@ -638,14 +637,17 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 			frame = box;
 		}
 		else {
-			const outside = [...new Set(fixed.filter(p => !inside(p.box, box)).map(p => p.designator).filter(Boolean))];
-			const blockers = [...new Set([...page.byId].filter(([id]) => !ids.has(id) && page.obstacles.get(id) && overlap(page.obstacles.get(id)!, box)).map(([id]) => labelOf(id)).filter(Boolean))];
-			const details = [outside.length ? `已放器件在框外：${outside.join('、')}` : '', blockers.length ? `框内无关元件：${blockers.join('、')}` : ''].filter(Boolean);
-			check(locate(box, [...blocked, ...wires], parts), `${node.title} 预留区域不足或主件已移动，不能安全补绘${details.length ? `（${details.join('；')}）` : ''}。请移出框内无关器件，或把黑线框连同核心器件移到空白区域后重试`);
-			frame = box;
+			if (locate(box, [...blocked, ...wires], parts)) {
+				frame = box;
+			}
+			else {
+				// 原模块框已经放不下当前器件：把旧框当作障碍物，自动重新寻找或扩展新框。
+				blocked = [...blocked, box];
+				saved = undefined;
+			}
 		}
 	}
-	else if (preview && fixed.length) {
+	if (!frame && preview && fixed.length) {
 		// 预画框：围绕已放/已认领器件画框，即使是后者的只读器件或附近旧件；冲突会在画框后明确列出，由用户移走。
 		const required = union(fixed.map(p => p.box));
 		const { w, h } = compactFrameBase(parts, required);
@@ -665,7 +667,7 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 		if (!frame)
 			frame = overflowFrame(page, parts, [], required, old?.bbox, w, h, locate);
 	}
-	else {
+	else if (!frame) {
 		const required = fixed.length ? union(fixed.map(p => p.box)) : null;
 		const { w, h } = compactFrameBase(parts, required);
 		const preferred = preferredSize(parts);
@@ -727,6 +729,14 @@ function layout(node: FlowNode, parts: Part[], page: Page, { locate, preferredSi
 		}
 		if (!frame)
 			frame = overflowFrame(page, parts, [...blocked, ...wires], required, old?.bbox, w, h, locate);
+		if (!frame && !preview) {
+			// 极拥挤或全部越界时仍先给一个包住现有器件并留内边距的模块框，交给 drawingReview 与人工调整。
+			const width = Math.ceil((required ? Math.max(startW, required.maxX - required.minX + 2 * pad) : startW) / 10) * 10;
+			const height = Math.ceil((required ? Math.max(startH, required.maxY - required.minY + 2 * pad) : startH) / 10) * 10;
+			const x = required ? required.minX - pad : area.minX;
+			const y = required ? required.minY - pad : area.maxY - height;
+			frame = rect(x, y, width, height);
+		}
 	}
 	check(frame, `${node.title} 无法在保留现有器件位置的情况下安全扩展，请移开附近的器件或走线后重试，未写入`);
 	page.obstacles.set(`reserved:${node.id}`, frame);
@@ -770,22 +780,37 @@ function traces(job: Job, page: Page): Trace[] {
 				trace.existing = touch[0].id;
 			}
 			else {
-				const dx = pin.side === 'left' ? -1 : pin.side === 'right' ? 1 : 0;
-				const dy = pin.side === 'top' ? 1 : pin.side === 'bottom' ? -1 : 0;
-				check(dx || dy, `${ref} 出线方向未知`);
-				// 旧主件靠边时仅按边界缩短；绝不绕过引脚或手工线的碰撞检查。
-				const length = [35, 20, 10, 5].find(d => inside(expand(point({ x: pin.x + dx * d, y: pin.y + dy * d }), 0.3), job.frame));
-				check(length, `${ref} 引出线越界，请预留出线空间`);
-				const end = { x: pin.x + dx * length, y: pin.y + dy * length };
-				const path = expand(union([point(pin), point(end)]), 0.3);
-				check(inside(path, job.frame) && !blocked.some(b => overlap(b, path))
-					&& !job.parts.some(p => p !== part && overlap(p.box, path))
-					&& !part.pins.some(p => p !== pin && overlap(point(p), path))
-					&& !page.wires.some(w => overlap(w.box, path)) && !used.some(b => overlap(b, path)), `${ref} 引出线受阻或越界，请预留出线空间`);
-				if (pin.bodyBBox)
-					check(!overlap(expand(bounds(pin.bodyBBox), -0.5), path), `${ref} 引出线可能穿过器件本体`);
-				used.push(path);
-				trace.line = [[pin.x, pin.y], [end.x, end.y]];
+				let dx = pin.side === 'left' ? -1 : pin.side === 'right' ? 1 : 0;
+				let dy = pin.side === 'top' ? 1 : pin.side === 'bottom' ? -1 : 0;
+				if (!dx && !dy) {
+					// side 缺失时按引脚相对器件本体的外侧方向推断，不再因方向未知中止绘制。
+					const refBox = pin.bodyBBox ? bounds(pin.bodyBBox) : part.box;
+					const cx = (refBox.minX + refBox.maxX) / 2;
+					const cy = (refBox.minY + refBox.maxY) / 2;
+					if (Math.abs(pin.x - cx) >= Math.abs(pin.y - cy))
+						dx = pin.x >= cx ? 1 : -1;
+					else
+						dy = pin.y >= cy ? 1 : -1;
+				}
+				// 优先选既在模块框内又不碰邻件/引脚/旧线的较长引出线；框内放不下就选最短的无碰撞线，
+				// 即使越出模块框/图页也先绘制；若所有长度都被挡住，仍保留最短线，交给 drawingReview 与后续人工处理。
+				const candidates = [35, 20, 10, 5].map((length) => {
+					const end = { x: pin.x + dx * length, y: pin.y + dy * length };
+					const path = expand(union([point(pin), point(end)]), 0.3);
+					const clear = !blocked.some(b => overlap(b, path))
+						&& !job.parts.some(p => p !== part && overlap(p.box, path))
+						&& !part.pins.some(p => p !== pin && overlap(point(p), path))
+						&& !page.wires.some(w => overlap(w.box, path))
+						&& !used.some(b => overlap(b, path))
+						&& !(pin.bodyBBox && overlap(expand(bounds(pin.bodyBBox), -0.5), path));
+					const insideFrame = inside(expand(point(end), 0.3), job.frame) && inside(path, job.frame);
+					return { end, path, clear, insideFrame };
+				});
+				const chosen = candidates.find(item => item.clear && item.insideFrame)
+					?? [...candidates].reverse().find(item => item.clear)
+					?? candidates[candidates.length - 1];
+				used.push(chosen.path);
+				trace.line = [[pin.x, pin.y], [chosen.end.x, chosen.end.y]];
 			}
 			result.push(trace);
 		}
@@ -875,7 +900,12 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 		}
 		const placement = circuitLayout(node, plan);
 		const frame = layout(node, parts, page, placement, preview, phase === 'cores');
-		const priorFrame = old?.frames?.[0];
+		const savedFrame = old?.frames?.[0];
+		const savedBox = savedFrame ? page.obstacles.get(savedFrame.primitiveId) : undefined;
+		const reusedSavedFrame = Boolean(savedFrame && savedBox && page.frames.has(savedFrame.primitiveId)
+			&& Math.abs(savedBox.minX - frame.minX) < 0.5 && Math.abs(savedBox.maxX - frame.maxX) < 0.5
+			&& Math.abs(savedBox.minY - frame.minY) < 0.5 && Math.abs(savedBox.maxY - frame.maxY) < 0.5);
+		const priorFrame = reusedSavedFrame ? savedFrame : undefined;
 		const references = sanitizeReferences(plan.references);
 		const circuit: FlowCircuitBinding = {
 			...identity(ctx),
@@ -886,7 +916,7 @@ async function prepare(graph: FlowGraph, plans: NodeCircuitPlan[], ctx: Schemati
 			designators: [],
 			count: 0,
 			frames: priorFrame ? [{ primitiveId: priorFrame.primitiveId, x: frame.minX, y: frame.maxY, width: frame.maxX - frame.minX, height: frame.maxY - frame.minY }] : [],
-			frameLabels: old?.frameLabels ? [...old.frameLabels] : [],
+			frameLabels: priorFrame && old?.frameLabels ? [...old.frameLabels] : [],
 			bbox: { ...frame },
 			moduleComplete: false,
 			expectedParts: parts.map(({ id, name, supplierId }) => ({ id, name, supplierId })),
@@ -1001,9 +1031,9 @@ async function draw(job: Job, ctx: SchematicContext, page: Page, phase: 'cores' 
 		check(p.designator && !p.designator.includes('?'), `${p.id} 未获得确定位号`);
 		p.pins = p.subPartName ? await verifyPlacedUnit(ctx, p) : await readPins(ctx, p.primitiveId);
 		checkConnector(node, p, job.nets);
-		check(p.pins.every(pin => inside(point(pin), expand(p.box, 1))), `${p.id} 实际引脚超出预期符号外框，未继续布线`);
+		// 库/画布几何可能让个别实际引脚略超出预期符号外框；不再中止，后续按真实引脚坐标绘制并由 drawingReview 报告。
 	}
-	// 只有读回真实引脚几何且每根短线都能安全落笔后，才尝试桥接；已有接线只作障碍。
+	// 读回真实引脚几何后计算引出线；受阻/越界不再中止，优先避让、缩短并先绘制，由 drawingReview 报告。
 	const stubs = traces(job, page);
 	const flagTraces: Trace[] = [];
 	const wireTraces: Trace[] = [];
