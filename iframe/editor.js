@@ -29,6 +29,8 @@
 	const FLOW_MARGIN_X = 16;
 	const FLOW_MARGIN_TOP = 12;
 	const CONNECTION_GRID_STEP = 7.5;
+	/** 节点拖动使用半格（7.5）位移；新建/放置预览仍按整格吸附。 */
+	const NODE_DRAG_GRID_STEP = 7.5;
 	const LEGACY_CANVAS_WIDTH = 1080;
 	const LEGACY_CANVAS_HEIGHT = 700;
 	const history = [];
@@ -340,6 +342,9 @@
 	let pbAiGeneration = null;
 	let pbAiStopPending = false;
 	let pbAiConfigSaving = false;
+	let pbAiConfigBaseline = '';
+	let pbAiConfigClosePromise = null;
+	let pbAiConfigUnsavedResolve = null;
 	let pbAiReasoningSelectionSaving = false;
 	let pbAiSkills = [];
 	let pbAiSkillsLoading = false;
@@ -1656,22 +1661,22 @@
 		};
 	}
 
-	function clampNodePosition(node, x, y, width, height) {
+	function clampNodePosition(node, x, y, width, height, step = 15) {
 		const bounds = width && height ? { x: 0, y: 0, width, height } : node.getBBox();
 		const minX = FLOW_MARGIN_X - bounds.x;
 		const minY = FLOW_MARGIN_TOP - bounds.y;
 		const maxX = FLOW_CANVAS_WIDTH - FLOW_MARGIN_X - bounds.x - bounds.width;
 		const maxY = FLOW_CANVAS_HEIGHT - FLOW_MARGIN_TOP - bounds.y - bounds.height;
 		return {
-			x: Math.max(minX, Math.min(maxX, snap(x))),
-			y: Math.max(minY, Math.min(maxY, snap(y))),
+			x: Math.max(minX, Math.min(maxX, snap(x, step))),
+			y: Math.max(minY, Math.min(maxY, snap(y, step))),
 		};
 	}
 
 	/** 多选整体移动：所有节点使用同一偏移，保证相对位置不变且都不越出画布 */
 	function pbClampGroupDelta(group, dx, dy) {
-		const deltaX = snap(dx);
-		const deltaY = snap(dy);
+		const deltaX = snap(dx, NODE_DRAG_GRID_STEP);
+		const deltaY = snap(dy, NODE_DRAG_GRID_STEP);
 		const left = Math.min(...group.map(item => item.rect.x));
 		const top = Math.min(...group.map(item => item.rect.y));
 		const right = Math.max(...group.map(item => item.rect.x + item.rect.width));
@@ -3319,7 +3324,7 @@
 			pbRenderWireHandles();
 			return;
 		}
-		const position = clampNodePosition(dragTarget, dragOrigin.x + dx, dragOrigin.y + dy);
+		const position = clampNodePosition(dragTarget, dragOrigin.x + dx, dragOrigin.y + dy, undefined, undefined, NODE_DRAG_GRID_STEP);
 		dragTarget.setAttribute('transform', `translate(${position.x} ${position.y})`);
 		if (dragTarget.dataset.node === 'ground')
 			syncGroundResizeHandle(dragTarget);
@@ -3481,6 +3486,11 @@
 	document.addEventListener('keydown', (event) => {
 		if (document.querySelector('dialog[open]'))
 			return;
+		if (event.key === 'Escape' && !document.querySelector('#ai-config-unsaved-modal')?.hidden) {
+			event.preventDefault();
+			pbAiResolveUnsavedConfigPrompt('cancel');
+			return;
+		}
 		if (event.target.closest('input, textarea, select, [contenteditable="true"]') && event.key !== 'Escape')
 			return;
 		if (event.key === 'Escape') {
@@ -3490,7 +3500,10 @@
 			const wasDrawingConnection = Boolean(connectionDraft);
 			setTool('select');
 			document.querySelector('#modal').hidden = true;
-			document.querySelector('#ai-config-modal').hidden = true;
+			if (!document.querySelector('#ai-config-modal')?.hidden) {
+				void pbRequestCloseAiConfigModal();
+				return;
+			}
 			pbAiCloseHistoryModal();
 			if (!wasDrawingConnection)
 				notify('已切换到选择工具');
@@ -3601,12 +3614,15 @@
 		}
 	}
 	document.querySelector('#toggle-ai').addEventListener('click', pbToggleAiPanel);
-	document.querySelector('#close-ai').addEventListener('click', () => {
+	document.querySelector('#close-ai').addEventListener('click', async () => {
+		const configModal = document.querySelector('#ai-config-modal');
+		if (configModal && !configModal.hidden) {
+			const closed = await pbRequestCloseAiConfigModal();
+			if (!closed)
+				return;
+		}
 		aiPanel.hidden = true;
 		document.querySelector('#toggle-ai').classList.remove('active');
-		const configModal = document.querySelector('#ai-config-modal');
-		if (configModal)
-			configModal.hidden = true;
 		pbAiCloseHistoryModal();
 	});
 	document.querySelector('#settings').addEventListener('click', () => {
@@ -4859,6 +4875,12 @@
 		pbAiSyncMcpDetails();
 		pbAiSyncCapabilityControls();
 		pbAiRenderReasoningPresetDraft();
+		const unsaved = document.querySelector('#ai-config-unsaved-modal');
+		if (unsaved)
+			unsaved.hidden = true;
+		pbAiConfigUnsavedResolve = null;
+		pbAiConfigClosePromise = null;
+		pbAiConfigBaseline = pbAiConfigDraftSnapshot();
 		modal.hidden = false;
 		window.setTimeout(() => {
 			(pbAiConfig.hasApiKey ? model : apiKey)?.focus();
@@ -4871,6 +4893,11 @@
 		const modal = document.querySelector('#ai-config-modal');
 		if (modal)
 			modal.hidden = true;
+		const unsaved = document.querySelector('#ai-config-unsaved-modal');
+		if (unsaved)
+			unsaved.hidden = true;
+		pbAiConfigUnsavedResolve = null;
+		pbAiConfigBaseline = '';
 		const error = document.querySelector('#ai-config-error');
 		if (error) {
 			error.hidden = true;
@@ -4878,6 +4905,93 @@
 		}
 	}
 
+	function pbAiConfigDraftSnapshot() {
+		const value = id => String(document.querySelector(id)?.value ?? '');
+		const checked = id => Boolean(document.querySelector(id)?.checked);
+		return JSON.stringify({
+			baseUrl: value('#ai-config-base-url'),
+			apiKey: value('#ai-config-api-key'),
+			model: value('#ai-config-model'),
+			mcpMode: value('#ai-mcp-mode'),
+			mcpUrl: value('#ai-mcp-url'),
+			mcpToken: value('#ai-mcp-token'),
+			routingLab: checked('#ai-mcp-routing-lab'),
+			capabilities: pbAiNormalizeCapabilities(pbAiCapabilityDraft),
+			deviceSearchRounds: value('#ai-device-search-rounds'),
+			webSearchRounds: value('#ai-web-search-rounds'),
+			conversationTimeLimit: value('#ai-conversation-time-limit'),
+			modelConcurrency: value('#ai-model-concurrency'),
+			reasoningPresets: pbAiCollectReasoningPresetDraft(),
+		});
+	}
+
+	function pbAiConfigDirty() {
+		const modal = document.querySelector('#ai-config-modal');
+		return Boolean(modal && !modal.hidden && pbAiConfigDraftSnapshot() !== pbAiConfigBaseline);
+	}
+
+	function pbAiShowUnsavedConfigPrompt() {
+		return new Promise((resolve) => {
+			const prompt = document.querySelector('#ai-config-unsaved-modal');
+			if (!prompt) {
+				resolve('cancel');
+				return;
+			}
+			pbAiConfigUnsavedResolve = resolve;
+			prompt.hidden = false;
+			window.setTimeout(() => document.querySelector('#ai-config-unsaved-save')?.focus(), 0);
+		});
+	}
+
+	function pbAiResolveUnsavedConfigPrompt(choice) {
+		const prompt = document.querySelector('#ai-config-unsaved-modal');
+		if (prompt)
+			prompt.hidden = true;
+		const resolve = pbAiConfigUnsavedResolve;
+		pbAiConfigUnsavedResolve = null;
+		if (resolve)
+			resolve(choice);
+	}
+
+	async function pbRequestCloseAiConfigModal() {
+		const modal = document.querySelector('#ai-config-modal');
+		if (!modal || modal.hidden)
+			return true;
+		if (pbAiConfigSaving)
+			return false;
+		if (pbAiConfigClosePromise) {
+			// 上一次关闭请求可能刚被“取消”而收尾；等它结束后重新判断配置是否仍有未保存更改。
+			try {
+				await pbAiConfigClosePromise;
+			}
+			catch {
+				// 关闭请求自身的错误由内部流程呈现；这里只负责重新判断。
+			}
+			return pbRequestCloseAiConfigModal();
+		}
+		if (!pbAiConfigDirty()) {
+			pbCloseAiConfigModal();
+			return true;
+		}
+		pbAiConfigClosePromise = (async () => {
+			const choice = await pbAiShowUnsavedConfigPrompt();
+			if (choice === 'cancel') {
+				document.querySelector('#ai-config-close')?.focus();
+				return false;
+			}
+			if (choice === 'discard') {
+				pbCloseAiConfigModal();
+				return true;
+			}
+			return choice === 'save' ? await pbHandleAiConfigSave() : false;
+		})();
+		try {
+			return await pbAiConfigClosePromise;
+		}
+		finally {
+			pbAiConfigClosePromise = null;
+		}
+	}
 	function pbAiConfigError(message) {
 		const error = document.querySelector('#ai-config-error');
 		if (!error)
@@ -4889,7 +5003,7 @@
 	async function pbHandleAiConfigSave(event) {
 		event?.preventDefault?.();
 		if (pbAiConfigSaving)
-			return;
+			return false;
 		const baseInput = document.querySelector('#ai-config-base-url');
 		const keyInput = document.querySelector('#ai-config-api-key');
 		const modelInput = document.querySelector('#ai-config-model');
@@ -4932,27 +5046,27 @@
 		if (!apiKey && !pbAiConfig.hasApiKey) {
 			pbAiConfigError('请填写 API Key');
 			keyInput?.focus();
-			return;
+			return false;
 		}
 		if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
 			pbAiConfigError('API 地址需要以 http:// 或 https:// 开头');
 			baseInput?.focus();
-			return;
+			return false;
 		}
 		if (mcp.enabled && !/^https?:\/\//i.test(mcp.url)) {
 			pbAiConfigError('MCP HTTP 地址需要以 http:// 或 https:// 开头');
 			mcpUrlInput?.focus();
-			return;
+			return false;
 		}
 		if (!deviceSearchRounds.ok || !webSearchRounds.ok) {
 			pbAiConfigError('搜索轮数需为 1–999 的整数；留空表示不设上限');
 			(deviceSearchRounds.ok ? webSearchRoundsInput : deviceSearchRoundsInput)?.focus();
-			return;
+			return false;
 		}
 		if (!conversationTimeLimit.ok) {
 			pbAiConfigError('单次对话时限需为 1–1440 的整数分钟；留空表示不设上限');
 			conversationTimeLimitInput?.focus();
-			return;
+			return false;
 		}
 		const searchRoundLimits = {
 			deviceSearch: deviceSearchRounds.value,
@@ -4964,14 +5078,14 @@
 		if (reasoningError) {
 			pbAiConfigError(reasoningError.message);
 			document.querySelectorAll('#ai-reasoning-presets .ai-reasoning-preset')[reasoningError.index]?.querySelector(`[data-reasoning-field="${reasoningError.field}"]`)?.focus();
-			return;
+			return false;
 		}
 		const selectedReasoningPresetId = pbAiNormalizeSelectedReasoningPresetId(pbAiConfig.selectedReasoningPresetId, reasoningPresets);
 		const concurrencyInput = document.querySelector('#ai-model-concurrency');
 		if (!/^[1-8]$/.test(concurrencyInput.value)) {
 			pbAiConfigError('本地模型并发须为 1–8 的整数');
 			concurrencyInput.focus();
-			return;
+			return false;
 		}
 		const modelConcurrency = Number(concurrencyInput.value);
 		pbAiConfigSaving = true;
@@ -5015,9 +5129,11 @@
 			pbCloseAiConfigModal();
 			notify('预算助手配置已保存');
 			document.querySelector('#chat-input')?.focus();
+			return true;
 		}
 		catch (error) {
 			pbAiConfigError(pbAiRedactToken(String(error?.message || error), mcp.token));
+			return false;
 		}
 		finally {
 			pbAiConfigSaving = false;
@@ -10912,8 +11028,11 @@
 	});
 	document.querySelector('#ai-config-button')?.addEventListener('click', () => void pbOpenAiConfigModal());
 	document.querySelector('#ai-config-banner-button')?.addEventListener('click', () => void pbOpenAiConfigModal());
-	document.querySelector('#ai-config-close')?.addEventListener('click', pbCloseAiConfigModal);
-	document.querySelector('#ai-config-cancel')?.addEventListener('click', pbCloseAiConfigModal);
+	document.querySelector('#ai-config-close')?.addEventListener('click', () => void pbRequestCloseAiConfigModal());
+	document.querySelector('#ai-config-cancel')?.addEventListener('click', () => void pbRequestCloseAiConfigModal());
+	document.querySelector('#ai-config-unsaved-cancel')?.addEventListener('click', () => pbAiResolveUnsavedConfigPrompt('cancel'));
+	document.querySelector('#ai-config-unsaved-discard')?.addEventListener('click', () => pbAiResolveUnsavedConfigPrompt('discard'));
+	document.querySelector('#ai-config-unsaved-save')?.addEventListener('click', () => pbAiResolveUnsavedConfigPrompt('save'));
 	document.querySelector('#ai-config-form')?.addEventListener('submit', pbHandleAiConfigSave);
 	document.querySelector('#ai-config-form')?.addEventListener('change', pbHandleAiConfigChange);
 	document.querySelector('#ai-reasoning-add')?.addEventListener('click', () => {

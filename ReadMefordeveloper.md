@@ -7,6 +7,18 @@
 
 嘉立创 EDA 专业版扩展工程，用可读、可控的电源流程图辅助原理图设计。
 
+## 1.3.1：节点半格拖动、配置关闭询问、DSML 工具兼容与自动绘制软限制
+
+**节点半格移动**：`iframe/editor.js` 新增 `NODE_DRAG_GRID_STEP = 7.5`。`clampNodePosition(node, x, y, width, height, step = 15)` 支持指定吸附步长，单节点拖动传入 `NODE_DRAG_GRID_STEP`；`pbClampGroupDelta()` 的 `dx/dy` 使用 `snap(dx, NODE_DRAG_GRID_STEP)` / `snap(dy, NODE_DRAG_GRID_STEP)`，多选组整体按 7.5 位移并保持相对位置。节点创建、放置预览与地网络边缘缩放仍使用默认 15 整格，连线/折点继续使用 7.5。
+
+**配置页未保存询问**：`iframe/index.html` 新增 `#ai-config-unsaved-modal`（保存并关闭 / 不保存 / 取消），`iframe/editor.css` 补充间距。`pbOpenAiConfigModal()` 在填表与渲染后以 `pbAiConfigDraftSnapshot()` 记录基线（baseUrl、apiKey、model、MCP mode/url/token/routingLab、能力开关、搜索轮数、对话时限、并发、思考档位）；`pbAiConfigDirty()` 实时比较当前表单快照。`pbRequestCloseAiConfigModal()` 统一处理 `#ai-config-close`、`#ai-config-cancel`、ESC 与 `#close-ai`：未修改时直接调用 `pbCloseAiConfigModal()`；有修改时显示三选一询问。选择保存会调用 `pbHandleAiConfigSave()`（返回值改为 `Promise<boolean>`，校验失败或写入失败返回 `false`，配置页保持打开并显示错误），成功才关闭；选择不保存直接关闭；选择取消（或 ESC）保留草稿与配置页并把焦点移回 ×。保存未完成时拒绝并发关闭；`pbAiConfigClosePromise` 存在时等待前一次（可能刚被取消的）关闭请求结束后重新判断，避免取消后立即再次点击 × 被吞掉。保存成功、放弃或未修改关闭都会清理询问状态与基线。
+
+**DSML/XML 工具调用兼容**：`src/flow/ai-tools.ts` 的 `extractAiToolCalls()` 在原有 `powerbudget-tool-call` 围栏块之外新增 DSML 解析：`normalizeDsmlMarkup()` 将 `<｜｜DSML｜｜ calls>`、`invoke name="..."`、`parameter name="..."` 等标记归一化为内部标签；`extractDsmlBlocks()` 定位 calls/function_calls 与独立 invoke 区块；`parseDsmlCallsBody()` / `parseDsmlInvoke()` / `parseDsmlJsonPayload()` 支持 `{"tool":"...","arguments":{...}}`、`{"calls":[...]}` 以及 invoke/parameter 参数写法，并把 `power-budget-flow-proposal` / `power-budget-schematic-action` / `power-budget-question` JSON 转成对应 `powerbudget-flow` / `powerbudget-schematic-action` / `powerbudget-question` 围栏块交给界面，工具调用与 DSML 标记会从可见文本中移除；解析失败返回 errors 进入原有格式重试。`src/flow/agent-prompt.ts` 的 `AI_TOOL_CALL_RULES` 新增规则，要求只使用 `powerbudget-tool-call` 围栏块，不要输出 DSML/XML/`<tool_call>` 等原生函数调用标记，最终方案/动作也必须使用围栏块。该修复解决“工具未执行，最终提示未取得可执行动作”的原理图不生成问题。
+
+**自动绘制几何软限制**：`src/flow/node-circuit.ts` 的 `traces()` 对每个引脚尝试 `[35, 20, 10, 5]` 四种引出线长度：优先选择 `clear && insideFrame` 的较长线，其次选择最短的无碰撞线（允许越出模块框/图页），若全部被邻件、引脚、旧线、已用短线或器件本体挡住则仍使用最短 5 单位线继续绘制；`side` 缺失时按引脚相对本体的外侧方向推断。`draw()` 不再因实际引脚略超预期符号外框而中止。`layout()` 对绑定中已删除的模块框自动重来；非预览下原模块框放不下当前器件时把旧框当障碍并自动重新定框；安全搜索与 overflow 仍无结果时给包住现有器件并留内边距的兜底框，不再“安全扩展失败”即中止。`inspectPage()` 允许使用 A4 默认回退图框（越界交给 `drawingReview`）。`src/flow/circuit-router.ts` 的 `routeCircuit()` 不再要求短线端点位于 `bounds` 内，保留对非有限坐标/零长度/非正交线的拒绝；越界短线无法在框内桥接时保留原短线作为具名短线。缺失真实引脚、已有手工/不同网络接线、方案网络/器件身份错误、EDA 实际网络名不符仍为硬校验。
+
+**测试**：`node-design-ui-test.py` 验证单节点拖动到 112.5/157.5、多选整体增加 7.5 且保持相对位置，以及配置页未修改直接关闭、×/取消/ESC 询问、取消保留草稿、保存校验失败留在配置页、不保存恢复已保存配置、保存并关闭写入配置；`ai-selftest.ts` 验证 DSML 的 JSON/invoke/parameter 解析、动作转围栏块、畸形块重试，以及 DSML `searchDevices` 的搜索—回填—最终回答完整回环；`node-circuit-selftest.ts` 验证模块框已删除自动重框、紧框+贴边引脚仍生成、邻件挡住 35 引出线时自动缩短为 20 并继续布线；`circuit-router-selftest.ts` 验证越界短线保留而非法短线仍拒绝。
+
 ## 1.3.0：默认无框自动原理图、标题栏安全区与电源/地符号
 
 **默认入口与手动画框 fallback**：`iframe/editor.js` 的 `ai-module-card` 原理图卡片按钮改为 `[['circuit', '应用修改'], ['frame', '手动画框']]`；默认 `circuit` 不再调用 `previewNodeCircuits`，直接进入 `pbApplyModuleCard` 无框路径（`manualFrame=false` 时跳过预画框，`phase === 'circuit'` 也不再弹写入确认）；卡片顶部文案说明默认自动寻空位。需要手动指定区域时点「手动画框」（`manualFrame: mode === 'frame'`）仍触发 preview → 画框/框标题 → 「继续生成」，期间禁用其它动作按钮；取消时 `pbCancelFramePreview` 恢复按钮文案、`aiFrameReady`、输入控件与全部动作按钮。`autoTask` 自动无点击路径不变。

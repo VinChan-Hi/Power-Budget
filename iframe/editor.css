@@ -542,6 +542,7 @@ button { color: inherit; }
 .ai-config-modal .form-field { margin: 14px 0 0; }
 .ai-config-modal .pb-power-hint { margin-top: 10px; }
 .ai-config-modal { max-height: calc(100vh - 30px); overflow-y: auto; }
+.ai-config-unsaved-modal .pb-power-hint { margin: 14px 0 0; }
 .ai-config-error { margin-top: 10px; color: #b24a4a; font-size: 11px; line-height: 1.5; white-space: pre-wrap; }
 .ai-config-error[hidden] { display: none; }
 .ai-reasoning-config { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); }

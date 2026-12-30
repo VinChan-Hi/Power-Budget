@@ -113,8 +113,14 @@ assert.deepEqual(run([...existing, top], { wires: segments(tree[0]) }).map(r => 
 const retry = run([...existing, stub('D.1', 20, 10, 0, 5), top], { wires: segments(tree[0]) });
 assert(retry[0].direct && retry[0].line.length > 2, 'retry goes around existing vertices');
 
-for (const bad of [stub('U.7', 10, 10, 0, 0), stub('U.7', 10, 10, 1, 1), stub('U.7', 10, 10, -10, 0), stub('U.7', 10, 10, NaN, 0)])
+for (const bad of [stub('U.7', 10, 10, 0, 0), stub('U.7', 10, 10, 1, 1), stub('U.7', 10, 10, NaN, 0)])
 	assert.throws(() => run([bad]), /U.7/);
+// 引出线越出模块框/图页时仍保留为具名短线并先完成绘制，不再作为硬错误阻止整次生成。
+const overflowTrace = stub('U.8', 10, 10, -10, 0);
+const overflowRoutes = routeCircuit({ traces: [overflowTrace], bounds, bodies: [], wires: [], pins: [{ x: 10, y: 10 }] });
+assert.equal(overflowRoutes.length, 1);
+assert.equal(overflowRoutes[0].direct, false);
+assert.deepEqual(overflowRoutes[0].line, overflowTrace.line, 'out-of-frame stub must be preserved for drawing');
 const dense = Array.from({ length: 300 }, (_, i) => stub(`J.${i}`, 10, 5 + i * 5, 5, 0));
 assert(run(dense, { bounds: { ...bounds, maxY: 1510 } }).every(t => !t.direct), 'bounded dense fallback');
 assert(run(pair, { pins: Array.from({ length: 2050 }, (_, i) => ({ x: 60 + i % 50, y: 70 + Math.floor(i / 50) })) }).every(t => !t.direct));

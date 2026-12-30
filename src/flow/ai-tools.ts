@@ -108,13 +108,218 @@ function parseToolBlockObject(value: unknown): AiToolCall[] {
 	return calls;
 }
 
+interface DsmlToolBlock {
+	start: number;
+	end: number;
+	kind: 'calls' | 'invoke';
+	tag: string;
+	body: string;
+}
+
+interface DsmlToolParse {
+	calls: AiToolCall[];
+	actions: string[];
+	errors: string[];
+}
+
+/** 部分模型/代理会用 DSML 或 XML 风格的原生工具标记；把这类标记归一化成可解析的 invoke/parameter 标签。 */
+function normalizeDsmlMarkup(value: string): string {
+	return String(value || '').replace(/<[^>\r\n]*DSML[^>\r\n]*>/gi, (tag) => {
+		const closing = /^<\s*\//.test(tag);
+		let body = tag.replace(/^<\s*\/?/, '').replace(/\s*\/?>$/, '');
+		body = body.replace(/[｜|]+/g, ' ').replace(/\bDSML\b/gi, ' ').replace(/\s+/g, ' ').trim();
+		return `<${closing ? '/' : ''}${body}>`;
+	});
+}
+
+/** 从任意文本中提取完整的顶层 JSON 对象，避免多个工具调用连写时整体 JSON.parse 失败。 */
+function jsonObjectSlices(value: string): string[] {
+	const text = String(value || '');
+	const out: string[] = [];
+	for (let index = 0; index < text.length; index++) {
+		if (text[index] !== '{')
+			continue;
+		let depth = 0;
+		let inString = false;
+		let escaped = false;
+		for (let cursor = index; cursor < text.length; cursor++) {
+			const ch = text[cursor];
+			if (inString) {
+				if (escaped)
+					escaped = false;
+				else if (ch === '\\')
+					escaped = true;
+				else if (ch === '"')
+					inString = false;
+				continue;
+			}
+			if (ch === '"') {
+				inString = true;
+				continue;
+			}
+			if (ch === '{') {
+				depth++;
+			}
+			else if (ch === '}') {
+				depth--;
+				if (depth === 0) {
+					out.push(text.slice(index, cursor + 1));
+					index = cursor;
+					break;
+				}
+			}
+		}
+	}
+	return out;
+}
+
+function parseDsmlJsonPayload(raw: string): DsmlToolParse {
+	const calls: AiToolCall[] = [];
+	const actions: string[] = [];
+	for (const slice of jsonObjectSlices(normalizeDsmlMarkup(raw))) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(slice);
+		}
+		catch {
+			continue;
+		}
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+			continue;
+		const record = parsed as Record<string, unknown>;
+		// 流程图方案 / 原理图动作 / 提问也可能是 DSML 包装；保留为围栏块交给界面解析。
+		if (typeof record.format === 'string' && record.format.startsWith('power-budget-') && !record.tool && !record.calls) {
+			actions.push(slice);
+			continue;
+		}
+		const parsedCalls = parseToolBlockObject(parsed);
+		if (parsedCalls.length)
+			calls.push(...parsedCalls);
+	}
+	return {
+		calls,
+		actions,
+		errors: calls.length || actions.length ? [] : ['DSML 工具调用块未包含有效的 tool/arguments JSON 或动作块。'],
+	};
+}
+
+function dsmlActionFence(action: string): string {
+	const format = /"format"\s*:\s*"([^"]+)"/.exec(action)?.[1] || '';
+	const language = format === 'power-budget-flow-proposal'
+		? 'powerbudget-flow'
+		: format === 'power-budget-schematic-action'
+			? 'powerbudget-schematic-action'
+			: format === 'power-budget-question' ? 'powerbudget-question' : 'json';
+	return `\`\`\`${language}\n${action.trim()}\n\`\`\``;
+}
+
+function parseDsmlInvoke(tag: string, rawBody: string): DsmlToolParse {
+	const normalizedTag = normalizeDsmlMarkup(tag);
+	const name = /\bname\s*=\s*["']([^"']+)["']/i.exec(normalizedTag)?.[1]?.trim() || '';
+	const normalizedBody = normalizeDsmlMarkup(rawBody);
+	const parsed = parseDsmlJsonPayload(normalizedBody);
+	if (parsed.calls.length || parsed.actions.length)
+		return parsed;
+	const lowerName = name.toLowerCase();
+	if (name && !TOOL_CALL_LANGUAGES.has(lowerName)) {
+		const parameters = [...normalizedBody.matchAll(/<parameter\b[^>]*?\sname\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/parameter>/gi)];
+		if (parameters.length) {
+			const args: Record<string, unknown> = {};
+			for (const match of parameters) {
+				const key = String(match[1] || '').trim();
+				if (!key)
+					continue;
+				const text = normalizeDsmlMarkup(match[2]).trim();
+				let value: unknown = text;
+				if (/^[{["]/.test(text) || /^-?\d/.test(text) || /^(?:true|false|null)\b/.test(text)) {
+					try {
+						value = JSON.parse(text);
+					}
+					catch {
+						value = text;
+					}
+				}
+				args[key] = value;
+			}
+			return { calls: [{ tool: name, arguments: args }], actions: [], errors: [] };
+		}
+		for (const slice of jsonObjectSlices(normalizedBody)) {
+			try {
+				const value = JSON.parse(slice);
+				if (value && typeof value === 'object' && !Array.isArray(value))
+					return { calls: [{ tool: name, arguments: value as Record<string, unknown> }], actions: [], errors: [] };
+			}
+			catch {
+				// 继续找下一个 JSON 对象。
+			}
+		}
+		return { calls: [{ tool: name, arguments: {} }], actions: [], errors: [] };
+	}
+	return parsed;
+}
+
+function parseDsmlCallsBody(rawBody: string): DsmlToolParse {
+	const normalized = normalizeDsmlMarkup(rawBody);
+	const invokes = [...normalized.matchAll(/<invoke\b[^>]*>[\s\S]*?<\/invoke>/gi)];
+	if (!invokes.length)
+		return parseDsmlJsonPayload(normalized);
+	const calls: AiToolCall[] = [];
+	const actions: string[] = [];
+	const errors: string[] = [];
+	for (const match of invokes) {
+		const raw = match[0];
+		const openEnd = raw.indexOf('>');
+		const tag = openEnd >= 0 ? raw.slice(0, openEnd + 1) : raw;
+		const body = raw.replace(/^<invoke\b[^>]*>/i, '').replace(/<\/invoke>$/i, '');
+		const parsed = parseDsmlInvoke(tag, body);
+		calls.push(...parsed.calls);
+		actions.push(...parsed.actions);
+		errors.push(...parsed.errors);
+	}
+	return { calls, actions, errors: calls.length || actions.length ? errors.filter(error => !error.includes('未包含有效')) : errors };
+}
+
+function extractDsmlBlocks(text: string): DsmlToolBlock[] {
+	const blocks: DsmlToolBlock[] = [];
+	const tags = [...text.matchAll(/<[^>]*DSML[^>]*>/gi)].map((match) => {
+		const raw = match[0];
+		const normalized = normalizeDsmlMarkup(raw);
+		const closing = normalized.startsWith('</');
+		const body = normalized.slice(closing ? 2 : 1, -1).trim();
+		const start = match.index ?? 0;
+		return { start, end: start + raw.length, raw, closing, body };
+	});
+	const covered = (index: number) => blocks.some(block => index >= block.start && index < block.end);
+	const isCalls = (body: string) => /^(?:function_calls|calls)\b/i.test(body);
+	const isInvoke = (body: string) => /^invoke\b/i.test(body);
+	for (let index = 0; index < tags.length; index++) {
+		const tag = tags[index];
+		if (tag.closing || covered(tag.start) || !isCalls(tag.body))
+			continue;
+		const close = tags.slice(index + 1).find(next => next.closing && isCalls(next.body));
+		const end = close ? close.end : text.length;
+		const bodyEnd = close ? close.start : text.length;
+		blocks.push({ start: tag.start, end, kind: 'calls', tag: tag.raw, body: text.slice(tag.end, bodyEnd) });
+	}
+	for (let index = 0; index < tags.length; index++) {
+		const tag = tags[index];
+		if (tag.closing || covered(tag.start) || !isInvoke(tag.body))
+			continue;
+		const close = tags.slice(index + 1).find(next => next.closing && isInvoke(next.body));
+		const end = close ? close.end : text.length;
+		const bodyEnd = close ? close.start : text.length;
+		blocks.push({ start: tag.start, end, kind: 'invoke', tag: tag.raw, body: text.slice(tag.end, bodyEnd) });
+	}
+	return blocks.sort((left, right) => left.start - right.start);
+}
+
 /** 提取回复中的工具调用块，并把它们从最终展示文本中移除。 */
 export function extractAiToolCalls(content: unknown): ExtractedAiToolCalls {
 	const text = String(content ?? '');
 	const pattern = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
 	const calls: AiToolCall[] = [];
 	const errors: string[] = [];
-	const ranges: Array<[number, number]> = [];
+	const replacements: Array<{ start: number; end: number; text: string }> = [];
 	for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
 		const language = String(match[1] || '').trim().toLowerCase();
 		let parsed: unknown;
@@ -123,7 +328,7 @@ export function extractAiToolCalls(content: unknown): ExtractedAiToolCalls {
 		}
 		catch (error) {
 			if (TOOL_CALL_LANGUAGES.has(language)) {
-				ranges.push([match.index, match.index + match[0].length]);
+				replacements.push({ start: match.index, end: match.index + match[0].length, text: '' });
 				errors.push(`工具调用 JSON 解析失败：${String((error as Error)?.message || error)}`);
 			}
 			continue;
@@ -135,7 +340,7 @@ export function extractAiToolCalls(content: unknown): ExtractedAiToolCalls {
 		const hasFormat = record?.format === TOOL_CALL_FORMAT;
 		if (!isMarkedLanguage && !hasFormat)
 			continue;
-		ranges.push([match.index, match.index + match[0].length]);
+		replacements.push({ start: match.index, end: match.index + match[0].length, text: '' });
 		if (hasFormat && !isMarkedLanguage && !record?.tool && !record?.calls) {
 			errors.push('工具调用块需要 tool 或 calls 字段。');
 			continue;
@@ -147,9 +352,21 @@ export function extractAiToolCalls(content: unknown): ExtractedAiToolCalls {
 		}
 		calls.push(...parsedCalls);
 	}
+	for (const block of extractDsmlBlocks(text)) {
+		if (replacements.some(item => block.start < item.end && block.end > item.start))
+			continue;
+		const parsed = block.kind === 'calls' ? parseDsmlCallsBody(block.body) : parseDsmlInvoke(block.tag, block.body);
+		calls.push(...parsed.calls);
+		errors.push(...parsed.errors);
+		replacements.push({
+			start: block.start,
+			end: block.end,
+			text: parsed.actions.map(dsmlActionFence).join('\n\n'),
+		});
+	}
 	let cleanText = text;
-	for (const [start, end] of ranges.sort((left, right) => right[0] - left[0]))
-		cleanText = cleanText.slice(0, start) + cleanText.slice(end);
+	for (const item of replacements.sort((left, right) => right.start - left.start))
+		cleanText = cleanText.slice(0, item.start) + item.text + cleanText.slice(item.end);
 	return { calls, cleanText: cleanText.trim(), errors };
 }
 

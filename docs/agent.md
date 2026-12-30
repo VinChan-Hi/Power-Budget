@@ -1,5 +1,12 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.3.1 节点半格拖动、配置关闭保存询问、DSML 工具兼容与自动绘制软限制
+
+- **节点半格移动**：`iframe/editor.js` 新增 `NODE_DRAG_GRID_STEP = 7.5`；`clampNodePosition(..., step = 15)` 支持步长，单节点拖动传 7.5；`pbClampGroupDelta()` 对 `dx/dy` 使用 7.5，多选整体同偏移移动。创建/放置预览与地网络边缘缩放仍为 15 整格，连线/折点仍为 7.5。
+- **配置未保存询问**：新增 `#ai-config-unsaved-modal`（保存并关闭 / 不保存 / 取消）。`pbOpenAiConfigModal()` 记录 `pbAiConfigBaseline = pbAiConfigDraftSnapshot()`；`pbRequestCloseAiConfigModal()` 统一接管 ×、取消、ESC、关闭 AI 面板：脏表单才询问，`pbHandleAiConfigSave()` 返回 `Promise<boolean>`，保存失败留在配置页；取消/ESC 保留草稿，不保存直接关闭。并发关闭等待前一次请求结束再重新判断，避免取消后再次点击被吞。
+- **DSML 工具调用兼容**：`src/flow/ai-tools.ts` 的 `extractAiToolCalls()` 在 fenced `powerbudget-tool-call` 之外，解析 `<｜｜DSML｜｜ calls>` / `invoke` / `parameter` 标记（JSON 与参数两种写法），将 DSML 包装的流程图/原理图动作/提问转成对应的 `powerbudget-*` 围栏块并从可见文本移除；解析失败走原有格式重试。`AI_TOOL_CALL_RULES` 同时明确只允许围栏协议，禁止 DSML/XML/`<tool_call>`。修复模型输出 DSML 时工具未执行、界面提示“未取得可执行动作，未写入原理图”的问题。
+- **自动绘制软限制**：`traces()` 按 `[35,20,10,5]` 自适应引出线：优先框内无碰撞，否则最短无碰撞（允许越出模块框/图页），全部被挡仍用 5 单位线继续；`side` 缺失按本体方位推断。`layout()` 自动处理已删除/放不下的模块框并兜底给框；`draw()` 不再因引脚略超预期外框而中止；`inspectPage()` 允许默认 A4 图框；`routeCircuit()` 允许越界短线并保留具名短线回退。电气身份、真实引脚、手工/异网接线、实际网名等硬安全校验保留；越界/重叠由 `drawingReview` 与复检报告。
+
 ## 1.3.0 默认无框自动原理图、标题栏安全区与电源/地符号
 
 - **默认无框绘制**：`ai-module-card` 原理图卡片主按钮「应用修改」直接走 `applyNodeCircuits` 无框自动定位，不再调用 `previewNodeCircuits` 或要求点「继续生成」；新增「手动画框」按钮（`manualFrame: mode === 'frame'`）保留预画框 fallback，取消时恢复按钮与输入控件。`autoTask` 无点击路径不变。
