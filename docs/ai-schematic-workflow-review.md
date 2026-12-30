@@ -35,25 +35,23 @@
    - `circuit`：按节点给 `NodeCircuitPlan`（主件/外围件、网络、引脚字符串、可选的 references、模板）；
    - `modify` / `generate` / `renameNets` 等旧入口或改名入口；
    - `ports`：端口建议。
-5. **卡片 / 黑线框路径（普通流程）**：
-   - 用户在 `ai-module-card` 中确认并点击「应用修改」；
-   - `iframe/editor.js` 的 `pbApplyModuleCard` 先 `validateNodeCircuitPlan`；
-   - 对 `circuit` 阶段调用 `previewNodeCircuits`（`src/flow/node-circuit.ts`）画黑线框和框标题，并把框内冲突器件/导线列给用户；
-   - 用户移走冲突件后点「继续生成」，调用 `applyNodeCircuits`；
-   - 完成后 `pbCheckAfterDrawing` 读取实际网表、引脚匹配和全图 DRC 并报告。
-6. **直接提交的无框自动路径（当前已有分支）**：
+5. **卡片默认无框路径（1.3.0 起）**：
+   - 用户点击 `ai-module-card` 的主按钮「应用修改」，`pbApplyModuleCard` 先 `validateNodeCircuitPlan`；
+   - 默认（`manualFrame=false`）跳过 `previewNodeCircuits` 与「继续生成」，直接调用 `applyNodeCircuits`；宿主 `layout()` 自动找空位、自动定紧凑框（必要时向图框外扩展），`draw()` 放置器件、布线并绘制电源/地网络符号；
+   - 完成后 `pbCheckAfterDrawing` 读取实际网表、引脚匹配和全图 DRC 并报告；
+   - 需要手动指定区域时点次要按钮「手动画框」（`manualFrame: mode === 'frame'`）：先 `previewNodeCircuits` 画黑线框和框标题、列出框内冲突器件/导线，用户移走后点「继续生成」再 `applyNodeCircuits`；取消可移除本次画的框与标注。
+6. **直接提交的无点击自动路径（autoTask）**：
    - `iframe/editor.js` 的 `pbAutoTaskIntent` 仅对**新直接提交、完全权限、明确“补绘/绘制原理图”**意图返回 `circuit`；
    - `pbRunLiveTask` 调 `pbApplyModuleCard({ auto: ... })`，**跳过 `previewNodeCircuits` 和“继续生成”点击**；
-   - 宿主 `applyNodeCircuits` 的 `layout()` 会自动搜索可用区域（必要时到图框外）并直接布局、写入；流程结束仍做引脚/网表/DRC 核对。
-   - 也就是说，“不画框自动生成”的基础设施已经有了；当前的问题是它只覆盖一部分入口，普通 `ai-module-card`、节点任务书等仍走黑线框确认路径。
+   - 与普通卡片默认路径共用同一套无框自动定区/写入/核对逻辑；区别只在是否免点击、是否由 Agent 直接提交。流程结束仍做引脚/网表/DRC 核对。
 7. **写入与绑定**：`applyNodeCircuits` 在 `draw()` 中放置器件、命名网络、走线、写绑定；最终回读网表/引脚、检查 DRC，并更新节点 `binding.circuit`、状态、检测结果。
 8. **校验与安全**：`validateDesignPlan` 检查节点范围、主件匹配、端口、地与电源轨、禁写节点等；`verifyPlanSources` 校验数据手册证据；`guardSpeculativeWrites` 阻止依赖“未核验假设”的写入。
 
 ### 2.3 CLI 现在处于什么位置
 
-- 当前聊天里的 `applyNodeCircuits` / `previewNodeCircuits` 走的是 **扩展宿主 → iframe 内 EDA 的 Source API（原生）**，不是 CLI。
-- `src/flow/eda-executor.ts` + `eda-dispatch.ts` 已经提供 CLI 受控任务协议：通过 `lceda-pro.call` 的 `invoke` 执行固定业务票据，且 `dispatchCliEdaTask` 已支持 `applyNodeCircuits`、`previewNodeCircuits`、`renameSchematicNets`、`pcb.move` 等方法；`eda-live.ts` 的 `sch.*`/`pcb.*` 只读工具在 CLI 模式下也走此路由。
-- 因此若要让“CLI 成为原理图绘制的默认执行通道”，不需要重写绘制算法，主要是把自动路径的 `applyNodeCircuits` 调用改走 `executeEda(..., remote: {...})`，保留现有票据、目标校验和原生回退；同时继续让 LLM 只输出结构化方案，不执行任意 CLI 代码。
+- 1.3.0 起 `host.ts` 的 `editorTasks` 已包含 `applyNodeCircuits` / `previewNodeCircuits` / `discardNodeCircuitFrames` 等，`invoke()` 统一经 `executeEda(config, method, expected, nativeClosure, { remote: { method, params }, timeoutMs: 600000 })`：配置「CLI 优先 / 仅 CLI」且 CLI 可用时优先官方 CLI，`prefer` 失败回退原生、`cli` 严格不重放；「仅原生」模式继续使用扩展内 EDA Source API。
+- `src/flow/eda-executor.ts` + `eda-dispatch.ts` 提供 CLI 受控任务协议：通过 `lceda-pro.call` 的 `invoke` 执行固定业务票据，`dispatchCliEdaTask` 已支持 `applyNodeCircuits`、`previewNodeCircuits`、`discardNodeCircuitFrames`、`renameSchematicNets`、`pcb.move` 等方法；`eda-live.ts` 的 `sch.*`/`pcb.*` 只读工具在 CLI 模式下也走此路由。
+- 使用前需在设置中启用嘉立创 MCP 并填写本机 CLI 地址/Token；Agent 仍只输出结构化方案，不执行任意 CLI 代码。
 
 ### 2.4 当前 PCB 能力边界
 
@@ -143,8 +141,8 @@ README 的演示时间轴（00:22–00:35“5 页规范原理图自动绘制”�
 
 ### 5.3 “不再画框让用户选区域”怎么落地
 
-1. **默认走现有 `autoTask=circuit` 无框路径**：主 Agent 直接产出 `circuit`；宿主 `layout()` 自动找空位、自动定框；不再弹「继续生成」等用户移动黑框。
-2. **保留黑线框作为显式可选的“手动指定区域”模式**（拥挤图页/需要用户锁定位置时），而不是正常主路径；`previewNodeCircuits` 不删，只降低优先级。
+1. **默认走无框路径（1.3.0 已实现）**：普通 `ai-module-card` 与 `autoTask=circuit` 都直接产出 `circuit` 并由宿主 `layout()` 自动找空位、自动定框；不再弹「继续生成」等用户移动黑框。
+2. **保留黑线框作为显式可选的“手动指定区域”模式**（拥挤图页/需要用户锁定位置时），而不是正常主路径；`previewNodeCircuits` 保留，入口为卡片上的「手动画框」按钮。
 3. **自动放置失败时**：先自动换位置/向图框外扩展；仍放不下再一次性报“需要移开的器件/走线”，而不是让用户不断手动拖框。
 4. **自动布局 ≠ 无确认写入**：EDA 写入不能被流程图撤销，建议保留“一次写入前确认（可设自动确认偏好）”；至少保持 `validateDesignPlan`、真实引脚核验、写入后读回、DRC 和失败回滚。
 5. **并发写**：A 可以并行；B 可按节点并行**只生成方案**；真正 `applyNodeCircuits` 必须串行或按图页/区域加锁，避免多个模块抢同一空位或互相覆盖。主 Agent 负责合并与冲突仲裁。
@@ -167,7 +165,7 @@ README 的演示时间轴（00:22–00:35“5 页规范原理图自动绘制”�
 
 ### 5.6 建议落地顺序
 
-1. **P0（不需要新架构）**：把“直接提交 + 完全权限 → 无框自动路径”从少数关键词扩展到主对话的默认原理图绘制；保留手动黑线框作 fallback；补写前确认/写入后读回。默认并发 3 已具备。
+1. **P0（1.3.0 已完成）**：默认原理图入口已改为无框自动绘制，保留「手动画框」fallback；同时收紧自动模块框、修正图页安全区/标题栏禁布区、为电源/地/回流网络绘制标准 T/⏚ 符号，并让 `applyNodeCircuits` 等任务按配置优先走官方 CLI；写入后仍读回网表/引脚并核对 DRC。
 2. **P1（A 资料员升级）**：给 A 加只读工具白名单与来源分级，输出 `EvidencePack`；主 Agent 不再自己分散搜索；加入选择器/缓存/预算。
 3. **P2（B 原理图子智能体）**：把主 Agent 的“方案合成”抽成独立调用，输入 `SchematicTask`，输出 `NodeCircuitPlan`；宿主校验+自动布局；可并行起草、串行应用。
 4. **P3（C 审图 + PCB）**：C 做只读验收/整改建议；PCB 另行建设，从“读 + 单器件移动 + 规则/DRC 审查”开始，不要与原理图 B 混用。
@@ -179,6 +177,16 @@ README 的演示时间轴（00:22–00:35“5 页规范原理图自动绘制”�
 - `iframe/index.html`: 配置文案「本地模型并发（1–8，默认 3）」；
 - 回归：`scripts/ai-retry-selftest.ts` 断言 `normalizeAiConcurrency(undefined) === 3` 且已保存的 2 保持；`scripts/node-design-ui-test.py` 校验首次配置输入值为 3；`scripts/smoke-test.mjs` 检查默认值；
 - 版本：extension / iframe footer / README 更新 1.2.9，CHANGELOG/开发文档新增本说明。
+
+## 7. 1.3.0 本次实际改动（P0）
+
+- **默认无框入口**：`iframe/editor.js` 的原理图卡片主按钮「应用修改」直接无框绘制，新增「手动画框」按钮保留预画框 fallback；手动预览期间禁用其它动作按钮，取消时恢复按钮、输入控件与 `aiFrameReady`。`autoTask` 路径保持不变。
+- **紧凑模块框**：`src/flow/node-circuit.ts` 移除 520×340 固定大框，新增 `compactFrameBase` / `frameSizeCandidates`（最小 220×140，按器件包络逐级放大）；`circuit-layout.ts` 的 `circuitPadding` 48→30、槽位余量 120→80；`cores` 阶段仅保留可扩展虚拟预留，`circuit` 阶段重算紧凑框（不沿用虚拟预留框，已实际画出的框继续复用）。
+- **图页安全区与标题栏**：`src/flow/engine.ts` 的 `readSchematicPageGeometry()` 按 `lceda-sch-rules` A4 比例修正边距并输出 `safe` 与右下 `titleBlock` 禁布区（A4 → X∈[35,1140]、Y∈[37,785]，标题栏 Y≤230）；`types.ts` 新增对应字段；`node-circuit.ts` 的 `insideSafe()` 用于模块框/预览框/溢出扩展/旧框复用。
+- **电源/地/回流符号**：`netFlagTypeFor()` 识别 `Power` / `Ground` / `AnalogGround` / `ProtectGround`，`draw()` 对这些网络先画短导线再 `addNetFlag` 放置 T/⏚ 符号并按方向旋转；已有导线继续复用，重跑不重复添加。
+- **CLI 优先**：`applyNodeCircuits` / `previewNodeCircuits` / `discardNodeCircuitFrames` 等已在宿主 `editorTasks` 中统一经 `executeEda(..., remote)` 路由，配置 CLI 后优先官方 CLI，保留 native 回退。
+- **测试**：`node-circuit`、`single-unit-circuit`、`circuit-layout`、`placement`、`circuit-router` 自测通过；`node-design-ui-test.py` 源码版与打包版回归通过；`smoke-test.mjs` 增加 1.3.0 静态检查。
+- **版本**：extension / iframe footer / README 更新为 1.3.0，CHANGELOG、ReadMefordeveloper、docs/agent 与 schematic-generate Skill 同步。
 
 本次**没有**改子智能体角色、没有新增 B 绘制子智能体、没有改 `applyNodeCircuits`/CLI 写入路由——这些是上面的后续阶段，不应与默认并发小改混在一起。
 

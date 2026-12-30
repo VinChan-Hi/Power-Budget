@@ -1,7 +1,7 @@
 import type { NodeCircuitPlan } from '../src/flow/node-circuit';
 import type { FlowNode } from '../src/flow/types';
 import assert from 'node:assert/strict';
-import { circuitLayout } from '../src/flow/circuit-layout';
+import { circuitLayout, circuitPadding } from '../src/flow/circuit-layout';
 
 const node: FlowNode = { id: 'n', title: '模块', x: 0, y: 0, role: 'convert' };
 const frame = { minX: -500, minY: -320, maxX: 500, maxY: 320 };
@@ -34,7 +34,7 @@ assert(Math.hypot(dec.anchor.x, dec.anchor.y) <= 150);
 for (const p of mcu.parts) {
 	for (const q of mcu.parts) {
 		if (p !== q)
-			assert(Math.abs(p.anchor.x - q.anchor.x) > 136 || Math.abs(p.anchor.y - q.anchor.y) > 136);
+			assert(Math.abs(p.anchor.x - q.anchor.x) > 2 * circuitPadding + 40 || Math.abs(p.anchor.y - q.anchor.y) > 2 * circuitPadding + 40);
 	}
 }
 const generic = build(['unknown']);
@@ -82,7 +82,7 @@ fixed.anchor = { x: -470, y: 280 };
 const obstacle = { minX: -440, maxX: -220, minY: -320, maxY: 320 };
 assert(generic.layout.locate(frame, [obstacle], generic.parts));
 assert.deepEqual(fixed.anchor, { x: -470, y: 280 });
-assert(generic.parts[0].anchor.x > obstacle.maxX + 68);
+assert(generic.parts[0].anchor.x > obstacle.maxX + circuitPadding + 20);
 assert(!generic.layout.locate(frame, [frame], generic.parts), 'no room');
 assert(!generic.layout.locate({ ...frame, minX: -300 }, [], generic.parts), 'fixed part outside frame');
 // 引脚与引出线端点要落在 5 单位栅格上，新器件的锚点必须已吸附（负坐标取余会得到 -0，取绝对值再比）。
@@ -91,9 +91,9 @@ for (const p of [...ldo.parts, ...buck.parts, ...mcu.parts, ...front.parts, ...b
 	assert.equal(Math.abs(p.anchor.y % 5), 0, `${p.id}.y off grid`);
 }
 // 最近的窄缝只有非格点位置时，必须改找远处空位；整框无合法格点时返回失败。
-const corridor = { ...frame, minY: -74, maxY: 74 };
-const leftWall = { ...corridor, maxX: -68 };
-const rightWall = { ...corridor, minX: 71, maxX: 131 };
+const corridor = { ...frame, minY: -56, maxY: 56 };
+const leftWall = { ...corridor, maxX: -50 };
+const rightWall = { ...corridor, minX: 53, maxX: 149 };
 const narrow = build([], 'generic');
 assert(narrow.layout.locate(corridor, [leftWall, rightWall], narrow.parts));
 assert(narrow.parts[0].anchor.x >= 200, 'skip the off-grid gap and search a different free region');
@@ -110,8 +110,8 @@ assert(fractional.layout.locate(shiftedFrame, [], fractional.parts));
 const { anchor, box } = fractional.parts[0];
 assert.equal(Math.abs(anchor.x % 5), 0);
 assert.equal(Math.abs(anchor.y % 5), 0);
-assert(box.minX + anchor.x >= shiftedFrame.minX + 53 && box.maxX + anchor.x <= shiftedFrame.maxX - 53);
-assert(box.minY + anchor.y >= shiftedFrame.minY + 53 && box.maxY + anchor.y <= shiftedFrame.maxY - 53);
+assert(box.minX + anchor.x >= shiftedFrame.minX + circuitPadding + 5 && box.maxX + anchor.x <= shiftedFrame.maxX - circuitPadding - 5);
+assert(box.minY + anchor.y >= shiftedFrame.minY + circuitPadding + 5 && box.maxY + anchor.y <= shiftedFrame.maxY - circuitPadding - 5);
 assert(fractional.layout.locate(shiftedFrame, [], fractional.parts));
 assert.deepEqual(fractional.parts[0].anchor, anchor, 'grid search must be deterministic');
 

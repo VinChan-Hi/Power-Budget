@@ -427,7 +427,9 @@ if (!component)
 	failures.push('生成链路没有放置器件');
 if (component && (component.options.x < 0 || component.options.x > 1655 || component.options.y < 0 || component.options.y > 1170))
 	failures.push('生成坐标没有按当前图框尺寸放置（仍落在图框外）');
-if (component && (Math.abs(component.options.x - 827.5) > 2 || Math.abs(component.options.y - 667) > 2))
+// A3(1655×1170) 1.3.0 安全区：safe X∈[50,1614]、Y∈[53,1111]；usable 为避开整条标题栏底带的
+// 保守矩形 X∈[50,1614]、Y∈[322,1111]，旧 generate 路径仍居中于 usable → (832, 716.5)。
+if (component && (Math.abs(component.options.x - 832) > 2 || Math.abs(component.options.y - 716.5) > 2))
 	failures.push('生成未按图框安全区中心与 Y 向上坐标放置');
 if (wires.length !== 3)
 	failures.push(`期望 3 段引脚连线，实际 ${wires.length}`);
@@ -1617,6 +1619,47 @@ if (!aiQueueSource.includes('const DEFAULT_CONCURRENCY = 3;') || !iframeEditor.i
 	|| !iframeEditor.includes('modelConcurrency || 3') || iframeEditor.includes('modelConcurrency: 2')
 	|| !iframeHtml.includes('本地模型并发（1–8，默认 3）'))
 	failures.push('1.2.9 本地模型并发默认值必须为 3，并同步 iframe 状态与配置文案');
+
+// 1.3.0: default schematic entry draws without a pre-drawn frame, with manual frame fallback.
+const nodeCircuitSource = fs.readFileSync(path.join(root, 'src/flow/node-circuit.ts'), 'utf8');
+const circuitLayoutSource = fs.readFileSync(path.join(root, 'src/flow/circuit-layout.ts'), 'utf8');
+const edaDispatchSource = fs.readFileSync(path.join(root, 'src/flow/eda-dispatch.ts'), 'utf8');
+if (!iframeEditor.includes("['circuit', '应用修改'], ['frame', '手动画框']")
+	|| !iframeEditor.includes('manualFrame: mode === \'frame\'')
+	|| !iframeEditor.includes('phase === \'circuit\' && !framesReady && !auto && manualFrame')
+	|| !iframeEditor.includes('自动寻找空白区域并直接绘制，无需预先画框')
+	|| !iframeEditor.includes('默认自动寻找空白区域并直接排布、接线'))
+	failures.push('1.3.0 默认原理图入口应直接无框自动定位，并保留「手动画框」fallback 与取消恢复');
+if (!nodeCircuitSource.includes('const FRAME_MIN_WIDTH = 220;')
+	|| !nodeCircuitSource.includes('const FRAME_MIN_HEIGHT = 140;')
+	|| !nodeCircuitSource.includes('function compactFrameBase')
+	|| !nodeCircuitSource.includes('const startW = reserve ? Math.max(legacyW, preferred.w) : Math.max(w, preferred.w);')
+	|| !nodeCircuitSource.includes('const savedFrame = Boolean(saved);')
+	|| !nodeCircuitSource.includes('const virtualFrameUsable = reserve && old?.bbox')
+	|| !circuitLayoutSource.includes('export const circuitPadding = 30;'))
+	failures.push('1.3.0 自动模块框应按器件收紧（去掉 520×340 固定大框），补绘重算紧凑框不沿用虚拟预留，已画出的框继续复用');
+if (!engineSource.includes('const titleBlockTop = showTitleBlock ? Math.max(150, Math.round(height * 0.23)) : 0;')
+	|| !engineSource.includes('const titleBlockGap = showTitleBlock ? Math.max(40, Math.round(height * 0.045)) : 0;')
+	|| !engineSource.includes('const safe = {')
+	|| !engineSource.includes('minX: minX + Math.round(width * 0.3935),')
+	|| !engineSource.includes('...(titleBlock ? { titleBlock } : {}),')
+	|| !nodeCircuitSource.includes('function insideSafe')
+	|| !nodeCircuitSource.includes('const keepout = page.titleBlock;')
+	|| !nodeCircuitSource.includes('if (!insideSafe(box, page))'))
+	failures.push('1.3.0 图页应有完整安全区与右下标题栏禁布区，自动模块框/预览框不得误判或压标题栏');
+if (!nodeCircuitSource.includes('function netFlagTypeFor')
+	|| !nodeCircuitSource.includes('addNetFlag({')
+	|| !nodeCircuitSource.includes('const flagTraces: Trace[] = [];')
+	|| !nodeCircuitSource.includes("type NetFlagType = 'Power' | 'Ground' | 'AnalogGround' | 'ProtectGround';"))
+	failures.push('1.3.0 电源/地/回流网络应使用标准 T/⏚ 网络符号（addNetFlag），不再只靠文字网名');
+if (!hostSource.includes("'applyNodeCircuits',")
+	|| !hostSource.includes("'previewNodeCircuits',")
+	|| !hostSource.includes("'discardNodeCircuitFrames',")
+	|| !hostSource.includes('remote: { method, params }, timeoutMs: 600000')
+	|| !edaDispatchSource.includes("method === 'applyNodeCircuits'")
+	|| !edaDispatchSource.includes("method === 'previewNodeCircuits'")
+	|| !edaDispatchSource.includes("method === 'discardNodeCircuitFrames'"))
+	failures.push('1.3.0 原理图自动绘制任务应优先走官方 CLI（executeEda remote 路由），并保留 native 回退');
 
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.
