@@ -206,8 +206,9 @@ function routeNet(stubs: Stub[], scene: Scene): RoutedTrace[] {
 }
 
 /**
- * 单模块纯几何路由。入参短线已通过引脚、器件与页面预检；仅在两个安全出口之间加线。
+ * 单模块纯几何路由。入参短线已通过引脚、器件预检；仅在两个安全出口之间加线。
  * 已有线（包括重试时上轮成功的线）只作为障碍，不重画、不接入、不拆分。
+ * 引出线/图页越界不再作为硬错误：越界短线无法在框内桥接时原样保留为具名短线，先完成绘制。
  */
 export function routeCircuit({ traces, bounds, bodies, wires, pins }: CircuitRouting): RoutedTrace[] {
 	const groups = new Map<string, Stub[]>();
@@ -218,7 +219,8 @@ export function routeCircuit({ traces, bounds, bodies, wires, pins }: CircuitRou
 		if (trace.existing)
 			continue;
 		const [a, b] = trace.line;
-		if (trace.line.length !== 2 || !trace.line.every(p => p.length === 2 && p.every(Number.isFinite) && inside(p, bounds))
+		const validLine = trace.line.length === 2 && trace.line.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+		if (!validLine
 			|| equal(a, b) || (a[0] !== b[0] && a[1] !== b[1])) {
 			throw new Error(`${trace.ref} 缺少合法的正交引出线`);
 		}

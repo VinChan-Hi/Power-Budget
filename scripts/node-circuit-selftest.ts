@@ -258,6 +258,89 @@ edge.nodes[0].binding.circuit = edgeResult.circuit;
 assert((await supplementEdge()).modules[0].complete);
 assert.deepEqual([parts.length, wires.length, frames.length], [2, 1, 1]);
 
+// 绑定里的模块框被用户删除时自动重新定框并绘制，不再因“框已删除”中止。
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
+const missingGraph: FlowGraph = { nodes: [{ id: 'missing', title: '缺框', role: 'process', x: 0, y: 0 }], edges: [] };
+const missingCore = (await applyNodeCircuits(missingGraph, [{ ...core, nodeId: 'missing' }], context, 'cores')).modules[0];
+missingGraph.nodes[0].binding = {
+	primitiveId: missingCore.parts[0].primitiveId,
+	circuit: { ...missingCore.circuit, frames: [{ primitiveId: 'deleted-frame', x: 100, y: 100, width: 220, height: 140 }], frameLabels: [] },
+};
+const missingResult = (await applyNodeCircuits(missingGraph, [{ nodeId: 'missing', parts: [primary], nets: [{ name: 'GND', kind: 'ground', pins: ['core.2'] }] }], context, 'circuit')).modules[0];
+assert(missingResult.complete, 'a deleted module frame should be re-created instead of blocking drawing');
+assert.equal(frames.length, 1);
+assert.notEqual(frames[0].primitiveId, 'deleted-frame');
+assert.equal(flags.length, 1);
+
+// 紧框 + 引脚略超出预期外框：原预检会以“引出线越界”中止；现在先绘制并保留实际端点。
+{
+	parts.length = wires.length = frames.length = labels.length = flags.length = 0;
+	const edaSoft = (globalThis as any).eda;
+	const originalSoftGeometry = edaSoft.lib_Symbol.getGeometry;
+	const originalPinY = pins[1].y;
+	pins[1].y = -20.9;
+	edaSoft.lib_Symbol.getGeometry = () => ({
+		bodyBBox: body,
+		fullBBox: { ...body, minX: -20, minY: -20 },
+		pins: [{ pinNumber: '1', x: -20, y: 0, side: 'left' }, { pinNumber: '2', x: 0, y: -20.9, side: 'bottom' }],
+		textAnchors: [],
+	});
+	const tightGraph: FlowGraph = { nodes: [{ id: 'tight', title: '紧框', role: 'process', x: 0, y: 0 }], edges: [] };
+	const tightCore = (await applyNodeCircuits(tightGraph, [{ ...core, nodeId: 'tight' }], context, 'cores')).modules[0];
+	parts[0] = item({ ...parts[0], x: 900, y: 450 });
+	const tightFrameBox = { minX: 800, maxX: 1200, minY: 424, maxY: 560 };
+	frames.push(item({ primitiveId: 'tight-frame', ...tightFrameBox, x: 800, y: 424, width: 400, height: 136 }));
+	labels.push(item({ primitiveId: 'tight-label', text: '紧框 · 处理', x: 808, y: 540 }));
+	tightGraph.nodes[0].binding = {
+		primitiveId: tightCore.parts[0].primitiveId,
+		circuit: {
+			...tightCore.circuit,
+			bbox: tightFrameBox,
+			frames: [{ primitiveId: 'tight-frame', x: tightFrameBox.minX, y: tightFrameBox.minY, width: 400, height: 136 }],
+			frameLabels: [{ primitiveId: 'tight-label', text: '紧框 · 处理' }],
+		},
+	};
+	const tightResult = (await applyNodeCircuits(tightGraph, [{ nodeId: 'tight', parts: [primary], nets: [{ name: 'GND', kind: 'ground', pins: ['core.2'] }] }], context, 'circuit')).modules[0];
+	assert(tightResult.complete, 'a tight frame and pin near its edge should still draw');
+	assert.deepEqual(wires.map(w => w.line), [[[900, 429.1], [900, 424.1]]]);
+	assert.equal(flags.length, 1);
+	assert.deepEqual([flags[0].type, flags[0].net], ['Ground', 'GND']);
+	edaSoft.lib_Symbol.getGeometry = originalSoftGeometry;
+	pins[1].y = originalPinY;
+}
+
+// 邻件挡住较长引出线时自动缩短到仍可落线的长度，而不是以“受阻”中止。
+{
+	parts.length = wires.length = frames.length = labels.length = flags.length = 0;
+	const collideGraph: FlowGraph = { nodes: [{ id: 'collide', title: '邻件', role: 'convert', x: 0, y: 0 }], edges: [] };
+	const collidePlan: NodeCircuitPlan = {
+		nodeId: 'collide',
+		parts: [primary, cap],
+		nets: [
+			{ name: 'FB', kind: 'local', pins: ['core.1', 'cin.1'] },
+			{ name: 'GND', kind: 'ground', pins: ['core.2', 'cin.2'] },
+		],
+	};
+	const first = (await applyNodeCircuits(collideGraph, [collidePlan], context, 'circuit')).modules[0];
+	assert(first.complete);
+	collideGraph.nodes[0].binding = { primitiveId: first.parts.find(p => p.id === 'core')?.primitiveId, circuit: first.circuit };
+	const coreEl = parts.find(p => first.parts.find(q => q.id === 'core')?.primitiveId === p.primitiveId)!;
+	const capEl = parts.find(p => first.parts.find(q => q.id === 'cin')?.primitiveId === p.primitiveId)!;
+	// 把已有电容移到主件左侧距引脚 35 的路径上：35 长引出线会撞到它，20 长不会。
+	const movedCap = { ...capEl, x: coreEl.x - 55 };
+	parts.splice(parts.indexOf(capEl), 1, movedCap);
+	// 清掉上一轮导线/符号，模拟用户删除旧线后重试；保留器件与模块框。
+	wires.length = 0;
+	flags.length = 0;
+	const second = (await applyNodeCircuits(collideGraph, [collidePlan], context, 'circuit')).modules[0];
+	assert(second.complete, 'a blocked longer stub should shorten and keep drawing');
+	const corePin = [coreEl.x - 20, coreEl.y];
+	const fbWire = wires.find(w => Array.isArray(w.line?.[0]) && Math.abs(w.line[0][0] - corePin[0]) < 0.01 && Math.abs(w.line[0][1] - corePin[1]) < 0.01);
+	assert(fbWire, 'core.1 should have a newly drawn routed wire');
+	assert(Math.abs(fbWire.line[1][0] - (corePin[0] - 20)) < 0.01, `blocked 35 stub should shorten to 20: ${JSON.stringify(fbWire.line)}`);
+	assert.equal(flags.length, 2, 'ground pins still get their net flags');
+}
+
 // Also test a page readback with the trunk and branch grouped as independent segments.
 parts.length = wires.length = frames.length = flags.length = 0;
 const multi: FlowGraph = { nodes: [{ id: 'three', title: 'LDO', role: 'convert', x: 0, y: 0 }], edges: [] };

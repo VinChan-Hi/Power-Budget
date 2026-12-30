@@ -1,6 +1,7 @@
 import { adaptAiSkill, analyzeAiSkill, cancelAiChatGeneration, chatWithAi, confirmAiSkill, disableAiSkill, getAiCapabilities, getAiChatProgress, getAiConfig, getAiHistory, getAiSkills, getAiUserProfile, normalizeAiCapabilities, replaceAiSkill, restoreAiSkillOriginal, saveAiConfig, saveAiHistory, saveAiSkills } from '../src/flow/ai';
 import { registerPowerBudgetExternalApi } from '../src/flow/external-api';
 import { AI_NODE_DESIGN_PROMPT, buildAiToolUsePrompt } from '../src/flow/agent-prompt';
+import { extractAiToolCalls } from '../src/flow/ai-tools';
 
 const storage = new Map<string, any>();
 const requests: Array<{ url: string; method: string; data: string; options: any }> = [];
@@ -70,6 +71,43 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 const initial = getAiConfig();
+// DSML / XML 风格的原生工具标记：部分模型会在文本中直接输出这些标记，扩展需转成受控工具调用，
+// 并避免把未识别的标记漏到最终回答里导致“未生成原理图”。
+{
+	const dsml = [
+		'先核对引脚。',
+		'<｜｜DSML｜｜ calls>',
+		'<｜｜DSML｜｜ invoke name="powerbudget-tool-call">',
+		'{"tool":"devicePins","arguments":{"supplierId":"C17042"}}</｜｜DSML｜｜ parameter>',
+		'</｜｜DSML｜｜ invoke>',
+		'</｜｜DSML｜｜ calls>',
+	].join('\n');
+	const extracted = extractAiToolCalls(dsml);
+	assert(extracted.errors.length === 0, `DSML tool call should not report format errors: ${extracted.errors.join('; ')}`);
+	assert(extracted.calls.length === 1 && extracted.calls[0].tool === 'devicePins'
+		&& extracted.calls[0].arguments.supplierId === 'C17042', 'DSML tool call should become a controlled tool call');
+	assert(extracted.cleanText === '先核对引脚。', 'DSML tool markup should be removed from visible text');
+
+	const parameterStyle = extractAiToolCalls('<｜｜DSML｜｜ invoke name="devicePins"><｜｜DSML｜｜ parameter name="supplierId">C17042</｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke>');
+	assert(parameterStyle.calls.length === 1 && parameterStyle.calls[0].tool === 'devicePins'
+		&& parameterStyle.calls[0].arguments.supplierId === 'C17042', 'DSML invoke/parameter style should also be accepted');
+	assert(parameterStyle.cleanText === '', 'standalone DSML invoke should be removed from visible text');
+
+	const actionWrapped = extractAiToolCalls([
+		'方案如下。',
+		'<｜｜DSML｜｜ calls>',
+		'<｜｜DSML｜｜ invoke name="powerbudget-schematic-action">',
+		'{"format":"power-budget-schematic-action","version":1,"action":"circuit","modules":[]}',
+		'</｜｜DSML｜｜ invoke>',
+		'</｜｜DSML｜｜ calls>',
+	].join('\n'));
+	assert(actionWrapped.calls.length === 0 && actionWrapped.errors.length === 0, 'DSML-wrapped schematic action is not a tool call');
+	assert(actionWrapped.cleanText.includes('```powerbudget-schematic-action\n{"format":"power-budget-schematic-action"'), 'DSML action should be normalized to a fenced action block');
+
+	const malformed = extractAiToolCalls('<｜｜DSML｜｜ calls>\nnot a tool call\n</｜｜DSML｜｜ calls>');
+	assert(malformed.calls.length === 0 && malformed.errors.length === 1, 'malformed DSML tool block should be reported for retry');
+	assert(!malformed.cleanText.includes('DSML'), 'malformed DSML markup must not leak to the visible answer');
+}
 assert(initial.configured === false && initial.hasApiKey === false, 'initial config should be unconfigured');
 assert(initial.baseUrl === 'https://api.deepseek.com', 'default base url should be DeepSeek');
 assert(initial.model === 'deepseek-flash', 'default model should be deepseek-flash');
@@ -335,6 +373,28 @@ const toolResultBody = JSON.parse(requests[1].data);
 assert(toolResultBody.messages.some((message: any) => message.role === 'user'
 	&& message.content.includes('TPS55288') && message.content.includes('lib-ti') && message.content.includes('symbolUuid')),
 	'tool result should be fed back to the model as an internal message');
+
+// 模型以 DSML 标记发起工具调用时，也应执行工具、回填结果并继续对话，而不是直接结束为“未生成原理图”。
+let dsmlSearchRound = 0;
+responder = async (url: string) => {
+	if (!String(url).includes('/chat/completions'))
+		return { ok: false, status: 500, text: async () => '' };
+	dsmlSearchRound++;
+	const content = dsmlSearchRound === 1
+		? ['先核对库器件。', '<｜｜DSML｜｜ calls>', '<｜｜DSML｜｜ invoke name="powerbudget-tool-call">',
+				'{"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":3}}</｜｜DSML｜｜ parameter>',
+				'</｜｜DSML｜｜ invoke>', '</｜｜DSML｜｜ calls>'].join('\n')
+		: '已找到 TPS55288（libraryUuid=lib-ti）。';
+	return { ok: true, status: 200, text: async () => JSON.stringify({ model: 'mock-dsml', choices: [{ message: { content } }] }) };
+};
+requests.length = 0;
+const dsmlChat = await chatWithAi({ messages: [{ role: 'user', content: '帮我查 TPS55288 元件' }], context: { contextType: 'schematicFlow' } });
+assert(dsmlChat.content === '已找到 TPS55288（libraryUuid=lib-ti）。' && !dsmlChat.content.includes('DSML'),
+	`DSML tool loop should end with a clean final answer: ${dsmlChat.content}`);
+assert(dsmlChat.toolTrace?.length === 1 && dsmlChat.toolTrace[0].tool === 'searchDevices' && dsmlChat.toolTrace[0].ok,
+	'DSML tool call should be executed and traced');
+assert(requests.length === 2 && JSON.parse(requests[1].data).messages.some((message: any) => message.role === 'user'
+	&& message.content.includes('TPS55288') && message.content.includes('libraryUuid')), 'DSML tool result should be fed back for the next round');
 
 // 0.10.7：搜索轮数可配置；按轮数截断，留空表示不设上限。
 const limitedSearchConfig = await saveAiConfig({
