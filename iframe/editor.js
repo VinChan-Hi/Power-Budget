@@ -5208,6 +5208,33 @@
 		};
 	}
 
+	function pbAiContextMatchesTarget(context, target) {
+		return Boolean(context && target && context.projectId === target.projectId
+			&& context.schematicUuid === target.schematicUuid && context.pageUuid === target.pageUuid);
+	}
+
+	/** 自动写入前定位到请求时冻结的原理图页；同工程内允许切回，跨工程会明确拒绝以免丢失当前工程未保存数据。 */
+	async function pbAiEnsureTargetPageForAuto(rawTarget) {
+		const target = pbAiNormalizeSchematicTarget(rawTarget);
+		if (!target || !target.schematicUuid)
+			throw new Error('缺少可写入的目标原理图页信息');
+		const current = await pbRequest('context');
+		if (current?.projectId && current.projectId !== target.projectId)
+			throw new Error('当前 EDA 已切换到其他工程，无法安全自动切回；请切回原工程后重试');
+		const scope = pbAiSchematicTargetScope(target);
+		if (!scope)
+			throw new Error('目标原理图所属板子信息不完整，无法切回');
+		// 始终通过宿主定位实际文档：context 在活动文档为 PCB/欢迎页时会回退到首张图页，不能据此认定目标页已激活。
+		const result = await pbRequest('openFlowchartBoardSchematic', { scope, targetPageUuid: target.pageUuid, refs: [] }, 60000);
+		if (!result?.context || !pbAiContextMatchesTarget(result.context, target))
+			throw new Error(`无法切回原目标图页：${result?.reason || '目标图页未激活'}`);
+		const actual = await pbRequest('context');
+		if (!pbAiContextMatchesTarget(actual, target))
+			throw new Error('切回后活动图页仍与请求目标不一致');
+		pbApplyBoardContext(actual);
+		return actual;
+	}
+
 	function pbAiSchematicTargetMatchesCurrentFlow(target) {
 		const current = activeDocument?.boardBinding;
 		if (!current)
@@ -7769,7 +7796,21 @@
 				// 预画框会把 frames/frameLabels 写回绑定，这是预期的流程变化；继续生成时以当前流程键为准。
 				if (button.dataset.aiFrameReady === '1')
 					key = pbDesignFlowKey();
-				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs, selectionModules: cores ? modules : null, framesReady: button.dataset.aiFrameReady === '1', manualFrame: mode === 'frame' });
+				const owner = activeDocument;
+				await pbApplyModuleCardTransactional({
+					modules,
+					target,
+					key,
+					phase: action.action,
+					button,
+					status,
+					groundInputs,
+					selectionModules: cores ? modules : null,
+					framesReady: button.dataset.aiFrameReady === '1',
+					manualFrame: mode === 'frame',
+					owner,
+					graph: pbAiCloneFlowGraph(pbGraph()),
+				}, 1);
 				if (button.dataset.aiSchematicDone === '1')
 					actions.querySelectorAll('button').forEach((item) => { item.dataset.aiSchematicDone = '1'; });
 			}
@@ -8053,35 +8094,144 @@
 		}
 	}
 
-	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false, auto = null, manualFrame = false }) {
+	function pbAiCloneFlowGraph(graph = pbGraph()) {
+		return JSON.parse(JSON.stringify(graph));
+	}
+
+	function pbAiActivateOwnerDocument(owner) {
+		if (!owner || !documents.includes(owner))
+			return false;
+		if (activeDocument !== owner)
+			activateDocument(owner);
+		return activeDocument === owner;
+	}
+
+	/** 绑定写入前记录受影响节点与按钮状态，失败回滚时只恢复这些内容，不覆盖用户对其它节点的修改。 */
+	function pbAiSnapshotFlowBindings(owner, modules, button) {
+		if (!pbAiActivateOwnerDocument(owner))
+			return null;
+		const nodes = new Map();
+		for (const module of modules || []) {
+			const node = pbNode(module.nodeId);
+			if (node)
+				nodes.set(module.nodeId, { ...node.dataset });
+		}
+		return {
+			owner,
+			nodes,
+			boardBinding: owner.boardBinding ? JSON.parse(JSON.stringify(owner.boardBinding)) : null,
+			button: button ? { element: button, text: button.textContent, dataset: { ...button.dataset } } : null,
+		};
+	}
+
+	async function pbAiRestoreFlowBindings(snapshot, context) {
+		if (!snapshot?.owner)
+			return { restored: false, warnings: ['没有可恢复的流程图绑定快照'] };
+		const warnings = [];
+		const owner = snapshot.owner;
+		if (!pbAiActivateOwnerDocument(owner))
+			return { restored: false, warnings: ['原流程图标签已关闭，无法恢复节点绑定'] };
+		for (const [nodeId, dataset] of snapshot.nodes) {
+			const node = pbNode(nodeId);
+			if (!node) {
+				warnings.push(`节点 ${nodeId} 已不存在，未恢复绑定`);
+				continue;
+			}
+			for (const key of Object.keys(node.dataset)) {
+				if (!Object.prototype.hasOwnProperty.call(dataset, key))
+					delete node.dataset[key];
+			}
+			for (const [key, value] of Object.entries(dataset))
+				node.dataset[key] = value;
+			pbSyncStatusBadge(node);
+		}
+		owner.boardBinding = snapshot.boardBinding ? JSON.parse(JSON.stringify(snapshot.boardBinding)) : null;
+		if (snapshot.button) {
+			const button = snapshot.button.element;
+			Object.keys(button.dataset).forEach((key) => {
+				if (!Object.prototype.hasOwnProperty.call(snapshot.button.dataset, key))
+					delete button.dataset[key];
+			});
+			Object.assign(button.dataset, snapshot.button.dataset);
+			button.textContent = snapshot.button.text;
+		}
+		saveScene();
+		pbMarkDirty();
+		pbUpdateBindButton();
+		pbRenderBindingFields();
+		pbRenderNodeInfoFields();
+		pbScheduleBindingValidation(120);
+		try {
+			await pbRequest('save', { graph: pbGraph(), projectId: context?.projectId || owner.boardBinding?.projectId });
+			await pbRefreshRevision();
+		}
+		catch (error) {
+			warnings.push(`恢复后的流程图快照未保存：${String(error?.message || error)}`);
+		}
+		return { restored: warnings.length === 0, warnings };
+	}
+
+	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false, auto = null, manualFrame = false, owner = null, graph: graphInput = null, context: contextInput = null, skipConfirm = false, requireComplete = false, tx = null }) {
 		if (!pbAiCapabilityEnabled('deviceSearch') || !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicGenerate')
 			|| (phase === 'circuit' && !pbAiCapabilityEnabled('schematicModify'))) {
 			throw new Error('请在配置中开启元件库搜索、读取原理图、生成及相应修改能力。');
 		}
-		const doc = activeDocument;
-		const graph = pbGraph();
+		const doc = owner || activeDocument;
+		const graph = graphInput ? JSON.parse(JSON.stringify(graphInput)) : pbGraph();
+		const frozenFlow = Boolean(graphInput && owner);
 		const plannedNodes = new Map(graph.nodes.map(n => [n.id, n]));
 		const verify = () => {
 			auto?.verify();
-			pbVerifyDesignScope(modules.map(m => m.nodeId), target);
-			if (doc !== activeDocument || key !== pbDesignFlowKey() || !pbAiContextAllowsSchematicEdit())
-				throw new Error('流程图、器件或上下文已改变，已停止。请重新生成方案。');
+			if (!pbAiContextAllowsSchematicEdit())
+				throw new Error('原理图写入能力已关闭，已停止。');
+			if (Array.isArray(target?.focusIds) && modules.some(m => !target.focusIds.includes(m.nodeId)))
+				throw new Error('有模块不在本次写入范围内，已停止。');
+			if (!frozenFlow) {
+				pbVerifyDesignScope(modules.map(m => m.nodeId), target);
+				if (doc !== activeDocument || key !== pbDesignFlowKey())
+					throw new Error('流程图、器件或上下文已改变，已停止。请重新生成方案。');
+			}
 		};
 		verify();
-		const prepared = auto ? { ok: true, context: target } : await pbAiPrepareSchematicActionTarget(target || pbAiProjectContext(), status);
+		const prepared = contextInput
+			? { ok: true, context: contextInput }
+			: auto
+				? { ok: true, context: target || pbAiProjectContext() }
+				: await pbAiPrepareSchematicActionTarget(target || pbAiProjectContext(), status);
 		if (!prepared.ok)
 			return;
-		const context = prepared.context || pbAiProjectContext();
-		const board = pbBoardBindingFromContext(context);
-		if (!board || !context.pageUuid || !pbAiSchematicTargetMatchesCurrentFlow(context))
+		let context = prepared.context || pbAiProjectContext();
+		let board = pbBoardBindingFromContext(context);
+		if (!board || !context?.pageUuid || (!frozenFlow && !auto && !pbAiSchematicTargetMatchesCurrentFlow(context)))
 			throw new Error('请先激活流程图对应板子的原理图页。');
+		const captureBeforeWrite = async () => {
+			if (!tx || tx.restorePoint)
+				return;
+			if (auto)
+				auto.progress?.('正在记录写入前原理图快照，并核对目标图页…');
+			const ensured = await pbAiEnsureTargetPageForAuto(target || context);
+			context = ensured;
+			board = pbBoardBindingFromContext(context);
+			if (!board || !context?.pageUuid)
+				throw new Error('目标原理图页信息不完整，未开始写入。');
+			tx.context = context;
+			tx.restorePoint = await pbRequest('captureSchematicRestorePoint', { context }, 120000);
+			if (!tx.restorePoint || tx.restorePoint.version !== 1 || !tx.restorePoint.primitiveIds)
+				throw new Error('未取得有效的写入前原理图快照，未开始写入。');
+		};
+		const groundOverrides = new Map();
 		const summary = modules.map((m) => {
 			const node = plannedNodes.get(m.nodeId);
+			if (!node)
+				throw new Error(`模块 ${m.nodeId} 不在本次流程方案中，未开始写入。`);
+			if (!node.binding)
+				node.binding = {};
 			const ground = groundInputs.get(m.nodeId)?.value.trim().toUpperCase();
 			if (ground) {
 				if (!/^[A-Z0-9_+./-]{1,64}$/.test(ground) || /^(?:PBLOCAL_|PB_SIG_)/.test(ground))
 					throw new Error(`请核对 ${node.title} 的参考地名称。`);
 				node.binding.gndNet = ground;
+				groundOverrides.set(m.nodeId, ground);
 			}
 			else if (phase === 'circuit' && groundInputs.has(m.nodeId)) {
 				throw new Error(`请先在卡片填写 ${node.title} 的参考地。`);
@@ -8100,10 +8250,17 @@
 			status.className = 'ai-schematic-action-warnings';
 			status.textContent = '正在为节点绘制黑线框并核对框内元件…';
 			pbClearFrameCancel(card);
+			await captureBeforeWrite();
+			if (tx)
+				tx.writeStarted = true;
 			const result = await pbRequest('previewNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType }, 600000);
 			const previews = Array.isArray(result?.modules) ? result.modules : [];
 			if (!previews.length)
 				throw new Error(result?.warnings?.join('\n') || '没有画出生效的黑线框，请重试。');
+			if (!pbAiActivateOwnerDocument(doc))
+				throw new Error('原流程图标签已关闭，无法写回预画框绑定。');
+			if (tx)
+				tx.flowState = pbAiSnapshotFlowBindings(doc, modules, button);
 			const previous = new Map();
 			for (const preview of previews) {
 				const node = pbNode(preview.nodeId);
@@ -8166,48 +8323,61 @@
 			return;
 		}
 		const label = pbAiSchematicTargetLabel(context);
-		const confirmed = phase === 'circuit' ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
+		const confirmed = phase === 'circuit' || skipConfirm ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc?.title || '原流程图'}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；若写入未完整完成，会恢复写入前快照、还原绑定并自动重试一次。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
 		if (!confirmed)
-			return;
-		const ensured = auto ? prepared : await pbAiPrepareSchematicActionTarget(context, status);
-		if (!ensured.ok)
 			return;
 		verify();
 		status.hidden = false;
 		status.className = 'ai-schematic-action-warnings';
-		status.textContent = '正在核对器件、图页和空白区域，请勿切换工程…';
+		status.textContent = '正在核对器件、图页和空白区域，并记录写入前快照…';
 		const previousInert = app.inert;
 		app.inert = true;
 		try {
+			await captureBeforeWrite();
+			verify();
 			auto?.start('正在放置器件、命名网络并布线…');
+			if (tx)
+				tx.writeStarted = true;
 			const result = await pbRequest('applyNodeCircuits', { graph, phase, modules, context, selectedNodeIds: target?.focusIds, contextType: pbAiContextType, allowIncomplete: Boolean(auto) }, 600000);
 			const applied = result?.modules?.filter(m => m.parts?.length && m.circuit?.primitiveIds?.length) || [];
 			if (!applied.length)
 				throw new Error(result?.warnings?.join('\n') || '没有可绑定的器件，请核对原理图。');
-			if (button) {
-				button.dataset.aiSchematicDone = '1';
-				delete button.dataset.aiFrameReady;
-				pbFramePreviewState.delete(button);
-				button.closest('.ai-module-card')?.querySelectorAll('.pb-frame-cancel').forEach(item => item.remove());
+			const complete = applied.length === modules.length && applied.every(m => m.complete);
+			if ((requireComplete || auto || tx) && !complete) {
+				const missing = modules.filter(m => !applied.some(item => item.nodeId === m.nodeId && item.complete)).map(m => m.nodeId);
+				throw new Error([...(result?.warnings || []), missing.length ? `未完整完成模块：${missing.join('、')}` : ''].filter(Boolean).join('\n') || '原理图写入未完整完成。');
 			}
-			if (doc !== activeDocument)
-				throw new Error('写入后活动流程图已改变，未覆盖其他图。请切回原图核对后同步。');
-			snapshot();
-			doc.boardBinding = board;
+			const warnings = [...(result.warnings || [])];
 			const lines = [];
-			for (const m of applied) {
+			const ownerAvailable = Boolean(doc && documents.includes(doc));
+			if (ownerAvailable) {
+				if (!pbAiActivateOwnerDocument(doc))
+					throw new Error('写入后无法激活原流程图标签，未回写绑定。');
+				if (tx && !tx.flowState)
+					tx.flowState = pbAiSnapshotFlowBindings(doc, modules, button);
+				snapshot();
+				doc.boardBinding = board;
+			}
+			else {
+				warnings.push('原流程图标签已关闭，本次仅生成原理图，未回写节点绑定。');
+			}
+			for (const m of ownerAvailable ? applied : []) {
 				const node = pbNode(m.nodeId);
 				const old = plannedNodes.get(m.nodeId);
 				const primary = m.parts.find(p => p.role === 'primary');
-				if (!node || !old || !primary)
-					throw new Error(`模块 ${m.nodeId} 缺少主件，请核对已写入部分。`);
-				const next = { ...old.binding, circuit: m.circuit };
+				if (!node || !old || !primary) {
+					warnings.push(`${old?.title || m.nodeId} 的流程节点或主件信息不完整，原理图已写入但未回写该节点绑定。`);
+					continue;
+				}
+				const liveBinding = pbBindingOf(node);
+				const ground = groundOverrides.get(m.nodeId);
+				const next = { ...liveBinding, ...(ground ? { gndNet: ground } : {}), circuit: m.circuit };
 				delete next.checkAutoFailed;
 				for (const name of ['name', 'supplierId', 'primitiveId', 'designator', 'libraryUuid', 'symbolUuid', 'symbolLibraryUuid'])
 					next[name] = primary[name];
 				delete next.statusAutoFailed;
 				const cores = phase === 'cores' ? [primary, ...m.parts.filter(p => p !== primary)] : [primary];
-				const savedSelections = new Map((next.coreSelections || []).map(part => [part.id, part]));
+				const savedSelections = new Map((liveBinding.coreSelections || []).map(part => [part.id, part]));
 				const selectedParts = selectionModules?.find(partModule => partModule.nodeId === m.nodeId)?.parts || cores;
 				const actualParts = new Map(m.parts.map(part => [part.id, part]));
 				for (const selectedPart of selectedParts) {
@@ -8225,7 +8395,7 @@
 					});
 				}
 				next.coreSelections = [...savedSelections.values()].sort((a, b) => Number(b.id === 'core') - Number(a.id === 'core'));
-				if (phase === 'cores' || !old.coreComponent) {
+				if (phase === 'cores' || !node.dataset.coreComponent) {
 					// 已确认但本次跳过的槽仍属于电源树，不属于本次实际放置清单。
 					node.dataset.coreComponent = next.coreSelections.map(p => p.name).join('; ');
 					node.dataset.supplierId = next.coreSelections.map(p => p.supplierId).join(';');
@@ -8237,30 +8407,35 @@
 				delete node.dataset.bindingIssueMissing;
 				node.dataset.status = 'pending';
 				pbSyncStatusBadge(node);
-				lines.push(`${old.title} · ${m.parts.map(p => p.designator).join('、')} · ${m.complete ? (auto ? '已写入' : '待检测') : '部分完成，请核对'}`);
+				lines.push(`${pbAiNodeTitle(node) || old.title} · ${m.parts.map(p => p.designator).join('、')} · ${m.complete ? (auto ? '已写入' : '待检测') : '部分完成，请核对'}`);
 				if (phase === 'circuit') {
 					lines.push(pbRoutingSummary(m.circuit));
 					if (m.circuit.drawingReview)
 						lines.push(`图面计划检查：${m.circuit.drawingReview.issues.join('；') || '未发现已检查项异常'}（非实际图面验收）`);
 				}
 			}
-			saveScene();
-			pbMarkDirty();
-			pbUpdateBindButton();
-			pbRenderBindingFields();
-			pbRenderNodeInfoFields();
-			const warnings = [...(result.warnings || [])];
-			try {
-				await pbRequest('save', { graph: pbGraph(), projectId: context.projectId });
-				await pbRefreshRevision();
-			}
-			catch (error) {
-				warnings.push(`快照保存失败，请手动保存工程：${error.message}`);
+			if (ownerAvailable && documents.includes(doc)) {
+				saveScene();
+				pbMarkDirty();
+				pbUpdateBindButton();
+				pbRenderBindingFields();
+				pbRenderNodeInfoFields();
+				try {
+					await pbRequest('save', { graph: pbGraph(), projectId: context.projectId });
+					await pbRefreshRevision();
+				}
+				catch (error) {
+					warnings.push(`快照保存失败，请手动保存工程：${error.message}`);
+				}
 			}
 			const ok = applied.length === modules.length && applied.every(m => m.complete);
 			if (button) {
+				button.dataset.aiSchematicDone = '1';
+				delete button.dataset.aiFrameReady;
+				pbFramePreviewState.delete(button);
+				button.closest('.ai-module-card')?.querySelectorAll('.pb-frame-cancel').forEach(item => item.remove());
 				button.textContent = ok ? '已应用' : '部分应用';
-				button.closest('.ai-module-card').querySelectorAll('select,input').forEach((field) => {
+				button.closest('.ai-module-card')?.querySelectorAll('select,input').forEach((field) => {
 					field.disabled = true;
 				});
 			}
@@ -8270,14 +8445,22 @@
 			if (phase === 'circuit') {
 				app.inert = previousInert;
 				const nodes = applied.map(m => pbNode(m.nodeId)).filter(Boolean);
+				try {
+					await pbAiEnsureTargetPageForAuto(target || context);
+					if (ownerAvailable && documents.includes(doc))
+						pbAiActivateOwnerDocument(doc);
+				}
+				catch {
+					// 图页/工程已切走时仍保留已写入结果，由下面的检查流程报告未完成原因
+				}
 				auto?.progress('正在读取实际网表，核对引脚和全图 DRC…');
-				const reports = await pbCheckAfterDrawing(nodes, context, status, Boolean(auto));
+				const reports = nodes.length ? await pbCheckAfterDrawing(nodes, context, status, Boolean(auto)) : [];
 				if (auto) {
 					pbScheduleBindingValidation(200);
 					const issues = (reports || []).flatMap(r => r.issues.map(issue => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckIssueText(issue)}`));
 					const designIssues = [];
 					try {
-						await pbRequest('validateNodeCircuitPlan', { graph: pbGraph(), phase: 'circuit', modules, selectedNodeIds: target?.focusIds });
+						await pbRequest('validateNodeCircuitPlan', { graph, phase: 'circuit', modules, selectedNodeIds: target?.focusIds });
 					}
 					catch (error) {
 						designIssues.push(`电气设计核对（生成后报告，不撤销已写入电路）：${String(error?.message || error)}`);
@@ -8290,6 +8473,86 @@
 		}
 		finally {
 			app.inert = previousInert;
+		}
+	}
+
+	/** 原理图写入事务：写入前快照，异常/部分写入时恢复快照与流程绑定，并自动重试一次。 */
+	async function pbApplyModuleCardTransactional(options, retryLimit = 1) {
+		const target = pbAiNormalizeSchematicTarget(options.target || pbAiProjectContext());
+		if (!target)
+			throw new Error('缺少目标原理图页，未开始写入。');
+		const auto = options.auto || null;
+		const owner = auto?.owner || options.owner || activeDocument;
+		if (!auto && (!owner || !documents.includes(owner)))
+			throw new Error('原流程图标签已关闭，无法写入绑定；请重新生成。');
+		const frozenGraph = pbAiCloneFlowGraph(options.graph || pbGraph());
+		const retries = Math.max(0, Math.min(2, Math.floor(Number.isFinite(Number(retryLimit)) ? Number(retryLimit) : 1)));
+		for (let attempt = 0; attempt <= retries; attempt++) {
+			const context = await pbAiEnsureTargetPageForAuto(target);
+			if (owner && documents.includes(owner) && activeDocument !== owner)
+				activateDocument(owner);
+			if (auto)
+				auto.context = context;
+			const tx = { context, restorePoint: null, writeStarted: false, flowState: null };
+			const attemptOptions = {
+				...options,
+				target,
+				context,
+				owner,
+				graph: frozenGraph,
+				auto: auto ? { ...auto, context, owner, graph: frozenGraph } : null,
+				skipConfirm: attempt > 0 || options.skipConfirm === true,
+				requireComplete: true,
+				tx,
+			};
+			try {
+				const report = await pbApplyModuleCard(attemptOptions);
+				if (attempt > 0) {
+					if (auto)
+						return `首次写入未完整完成，已恢复写入前原理图快照并自动重试，以下为最终结果：\n\n${report || ''}`;
+					if (options.status) {
+						const prefix = '首次写入未完整完成，已恢复写入前原理图快照并自动重试。\n';
+						if (!String(options.status.textContent || '').startsWith(prefix))
+							options.status.textContent = prefix + (options.status.textContent || '');
+					}
+				}
+				return report;
+			}
+			catch (error) {
+				if (!tx.writeStarted || !tx.restorePoint)
+					throw error;
+				let restore;
+				try {
+					await pbAiEnsureTargetPageForAuto(target);
+					restore = await pbRequest('restoreSchematicRestorePoint', { restorePoint: tx.restorePoint }, 180000);
+					if (!restore || restore.restored !== true)
+						throw new Error((restore?.warnings || []).join('；') || '恢复结果未确认');
+				}
+				catch (restoreError) {
+					throw new Error(`原理图写入未完成：${String(error?.message || error)}；恢复写入前快照失败：${String(restoreError?.message || restoreError)}。请核对图页后再继续。`);
+				}
+				let flowNote = '';
+				if (tx.flowState) {
+					try {
+						const flow = await pbAiRestoreFlowBindings(tx.flowState, tx.context || context);
+						if (!flow.restored)
+							flowNote = flow.warnings.join('；') || '原流程图已不存在';
+					}
+					catch (flowError) {
+						flowNote = String(flowError?.message || flowError);
+					}
+				}
+				const reason = String(error?.message || error);
+				if (attempt >= retries) {
+					throw new Error(`${attempt > 0 ? `已自动重试 ${attempt} 次仍未完成` : '原理图写入未完整完成'}：${reason}；已恢复写入前原理图快照${flowNote ? `（流程绑定：${flowNote}）` : ''}，可重新发起生成。`);
+				}
+				auto?.progress?.('首次写入未完整完成，已恢复写入前原理图快照，正在重新生成原理图…');
+				if (!auto && options.status) {
+					options.status.hidden = false;
+					options.status.className = 'ai-schematic-action-warnings';
+					options.status.textContent = '首次写入未完整完成，已恢复写入前原理图快照，正在重新生成原理图…';
+				}
+			}
 		}
 	}
 
@@ -10559,8 +10822,8 @@
 	async function pbSyncRenamedNets(applied, target, owner) {
 		if (!applied.length)
 			return '';
-		if (activeDocument !== owner || pbDesignFlowKey() !== target.flowKey)
-			return '写入期间流程图已变化，未同步原绑定；请回原图核对。';
+		if (!pbAiActivateOwnerDocument(owner))
+			return '原流程图标签已关闭，未同步节点绑定；请回原图核对。';
 		const changes = new Map(applied.map(pair => [pair.from, pair.to]));
 		const updates = [];
 		for (const n of pbGraph().nodes) {
@@ -10601,6 +10864,7 @@
 		try {
 			await pbRequest('save', { graph: pbGraph(), projectId: target.projectId });
 			await pbRefreshRevision();
+			await pbAiEnsureTargetPageForAuto(target);
 			const reports = await pbCheckBoundNodes(updates.map(([node]) => node), target);
 			return reports.map(r => `${pbAiNodeTitle(pbNode(r.nodeId))}：${pbCheckLabel(r.status)}，网络 ${r.nets.matched}/${r.nets.total}`).join('\n');
 		}
@@ -10628,12 +10892,9 @@
 		};
 		const verify = () => {
 			if (!target?.projectId || !target.schematicUuid || !target.pageUuid || target.projectId !== generation.projectId
-				|| context?.schematic?.schematicTargetError || context?.schematic?.statusError || target.projectId !== pbContext?.projectId
-				|| target.pageUuid !== pbContext?.pageUuid || target.schematicUuid !== pbContext?.schematicUuid
-				|| !pbAiSchematicTargetMatchesCurrentFlow(target) || pbAiGeneration !== generation || generation.stopRequested
-				|| !pbAiContextAllowsSchematicEdit() || activeDocument !== owner
-				|| target.flowKey !== pbDesignFlowKey() || JSON.stringify(target.focusIds || null) !== JSON.stringify(pbDesignFocus())) {
-				throw new Error('工程、图页、选区或流程图已改变，或任务已暂停');
+				|| context?.schematic?.schematicTargetError || context?.schematic?.statusError
+				|| pbAiGeneration !== generation || generation.stopRequested || !pbAiContextAllowsSchematicEdit()) {
+				throw new Error('任务已暂停或生成上下文已失效');
 			}
 		};
 		let started = false;
@@ -10655,9 +10916,7 @@
 			}
 			verify();
 			progress('正在核对目标图页和写入范围…');
-			const current = await pbRequest('context');
-			if (current?.pageUuid !== target.pageUuid || current?.projectId !== target.projectId || current?.schematicUuid !== target.schematicUuid)
-				throw new Error('当前活动图页与请求目标不一致');
+			await pbAiEnsureTargetPageForAuto(target);
 			verify();
 			let report;
 			if (task === 'renameNets') {
@@ -10673,7 +10932,17 @@
 					throw new Error('未提供有效电路模块');
 				const status = pbDesignElement(pending.body, 'div', '', 'ai-schematic-action-warnings');
 				try {
-					report = await pbApplyModuleCard({ modules: action.modules, target, key: target.flowKey, phase: 'circuit', status, groundInputs: new Map(), auto: { verify, start, progress } });
+					report = await pbApplyModuleCardTransactional({
+						modules: action.modules,
+						target,
+						key: target.flowKey,
+						phase: 'circuit',
+						status,
+						groundInputs: new Map(),
+						auto: { verify, start, progress },
+						owner,
+						graph: generation.requestGraph || pbGraph(),
+					}, 1);
 				}
 				finally {
 					status.remove();
@@ -10684,7 +10953,7 @@
 			return `**执行与检测结果 · ${pbAiSchematicTargetLabel(target)}**\n\n${report}\n\n${displayText ? `**设计说明（执行前）**\n\n${displayText}` : ''}`.trim();
 		}
 		catch (error) {
-			return `${started ? '自动任务未完整完成，请先核对图页，勿直接重复执行' : '未开始写入（结构或真实器件检查未通过）'}：${String(error.message || error)}`;
+			return `${started ? '自动任务未完整完成，请按提示核对图页或重新发起' : '未开始写入'}：${String(error.message || error)}`;
 		}
 		finally {
 			pbBusy = false;
@@ -10720,6 +10989,9 @@
 		try {
 			const requestDoc = activeDocument;
 			const requestKey = pbDesignFlowKey();
+			generation.owner = requestDoc;
+			generation.requestKey = requestKey;
+			generation.requestGraph = pbAiCloneFlowGraph(pbGraph());
 			if (generation.stopRequested) {
 				await pbAiFinalizeStoppedReply(generation, 'user');
 				return;
