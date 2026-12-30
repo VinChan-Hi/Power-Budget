@@ -7590,17 +7590,21 @@
 			});
 			return;
 		}
-		pbDesignElement(card, 'small', `目标：${target ? pbAiSchematicTargetLabel(target) : '当前原理图页'} · ${cores ? '重选时先保存已选项。联合放置须完全权限，只放核心件，不接线' : '保留已放器件，按模板排布、自动接线并划框，完成后核对网表与 DRC。模板不改变电气连接'}。图内空间不足时可放至图框外。`);
+		pbDesignElement(card, 'small', `目标：${target ? pbAiSchematicTargetLabel(target) : '当前原理图页'} · ${cores ? '重选时先保存已选项。联合放置须完全权限，只放核心件，不接线' : '默认自动寻找空白区域并直接排布、接线，完成后核对网表与 DRC；需要手动指定区域时点「手动画框」。模板不改变电气连接'}。图内空间不足时可放至图框外。`);
 		const status = pbDesignElement(card, 'div', '', 'ai-schematic-action-warnings');
 		status.hidden = true;
 		const actions = cores ? pbDesignElement(card, 'div', '', 'ai-core-actions') : card;
 		if (cores)
 			pbDesignElement(actions, 'span', '应用到：');
-		const buttons = cores ? [['tree', '电源树'], ['cores', '电源树和原理图'], ['reselect', '重新选型']] : [['circuit', '应用修改']];
+		const buttons = cores ? [['tree', '电源树'], ['cores', '电源树和原理图'], ['reselect', '重新选型']] : [['circuit', '应用修改'], ['frame', '手动画框']];
 		for (const [mode, text] of buttons) {
 			const button = pbDesignElement(actions, 'button', text, 'ai-schematic-action-apply');
 			button.type = 'button';
 			button.dataset.aiSchematicAction = mode;
+			if (mode === 'circuit')
+				button.title = '自动寻找空白区域并直接绘制，无需预先画框';
+			if (mode === 'frame')
+				button.title = '手动指定区域：先画黑线框，移走冲突器件后再继续生成';
 		}
 		actions.addEventListener('click', async (event) => {
 			const button = event.target.closest('button[data-ai-schematic-action]');
@@ -7649,7 +7653,7 @@
 				// 预画框会把 frames/frameLabels 写回绑定，这是预期的流程变化；继续生成时以当前流程键为准。
 				if (button.dataset.aiFrameReady === '1')
 					key = pbDesignFlowKey();
-				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs, selectionModules: cores ? modules : null, framesReady: button.dataset.aiFrameReady === '1' });
+				await pbApplyModuleCard({ modules, target, key, phase: action.action, button, status, groundInputs, selectionModules: cores ? modules : null, framesReady: button.dataset.aiFrameReady === '1', manualFrame: mode === 'frame' });
 				if (button.dataset.aiSchematicDone === '1')
 					actions.querySelectorAll('button').forEach((item) => { item.dataset.aiSchematicDone = '1'; });
 			}
@@ -7913,6 +7917,9 @@
 			card?.querySelectorAll('select,input').forEach((field) => {
 				field.disabled = false;
 			});
+			card?.querySelectorAll('button[data-ai-schematic-action]').forEach((item) => {
+				item.disabled = false;
+			});
 			pbClearFrameCancel(card);
 			pbAiClearErrorFollowup(status);
 			status.hidden = false;
@@ -7930,7 +7937,7 @@
 		}
 	}
 
-	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false, auto = null }) {
+	async function pbApplyModuleCard({ modules, target, key, phase, button, status, groundInputs, selectionModules, framesReady = false, auto = null, manualFrame = false }) {
 		if (!pbAiCapabilityEnabled('deviceSearch') || !pbAiCapabilityEnabled('schematicRead') || !pbAiCapabilityEnabled('schematicGenerate')
 			|| (phase === 'circuit' && !pbAiCapabilityEnabled('schematicModify'))) {
 			throw new Error('请在配置中开启元件库搜索、读取原理图、生成及相应修改能力。');
@@ -7970,7 +7977,7 @@
 			await pbRequest('validateNodeCircuitPlan', { graph, phase, modules, selectedNodeIds: target?.focusIds, allowIncomplete: Boolean(auto) });
 			verify();
 		}
-		if (phase === 'circuit' && !framesReady && !auto) {
+		if (phase === 'circuit' && !framesReady && !auto && manualFrame) {
 			const originalText = button.textContent;
 			const card = button.closest('.ai-module-card');
 			status.hidden = false;
@@ -8024,6 +8031,10 @@
 			});
 			button.dataset.aiFrameReady = '1';
 			button.textContent = '继续生成';
+			card?.querySelectorAll('button[data-ai-schematic-action]').forEach((item) => {
+				if (item !== button)
+					item.disabled = true;
+			});
 			card?.querySelectorAll('select,input').forEach((field) => {
 				field.disabled = true;
 			});
@@ -8039,7 +8050,7 @@
 			return;
 		}
 		const label = pbAiSchematicTargetLabel(context);
-		const confirmed = phase === 'circuit' && (framesReady || auto) ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
+		const confirmed = phase === 'circuit' ? true : await pbConfirmAction(`将写入「${label}」并绑定到「${doc.title}」的 ${modules.length} 个节点：\n\n${summary.join('\n')}\n\n${phase === 'cores' ? '仅放置选定核心件，后续补绘外围及连线。' : '使用实际引脚加具名引线。请核对卡片中的完整器件及网络清单。'}\n图内放不下时允许放到图框外，打印前需调整图框。\n成功写入后标为待检测。不会删除现有图元；中断时保留已写入部分。流程图撤销不能撤销 EDA 写入。`, '电源预算 · 节点设计', '确认写入', '取消');
 		if (!confirmed)
 			return;
 		const ensured = auto ? prepared : await pbAiPrepareSchematicActionTarget(context, status);

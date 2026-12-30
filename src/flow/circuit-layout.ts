@@ -13,8 +13,8 @@ interface LayoutPart {
 	anchor: { x: number; y: number };
 }
 
-// fullBBox 已含引脚和文字锚点；两侧各留 35 的引线和额外的网络名间隔。
-export const circuitPadding = 48;
+// fullBBox 已含引脚和文字锚点；两侧留 30 的引线/符号间隔。1.3.0 起收紧，避免自动模块框过大。
+export const circuitPadding = 30;
 // 新器件锚点使用 5 个原理图单位（50 mil）栅格；已有器件保持原位。
 const schematicGrid = 5;
 const gap = 2 * circuitPadding + 4;
@@ -206,14 +206,14 @@ export function circuitLayout(node: FlowNode, plan: NodeCircuitPlan) {
 
 	function preferredSize(parts: LayoutPart[]) {
 		const main = parts.find(p => p.role === 'primary')!.box;
-		let w = width(main) + 120;
-		let h = height(main) + 120;
+		let w = width(main) + 80;
+		let h = height(main) + 80;
 		for (const p of parts) {
 			const slot = slots.get(p.id);
 			if (!slot)
 				continue;
-			w = Math.max(w, width(main) + 120 + 2 * Math.abs(slot.dx) * (width(p.box) + gap));
-			h = Math.max(h, height(main) + 120 + 2 * Math.abs(slot.dy) * (height(p.box) + gap));
+			w = Math.max(w, width(main) + 80 + 2 * Math.abs(slot.dx) * (width(p.box) + gap));
+			h = Math.max(h, height(main) + 80 + 2 * Math.abs(slot.dy) * (height(p.box) + gap));
 		}
 		return { w, h };
 	}

@@ -10,6 +10,7 @@ const parts: any[] = [];
 const wires: any[] = [];
 const frames: any[] = [];
 const labels: any[] = [];
+const flags: any[] = [];
 const item = (data: any) => ({ ...data, getState_PrimitiveId: () => data.primitiveId, getState_ComponentType: () => 'part',
 	getState_Designator: () => data.designator, getState_OtherProperty: () => data.properties || {}, getState_Net: () => data.net, getState_Line: () => data.line,
 	getState_SupplierId: () => data.supplierId, getState_Symbol: () => data.symbolUuid ? { uuid: data.symbolUuid, libraryUuid: data.symbolLibraryUuid } : undefined });
@@ -40,14 +41,16 @@ const library: Record<string, { name: string; supplierId: string; symbol: string
 			uuid: symbol, bodyBBox: body, fullBBox: { ...body, minX: -20, minY: -20 }, pins: pinGeometry.map(pin => ({ ...pin })), textAnchors: [],
 		}),
 	},
-	sch_PrimitiveComponent: { getAll: () => parts },
+	sch_PrimitiveComponent: { getAll: () => [...parts, ...flags] },
 	sch_PrimitiveRectangle: { getAll: () => frames },
 	sch_PrimitiveWire: { getAll: () => wires },
 	sch_PrimitiveText: { getAll: () => labels, modify: () => true },
 	sch_Primitive: { getPrimitivesBBox: ([id]: string[]) => {
-		const p = [...parts, ...frames, ...labels].find(p => p.primitiveId === id);
+		const p = [...parts, ...frames, ...labels, ...flags].find(p => p.primitiveId === id);
 		if (p?.text)
 			return { minX: p.x, minY: p.y - 16, maxX: p.x + String(p.text).length * 16, maxY: p.y + 4 };
+		if (p?.net)
+			return { minX: p.x - 10, minY: p.y - 10, maxX: p.x + 10, maxY: p.y + 10 };
 		return p.width ? { minX: p.x, minY: p.y, maxX: p.x + p.width, maxY: p.y + p.height }
 			: { minX: p.x - 20, minY: p.y - 20, maxX: p.x + 10, maxY: p.y + 10 };
 	} },
@@ -62,6 +65,18 @@ const library: Record<string, { name: string; supplierId: string; symbol: string
 			// 嘉立创 Source 对单部件也返回 "<型号>.1" 的 subPartName，同时返回实例真实 pins。
 			return ok({ ...found, subPartName: found ? `${found.name}.1` : undefined, properties: found?.properties || {},
 				pins: pinGeometry.map(pin => ({ ...pin, x: found.x + pin.x, y: found.y + pin.y })) });
+		},
+		addNetFlag: (f: any) => {
+			const flag = item({ ...f, primitiveId: `flag-${flags.length}` });
+			flag.getState_ComponentType = () => 'netflag';
+			flags.push(flag);
+			for (const wire of wires) {
+				if (!wire.net && Array.isArray(wire.line) && wire.line.some((p: number[]) => p[0] === f.x && p[1] === f.y)) {
+					wire.net = f.net;
+					wire.getState_Net = () => f.net;
+				}
+			}
+			return ok(flag);
 		},
 	},
 	sch_SourcePin: { getGeometry: ({ primitiveId }: any) => {
@@ -121,7 +136,7 @@ assert.equal(drawn.parts.find(p => p.id === 'cin')?.subPartName, undefined);
 assert(wires.length >= 2, 'FB and GND should be wired');
 
 // 3) 旧版 modify 放下、没有 PowerBudget 归属标记的电容应被认领，而不是重复放置。
-parts.length = wires.length = frames.length = labels.length = 0;
+parts.length = wires.length = frames.length = labels.length = flags.length = 0;
 graph.nodes[0].binding = undefined;
 const orphanCap = item({ name: 'CAP', libraryUuid: 'lib', symbolUuid: 'sym-cap', symbolLibraryUuid: 'lib', primitiveId: 'orphan-cap',
 	designator: 'C1', x: 300, y: 300, width: 0, properties: {}, supplierId: 'C456', libraryUuidValue: 'lib' });
