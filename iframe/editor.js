@@ -303,7 +303,7 @@
 		mcp: pbAiNormalizeMcpConfig(),
 		searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 		conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
-		modelConcurrency: 2,
+		modelConcurrency: 3,
 		reasoningPresets: AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset })),
 		selectedReasoningPresetId: AI_DEFAULT_REASONING_PRESETS[0].id,
 	};
@@ -3748,7 +3748,7 @@
 				mcp: pbAiNormalizeMcpConfig(config?.mcp),
 				searchRoundLimits: pbAiNormalizeSearchRoundLimits(config?.searchRoundLimits),
 				conversationTimeLimitMinutes: pbAiNormalizeConversationTimeLimit(config?.conversationTimeLimitMinutes),
-				modelConcurrency: Number(config?.modelConcurrency) || 2,
+				modelConcurrency: Number(config?.modelConcurrency) || 3,
 				reasoningPresets,
 				selectedReasoningPresetId: pbAiNormalizeSelectedReasoningPresetId(config?.selectedReasoningPresetId, reasoningPresets),
 			};
@@ -3764,7 +3764,7 @@
 				mcp: pbAiNormalizeMcpConfig(),
 				searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
 				conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
-				modelConcurrency: 2,
+				modelConcurrency: 3,
 				reasoningPresets,
 				selectedReasoningPresetId: reasoningPresets[0].id,
 			};
@@ -4847,7 +4847,7 @@
 		if (webSearchRoundsInput)
 			webSearchRoundsInput.value = searchRoundLimits.webAccess === null ? '' : String(searchRoundLimits.webAccess);
 		const conversationTimeLimitInput = document.querySelector('#ai-conversation-time-limit');
-		document.querySelector('#ai-model-concurrency').value = String(pbAiConfig.modelConcurrency || 2);
+		document.querySelector('#ai-model-concurrency').value = String(pbAiConfig.modelConcurrency || 3);
 		if (conversationTimeLimitInput) {
 			const minutes = pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes);
 			conversationTimeLimitInput.value = minutes === null ? '' : String(minutes);

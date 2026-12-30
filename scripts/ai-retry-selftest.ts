@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { classifyAiRateLimit, createAiRequestQueue } from '../src/flow/ai-request-queue';
+import { classifyAiRateLimit, createAiRequestQueue, normalizeAiConcurrency } from '../src/flow/ai-request-queue';
 import { cancelAiChatGeneration, chatWithAi, getAiChatProgress, saveAiConfig } from '../src/flow/ai';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+assert.equal(normalizeAiConcurrency(undefined), 3, '默认本地模型并发应为 3');
+assert.equal(normalizeAiConcurrency(2), 2, '已保存的并发 2 保持不变');
 const runtime = { limit: 2, deadlineAt: Date.now() + 10000 };
 const queue = createAiRequestQueue();
 let running = 0;
