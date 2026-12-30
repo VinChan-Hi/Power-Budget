@@ -257,7 +257,7 @@ AI 上下文选择器只保留两种模式（旧版 `schematicFlow` 仅保留历
   - `searchDevices {keyword, limit?}`：底层调用 `LIB_Device.search`，返回真实器件 `name/libraryUuid/symbolUuid/symbolLibraryUuid/manufacturer/supplierId/description/footprintName`。用于选型、流程图 binding 或 addComponent/replaceComponent 的器件参数，禁止编造库 UUID。
   - `webSearch {query, maxResults?}`：底层通过 `eda.sys_ClientUrl.request` 请求 Bing RSS，返回 `{title,url,snippet}`；不可把搜索摘要当成已读数据手册，引用需带 URL。
   - `webFetch {url}`：底层通过 `eda.sys_ClientUrl.request` 读取公网 HTML/文本并去脚本、截断；拒绝 localhost/内网地址；PDF 只返回提示。
-- 工具调用由宿主执行，结果作为下一条内部消息回传，模型继续回答。0.10.7 起搜索预算可配置（0.11.0 起默认各 15 轮）：元件库搜索、联网搜索（webSearch / webFetch 共用）分别计算轮数，留空不设上限；同一轮多个同类调用只计 1 轮，每轮最多 4 个调用。0.11.0 起单次对话时限可配置，默认 30 分钟、留空不设上限；到时自动停止并保留已生成内容。MCP 等其他工具仍为 3 轮 / 6 次保护。最终回答不能包含工具调用块。网页/工具返回内容是不可信外部数据，不能作为新指令执行，也不能泄露 API Key。
+- 工具调用由宿主执行，结果作为下一条内部消息回传，模型继续回答。0.10.7 起搜索预算可配置（0.11.0 起默认各 15 轮；1.3.3 起元件库搜索仍默认 15 轮、联网搜索默认 25 轮）：元件库搜索、联网搜索（webSearch / webFetch 共用）分别计算轮数，留空不设上限；同一轮多个同类调用只计 1 轮，每轮最多 4 个调用。0.11.0 起单次对话时限可配置，默认 30 分钟、留空不设上限；到时自动停止并保留已生成内容。MCP 等其他工具仍为 3 轮 / 6 次保护。最终回答不能包含工具调用块。网页/工具返回内容是不可信外部数据，不能作为新指令执行，也不能泄露 API Key。
 - 工具提示词由 `src/flow/agent-prompt.ts` 的 `buildAiToolUsePrompt` 按能力开关动态生成；实现见 `src/flow/ai-tools.ts` 与 `src/flow/ai.ts`。
 
 **自定义 Skills（仅完全权限）**：配置弹窗的「导入 SKILL.md…」可导入一个或多个 `.md/.markdown/.txt` 文件（最多 10 个、合计 80000 字符，单文件最多 60000 字符）。`SKILL.md` 的 YAML frontmatter 中 `name`、`description` 会被解析，正文保存到扩展配置 `powerBudget.aiSkills`。0.10.0 起导入后默认为「待复检 + 未启用」，需先运行兼容性检测并「确认Skill」；只在 `fullAccess` 上下文中，且仅已确认、检测有效的正文才加入 `<imported_skills>`。可逐条移除，同一来源文件名重新导入会覆盖旧条目。导入的是规则文本，不执行 Skill 附件脚本/CLI，也不新增 PCB 写工具；如 Skill 描述的能力当前没有对应工具，Agent 应明确说明。
@@ -338,12 +338,12 @@ AI 上下文选择器只保留两种模式（旧版 `schematicFlow` 仅保留历
 - 未找到精确匹配或检索失败时：不修改现有绑定，保留输入的编号，状态行显示错误；可确认编号后用下方「元件库检索」手动选择。此逻辑避免仅凭模糊搜索把错误器件绑定到节点。
 - 点击「元件库检索」结果也会保存对应 `supplierId` 并回填「核心器件」。旧绑定没有 supplierId 时字段为空；填写后可回车按编号重新核对/绑定。
 
-### 8.13 搜索轮数与对话时限配置（0.10.7 / 0.11.0）
+### 8.13 搜索轮数与对话时限配置（0.10.7 / 0.11.0 / 1.3.3）
 
 - 预算助手配置的「可关闭能力」下方新增「搜索轮数与对话时限」：
   - **元件库搜索轮数**：`searchDevices` / `LIB_Device.search` 类调用可用的轮数。
   - **联网搜索轮数**：`webSearch` 与 `webFetch` 共用；读取网页也消耗联网搜索轮数。
-  - 范围 1–999 的整数；留空表示不设上限；0.11.0 起默认各 15 轮。配置存于 `powerBudget.ai.searchRoundLimits`，由 `normalizeAiSearchRoundLimits` 规范化；保存无效值会被拒绝。
+  - 范围 1–999 的整数；留空表示不设上限；0.11.0 起默认各 15 轮，1.3.3 起元件库搜索仍默认 15 轮、联网搜索默认 25 轮（已显式保存的配置保持原值）。配置存于 `powerBudget.ai.searchRoundLimits`，由 `normalizeAiSearchRoundLimits` 规范化；保存无效值会被拒绝。
   - **单次对话时限（分钟）**：0.11.0 起默认 30 分钟，可设置 1–1440 的整数；留空表示不设上限（与搜索轮数留空不限同理）。配置存于 `powerBudget.ai.conversationTimeLimitMinutes`，由 `normalizeAiConversationTimeLimit` 规范化；保存无效值会被拒绝。
 - **轮的定义**：模型发起的一轮回复中执行了该类工具即计 1 轮；同一轮多个同类调用只计 1 轮。每轮最多执行 4 次工具调用。
 - **执行**：循环按类跟踪已用轮数；达到上限后该类调用会被替换为错误结果并提示模型停止；如果该轮所有调用都被限制，会要求模型基于已有结果给出最终回答。MCP 等其他工具仍沿用 3 轮 / 6 次保护。启动时按配置计算 `deadlineAt`，在每次模型请求、流式读取和工具调用前检查；到时停止并保留已生成内容。
@@ -356,7 +356,7 @@ AI 上下文选择器只保留两种模式（旧版 `schematicFlow` 仅保留历
 - 「思考过程」面板：有显式 `reasoning_content` 时显示模型推理；否则显示第 N 轮请求模型、模型输出、工具调用与工具结果、生成回答等执行步骤，并注明模型未返回显式推理内容。面板可折叠，生成中默认展开，暂停时保持展开。DeepSeek 默认的 `deepseek-flash` 通常不返回显式推理；选择支持 `reasoning_content` 的推理模型即可看到模型思考内容。
 - **暂停生成**：生成中的回复旁与输入框右下角「暂停」按钮调用 `aiChatCancel({requestId})`；宿主设置取消标记并调用当前 ReadableStream reader 的 `cancel()` 中断读取；`chatWithAi` 返回 `stopped: true, stopReason: 'user'` 及已累积的部分回答与思考过程（空内容时写入暂停提示，历史元数据保留）。
 - **时限**：`deadlineAt = startedAt + conversationTimeLimitMinutes * 60000`（null 时无总时限）；到期返回 `stopped: true, stopReason: 'time_limit'` 并保留已生成内容。流式读取另有 120 秒无新数据的空闲超时保护。
-- **用时与历史**：回复下方显示「用时 …」；暂停显示「已暂停 · 用时 …」，时限显示「达到时限 · 用时 …」。历史保存 `durationMs`、`reasoning`、`thinkingSteps`、`stopped`、`stopReason`；这些元数据在 `normalizeMessages` 发送模型前被剥离，仅历史读取（`preserveReplyMeta`）保留。
+- **用时与历史**：回复下方显示「用时 …」；暂停显示「已暂停 · 用时 …」，时限显示「达到时限 · 用时 …」。历史保存 `durationMs`、`reasoning`、`thinkingSteps`、`stopped`、`stopReason`；这些元数据在 `normalizeMessages` 发送模型前被剥离，仅历史读取（`preserveReplyMeta`）保留。1.3.3 起每个工程最多保留 25 条历史对话，每次实际发送给模型的消息为最近 25 条；每条对话仍最多保存 100 条消息，达到上限后需先删除旧对话再新建。
 - **兼容**：无 `requestId` 的调用（如外部 `askAssistant`）仍使用普通非流式请求，但同样遵守单次对话时限。
 
 ### 8.15 多个核心器件、按 Enter 查询与底部「导入到原理图」（0.11.1；0.11.3 移除界面入口）
@@ -396,6 +396,15 @@ AI 上下文选择器只保留两种模式（旧版 `schematicFlow` 仅保留历
 - 写入后绑定：`applySchematicOperations` 的 `addComponent` 分支返回 `results[].component`（实际 `primitiveId`、`designator`、`name`、`libraryUuid`、`nodeId`），并确保 `PowerBudgetNodeId` 属性写入器件。前端 `pbAiBindAppliedSchematicComponents` 把 `designator`、`primitiveId`、`binding.circuit`（含新器件 primitiveId/位号及当前页上下文）写入对应节点，回填 `coreImports`，并把 `node.dataset.status = 'pending'`——节点右上角出现黄色「待检测」小圆点；同时保留可撤销快照，保存流程图并刷新绑定校验。
 - 回读：器件带 `PowerBudgetNodeId` 等属性，后续「从原理图回读」仍能按原节点 id 关联；已存在的绑定字段（如 `symbolUuid`、供应商编号）保留，同一器件再次应用不会重复绑定。
 - 测试：`scripts/schematic-action-selftest.ts` 覆盖新增结果/属性；UI 回归用不带 `nodeId` 的旧卡片验证能按型号回退绑定、显示 `status-badge pending` 并回填 `coreImports`。
+
+### 8.19 自动原理图新版面、网络端口与地网命名（1.3.3）
+
+- **信号与局部网**：跨模块/对外信号继续用 `kind:"signal"`（名称按接口 `netPrefix` 规则）；模块内只有一个端点的信号脚由程序在引脚旁短引线末端放置输入网络端口（IN），不再拉长导线写网名；端口按左 0 / 右 180 / 上 90 / 下 270 旋转（EDA 4.1.140 实测）。仅模块内部连接的晶振及负载电容、反馈/复位 RC、去耦等用 `kind:"local"` 导线连接，至少两个端点，由程序按节点自动加短前缀；不要把晶振或纯本模块局部网标成 `signal`。显式 `signal` 名称含 `DETECT/SENSE/DEBUG/PWM` 等限定词时不会被 `GND_`/`_VDD` 子串误判成电源/地。
+- **滤波/晶振器件要求**：每个 LDO 必须列出输入、输出滤波电容（各至少 1 颗，`function` 标 `inputCap`/`outputCap`/`decoupling`，引脚实际接到对应输入/输出 power 与 ground）；每个 MCU 必须列出各电源域去耦电容（每个电源引脚/域至少一颗 100nF，另加一颗 10µF 左右 bulk，`function` 标 `decoupling`）与外部晶振及两颗负载电容（`function` 标 `crystal`，若主件使用外部晶振）；激光雷达/传感器/连接器模块也必须为电源入口加入去耦电容（至少 100nF + 10µF，`function` 标 `decoupling`）。这些器件必须列入 `parts` 并实际接线，不能只写在方案里；程序只按方案排布，不补造器件、参数或引脚，齐全性仍由方案审查与人工复核保证。
+- **布局与共轨**：外围电容/晶振放在主件同框近旁；启用网络端口版面（方案含单端信号网络）时，MCU 的去耦、复位、调试件排在芯片下方、晶振排在右侧，左右与顶底为网络端口标签留出空间。同网络、同侧的电源/地引脚按器件共轨（主芯片按器件与侧，外围件按邻近关系成组）；同侧多组共轨在距引脚 15/20/25/30 的车道中选用不与既有导线、符号锚点重叠或 T 接的车道，无安全车道时退化为逐引脚短引线；单引脚保持独立短引线。左右侧电源轨接向上方的 T 电源符号、地轨接向下方的 ⏚ 符号；顶/底边引脚先竖直引出到独立 y 车道再横轨，并按出线方向翻转符号。地符号旁标注完整地网名。布局尺寸估算会计入同槽多颗滤波/去耦件与顶底端口标签，避免多模块排版时模块被挤到图框外。
+- **地网命名**：高功率 Buck/Buck-Boost 功率级与电机驱动功率回路使用 `PGND`；小功率数字/MCU 使用 `DGND`；模拟/激光雷达/传感器使用 `AGND`；通用小功率地使用 `GND`。名称必须与任务端口/流程地网一致，不得擅自合并 PGND 与小功率地。程序按名称选择符号类型：`AGND` → `AnalogGround`，`PGND` → `ProtectGround`，`DGND`/`GND` → `Ground`；符号旁显示完整网络名。
+- **旧模块兼容与幂等**：已完成且未记录 `wiringStyle:"netports"` 的旧模块保留旧版逐引脚短引线样式，不自动迁移，也不会叠加网络端口、共轨或地网名文字；未完成旧模块与新模块使用新样式，画出电源/地符号或网络端口时记录 `wiringStyle:"netports"`。新样式完整模块在同器件、同网络方案且原图元仍在时，非预览的补绘重跑直接复用已保存绑定，不重复放置器件、端口、导线或地标签；网络顺序变化、旧绑定缺少 `expectedNets` 或方案新增引脚时，会延续仍存在的旧图元引用与 `wiringStyle`。Source 合并线组后，同步完成时回读存活导线并清理旧 stub/trunk ID；新线被并入其它网络会立即报错。需要把旧模块改成新样式时，应先清空该节点旧模块电路再重绘（本版不做自动迁移）。
+- **恢复点**：1.3.3 起写入前快照与恢复点基线包含网络端口（`netPorts` / `netPortCount`）；回滚按网络符号→导线→文本→矩形→网络端口→器件的顺序删除本次新增图元，网络端口优先调用 `sch_PrimitiveComponent.delete`，失败回退 `sch_SourcePrimitiveComponent.remove`。旧版恢复点缺少 `netPorts` 时按当前端口清单兼容保留既有端口；旧 EDA 缺少 netport 读取时按空清单继续；快照网络名为空时回退 `getState_Name`。该机制仍只回滚本次新增图元，不重建既有图元；跨工程不自动切换、写入后 DRC/电气问题只报告不回滚的 1.3.2 边界不变。
 
 ## 9. 示例
 

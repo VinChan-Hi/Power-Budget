@@ -47,7 +47,7 @@ import { inferSkillScope, inspectSkillRules, selectSkillRules } from './skill-ru
 const AI_CONFIG_KEY = 'powerBudget.ai';
 // 历史按 EDA 工程 UUID 分键保存；旧版 powerBudget.aiHistory 未记录工程归属，本版本不再读取，避免跨工程串历史。
 const AI_HISTORY_KEY_PREFIX = 'powerBudget.aiHistory.';
-const AI_HISTORY_MAX_CONVERSATIONS = 30;
+const AI_HISTORY_MAX_CONVERSATIONS = 25;
 const AI_HISTORY_MAX_MESSAGES = 100;
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-flash';
@@ -60,7 +60,8 @@ const AI_SKILLS_MAX_TOTAL_CHARS = 80000;
 const AI_TOOL_MAX_CALLS_PER_ROUND = 4;
 const AI_TOOL_OTHER_MAX_ROUNDS = 3;
 const AI_TOOL_OTHER_MAX_CALLS = 6;
-const AI_DEFAULT_SEARCH_ROUNDS = 15;
+const AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15;
+const AI_DEFAULT_WEB_SEARCH_ROUNDS = 25;
 const AI_SEARCH_ROUND_MAX = 999;
 const AI_DEFAULT_CONVERSATION_MINUTES = 30;
 const AI_CONVERSATION_MINUTES_MAX = 1440;
@@ -344,7 +345,7 @@ function normalizeStoredSearchRoundLimit(raw: unknown, fallback: number | null):
 	return Math.floor(num);
 }
 
-/** 读取存储/公开配置中的搜索轮数；缺省默认各 15 轮，null 表示不设上限。 */
+/** 读取存储/公开配置中的搜索轮数；缺省默认元件库 15 轮、联网搜索 25 轮，null 表示不设上限。 */
 export function normalizeAiSearchRoundLimits(value: unknown): AiSearchRoundLimits {
 	let raw = value;
 	if (typeof raw === 'string') {
@@ -359,8 +360,8 @@ export function normalizeAiSearchRoundLimits(value: unknown): AiSearchRoundLimit
 		? raw as Record<string, unknown>
 		: {};
 	return {
-		deviceSearch: normalizeStoredSearchRoundLimit(data.deviceSearch, AI_DEFAULT_SEARCH_ROUNDS),
-		webAccess: normalizeStoredSearchRoundLimit(data.webAccess, AI_DEFAULT_SEARCH_ROUNDS),
+		deviceSearch: normalizeStoredSearchRoundLimit(data.deviceSearch, AI_DEFAULT_DEVICE_SEARCH_ROUNDS),
+		webAccess: normalizeStoredSearchRoundLimit(data.webAccess, AI_DEFAULT_WEB_SEARCH_ROUNDS),
 	};
 }
 

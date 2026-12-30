@@ -841,7 +841,7 @@ if (!iframeHtml.includes('id="ai-conversation-time-limit"') || !iframeHtml.inclu
 	|| !iframeEditor.includes('pbAiFormatDuration') || !iframeEditor.includes('pbAiFinalizeStoppedReply')
 	|| !aiSource.includes('requestAiCompletionStreaming') || !aiSource.includes('getAiChatProgress')
 	|| !aiSource.includes('cancelAiChatGeneration') || !aiSource.includes('conversationTimeLimitMinutes')
-	|| !aiSource.includes('AI_DEFAULT_SEARCH_ROUNDS = 15') || !aiSource.includes('finishStopped')
+	|| !aiSource.includes('AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15') || !aiSource.includes('finishStopped')
 	|| !hostSource.includes("case 'aiChatProgress'") || !hostSource.includes("case 'aiChatCancel'"))
 	failures.push('缺少 0.11.0 搜索轮数默认值、单次对话时限或流式思考过程/暂停生成实现');
 if (!iframeHtml.includes('id="node-core-component" type="text" maxlength="600"')
@@ -1339,7 +1339,9 @@ const snapshotFlags = [{
 	getState_Y: () => 950,
 	getState_Rotation: () => 0,
 }];
-eda.sch_PrimitiveComponent.getAll = async (type) => type === 'netflag' ? snapshotFlags : type === 'sheet' ? [] : snapshotParts;
+// 1.3.3：网络端口通过 getAll('netport') 单独读取；未列出端口时必须返回空数组，不能把器件/网络符号当作端口。
+const snapshotNetPorts = [];
+eda.sch_PrimitiveComponent.getAll = async (type) => type === 'netflag' ? snapshotFlags : type === 'netport' ? snapshotNetPorts : type === 'sheet' ? [] : snapshotParts;
 eda.sch_PrimitiveWire = {
 	getAll: async () => [{
 		getState_PrimitiveId: () => 'wire-1',
@@ -1378,6 +1380,8 @@ if (snapshot.componentCount !== 2 || snapshot.wireCount !== 1 || snapshot.netFla
 	|| snapshot.wires[0]?.net !== 'VIN_5V' || snapshot.wires[0]?.line?.[0]?.[0] !== 900
 	|| snapshot.netFlags[0]?.net !== 'GND' || snapshot.netFlags[0]?.primitiveId !== 'flag-1')
 	failures.push('原理图快照未返回完整的器件/引脚/网络/导线/网络标记');
+if ((snapshot.netPorts?.length ?? 0) !== 0 || (snapshot.netPortCount ?? 0) !== 0)
+	failures.push('原理图快照 mock 的 getAll("netport") 应返回空数组，不能把器件或网络符号计入网络端口');
 if (snapshot.page?.width !== 1655 || snapshot.page?.height !== 1170 || snapshot.page?.source !== 'title-block'
 	|| snapshot.page?.coordinateSystem !== 'y-up' || snapshot.page?.usable?.minY <= snapshot.page?.minY
 	|| snapshot.page?.usable?.maxY >= snapshot.page?.maxY
@@ -1649,8 +1653,8 @@ if (!engineSource.includes('const titleBlockTop = showTitleBlock ? Math.max(150,
 	failures.push('1.3.0 图页应有完整安全区与右下标题栏禁布区，自动模块框/预览框不得误判或压标题栏');
 if (!nodeCircuitSource.includes('function netFlagTypeFor')
 	|| !nodeCircuitSource.includes('addNetFlag({')
-	|| !nodeCircuitSource.includes('const flagTraces: Trace[] = [];')
-	|| !nodeCircuitSource.includes("type NetFlagType = 'Power' | 'Ground' | 'AnalogGround' | 'ProtectGround';"))
+	|| !nodeCircuitSource.includes("type NetFlagType = 'Power' | 'Ground' | 'AnalogGround' | 'ProtectGround';")
+	|| !nodeCircuitSource.includes('const drawSingleFlag = async'))
 	failures.push('1.3.0 电源/地/回流网络应使用标准 T/⏚ 网络符号（addNetFlag），不再只靠文字网名');
 if (!hostSource.includes("'applyNodeCircuits',")
 	|| !hostSource.includes("'previewNodeCircuits',")
@@ -1743,7 +1747,7 @@ if (!restoreTypesSource.includes('export interface SchematicRestorePoint')
 	|| !restoreTypesSource.includes('export interface SchematicRestoreResult')
 	|| !engineSource.includes('export async function captureSchematicRestorePoint(contextOverride?: SchematicContext): Promise<SchematicRestorePoint>')
 	|| !engineSource.includes('export async function restoreSchematicRestorePoint(restorePointInput: unknown): Promise<SchematicRestoreResult>')
-	|| !engineSource.includes("const RESTORE_PRIMITIVE_KINDS: RestorePrimitiveKind[] = ['components', 'wires', 'netFlags', 'rectangles', 'texts'];")
+	|| !engineSource.includes("const RESTORE_PRIMITIVE_KINDS: RestorePrimitiveKind[] = ['components', 'wires', 'netFlags', 'netPorts', 'rectangles', 'texts'];")
 	|| !engineSource.includes('removeNetFlag({ ...identity, primitiveId: id })')
 	|| !engineSource.includes('withWires: false')
 	|| !engineSource.includes('diffPrimitiveIds(finalIds, baseline)')
@@ -1761,6 +1765,71 @@ if (!uiTestSource.includes('flow/page changes must not block automatic write or 
 	|| !uiTestSource.includes('manual preview failure restores node binding to pre-write state')
 	|| !uiTestSource.includes('等待期间改名的输入保护'))
 	failures.push('1.3.2 界面回归应覆盖等待期间流程图/选区/页变化、部分写入自动重试与预画框绑定回滚');
+
+// 1.3.3: separate search defaults (device 15 / web 25), 25-item history and 25-message request window,
+// net-port schematic style with shared power/ground rails, ground net labels and netPorts restore.
+if (!aiSource.includes('const AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15;')
+	|| !aiSource.includes('const AI_DEFAULT_WEB_SEARCH_ROUNDS = 25;')
+	|| aiSource.includes('AI_DEFAULT_SEARCH_ROUNDS')
+	|| !aiSource.includes('normalizeStoredSearchRoundLimit(data.deviceSearch, AI_DEFAULT_DEVICE_SEARCH_ROUNDS)')
+	|| !aiSource.includes('normalizeStoredSearchRoundLimit(data.webAccess, AI_DEFAULT_WEB_SEARCH_ROUNDS)')
+	|| !aiSource.includes('const AI_HISTORY_MAX_CONVERSATIONS = 25;')
+	|| !iframeEditor.includes('const AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15;')
+	|| !iframeEditor.includes('const AI_DEFAULT_WEB_SEARCH_ROUNDS = 25;')
+	|| iframeEditor.includes('AI_DEFAULT_SEARCH_ROUNDS')
+	|| !iframeEditor.includes('pbAiNormalizeSearchRoundLimit(raw.deviceSearch, AI_DEFAULT_DEVICE_SEARCH_ROUNDS)')
+	|| !iframeEditor.includes('pbAiNormalizeSearchRoundLimit(raw.webAccess, AI_DEFAULT_WEB_SEARCH_ROUNDS)')
+	|| !iframeEditor.includes('pbAiConfig.searchRoundLimits?.webAccess ?? AI_DEFAULT_WEB_SEARCH_ROUNDS')
+	|| !iframeEditor.includes('const AI_REQUEST_MESSAGE_LIMIT = 25;')
+	|| !iframeEditor.includes('const AI_CONVERSATION_LIMIT = 25;')
+	|| !iframeEditor.includes('messages: pbAiConversation.slice(-AI_REQUEST_MESSAGE_LIMIT)')
+	|| !iframeHtml.includes('默认元件库搜索 15 轮、联网搜索 25 轮'))
+	failures.push('1.3.3 默认联网搜索应为 25 轮、元件库仍 15 轮；历史对话保留 25 条且每次请求只发送最近 25 条消息');
+
+if (!restoreTypesSource.includes('export interface SchematicSnapshotNetPort')
+	|| !restoreTypesSource.includes("wiringStyle?: 'netports';")
+	|| !restoreTypesSource.includes('netPortCount?: number;')
+	|| !restoreTypesSource.includes('netPorts?: SchematicSnapshotNetPort[];')
+	|| !restoreTypesSource.includes('netPorts: string[];')
+	|| !engineSource.includes("await E().sch_PrimitiveComponent.getAll('netport') ?? []")
+	|| !engineSource.includes('netPortCount: netPorts.length,')
+	|| !engineSource.includes("netPorts: await optional('网络端口', () => api.sch_PrimitiveComponent.getAll('netport'))")
+	|| !engineSource.includes("kind === 'netPorts' && point.primitiveIds[kind] === undefined")
+	|| !engineSource.includes("port.getState_Net?.() || port.getState_Name?.()")
+	|| !engineSource.includes('for (const id of ids.netPorts)')
+	|| !engineSource.includes('api.sch_PrimitiveComponent.delete(id)')
+	|| !engineSource.includes("remove('netPorts', id, () => api.sch_SourcePrimitiveComponent.remove({ ...identity, primitiveId: id, withWires: false }))")
+	|| !engineSource.includes('netPorts: 0')
+	|| !engineSource.includes('netPorts: [],'))
+	failures.push('1.3.3 原理图快照/恢复点应记录 netPorts 及计数，恢复时优先生态删除并保留 Source API 回退与基线差集');
+
+if (!nodeCircuitSource.includes('api().sch_PrimitiveComponent?.createNetPort')
+	|| !nodeCircuitSource.includes("createNetPort('IN', trace.name, end[0], end[1], rotation, false)")
+	|| !nodeCircuitSource.includes("circuit.wiringStyle = 'netports';")
+	|| !nodeCircuitSource.includes("const legacyWiring = Boolean(old?.moduleComplete && old.wiringStyle !== 'netports');")
+	|| !nodeCircuitSource.includes("old.wiringStyle === 'netports'")
+	|| !nodeCircuitSource.includes('if (!legacyWiring && (netPinCount.get(trace.name) || 0) === 1)')
+	|| !nodeCircuitSource.includes('function groupFlagTraces')
+	|| !nodeCircuitSource.includes('drawFlagCluster(cluster, lane)')
+	|| !nodeCircuitSource.includes('function groundLabelPoint')
+	|| !nodeCircuitSource.includes('text: net, x: label.x, y: label.y')
+	|| !nodeCircuitSource.includes('const drawSingleFlag = async')
+	|| !circuitLayoutSource.includes('options: { netports?: boolean } = {}')
+	|| !circuitLayoutSource.includes("if (options.netports && template === 'mcu')")
+	|| !nodeCircuitSource.includes('circuitLayout(node, plan, { netports: usesNetPorts })'))
+	failures.push('1.3.3 新样式应对单端信号使用 createNetPort、同网电源/地共轨并标注地网名，wiringStyle=netports 且旧模块沿用兼容样式');
+
+if (!agentPromptSource.includes('地网络命名约定')
+	|| !agentPromptSource.includes('PGND') || !agentPromptSource.includes('DGND') || !agentPromptSource.includes('AGND')
+	|| !agentPromptSource.includes('原理图版面（1.3.3 起）')
+	|| !agentPromptSource.includes('kind:"signal"') || !agentPromptSource.includes('kind:"local"')
+	|| !agentPromptSource.includes('贴脚的输入网络端口')
+	|| !agentPromptSource.includes('每个 LDO') || !agentPromptSource.includes('必须列出输入滤波电容和输出滤波电容')
+	|| !agentPromptSource.includes('每个 MCU') || !agentPromptSource.includes('必须列出各电源域去耦电容')
+	|| !agentPromptSource.includes('激光雷达/传感器/连接器模块也必须为电源入口加入去耦电容')
+	|| !agentPromptSource.includes('主芯片多条同网电源/地引脚自动共轨')
+	|| !agentPromptSource.includes('旁注完整地网名'))
+	failures.push('1.3.3 提示词应约定地网命名（PGND/DGND/AGND/GND）、signal/local 区分、LDO/MCU/雷达去耦滤波与晶振、共轨及地网名可见标注');
 
 // 1.1.9: the host must preserve canonical titles even when persisted SVG contains a
 // shortened or stale label. Rendering/geometry assertions live in the real UI fixture.

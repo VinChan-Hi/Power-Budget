@@ -77,14 +77,15 @@
 	let pbSupplierLookupSeq = 0;
 	let panOrigin = null;
 	let currentViewBox = { ...defaultViewBox };
-	const AI_REQUEST_MESSAGE_LIMIT = 24;
-	const AI_CONVERSATION_LIMIT = 30;
+	const AI_REQUEST_MESSAGE_LIMIT = 25;
+	const AI_CONVERSATION_LIMIT = 25;
 	const AI_CONVERSATION_MESSAGE_LIMIT = 100;
 	const AI_CHAT_TIMEOUT_MS = 720000;
 	const AI_DEFAULT_BASE_URL = 'https://api.deepseek.com';
 	const AI_DEFAULT_MODEL = 'deepseek-flash';
 	const AI_DEFAULT_MCP_URL = 'http://127.0.0.1:3030';
-	const AI_DEFAULT_SEARCH_ROUNDS = 15;
+	const AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15;
+	const AI_DEFAULT_WEB_SEARCH_ROUNDS = 25;
 	const AI_DEFAULT_CONVERSATION_MINUTES = 30;
 	const AI_DEFAULT_REASONING_PRESETS = [
 		{ id: 'max', label: 'Max', value: 'max' },
@@ -157,7 +158,7 @@
 			capabilities.schematicModify = false;
 		return capabilities;
 	}
-	function pbAiNormalizeSearchRoundLimit(value, fallback = AI_DEFAULT_SEARCH_ROUNDS) {
+	function pbAiNormalizeSearchRoundLimit(value, fallback = AI_DEFAULT_DEVICE_SEARCH_ROUNDS) {
 		if (value === undefined)
 			return fallback;
 		if (value === null)
@@ -173,8 +174,8 @@
 	function pbAiNormalizeSearchRoundLimits(value) {
 		const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 		return {
-			deviceSearch: pbAiNormalizeSearchRoundLimit(raw.deviceSearch),
-			webAccess: pbAiNormalizeSearchRoundLimit(raw.webAccess),
+			deviceSearch: pbAiNormalizeSearchRoundLimit(raw.deviceSearch, AI_DEFAULT_DEVICE_SEARCH_ROUNDS),
+			webAccess: pbAiNormalizeSearchRoundLimit(raw.webAccess, AI_DEFAULT_WEB_SEARCH_ROUNDS),
 		};
 	}
 	function pbAiNormalizeConversationTimeLimit(value, fallback = AI_DEFAULT_CONVERSATION_MINUTES) {
@@ -303,7 +304,7 @@
 		configured: false,
 		capabilities: { ...AI_DEFAULT_CAPABILITIES },
 		mcp: pbAiNormalizeMcpConfig(),
-		searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
+		searchRoundLimits: { deviceSearch: AI_DEFAULT_DEVICE_SEARCH_ROUNDS, webAccess: AI_DEFAULT_WEB_SEARCH_ROUNDS },
 		conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
 		modelConcurrency: 3,
 		reasoningPresets: AI_DEFAULT_REASONING_PRESETS.map(preset => ({ ...preset })),
@@ -3778,7 +3779,7 @@
 				configured: false,
 				capabilities: { ...AI_DEFAULT_CAPABILITIES },
 				mcp: pbAiNormalizeMcpConfig(),
-				searchRoundLimits: { deviceSearch: AI_DEFAULT_SEARCH_ROUNDS, webAccess: AI_DEFAULT_SEARCH_ROUNDS },
+				searchRoundLimits: { deviceSearch: AI_DEFAULT_DEVICE_SEARCH_ROUNDS, webAccess: AI_DEFAULT_WEB_SEARCH_ROUNDS },
 				conversationTimeLimitMinutes: AI_DEFAULT_CONVERSATION_MINUTES,
 				modelConcurrency: 3,
 				reasoningPresets,
@@ -5029,8 +5030,8 @@
 				return { ok: false, value: null };
 			return { ok: true, value: num };
 		};
-		const deviceSearchRounds = parseSearchRound(deviceSearchRoundsInput, pbAiConfig.searchRoundLimits?.deviceSearch ?? AI_DEFAULT_SEARCH_ROUNDS);
-		const webSearchRounds = parseSearchRound(webSearchRoundsInput, pbAiConfig.searchRoundLimits?.webAccess ?? AI_DEFAULT_SEARCH_ROUNDS);
+		const deviceSearchRounds = parseSearchRound(deviceSearchRoundsInput, pbAiConfig.searchRoundLimits?.deviceSearch ?? AI_DEFAULT_DEVICE_SEARCH_ROUNDS);
+		const webSearchRounds = parseSearchRound(webSearchRoundsInput, pbAiConfig.searchRoundLimits?.webAccess ?? AI_DEFAULT_WEB_SEARCH_ROUNDS);
 		const conversationTimeLimit = (() => {
 			if (!conversationTimeLimitInput)
 				return { ok: true, value: pbAiNormalizeConversationTimeLimit(pbAiConfig.conversationTimeLimitMinutes) };

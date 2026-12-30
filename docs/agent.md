@@ -1,5 +1,15 @@
 # Agent 协作：电源树流程图与原理图
 
+## 1.3.3 单端信号网络端口、共轨地网名、netPorts 回滚与 25 轮/25 条默认值
+
+- **单端信号改用贴脚输入网络端口**：`node-circuit.ts` 的 `inspectPage()` 收集 `netport` / `netflag` 图元及全部图元 ID；方案含单端信号网络（将绘制网络端口）时，`prepare()` 以 `{ netports: true }` 调用 `circuitLayout()` 预留标签空间，并检查 `sch_PrimitiveComponent.createNetPort`。`draw()` 对非 existing、非电源/地/回流且本模块内只有一个端点的网络，先画短引线，再在端点调用 `createNetPort('IN', name, x, y, rotation, false)`；旋转按 EDA 4.1.140 实测包围盒校准为左 0 / 右 180 / 上 90 / 下 270，校验返回的图元 ID 与实际名称；其余信号/局部网继续走导线布线。跨模块/对外信号仍使用 `kind:"signal"`，模块内部晶振/负载电容、反馈/复位 RC、去耦使用 `kind:"local"`，不要把局部网标成 `signal`。显式 `signal` 中带 `DETECT/SENSE/DEBUG/PWM` 等限定词的名称不会被 `GND_`/`_VDD` 子串误判成电源/地符号；`VIN_PROT`/`PGND`/`AGND`/`BAT_NEG` 等旧方案兼容仍按名称识别。
+- **电源/地共轨与地网名**：`groupFlagTraces()` 将同网络、同侧、同类型的电源/地引脚分组：主芯片按器件+侧，外围件按邻近关系（同组间距 ≤150）；单引脚保持独立短引线，多引脚组由 `drawFlagCluster()` 共轨：左右侧电源轨接向上方、地轨接向下方；顶/底边引脚先竖直引出到独立 y 车道再横轨，并按出线方向翻转电源/地符号。同侧多组共轨在距引脚 15/20/25/30 的车道中选用不与既有导线、符号锚点重叠或 T 接的车道；无安全车道时退化为逐引脚短引线。`placeFlag()` 对非 Power 符号额外调用 `sch_SourcePrimitiveText.add` 写完整地网名；`netFlagTypeFor()` 将 `AGND` 归为 `AnalogGround`、`PGND` 归为 `ProtectGround`，`DGND`/`GND` 归为 `Ground`。`circuitLayout()` 的 `preferredSize()` 会计入同槽多颗滤波/去耦件、顶底端口纵向标签及最长网络名的排布尺寸，避免多模块排版时溢出图框。
+- **外围滤波/晶振要求**：`AI_AGENT_DRAWING_PROMPT` 与 `Skill/schematic-modify/SKILL.md` 要求 LDO 给出输入/输出滤波电容，MCU 给出各电源域去耦电容与外部晶振/负载电容，激光雷达/传感器/连接器模块给出电源入口去耦电容；启用网络端口版面（方案含单端信号网络）时，`circuitLayout(..., { netports: true })` 为 MCU 将去耦/复位/调试件排在下方、晶振排在右侧。上述器件是 Agent 方案必须列出的真实器件，程序只负责布局和接线，不会补造缺失器件、参数或引脚；是否齐全仍由方案审查与人工复核保证。
+- **旧模块兼容与幂等**：`FlowCircuitBinding.wiringStyle` 可为 `'netports'`。`prepare()` 以 `legacyWiring = Boolean(old?.moduleComplete && old.wiringStyle !== 'netports')` 判断：已完成的旧模块继续逐引脚短引线 + 独立网络符号（不共轨、不画网络端口、不写地网名文字）；未完成旧模块与新模块使用新样式，画出电源/地符号或网络端口时记录 `wiringStyle: 'netports'`。新样式完整模块在同器件、同 role/位号/图元、同 `expectedNets`、原图元仍在且非预览的 `circuit` 阶段重跑时直接复用 `old`，不重复放置器件、端口、导线或地标签。网络顺序变化、旧绑定缺少 `expectedNets` 或方案新增引脚等未命中短路的非短路重跑，会延续仍存在的旧图元引用与 `wiringStyle`，避免绑定丢失端口/地符号/地网文字。`registerWire()` 校验新增导线实际网络，发现被并入其它网络立即报错；`applyNodeCircuits()` 在落盘与画布一致性屏障后回读存活导线，清理 Source 合并线组后消失的旧 stub/trunk ID。
+- **恢复点新增网络端口**：`types.ts` 新增 `SchematicSnapshotNetPort`，`SchematicSnapshot` 增加 `netPorts` / `netPortCount`；恢复点 ID 基线与删除/残留计数增加 `netPorts`。`restoreSchematicRestorePoint` 按 `netFlag → wire → text → rectangle → netPort → component` 删除新增图元：网络端口优先 `sch_PrimitiveComponent.delete(id)`，失败则回退 `sch_SourcePrimitiveComponent.remove({...identity, primitiveId, withWires:false})`；删除失败告警与残留回读覆盖网络端口。旧版恢复点缺少 `netPorts` 时以当前端口清单为基线保留既有端口；旧 EDA 缺少 netport 读取能力时按空清单继续；快照网络名为空时回退 `getState_Name`。1.3.2 的跨 EDA 工程不自动切换、写入后 DRC/电气问题只报告不回滚边界保持不变。
+- **搜索与历史默认值**：`AI_DEFAULT_DEVICE_SEARCH_ROUNDS = 15`、`AI_DEFAULT_WEB_SEARCH_ROUNDS = 25`（`webSearch` / `webFetch` 等联网检索共用）；`AI_HISTORY_MAX_CONVERSATIONS = 25`；前端 `AI_CONVERSATION_LIMIT = 25`、`AI_REQUEST_MESSAGE_LIMIT = 25`，每次发送最近 25 条消息，每条对话仍最多保存 100 条消息。已显式保存的搜索轮数保持原值；配置提示、历史提示与新建对话上限随常量同步。
+- **测试**：`node-circuit-selftest.ts` 覆盖 MCU 单端信号 IN 端口四向旋转、电源/地共轨与轨道分离、顶/底边交错电源地共轨、⏚ 地网名、PGND/AGND 符号与标签、同方案重跑不重复放置、网络重排保留绑定及增量新增网络的轨道避让；`circuit-layout-selftest.ts` 覆盖网络端口横向留白、MCU 外围布局、同槽多件及顶底端口标签尺寸；`schematic-restore-selftest.ts` 覆盖 `netPorts` 基线、六类图元删除顺序、残留恢复与旧版恢复点兼容；`ai-selftest.ts` 覆盖默认 15/25 轮与 25 条历史上限；`node-design-ui-test.py` 覆盖默认轮数配置与恢复点 `netPorts` 字段；`smoke-test.mjs` 覆盖消息窗口、新样式与 netPorts 回滚静态检查。
+
 ## 1.3.2 冻结请求流程与目标页、写入前快照与失败自动恢复
 
 - **请求冻结与切回目标页**：请求开始时记录 `generation.owner`、`generation.requestGraph`；自动任务校验不再因流程图 `flowKey`、选区 `focusIds`、活动流程图标签、当前原理图页/工程或板子绑定变化而失败，只保留任务暂停/生成上下文/能力检查。`pbAiEnsureTargetPageForAuto()` 在同工程内切回请求时图页；跨 EDA 工程不自动 `openProject`，需切回原工程。等待期间对流程图的改动保留，缺失节点仅告警。
@@ -499,8 +509,9 @@ lceda-pro invoke ... --fn powerBudgetGenerate --args '{"graph":{...}}'   # 直�
 - `components[]`：位号、器件名、`libraryUuid`、`symbolUuid`、坐标/旋转/镜像、`properties`、`pins[]`（`pinId`、`pinNumber`、`pinName`、`x`、`y`、`net`）；
 - `wires[]`：`primitiveId`、`line`（折线点坐标）与 `net`；
 - `netFlags[]`：`primitiveId`、`name`、`net`、坐标与旋转等；
+- `netPorts[]`：1.3.3 起包含 `primitiveId`、`name`、`net`、坐标与旋转等网络端口（`netport` 图元）信息；
 - `page`：当前图框 `minX/minY/maxX/maxY/width/height`、`usable` 安全放置区、`source`、`showTitleBlock`、`coordinateSystem: "y-up"`；`addComponent` / `addWire` / `addNetFlag` 的坐标须落在 `page.usable` 内；
-- `componentCount`、`wireCount`、`netFlagCount`、工程/原理图/图页标识和 `capturedAt`。
+- `componentCount`、`wireCount`、`netFlagCount`、`netPortCount`（1.3.3 起）、工程/原理图/图页标识和 `capturedAt`。
 
 ```bash
 lceda-pro invoke ... --fn powerBudgetReadSchematicSnapshot
@@ -542,7 +553,7 @@ lceda-pro invoke ... --fn powerBudgetApplySchematicOperations --args '{"operatio
 
 ## 内置 AI 搜索工具与自定义 Skills（0.8.0）
 
-内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（0.11.0 起默认各 15 轮、留空不设上限；同一轮多个同类调用计 1 轮，每轮最多 4 次）；MCP 等其他工具仍为 3 轮 / 6 次保护。0.11.0 起还可配置单次对话时限（默认 30 分钟，留空不设上限）：
+内置预算助手可在所有上下文中按需输出 `powerbudget-tool-call` 代码块；扩展执行后自动把结果回传给模型继续回答。0.10.7 起，元件库搜索轮数与联网搜索轮数可分别配置（0.11.0 起默认各 15 轮、留空不设上限；1.3.3 起元件库搜索仍默认 15 轮、联网搜索默认 25 轮；同一轮多个同类调用计 1 轮，每轮最多 4 次）；MCP 等其他工具仍为 3 轮 / 6 次保护。0.11.0 起还可配置单次对话时限（默认 30 分钟，留空不设上限）：
 
 ```powerbudget-tool-call
 {"tool":"searchDevices","arguments":{"keyword":"TPS55288","limit":5}}
